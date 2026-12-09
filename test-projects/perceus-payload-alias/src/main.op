@@ -1,0 +1,11 @@
+let inspect = f(mutable ref left: int64[], ref right: int64[]): void =>
+    print('{left.length} {right.length}')
+
+##
+    Description: Different binding names do not bypass exclusive borrowing of the same payload.
+##
+entry main = f(): void =>
+    let mutable original: int64[] = [1, 2]
+    let alias = (original)
+    inspect(mutable ref original, ref alias)
+    return void

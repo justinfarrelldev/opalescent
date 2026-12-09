@@ -244,6 +244,7 @@ impl TypeChecker {
                 ..
             } => self.type_check_match_expr(scrutinee, arms.as_slice(), span),
             Expr::Loop { ref body, span, .. } => {
+                self.forget_rc_origins_at_backedge();
                 self.context.loop_break_type_stack.push(None);
                 self.type_check_stmt_with_return(body.as_ref(), None)?;
                 let break_types = self.context.loop_break_type_stack.pop();

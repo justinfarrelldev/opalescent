@@ -22,6 +22,39 @@ fn run_binary_with_timeout(
 }
 
 #[test]
+fn perceus_rejects_borrows_of_two_names_for_the_same_payload() {
+    let source = include_str!("../../test-projects/perceus-payload-alias/src/main.op");
+    let context = inkwell::context::Context::create();
+    let failure = compile_to_module(&context, Path::new("perceus_payload_alias.op"), source)
+        .expect_err("one RC payload cannot have overlapping mutable and shared borrows");
+    let message = format!("{failure:?}");
+    assert!(
+        message.contains("TypeChecker") && message.contains("overlapping"),
+        "expected a type checker alias diagnosis: {message}"
+    );
+}
+
+#[test]
+fn perceus_accepts_disjoint_heap_borrows() -> Result<(), String> {
+    let project =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/perceus-disjoint-borrow");
+    let target_dir = unique_probe_target_dir("perceus-disjoint-borrow");
+    prepare_dir(&target_dir).map_err(|error| error.to_string())?;
+    let run = compile_project_for_tests(&project, &target_dir, &TargetTriple::host())
+        .map_err(|error| error.to_string())
+        .and_then(|binary| run_binary_with_timeout(&binary, "disjoint heap borrows"));
+    cleanup_dir(&target_dir).map_err(|error| error.to_string())?;
+    let output = run?;
+    if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "2 1" {
+        Ok(())
+    } else {
+        Err(format!(
+            "disjoint borrows should preserve both original values: {output:?}"
+        ))
+    }
+}
+
+#[test]
 fn perceus_borrowed_import_preserves_the_callee_parameter_modes() -> Result<(), String> {
     let project =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/perceus-borrowed-imports");

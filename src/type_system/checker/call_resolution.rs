@@ -10,7 +10,7 @@
 
 extern crate alloc;
 
-use crate::ast::{AstNode, Expr, Type};
+use crate::ast::{AstNode, BorrowKind, Expr, Type};
 use crate::token::Span;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::checker::helpers::{
@@ -404,6 +404,20 @@ impl TypeChecker {
                         None,
                         Some(arg_expr.span()),
                     ));
+                }
+
+                // Later argument expressions can rebind a previously seen
+                // borrow target. Check again after modeling those effects.
+                self.validate_call_borrows(args)?;
+                for argument in args {
+                    if let Expr::BorrowArgument {
+                        ref target,
+                        borrow_kind: BorrowKind::MutableRef,
+                        ..
+                    } = *argument
+                    {
+                        self.forget_rc_origin(target);
+                    }
                 }
 
                 let resolved_return_types = instantiated_return_types

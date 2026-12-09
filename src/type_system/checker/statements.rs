@@ -132,6 +132,7 @@ impl TypeChecker {
                 ..
             } => {
                 let iterable_type = self.type_check_expr(iterable)?;
+                self.forget_rc_origins_at_backedge();
                 if let Some(element_core) = self.iterable_element_type_for(&iterable_type) {
                     let variable_name = variable.clone();
                     self.within_new_scope(move |checker| {
@@ -161,6 +162,7 @@ impl TypeChecker {
                 ref body,
                 ..
             } => {
+                self.forget_rc_origins_at_backedge();
                 let condition_type = self.type_check_expr(condition)?;
                 ensure_boolean_type(&condition_type, condition.span(), "while condition")?;
                 self.within_new_scope(|checker| {
@@ -217,6 +219,7 @@ impl TypeChecker {
                 Ok(())
             }
             Stmt::Loop { ref body, .. } => self.within_new_scope(|checker| {
+                checker.forget_rc_origins_at_backedge();
                 checker.context.loop_break_type_stack.push(None);
                 let result = checker.type_check_stmt_with_return(body.as_ref(), expected_return);
                 checker.context.loop_break_type_stack.pop();
@@ -376,6 +379,7 @@ impl TypeChecker {
             self.register_function_borrow_kinds_for_symbol(binding.name.clone(), params.as_slice());
         }
         self.register_owner_binding_if_affine(binding.name.clone(), &final_type, binding.span);
+        self.record_rc_origin(binding, &final_type, initializer);
         self.symbol_table.register(SymbolInfo {
             name: binding.name.clone(),
             symbol_type,
@@ -406,6 +410,7 @@ impl TypeChecker {
         }
 
         if let Expr::Loop { ref body, .. } = *initializer {
+            self.forget_rc_origins_at_backedge();
             self.context.loop_break_type_stack.push(None);
             self.type_check_stmt_with_return(body.as_ref(), None)?;
             let return_types = self.infer_loop_break_types(body.as_ref(), span)?;
@@ -729,6 +734,7 @@ impl TypeChecker {
         };
 
         if validity.is_ok() {
+            self.forget_rc_origin(target);
             self.add_constraint(TypeConstraint::equality(
                 target_type,
                 reconciled_value_type,

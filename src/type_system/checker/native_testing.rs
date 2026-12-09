@@ -121,6 +121,11 @@ impl TypeChecker {
         Ok(())
     }
 
+    /// Identify generated World storage, which follows its own state-borrow rules.
+    pub(super) fn is_native_world_nominal(&self, name: &str) -> bool {
+        self.native_testing.worlds.contains_key(name)
+    }
+
     /// Register a generated nominal World handle exposing one concrete `.state`.
     /// The native compiler supplies the canonical name, not a source alias.
     ///

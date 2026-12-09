@@ -1,6 +1,7 @@
 //! Affine owner and second-class borrow validation for the checker.
 mod capture_scopes;
 mod diagnostics;
+mod provenance;
 
 extern crate alloc;
 
@@ -52,6 +53,8 @@ struct OwnershipScope {
 pub(super) struct OwnershipState {
     /// Nominal type names declared as compiler-registered affine resources.
     affine_resource_types: BTreeSet<String>,
+    /// Proven allocation identities tracked independently of lexical shadowing.
+    rc_provenance: provenance::RcProvenance,
     /// Live owner bindings keyed by source name.
     owners: BTreeMap<String, OwnerBinding>,
     /// Live second-class borrow bindings keyed by source name.
@@ -66,12 +69,14 @@ impl OwnershipState {
     /// Enter a lexical scope for ownership metadata.
     fn enter_scope(&mut self) {
         self.scopes.push(OwnershipScope::default());
+        self.rc_provenance.enter_scope();
     }
     /// Exit a lexical scope and restore shadowed ownership metadata.
     fn exit_scope(&mut self) {
         let Some(scope) = self.scopes.pop() else {
             return;
         };
+        self.rc_provenance.exit_scope();
         for (name, previous) in scope.owners {
             restore_entry(&mut self.owners, name, previous);
         }
@@ -405,10 +410,10 @@ impl TypeChecker {
             _ => None,
         }
     }
-    /// Reject a call that simultaneously borrows one binding through a mutable alias.
+    /// Reject potentially overlapping argument storage if either borrow is mutable.
     pub(super) fn validate_call_borrows(&self, args: &[Expr]) -> Result<(), TypeError> {
         self.validate_native_world_call_borrows(args)?;
-        let mut seen = BTreeMap::new();
+        let mut seen = Vec::new();
         for arg in args {
             let Expr::BorrowArgument {
                 ref target,
@@ -422,18 +427,18 @@ impl TypeChecker {
             let Expr::Identifier { ref name, .. } = **target else {
                 continue;
             };
-            if seen
-                .insert(name.as_str(), borrow_kind)
-                .is_some_and(|prior| {
-                    prior == BorrowKind::MutableRef || borrow_kind == BorrowKind::MutableRef
-                })
-            {
+            if seen.iter().any(|&(prior_name, prior)| {
+                (prior == BorrowKind::MutableRef || borrow_kind == BorrowKind::MutableRef)
+                    && (prior_name == name.as_str()
+                        || self.rc_borrows_may_overlap(prior_name, name))
+            }) {
                 return Err(Self::borrow_escape_error(
                     name,
                     "be passed in overlapping arguments when one is mutable",
                     span,
                 ));
             }
+            seen.push((name.as_str(), borrow_kind));
         }
         Ok(())
     }

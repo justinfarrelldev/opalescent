@@ -15,12 +15,13 @@
   - [x] Isolated functional append: 5 allocations → 3, preserving a shared array and releasing owned nested values.
   - [x] Isolated observed fallbacks no longer end weak-observed array/string lifetimes prematurely.
   - [x] Branch-local last use reduced allocated arrays from five to four while preserving the untaken branch and a binding live at the merge. Only exactly-once scopes inherit donors; backedges do not.
-  - [ ] Gate and commit the combined reuse changes; continue loop and alias-provenance audit.
+  - [x] `d42f228` passed the unchanged hook (277 project E2E tests). Source last uses are planned per branch, and RHS-driven reuse preserves successive loop iterations.
 - [ ] Compiler: audit owned parameter entry, assignment, and drop on all paths; audit borrow lowering and escape rules.
   - [x] Red/Green regressions for plain application borrowed parameters, aliased inter-module borrowed calls, and rejection of overlapping mutable/readonly arguments. Direct borrow does not copy the array.
   - [x] Borrow ABI commit `0a97d82` cleared the unchanged hook (262 E2E tests).
   - [x] Owned-array parameter red/green: four allocations and one leaked temporary became two allocations with neither leaked. The regression also covers an alias assigned back to its original binding. Commit `5fc8963` passed the unchanged hook; isolated full suite passed 263 E2E and 58 array tests.
-  - [ ] Verify all other escape rules and owned-parameter RC paths.
+  - [x] Payload alias TDD: differently named aliases of the same managed array previously passed exclusive borrow validation. Now they are rejected, while separately allocated arrays remain valid. Unknown or reassigned origins are treated conservatively.
+  - [ ] Verify the provenance hook and remaining owned-parameter lifetime paths.
 - [ ] Audit/test arrays, strings, user-defined heap types, weak references, deep drops, and callback lifetime across modules.
   - [x] String ABI/work-list red/green: managed strings now carry the common RC header and aggregate callbacks enqueue string children. Raw FFI adoption propagates the new pointer. Isolated full suite passed (1,847 library, 58 array, and 260 E2E tests).
   - [x] String ABI commit `605b329` passed the main-worktree hook (263 E2E tests).
