@@ -64,6 +64,16 @@ pub fn codegen_statement<'context>(
     env: &mut CodegenEnv<'context>,
     stmt: &Stmt,
 ) -> Result<(), CodegenError> {
+    codegen_statement_on_edge(codegen_context, env, stmt, &[])
+}
+
+/// Lower an exactly-once edge with owners proved dead at its merge.
+pub(super) fn codegen_statement_on_edge<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    stmt: &Stmt,
+    inherited: &[&str],
+) -> Result<(), CodegenError> {
     match *stmt {
         Stmt::Testing { ref statement, .. } => {
             crate::codegen::native_assertions::codegen_testing_statement(
@@ -76,7 +86,16 @@ pub fn codegen_statement<'context>(
             ref binding,
             ref initializer,
             ..
-        } => codegen_let_statement(codegen_context, env, binding, initializer.as_ref(), &[]),
+        } => codegen_let_statement(
+            codegen_context,
+            env,
+            binding,
+            initializer.as_ref(),
+            crate::type_system::rc_analysis::ReuseSources {
+                before: inherited,
+                after: inherited,
+            },
+        ),
         Stmt::LetDestructure {
             ref bindings,
             ref initializer,
@@ -103,6 +122,7 @@ pub fn codegen_statement<'context>(
             condition,
             then_branch.as_ref(),
             else_branch.as_deref(),
+            inherited,
         ),
         Stmt::Guard {
             ref expression,
@@ -133,8 +153,10 @@ pub fn codegen_statement<'context>(
         }
         Stmt::Block { ref statements, .. } => {
             let _block_scope_depth = env.enter_scope();
-            let analysis = crate::type_system::rc_analysis::RcAnalysis::analyze_block(statements);
+            let analysis =
+                crate::type_system::rc_analysis::RcAnalysis::analyze_block(statements, inherited);
             for (index, statement) in statements.iter().enumerate() {
+                let candidates = analysis.reuse_sources(index);
                 if let &Stmt::Let {
                     ref binding,
                     ref initializer,
@@ -146,8 +168,16 @@ pub fn codegen_statement<'context>(
                         env,
                         binding,
                         initializer.as_ref(),
-                        analysis.reuse_sources(index),
+                        candidates,
                     )?;
+                } else if matches!(*statement, Stmt::Block { .. } | Stmt::If { .. }) {
+                    let edge_donors: Vec<_> = candidates
+                        .before
+                        .iter()
+                        .chain(candidates.after)
+                        .copied()
+                        .collect();
+                    codegen_statement_on_edge(codegen_context, env, statement, &edge_donors)?;
                 } else {
                     codegen_statement(codegen_context, env, statement)?;
                 }
@@ -723,27 +753,15 @@ fn codegen_assignment<'context>(
                 .scope_stack
                 .iter()
                 .any(|scope| scope.iter().any(|local| local == name));
-            let slot = owns_target.then_some(binding_snapshot.alloca);
-            let rhs_value = match (value, &binding_type) {
-                (&Expr::Array { ref elements, .. }, &CoreType::Array(_)) => {
-                    crate::codegen::expressions_array::codegen_array_literal_reusing(
-                        codegen_context,
-                        env,
-                        elements,
-                        Some(&binding_type),
-                        slot,
-                    )?
-                }
-                (&Expr::StringInterpolation { ref parts, .. }, &CoreType::String) => {
-                    crate::codegen::expressions_string::codegen_string_interpolation_reusing(
-                        codegen_context,
-                        env,
-                        parts,
-                        slot,
-                    )?
-                }
-                _ => codegen_expression(codegen_context, env, value, Some(&binding_type))?,
-            };
+            let overwrite = owns_target.then_some((name.as_str(), binding_snapshot.alloca));
+            let rhs_value = local::codegen_initializer(
+                codegen_context,
+                env,
+                value,
+                &binding_type,
+                crate::type_system::rc_analysis::ReuseSources::default(),
+                overwrite,
+            )?;
             match assignment_store_mode(codegen_context, value, &binding_type) {
                 StoreMode::Retain => store_binding_overwrite_rc_safe(
                     codegen_context,

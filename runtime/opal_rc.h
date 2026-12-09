@@ -105,6 +105,10 @@ OPAL_STATIC_ASSERT(OPAL_ARRAY_HEADER_SIZE == 16, "OpalArrayPayloadHeader size mu
 void *opal_rc_alloc(size_t payload_size,
                     void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
 
+/** Consume an old RC reference of compatible alignment, then reuse or allocate. */
+void *opal_rc_alloc_reusing(void *old, size_t payload_size,
+                            void (*drop_fn)(void *, void ***, size_t *, size_t *));
+
 /**
  * opal_rc_alloc_tracked — allocate an RC object and tag it for debug counters.
  *
@@ -155,6 +159,9 @@ int opal_rc_is_unique(const void *obj);
  * @return non-zero when refcount == 1 && weak_count == 0, otherwise 0
  */
 int opal_rc_is_reuse_eligible(const void *obj);
+
+/** Like opal_rc_is_reuse_eligible, but the caller owns a second temporary reference. */
+int opal_rc_is_reuse_eligible_with_snapshot(const void *obj);
 
 /** Like opal_rc_is_reuse_eligible, but also checks the exact allocation size. */
 int opal_rc_can_reuse(const void *obj, size_t payload_size);
@@ -316,6 +323,7 @@ void *opal_weak_upgrade(OpalWeakRef *weak);
 size_t opal_rc_strong_count_for_test(const void *obj);
 size_t opal_rc_weak_count_for_test(const void *obj);
 void opal_rc_debug_reset_counters_for_test(void);
+size_t opal_rc_reuse_count_for_test(void);
 size_t opal_rc_debug_live_count_for_test(OpalRcDebugCounterKind kind);
 size_t opal_rc_debug_alloc_count_for_test(OpalRcDebugCounterKind kind);
 size_t opal_rc_debug_free_count_for_test(OpalRcDebugCounterKind kind);

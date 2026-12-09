@@ -42,6 +42,7 @@ static void report_rc_store_counters(void) {
         size_t peak_heap = opal_runtime_peak_heap_bytes();
         int heap_balanced = (live_heap == 0 && peak_heap > 0) ? 1 : 0;
 
+        printf("rc_store_reuses=%zu\n", opal_rc_reuse_count_for_test());
         printf("rc_store_live_heap_bytes=%zu\n", live_heap);
         printf("rc_store_peak_heap_bytes=%zu\n", peak_heap);
         printf("rc_store_counter_status=%s\n", counters_balanced ? "balanced" : "imbalanced");

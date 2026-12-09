@@ -1,23 +1,75 @@
 //! Shared lowering for handing a dead local's ownership to an allocator.
 
+use crate::ast::Expr;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::CodegenEnv;
+use crate::codegen::rc_emitter::RcEmitter;
 use crate::type_system::types::CoreType;
 use inkwell::values::PointerValue;
 
-/// Pick a layout-compatible owner introduced in this lexical frame.
+/// Parentheses do not allocate or change ownership of their result.
+pub(super) fn allocation_root(mut expr: &Expr) -> &Expr {
+    while let Expr::Parenthesized {
+        expr: ref inner, ..
+    } = *expr
+    {
+        expr = inner;
+    }
+    expr
+}
+
+/// Pick a layout-compatible owner from the analysis's live lexical frames.
 pub(super) fn local_slot<'context>(
     env: &CodegenEnv<'context>,
     target_type: &CoreType,
     candidates: &[&str],
 ) -> Option<PointerValue<'context>> {
-    let scope = env.scope_stack.last()?;
     candidates.iter().find_map(|name| {
         let binding = env.variables.get(*name)?;
-        (scope.iter().any(|local| local == name) && &binding.core_type == target_type)
+        (env.scope_stack
+            .iter()
+            .rev()
+            .any(|scope| scope.iter().any(|local| local == name))
+            && &binding.core_type == target_type)
             .then_some(binding.alloca)
     })
+}
+
+/// Leave shared or weak-observed storage owned by its original slot. The
+/// fallback must not shorten a lifetime that later user code can observe.
+pub(super) fn take_eligible_slot<'context>(
+    codegen: &CodegenContext<'context>,
+    slot: PointerValue<'context>,
+    string_storage: bool,
+) -> Result<PointerValue<'context>, CodegenError> {
+    let previous = codegen
+        .builder
+        .build_load(slot, "reuse.candidate")?
+        .into_pointer_value();
+    let null = previous.get_type().const_null();
+    let emitter = RcEmitter::new(&codegen.builder, &codegen.module);
+    let eligibility = if string_storage {
+        emitter.emit_ownership_predicate(previous, "opal_string_is_reuse_eligible")?
+    } else {
+        emitter.emit_is_reuse_eligible(previous)?
+    };
+    let eligible = codegen.builder.build_int_compare(
+        inkwell::IntPredicate::NE,
+        eligibility,
+        eligibility.get_type().const_zero(),
+        "reuse.eligible",
+    )?;
+    let original =
+        codegen
+            .builder
+            .build_select(eligible, null, previous, "reuse.remaining.owner")?;
+    codegen.builder.build_store(slot, original)?;
+    codegen
+        .builder
+        .build_select(eligible, previous, null, "reuse.donor")
+        .map(inkwell::values::BasicValueEnum::into_pointer_value)
+        .map_err(CodegenError::from)
 }
 
 /// Consume a slot only after its initializer operands have finished evaluating.

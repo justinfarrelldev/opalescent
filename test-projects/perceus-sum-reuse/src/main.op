@@ -1,0 +1,17 @@
+import type Event from ./event.types
+
+##
+    Description: Replaces a reclaimed variant and changes the drop callback to the new layout.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let original = new Event.Data:
+        values: [11, 12]
+    if original is Event.Data into data:
+        let values = data.values
+        let second = propagate values.at(1)
+        print(second)
+    let replacement = new Event.Text:
+        message: 'managed:{21 + 1}'
+    if replacement is Event.Text into text:
+        print(text.message)
+    return void

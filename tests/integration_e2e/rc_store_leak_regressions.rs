@@ -244,6 +244,74 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_tracks_dead_owners_on_each_branch_edge() {
+    let source = include_str!("../../test-projects/perceus-branch-liveness/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-branch-liveness",
+        "perceus_branch_liveness.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("11\n22\n11\n1\n44\n33\n"),
+            "reuse must not invalidate the untaken branch or a value live at the join: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-branch-liveness")?;
+        parse_counter_line(&stdout, "arrays")
+    });
+    assert_eq!(
+        result,
+        Ok((4, 4, 0)),
+        "only the dead outer owner on the taken branch should be recycled"
+    );
+}
+
+#[test]
+fn perceus_functional_append_reuses_only_dead_unique_capacity() {
+    let source = include_str!("../../test-projects/perceus-functional-append/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-functional-append",
+        "perceus_functional_append.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("4 5 5\n"),
+            "append must keep shared arrays unchanged: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-functional-append")?;
+        parse_counter_line(&stdout, "arrays")
+    });
+    assert_eq!(
+        result,
+        Ok((3, 3, 0)),
+        "two appends should reuse; the shared append must allocate"
+    );
+}
+
+#[test]
+fn perceus_fallback_does_not_end_an_observable_local_lifetime() {
+    let source = include_str!("../../test-projects/perceus-observable-fallback/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-observable-fallback",
+        "perceus_observable_fallback.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("append: 2 3\narray: 11 22\nstring: old:7 new:8\n"),
+            "fallback allocations must leave observed inputs alive until their scope ends: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-observable-fallback")
+    });
+    assert_eq!(
+        result,
+        Ok(()),
+        "all storage should be released at scope exit, not before an upgrade"
+    );
+}
+
+#[test]
 fn perceus_reconstructs_owned_array_at_assignment_after_reading_old_value() {
     let source = include_str!("../../test-projects/perceus-array-assignment/src/main.op");
     let result = execute_rc_store_case(
@@ -380,7 +448,7 @@ fn perceus_weak_string_observes_managed_and_static_lifetimes() {
     );
 }
 
-fn assert_managed_project_balanced(project: &str, expected_line: &str) {
+fn measure_managed_project(project: &str) -> Result<String, String> {
     let target_dir = unique_probe_target_dir(project);
     let fixture = repo_root().join("test-projects").join(project);
     let result = (|| -> Result<String, String> {
@@ -398,23 +466,57 @@ fn assert_managed_project_balanced(project: &str, expected_line: &str) {
             .collect();
         let binary = link_rc_counter_harness(&target_dir, project, &objects)?;
         run_rc_counter_harness(&binary, project)
-    })()
-    .and_then(|stdout| {
+    })();
+    cleanup_dir(&target_dir).map_err(|error| error.to_string())?;
+    result
+}
+
+fn assert_managed_project_balanced(project: &str, expected_line: &str) {
+    let result = measure_managed_project(project).and_then(|stdout| {
         assert!(
             stdout.lines().any(|line| line == expected_line),
             "{project} should observe '{expected_line}', got: {stdout}"
         );
         assert_rc_store_balanced(&stdout, project)
     });
-    let cleanup = cleanup_dir(&target_dir);
-    assert!(
-        cleanup.is_ok(),
-        "remove product test artifacts: {cleanup:?}"
-    );
     assert_eq!(
         result,
         Ok(()),
         "{project} should release all managed allocations at exit"
+    );
+}
+
+#[test]
+fn perceus_record_update_and_constructor_recycle_dead_payloads() {
+    let result = measure_managed_project("perceus-record-reuse").and_then(|stdout| {
+        assert!(
+            stdout.starts_with("record: 2 52\n4 61\n"),
+            "managed copied fields must survive reuse: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-record-reuse")?;
+        parse_metric(&stdout, "rc_store_reuses=")
+    });
+    assert_eq!(
+        result,
+        Ok(3),
+        "record updates and an adjacent constructor each recycle one dead payload"
+    );
+}
+
+#[test]
+fn perceus_sum_reuse_replaces_its_child_drop_callback() {
+    let result = measure_managed_project("perceus-sum-reuse").and_then(|stdout| {
+        assert!(
+            stdout.starts_with("12\nmanaged:22\n"),
+            "variant conversion changed the old or new payload: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-sum-reuse")?;
+        parse_metric(&stdout, "rc_store_reuses=")
+    });
+    assert_eq!(
+        result,
+        Ok(1),
+        "compatible variants can recycle storage even with different child types"
     );
 }
 

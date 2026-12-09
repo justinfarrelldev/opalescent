@@ -1,10 +1,10 @@
 //! Last-use planning for compiler-owned values.
 //!
-//! A block is executed sequentially, even when the block itself is a loop body.
-//! A candidate must be introduced in that block: reusing an outer binding from
-//! a branch or loop could invalidate the untaken path or the next iteration.
-//! Nested uses conservatively keep a value live until their enclosing statement
-//! finishes. The allocator separately checks ownership, layout, and uniqueness.
+//! A block executes sequentially, even when it is a loop body. An outer
+//! owner can be inherited only by an exactly-once block or conditional edge,
+//! and only if it is dead at the merge. Loop backedges do not inherit donors.
+//! Nested uses conservatively keep owners live through their containing statement;
+//! each edge recomputes last uses before lowering an allocation.
 #![allow(
     clippy::pattern_type_mismatch,
     reason = "destructure borrowed AST nodes without copying them"
@@ -19,28 +19,62 @@ use alloc::vec::Vec;
 pub struct RcAnalysis<'ast> {
     /// A candidate must resolve to its original local owner during lowering.
     reuse_sources: BTreeMap<usize, Vec<&'ast str>>,
+    /// Owners whose last use occurs inside this statement.
+    dead_on_exit: BTreeMap<usize, Vec<&'ast str>>,
+}
+
+/// Reuse opportunities on both sides of an allocation statement.
+#[derive(Clone, Copy, Default)]
+pub struct ReuseSources<'ast, 'plan> {
+    /// Owners no longer read when this statement starts.
+    pub before: &'plan [&'ast str],
+    /// Owners no longer read after all operands have been evaluated.
+    pub after: &'plan [&'ast str],
+}
+
+/// Declaration position, or a declaration that may shadow an inherited owner.
+#[derive(Clone, Copy)]
+enum OwnerOrigin {
+    /// This owner was already allocated when the block began.
+    Inherited,
+    /// This owner first becomes available after its declaration statement.
+    Local(usize),
+    /// The name is shadowed or does not identify one initialized local slot.
+    Ambiguous,
 }
 
 impl<'ast> RcAnalysis<'ast> {
     /// Plan reuse at statement boundaries, ignoring non-executable comments.
-    pub fn analyze_block(statements: &'ast [Stmt]) -> Self {
-        let mut locals = BTreeMap::new();
+    /// Each inherited owner has already been proved dead at this block's exit.
+    pub fn analyze_block(statements: &'ast [Stmt], inherited: &[&'ast str]) -> Self {
+        let mut locals: BTreeMap<_, _> = inherited
+            .iter()
+            .map(|&name| (name, OwnerOrigin::Inherited))
+            .collect();
         let mut uses = BTreeMap::new();
         let mut captured = BTreeSet::new();
         let mut following = BTreeMap::new();
         let mut previous = None;
+        let mut first = None;
         for (index, statement) in statements.iter().enumerate() {
             if matches!(statement, Stmt::Comment { .. }) {
                 continue;
             }
             if let Some(earlier) = previous.replace(index) {
                 following.insert(earlier, index);
+            } else {
+                first = Some(index);
             }
             let mut register = |name: &'ast str, initialized: bool| {
+                let origin = if initialized {
+                    OwnerOrigin::Local(index)
+                } else {
+                    OwnerOrigin::Ambiguous
+                };
                 locals
                     .entry(name)
-                    .and_modify(|origin| *origin = None)
-                    .or_insert_with(|| initialized.then_some(index));
+                    .and_modify(|existing| *existing = OwnerOrigin::Ambiguous)
+                    .or_insert(origin);
             };
             match statement {
                 Stmt::Let {
@@ -78,26 +112,47 @@ impl<'ast> RcAnalysis<'ast> {
         }
 
         let mut reuse_sources: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+        let mut dead_on_exit: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
         for (name, origin) in locals {
-            let Some(origin_index) = origin else { continue };
             if captured.contains(name) {
                 continue;
             }
-            let last_use = uses
-                .get(name)
-                .copied()
-                .unwrap_or(origin_index)
-                .max(origin_index);
+            let last_read = uses.get(name).copied();
+            let (last_use, read_after_initialization) = match origin {
+                OwnerOrigin::Local(index) => (
+                    last_read.unwrap_or(index).max(index),
+                    last_read.is_some_and(|read| read > index),
+                ),
+                OwnerOrigin::Inherited => {
+                    let Some(last) = last_read else {
+                        if let Some(index) = first {
+                            reuse_sources.entry(index).or_default().push(name);
+                        }
+                        continue;
+                    };
+                    (last, true)
+                }
+                OwnerOrigin::Ambiguous => continue,
+            };
+            if read_after_initialization {
+                dead_on_exit.entry(last_use).or_default().push(name);
+            }
             if let Some(&next) = following.get(&last_use) {
                 reuse_sources.entry(next).or_default().push(name);
             }
         }
-        Self { reuse_sources }
+        Self {
+            reuse_sources,
+            dead_on_exit,
+        }
     }
 
-    /// Sources dead on the normal edge into this statement.
-    pub fn reuse_sources(&self, index: usize) -> &[&'ast str] {
-        self.reuse_sources.get(&index).map_or(&[], Vec::as_slice)
+    /// Sources dead on either normal edge surrounding an allocation statement.
+    pub fn reuse_sources(&self, index: usize) -> ReuseSources<'ast, '_> {
+        ReuseSources {
+            before: self.reuse_sources.get(&index).map_or(&[], Vec::as_slice),
+            after: self.dead_on_exit.get(&index).map_or(&[], Vec::as_slice),
+        }
     }
 }
 

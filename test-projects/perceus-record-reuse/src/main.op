@@ -1,0 +1,23 @@
+import type Payload from ./model.types
+
+##
+    Description: Reuses the memory of a dead record after copying its retained field.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let source = new Payload:
+        values: [51, 52]
+        marker: 1
+    let replacement = source with:
+        marker: 2
+    let child = replacement.values
+    let value = propagate child.at(1)
+    print('record: {replacement.marker} {value}')
+    let mutable fresh = new Payload:
+        values: [61, 62]
+        marker: 3
+    fresh = fresh with:
+        marker: 4
+    let updated = fresh.values
+    let updated_value = propagate updated.at(0)
+    print('{fresh.marker} {updated_value}')
+    return void

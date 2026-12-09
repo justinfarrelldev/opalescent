@@ -107,6 +107,10 @@ void opal_string_release(char* value) {
     if (value && *opal_string_find_slot(value)) opal_rc_dec(value);
 }
 
+int opal_string_is_reuse_eligible(const char* value) {
+    return value && *opal_string_find_slot(value) && opal_rc_is_reuse_eligible(value);
+}
+
 char* opal_string_alloc_reusing(char* old_value, uint64_t size) {
     if (!old_value) return opal_string_alloc(size);
     OpalManagedStringEntry** slot = opal_string_find_slot(old_value);

@@ -5,16 +5,17 @@
 
 extern crate alloc;
 
-use super::{adts_sum, declare_or_get_nominal_drop_children_fn, infer_product_core_type};
+use super::{
+    adts_fields, adts_sum, declare_or_get_nominal_drop_children_fn, infer_product_core_type,
+};
 use crate::ast::Expr;
+use crate::codegen::binding_store::binding_requires_rc_cleanup;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use crate::codegen::expressions_array::requires_rc_runtime_hooks;
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::string_ownership::{
-    emit_string_retain, string_expr_needs_retain_at_ownership_boundary,
-};
+use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
@@ -22,9 +23,19 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use inkwell::AddressSpace;
-use inkwell::values::{BasicValue, BasicValueEnum};
+use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
-#[doc = "Lower block `with:` record updates by copying a product receiver and replacing fields."]
+/// Lower a standalone record update without proven last-use information.
+pub fn codegen_record_update_expression<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    expr: &Expr,
+    expected_type: Option<&CoreType>,
+) -> Result<BasicValueEnum<'context>, CodegenError> {
+    codegen_record_update_reusing(codegen, env, expr, expected_type, None)
+}
+
+/// Lower block `with:` record updates, recycling a compatible receiver at last use.
 #[expect(
     clippy::too_many_lines,
     reason = "record update lowering mirrors nominal product construction with copied fields"
@@ -33,11 +44,12 @@ use inkwell::values::{BasicValue, BasicValueEnum};
     clippy::undocumented_unsafe_blocks,
     reason = "field GEP indices come from checked product layout metadata"
 )]
-pub fn codegen_record_update_expression<'context>(
+pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
     expected_type: Option<&CoreType>,
+    reuse_slot: Option<PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let Expr::RecordUpdate {
         ref receiver,
@@ -83,12 +95,28 @@ pub fn codegen_record_update_expression<'context>(
     let struct_type = codegen_context
         .context
         .struct_type(field_types.as_slice(), false);
+    let reuse_slot =
+        reuse_slot.filter(|_| binding_requires_rc_cleanup(codegen_context, &receiver_core_type));
     let receiver_value = codegen_expression(
         codegen_context,
         env,
         receiver.as_ref(),
         Some(&receiver_core_type),
     )?;
+    // The RHS may call into user code or propagate. Keep every initialized
+    // value owned until the result can take over all fields at once.
+    let _provisional_scope = env.enter_scope();
+    let receiver_owner = binding_requires_rc_cleanup(codegen_context, &receiver_core_type)
+        .then(|| {
+            adts_fields::hold_managed_field(
+                codegen_context,
+                env,
+                &receiver_core_type,
+                receiver_value,
+                string_expr_needs_retain_at_ownership_boundary(receiver),
+            )
+        })
+        .transpose()?;
 
     let update_map = fields
         .iter()
@@ -196,7 +224,13 @@ pub fn codegen_record_update_expression<'context>(
         None
     };
     let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-    let payload_ptr = emitter.emit_alloc(payload_size, drop_children_fn)?;
+    if let Some(owner) = receiver_owner {
+        env.release_scope_binding_value(codegen_context, &owner, &[])?;
+    }
+    let old = reuse_slot
+        .map(|slot| crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false))
+        .transpose()?;
+    let payload_ptr = emitter.emit_alloc_reusing(payload_size, drop_children_fn, old)?;
     let typed_ptr = codegen_context.builder.build_pointer_cast(
         payload_ptr,
         struct_type.ptr_type(AddressSpace::default()),
@@ -220,9 +254,11 @@ pub fn codegen_record_update_expression<'context>(
         };
         let _store = codegen_context.builder.build_store(field_ptr, *value)?;
     }
+    crate::codegen::statements::unwind_scope_without_cleanup(env);
     Ok(payload_ptr.as_basic_value_enum())
 }
 
+/// Each copied field retains its reference; fresh field expressions transfer their own.
 fn retain_record_update_field_if_needed<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
@@ -231,26 +267,11 @@ fn retain_record_update_field_if_needed<'context>(
     copied_from_receiver: bool,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    let should_retain = copied_from_receiver
-        || source_expr.is_some_and(string_expr_needs_retain_at_ownership_boundary);
-    if !should_retain {
-        return Ok(());
+    if binding_requires_rc_cleanup(codegen_context, field_type) {
+        let retain = copied_from_receiver
+            || source_expr.is_some_and(string_expr_needs_retain_at_ownership_boundary);
+        let _owner =
+            adts_fields::hold_managed_field(codegen_context, env, field_type, value, retain)?;
     }
-    if field_type == &CoreType::String {
-        return emit_string_retain(
-            codegen_context,
-            value,
-            env.next_name("record.update.string.retain").as_str(),
-        );
-    }
-    if !requires_rc_runtime_hooks(codegen_context, field_type) {
-        return Ok(());
-    }
-    if !value.is_pointer_value() {
-        return Err(CodegenError::new(format!(
-            "record update expected pointer value for RC field type '{field_type}'"
-        )));
-    }
-    let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-    emitter.emit_inc(value.into_pointer_value())
+    Ok(())
 }

@@ -23,9 +23,10 @@ pub fn pointer_for_pointer_backed_field_access<'context>(
     object_ptr: PointerValue<'context>,
     struct_type: StructType<'context>,
 ) -> Result<PointerValue<'context>, CodegenError> {
-    // Generated product identities can contain source-path dots. Explicit
-    // representation metadata wins; preserve legacy variant fallback otherwise.
-    if type_name.contains('.')
+    // Only the nominal suffix can be a variant path. Canonical module paths
+    // can contain periods even when the payload is a product.
+    let nominal_suffix = type_name.rsplit("::").next().unwrap_or(type_name);
+    if nominal_suffix.contains('.')
         && !env
             .adt_product_layouts
             .contains(env.adt_layout_key(type_name))
@@ -84,6 +85,7 @@ pub fn codegen_sum_variant_constructor<'context>(
     expected_type: Option<&CoreType>,
     variant_tag: i64,
     variant_layout_name: Option<&str>,
+    reuse_slot: Option<PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let tagged_type = codegen_context.context.struct_type(
         &[
@@ -241,6 +243,7 @@ pub fn codegen_sum_variant_constructor<'context>(
             tagged_type,
             alloca,
             drop_children_fn,
+            reuse_slot,
         );
     }
 
@@ -410,6 +413,7 @@ fn store_sum_variant_as_nominal_payload<'context>(
     tagged_type: inkwell::types::StructType<'context>,
     alloca: inkwell::values::PointerValue<'context>,
     drop_children_fn: Option<PointerValue<'context>>,
+    reuse_slot: Option<PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let payload_size = tagged_type.size_of().ok_or_else(|| {
         CodegenError::new(String::from(
@@ -417,7 +421,10 @@ fn store_sum_variant_as_nominal_payload<'context>(
         ))
     })?;
     let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-    let payload_ptr = emitter.emit_alloc(payload_size, drop_children_fn)?;
+    let old = reuse_slot
+        .map(|slot| crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false))
+        .transpose()?;
+    let payload_ptr = emitter.emit_alloc_reusing(payload_size, drop_children_fn, old)?;
     let typed_ptr = codegen_context.builder.build_pointer_cast(
         payload_ptr,
         tagged_type.ptr_type(AddressSpace::default()),

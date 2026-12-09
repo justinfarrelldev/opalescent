@@ -2446,6 +2446,7 @@ fn test_codegen_if_statement_and_if_expression_lower_control_flow() {
             span: test_span(),
             id: test_node_id(634),
         }),
+        &[],
     );
     assert!(
         if_stmt_result.is_ok(),

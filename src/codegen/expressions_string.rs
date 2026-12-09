@@ -153,7 +153,7 @@ fn allocate_interpolation_buffer<'context>(
         &env.next_name("interp.snprintf.size_plus_nul"),
     )?;
     let buffer_call = if let Some(slot) = reuse_slot {
-        let previous = super::reuse::take_slot(codegen_context, slot)?;
+        let previous = super::reuse::take_eligible_slot(codegen_context, slot, true)?;
         let symbol = "opal_string_alloc_reusing";
         let function = codegen_context
             .module

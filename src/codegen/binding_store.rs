@@ -153,8 +153,20 @@ pub(crate) fn hold_managed_initializer<'context>(
     value: BasicValueEnum<'context>,
     retain: bool,
 ) -> Result<(), CodegenError> {
+    let _owner = hold_managed_value(codegen, env, core_type, value, retain)?;
+    Ok(())
+}
+
+/// Register a provisional reference and return its slot for an explicit transfer.
+pub(crate) fn hold_managed_value<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    core_type: &CoreType,
+    value: BasicValueEnum<'context>,
+    retain: bool,
+) -> Result<Option<inkwell::values::PointerValue<'context>>, CodegenError> {
     if !binding_requires_rc_cleanup(codegen, core_type) {
-        return Ok(());
+        return Ok(None);
     }
     let name = env.next_name("initializer.temporary");
     let alloca = codegen.builder.build_alloca(value.get_type(), &name)?;
@@ -169,7 +181,8 @@ pub(crate) fn hold_managed_initializer<'context>(
         },
     );
     env.register_scope_binding(&name);
-    initialize_binding_value(codegen, env, &name, value, "initializer.temporary", retain)
+    initialize_binding_value(codegen, env, &name, value, "initializer.temporary", retain)?;
+    Ok(Some(alloca))
 }
 
 pub(crate) fn retain_new_binding_value_if_needed<'context>(

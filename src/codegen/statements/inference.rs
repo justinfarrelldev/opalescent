@@ -85,6 +85,9 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
             infer_core_type_from_expr(codegen_context, env, value.as_ref())
         }
         Expr::Refinement { .. } => CoreType::Boolean,
+        Expr::RecordUpdate { ref receiver, .. } => {
+            infer_core_type_from_expr(codegen_context, env, receiver)
+        }
         Expr::Guard { ref expr, .. } => infer_weak_guard_result(codegen_context, env, expr),
         Expr::Propagate { ref call, .. } => {
             if let Expr::Call { ref callee, .. } = *call.as_ref() {
@@ -153,6 +156,7 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
             if let Expr::Identifier { ref name, .. } = **callee {
                 let owner = env.adt_layout_key(name);
                 if env.adt_product_layouts.contains(owner)
+                    || codegen_context.is_managed_nominal(owner)
                     || env.native_double_descriptors.contains_key(owner)
                 {
                     return CoreType::Generic {
@@ -183,9 +187,9 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
                 } = **object
                 {
                     let owner = env.adt_layout_key(type_name);
-                    if owner.starts_with("__opal_type::")
+                    if codegen_context.is_managed_nominal(owner)
                         && env
-                            .adt_variant_discriminant(&alloc::format!("{type_name}.{member}"))
+                            .adt_field_layout(&alloc::format!("{type_name}.{member}"))
                             .is_some()
                     {
                         return CoreType::Generic {

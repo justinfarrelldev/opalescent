@@ -826,7 +826,7 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
     }
     let old_array = reuse_slot
         .map(|slot| {
-            let previous = crate::codegen::reuse::take_slot(codegen_context, slot)?;
+            let previous = crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false)?;
             cast_array_payload_to_i8_ptr(codegen_context, env, previous, "array.reuse")
         })
         .transpose()?;

@@ -1,0 +1,31 @@
+import append, reserve, weak_ref from standard
+
+##
+    Description: Declining a reuse opportunity must not change weak observations.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let seed: int64[] = [1, 2]
+    let reserved = reserve(seed, 8)
+    let reservation = weak_ref(reserved)
+    let grown = append(reserved, 3)
+    guard reservation into original else error =>
+        print(error)
+        return void
+    print('append: {original.length} {grown.length}')
+
+    let first: int64[] = [11]
+    let first_observer = weak_ref(first)
+    let second: int64[] = [22]
+    guard first_observer into observed else error =>
+        print(error)
+        return void
+    print('array: {propagate observed.at(0)} {propagate second.at(0)}')
+
+    let text = 'old:{3 + 4}'
+    let text_observer = weak_ref(text)
+    let replacement = 'new:{4 + 4}'
+    guard text_observer into observed_text else error =>
+        print(error)
+        return void
+    print('string: {observed_text} {replacement}')
+    return void

@@ -55,6 +55,24 @@ pub(super) fn own_managed_field<'context>(
     expr: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
+    let _owner = hold_managed_field(
+        context,
+        env,
+        field_type,
+        value,
+        string_expr_needs_retain_at_ownership_boundary(expr),
+    )?;
+    Ok(())
+}
+
+/// Keep an initialized field (or a temporary receiver) alive until construction finishes.
+pub(super) fn hold_managed_field<'context>(
+    context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    field_type: &CoreType,
+    value: BasicValueEnum<'context>,
+    retain: bool,
+) -> Result<String, CodegenError> {
     let name = env.next_name("adt.managed.field");
     let alloca = context.builder.build_alloca(value.get_type(), &name)?;
     env.variables.insert(
@@ -68,13 +86,6 @@ pub(super) fn own_managed_field<'context>(
         },
     );
     env.register_scope_binding(&name);
-    // Identifiers and projections are not fresh owners.
-    initialize_binding_value(
-        context,
-        env,
-        &name,
-        value,
-        "adt.managed.field.init",
-        string_expr_needs_retain_at_ownership_boundary(expr),
-    )
+    initialize_binding_value(context, env, &name, value, "adt.managed.field.init", retain)?;
+    Ok(name)
 }

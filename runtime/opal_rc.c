@@ -52,6 +52,7 @@ static OpalRcDebugCounterEntry opal_rc_debug_counters[OPAL_RC_DEBUG_COUNTER_KIND
 
 #if defined(OPAL_ENABLE_INTERNAL_TESTING)
 static int opal_test_fail_next_allocation = 0;
+static size_t opal_test_reuse_count = 0;
 
 static int opal_test_should_fail_allocation(void) {
     if (!opal_test_fail_next_allocation) {
@@ -281,11 +282,18 @@ int opal_rc_is_unique(const void *obj) {
     return header->refcount == 1 ? 1 : 0;
 }
 
-int opal_rc_is_reuse_eligible(const void *obj) {
+static int opal_rc_has_unobserved_owners(const void *obj, size_t owners) {
     if (!obj) return 0;
-
     const OpalRcHeader *header = obj_to_header_const(obj);
-    return (header->refcount == 1 && header->weak_count == 0) ? 1 : 0;
+    return header->refcount == owners && header->weak_count == 0;
+}
+
+int opal_rc_is_reuse_eligible(const void *obj) {
+    return opal_rc_has_unobserved_owners(obj, 1);
+}
+
+int opal_rc_is_reuse_eligible_with_snapshot(const void *obj) {
+    return opal_rc_has_unobserved_owners(obj, 2);
 }
 
 int opal_rc_can_reuse(const void *obj, size_t payload_size) {
@@ -411,6 +419,9 @@ void opal_rc_reuse(void *obj,
                    void (*new_drop_fn)(void *, void ***, size_t *, size_t *),
                    size_t payload_size) {
     if (!opal_rc_can_reuse(obj, payload_size)) return;
+#if defined(OPAL_ENABLE_INTERNAL_TESTING)
+    opal_test_reuse_count++;
+#endif
 
     OpalRcHeader *header = obj_to_header(obj);
     OpalRcTrackedAllocation *allocation = header_to_allocation(header);
@@ -434,6 +445,16 @@ void opal_rc_reuse(void *obj,
     header->refcount = 1;
     header->weak_count = 0;
     header->drop_children_fn = new_drop_fn;
+}
+
+void *opal_rc_alloc_reusing(void *old, size_t payload_size,
+                            void (*drop_fn)(void *, void ***, size_t *, size_t *)) {
+    if (opal_rc_can_reuse(old, payload_size)) {
+        opal_rc_reuse(old, drop_fn, payload_size);
+        return old;
+    }
+    opal_rc_dec(old);
+    return opal_rc_alloc(payload_size, drop_fn);
 }
 
 size_t opal_array_data_offset(const void *array, size_t elem_align) {
@@ -577,6 +598,11 @@ size_t opal_rc_weak_count_for_test(const void *obj) {
 
 void opal_rc_debug_reset_counters_for_test(void) {
     memset(opal_rc_debug_counters, 0, sizeof(opal_rc_debug_counters));
+    opal_test_reuse_count = 0;
+}
+
+size_t opal_rc_reuse_count_for_test(void) {
+    return opal_test_reuse_count;
 }
 
 size_t opal_rc_debug_live_count_for_test(OpalRcDebugCounterKind kind) {

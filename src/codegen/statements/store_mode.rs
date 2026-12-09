@@ -10,7 +10,7 @@ pub fn assignment_store_mode(
     value: &Expr,
     binding_type: &CoreType,
 ) -> StoreMode {
-    match *value {
+    match *crate::codegen::reuse::allocation_root(value) {
         Expr::Array { .. } | Expr::StringInterpolation { .. } => StoreMode::TakeOwned,
         Expr::Call { ref callee, .. } if reserve_call_returns_owned_alias(callee.as_ref()) => {
             StoreMode::TakeOwned

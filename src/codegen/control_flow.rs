@@ -26,7 +26,9 @@ use crate::codegen::scope_tracker::{
     cleanup_return_scopes_preserving_codegen_env,
     cleanup_scopes_to_depth_with_malloc_string_release,
 };
-use crate::codegen::statements::{codegen_statement, unwind_scope_without_cleanup};
+use crate::codegen::statements::{
+    codegen_statement, codegen_statement_on_edge, unwind_scope_without_cleanup,
+};
 use crate::type_system::types::CoreType;
 use alloc::boxed::Box;
 use alloc::format;
@@ -126,6 +128,7 @@ pub fn codegen_if_statement<'context>(
     condition: &Expr,
     then_branch: &Stmt,
     else_branch: Option<&Stmt>,
+    branch_donors: &[&str],
 ) -> Result<(), CodegenError> {
     let condition_value =
         codegen_expression(codegen_context, env, condition, Some(&CoreType::Boolean))?;
@@ -150,7 +153,7 @@ pub fn codegen_if_statement<'context>(
     let _then_scope_depth = env.enter_scope();
     let applied_refinement =
         apply_variant_refinement(codegen_context, env, refinement_request.as_ref())?;
-    codegen_statement(codegen_context, env, then_branch)?;
+    codegen_statement_on_edge(codegen_context, env, then_branch, branch_donors)?;
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {
             cleanup_scopes_to_depth_with_malloc_string_release(
@@ -173,7 +176,7 @@ pub fn codegen_if_statement<'context>(
     codegen_context.builder.position_at_end(else_block);
     let _else_scope_depth = env.enter_scope();
     if let Some(stmt) = else_branch {
-        codegen_statement(codegen_context, env, stmt)?;
+        codegen_statement_on_edge(codegen_context, env, stmt, branch_donors)?;
     }
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {

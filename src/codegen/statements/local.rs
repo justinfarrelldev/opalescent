@@ -16,9 +16,10 @@ use crate::codegen::scope_tracker::{
 };
 use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::codegen::types::core_type_to_llvm;
+use crate::type_system::rc_analysis::ReuseSources;
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
-use inkwell::values::BasicValueEnum;
+use inkwell::values::{BasicValueEnum, PointerValue};
 
 /// Lower a local declaration. The analysis provides dead owners from the same scope.
 pub(super) fn codegen_let_statement<'context>(
@@ -26,7 +27,7 @@ pub(super) fn codegen_let_statement<'context>(
     env: &mut CodegenEnv<'context>,
     binding: &LetBinding,
     initializer: Option<&Expr>,
-    reuse_sources: &[&str],
+    reuse_sources: ReuseSources<'_, '_>,
 ) -> Result<(), CodegenError> {
     if let Some(expression @ &Expr::Loop { .. }) = initializer {
         return codegen_let_destructure_statement(
@@ -42,7 +43,7 @@ pub(super) fn codegen_let_statement<'context>(
         (None, None) => CoreType::Unit,
     };
     let lowered = initializer
-        .map(|expr| codegen_initializer(codegen, env, expr, &declared_type, reuse_sources))
+        .map(|expr| codegen_initializer(codegen, env, expr, &declared_type, reuse_sources, None))
         .transpose()?;
     let llvm_type = lowered.as_ref().map_or_else(
         || core_type_to_llvm(codegen.context, &declared_type),
@@ -82,23 +83,68 @@ pub(super) fn codegen_let_statement<'context>(
     Ok(())
 }
 
-/// Lower a root allocation with the statement's reuse candidates.
-fn codegen_initializer<'context>(
+/// Lower a root allocation with the dead owners proved by analysis, or with
+/// the old value of a slot that the assignment is about to overwrite.
+pub(super) fn codegen_initializer<'context>(
     codegen: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
     core_type: &CoreType,
-    reuse_sources: &[&str],
+    reuse_sources: ReuseSources<'_, '_>,
+    overwrite: Option<(&str, PointerValue<'context>)>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    if let (&Expr::Array { ref elements, .. }, &CoreType::Array(_)) = (expr, core_type) {
-        let slot = crate::codegen::reuse::local_slot(env, core_type, reuse_sources);
-        return codegen_array_literal_reusing(codegen, env, elements, Some(core_type), slot);
+    use crate::codegen::functions_call::array::append;
+    use crate::codegen::reuse::{allocation_root, local_slot};
+    let root = allocation_root(expr);
+    if let Some(args @ &[Expr::Identifier { ref name, .. }, _]) = append::operands(env, root) {
+        let slot = overwrite
+            .filter(|(target, _)| *target == name.as_str())
+            .map(|(_, slot)| slot)
+            .or_else(|| {
+                if reuse_sources.after.contains(&name.as_str()) {
+                    local_slot(env, core_type, &[name])
+                } else {
+                    None
+                }
+            });
+        if slot.is_some() {
+            return append::lower(codegen, env, args, slot);
+        }
     }
-    if let (&Expr::StringInterpolation { ref parts, .. }, &CoreType::String) = (expr, core_type) {
-        let slot = crate::codegen::reuse::local_slot(env, core_type, reuse_sources);
-        return codegen_string_interpolation_reusing(codegen, env, parts, slot);
+    if !crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, core_type) {
+        return codegen_expression(codegen, env, expr, Some(core_type));
     }
-    codegen_expression(codegen, env, expr, Some(core_type))
+    // Every reusable constructor finishes all operand reads before consuming
+    // its donor; an owned local can die either just before or in those reads.
+    let slot = overwrite
+        .map(|(_, slot)| slot)
+        .or_else(|| local_slot(env, core_type, reuse_sources.before))
+        .or_else(|| local_slot(env, core_type, reuse_sources.after));
+    match (root, core_type) {
+        (&Expr::Constructor { .. }, _) => crate::codegen::adts::codegen_constructor_expression(
+            codegen,
+            env,
+            root,
+            Some(core_type),
+            slot,
+        ),
+        (&Expr::RecordUpdate { .. }, _) => {
+            crate::codegen::adts::adts_record_update::codegen_record_update_reusing(
+                codegen,
+                env,
+                root,
+                Some(core_type),
+                slot,
+            )
+        }
+        (&Expr::Array { ref elements, .. }, &CoreType::Array(_)) => {
+            codegen_array_literal_reusing(codegen, env, elements, Some(core_type), slot)
+        }
+        (&Expr::StringInterpolation { ref parts, .. }, &CoreType::String) => {
+            codegen_string_interpolation_reusing(codegen, env, parts, slot)
+        }
+        _ => codegen_expression(codegen, env, expr, Some(core_type)),
+    }
 }
 
 /// Record the automatically derived field indices and identifier aliases.

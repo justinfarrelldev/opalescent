@@ -29,7 +29,7 @@ use inkwell::types::BasicMetadataTypeEnum;
 use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue};
 
 #[path = "functions_call/array.rs"]
-mod array;
+pub(super) mod array;
 #[path = "functions_call/call_arg_cleanup.rs"]
 mod call_arg_cleanup;
 #[path = "functions_call/error_propagation.rs"]

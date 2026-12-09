@@ -1,0 +1,27 @@
+let choose = f(taken: boolean): void errors IndexOutOfBoundsError =>
+    let source: int64[] = [11]
+    if taken:
+        print(propagate source.at(0))
+        let result: int64[] = [22]
+        print(propagate result.at(0))
+    else:
+        print(propagate source.at(0))
+    return void
+
+let keep = f(taken: boolean): void errors IndexOutOfBoundsError =>
+    let live_after_branch: int64[] = [33]
+    if taken:
+        print(live_after_branch.length)
+        let other: int64[] = [44]
+        print(propagate other.at(0))
+    print(propagate live_after_branch.at(0))
+    return void
+
+##
+    Description: Last uses on one control-flow edge can donate outer storage without changing the other edge.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    propagate choose(true)
+    propagate choose(false)
+    propagate keep(true)
+    return void

@@ -201,7 +201,7 @@ pub fn codegen_expression<'context>(
             expected_type,
         ),
         Expr::Constructor { .. } => {
-            codegen_constructor_expression(codegen_context, env, expr, expected_type)
+            codegen_constructor_expression(codegen_context, env, expr, expected_type, None)
         }
         Expr::RecordUpdate { .. } => {
             codegen_record_update_expression(codegen_context, env, expr, expected_type)

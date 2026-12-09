@@ -109,7 +109,7 @@ pub(super) fn codegen_array_intrinsic_call<'context>(
     args: &[Expr],
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     match intrinsic_name {
-        "append" => codegen_append_call(codegen_context, env, args),
+        "append" => super::append::lower(codegen_context, env, args, None),
         "array_filled" => codegen_array_filled_call(codegen_context, env, args),
         "reserve" => codegen_array_reserve_call(codegen_context, env, args),
         "clear" => codegen_array_clear_call(codegen_context, env, args),
@@ -146,23 +146,6 @@ pub(super) fn codegen_array_member_call<'context>(
             "array method '{member}' is not implemented yet"
         ))),
     }
-}
-
-pub(super) fn codegen_append_call<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    args: &[Expr],
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    if args.len() != 2 {
-        return Err(CodegenError::new(format!(
-            "append expects exactly 2 arguments but received {}",
-            args.len()
-        )));
-    }
-
-    let result_ptr =
-        lower_array_append_operation(codegen_context, env, "append", &args[0], &args[1])?;
-    Ok(result_ptr.as_basic_value_enum())
 }
 
 #[expect(
@@ -695,99 +678,6 @@ fn infer_array_filled_element_core_type(env: &CodegenEnv<'_>, value_expr: &Expr)
         return CoreType::Int64;
     }
     infer_expression_core_type(env, value_expr).unwrap_or(CoreType::Int64)
-}
-
-fn lower_array_append_operation<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    operation: &str,
-    array_expr: &Expr,
-    element_expr: &Expr,
-) -> Result<PointerValue<'context>, CodegenError> {
-    let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
-        resolve_array_identifier_binding(codegen_context, env, operation, array_expr)?;
-    let element_core_type = array_binding
-        .core_type
-        .array_element_type()
-        .ok_or_else(|| {
-            CodegenError::new(format!(
-                "{operation} expects an array receiver, found '{}'",
-                array_binding.core_type
-            ))
-        })?
-        .clone();
-
-    let appended_value =
-        codegen_expression(codegen_context, env, element_expr, Some(&element_core_type))?;
-    validate_array_operation_metadata(
-        codegen_context,
-        env,
-        operation,
-        base_ptr,
-        length_value,
-        capacity_value,
-    )?;
-    let array_length = length_value;
-    let next_length = codegen_context.builder.build_int_add(
-        array_length,
-        codegen_context.context.i64_type().const_int(1, false),
-        &env.next_name("append.len"),
-    )?;
-    let next_length_overflowed = codegen_context.builder.build_int_compare(
-        inkwell::IntPredicate::ULE,
-        next_length,
-        array_length,
-        &env.next_name("append.len.overflow"),
-    )?;
-    let next_length_overflow_message = format!("{operation} array length overflow");
-    trap_on_invalid_array_state(
-        codegen_context,
-        env,
-        next_length_overflowed,
-        next_length_overflow_message.as_str(),
-        "append.len.overflow",
-    )?;
-    let next_capacity =
-        compute_next_array_capacity(codegen_context, env, operation, capacity_value, next_length)?;
-    let (result_array, result_ptr) = allocate_array_with_capacity(
-        codegen_context,
-        env,
-        operation,
-        &element_core_type,
-        next_capacity,
-    )?;
-    copy_existing_array_elements(
-        codegen_context,
-        env,
-        &element_core_type,
-        base_ptr,
-        result_ptr,
-        array_length,
-    )?;
-
-    // `append` stays logically pure here: it always allocates/copies and never mutates the receiver in place.
-    // Compile-time last-use/destructive reuse, if we ever need it, is deferred to Task 10.
-    // SAFETY: the copy step allocated `next_length` capacity and `array_length` is the append slot.
-    // SAFETY: `length_value < capacity_value` in this branch (`has_capacity`), so write index is in bounds.
-    let appended_slot = unsafe {
-        codegen_context.builder.build_in_bounds_gep(
-            result_ptr,
-            &[array_length],
-            &env.next_name("append.slot"),
-        )?
-    };
-    retain_rc_element_if_needed(
-        codegen_context,
-        env,
-        &element_core_type,
-        appended_value,
-        "append.value",
-    )?;
-    codegen_context
-        .builder
-        .build_store(appended_slot, appended_value)?;
-    set_array_payload_length(codegen_context, env, result_array, next_length, operation)?;
-    Ok(result_array)
 }
 
 #[expect(
