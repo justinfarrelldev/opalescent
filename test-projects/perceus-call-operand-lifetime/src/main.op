@@ -1,0 +1,17 @@
+let first = f(values: int64[], unused: int64): int64 errors IndexOutOfBoundsError =>
+    return propagate values.at(0)
+
+let replace = f(mutable ref values: int64[]): int64 =>
+    values = [99]
+    values = [101]
+    return 0
+
+##
+    Description: A later operand can rebind a variable without destroying an earlier operand.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let mutable values: int64[] = [11]
+    let snapshot = propagate first(values, replace(mutable ref values))
+    let current = propagate values.at(0)
+    print('{snapshot} {current}')
+    return void

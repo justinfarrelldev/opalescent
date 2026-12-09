@@ -27,7 +27,6 @@ use crate::codegen::expressions_array_string::{
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::string_ownership::{
     emit_string_adopt, emit_string_release, emit_string_retain,
-    string_expr_needs_retain_at_ownership_boundary,
 };
 use crate::codegen::types::core_type_to_llvm;
 use crate::token::Span;
@@ -342,13 +341,22 @@ pub fn codegen_identifier_indexed_array_assignment<'context>(
                 "index assignment expects array receiver, found '{other}'"
             ))),
         })?;
+    let _operand_scope = env.enter_scope();
     let replacement_value =
         codegen_expression(codegen_context, env, value, Some(&element_core_type))?;
-    let replacement_needs_retain = !matches!(element_core_type, CoreType::String)
-        || string_expr_needs_retain_at_ownership_boundary(value);
+    let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, value);
+    crate::codegen::binding_store::hold_managed_initializer(
+        codegen_context,
+        env,
+        &element_core_type,
+        replacement_value,
+        borrowed,
+    )?;
 
     match *object {
         Expr::Identifier { ref name, .. } => {
+            let offset = codegen_expression(codegen_context, env, index, Some(&CoreType::Int64))?
+                .into_int_value();
             let binding = mutable_array_binding(env, name)?;
             let binding_alloca = binding.alloca;
             let array_value =
@@ -359,9 +367,9 @@ pub fn codegen_identifier_indexed_array_assignment<'context>(
                 array_value,
                 Some(binding_alloca),
                 &element_core_type,
-                index,
+                offset,
                 replacement_value,
-                replacement_needs_retain,
+                true,
                 None,
                 "index.assign",
             )?;
@@ -378,13 +386,13 @@ pub fn codegen_identifier_indexed_array_assignment<'context>(
             outer_index,
             index,
             replacement_value,
-            replacement_needs_retain,
             &element_core_type,
         ),
         _ => Err(CodegenError::new(String::from(
             "indexed assignment currently requires identifier array receiver",
         ))),
-    }
+    }?;
+    env.exit_scope_cleanup(codegen_context, &[])
 }
 
 fn lower_string_receiver_index_and_length<'context>(
@@ -461,7 +469,6 @@ fn codegen_nested_indexed_array_assignment<'context>(
     outer_index: &Expr,
     inner_index: &Expr,
     replacement_value: BasicValueEnum<'context>,
-    replacement_needs_retain: bool,
     element_core_type: &CoreType,
 ) -> Result<(), CodegenError> {
     let Expr::Identifier { ref name, .. } = *outer_object else {
@@ -469,6 +476,12 @@ fn codegen_nested_indexed_array_assignment<'context>(
             "indexed assignment currently requires identifier array receiver",
         )));
     };
+    let outer_index_value =
+        codegen_expression(codegen_context, env, outer_index, Some(&CoreType::Int64))?
+            .into_int_value();
+    let inner_index_value =
+        codegen_expression(codegen_context, env, inner_index, Some(&CoreType::Int64))?
+            .into_int_value();
     let outer_binding = mutable_array_binding(env, name)?;
     let outer_binding_alloca = outer_binding.alloca;
     let row_core_type = infer_expression_core_type(env, outer_object)
@@ -499,9 +512,6 @@ fn codegen_nested_indexed_array_assignment<'context>(
         &row_core_type,
         "index.assign.outer",
     )?;
-    let outer_index_value =
-        codegen_expression(codegen_context, env, outer_index, Some(&CoreType::Int64))?
-            .into_int_value();
     emit_array_bounds_check(codegen_context, env, outer_index_value, outer_length)?;
 
     let outer_slot =
@@ -536,9 +546,9 @@ fn codegen_nested_indexed_array_assignment<'context>(
         row_array_value,
         None,
         element_core_type,
-        inner_index,
+        inner_index_value,
         replacement_value,
-        replacement_needs_retain,
+        true,
         Some(outer_is_unique),
         "index.assign.inner",
     )?;
@@ -548,9 +558,9 @@ fn codegen_nested_indexed_array_assignment<'context>(
         outer_array_value,
         Some(outer_binding_alloca),
         &row_core_type,
-        outer_index,
+        outer_index_value,
         updated_row.as_basic_value_enum(),
-        true,
+        false,
         None,
         "index.assign.outer",
     )?;
@@ -563,7 +573,7 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
     array_value: PointerValue<'context>,
     binding_alloca: Option<PointerValue<'context>>,
     element_core_type: &CoreType,
-    index: &Expr,
+    index_value: IntValue<'context>,
     replacement_value: BasicValueEnum<'context>,
     replacement_needs_retain: bool,
     in_place_guard: Option<IntValue<'context>>,
@@ -581,8 +591,6 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
         name_prefix,
     )?;
 
-    let index_value =
-        codegen_expression(codegen_context, env, index, Some(&CoreType::Int64))?.into_int_value();
     emit_array_bounds_check(codegen_context, env, index_value, array_length)?;
 
     let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
@@ -642,6 +650,11 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
         .build_store(overwrite_slot, replacement_value)?;
     if let Some(overwritten_value) = overwritten_value_unique {
         release_rc_value_if_needed(codegen_context, element_core_type, overwritten_value)?;
+    }
+    if binding_alloca.is_none() {
+        // An unbound result (a nested row) transfers one independent owner,
+        // whether it is the original row or a newly allocated copy.
+        emitter.emit_inc(array_value)?;
     }
     codegen_context
         .builder
@@ -813,14 +826,13 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
     let mut values = Vec::with_capacity(elements.len());
     for element in elements {
         let value = codegen_expression(codegen_context, env, element, Some(element_core))?;
+        let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, element);
         crate::codegen::binding_store::hold_managed_initializer(
             codegen_context,
             env,
             element_core,
             value,
-            crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary(
-                element,
-            ),
+            borrowed,
         )?;
         values.push(value);
     }

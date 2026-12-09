@@ -1,0 +1,26 @@
+import array_filled from standard
+
+##
+    Description: Nested temporaries become owned by array operations rather than escaping as leaked originals.
+##
+entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError =>
+    let mutable rows: int64[][] = [[1]]
+    rows.push([2])
+    rows[0] = [3]
+    let inserted: int64[][] = propagate rows.insert(1, [4])
+    let first = propagate rows.at(0)
+    let value = propagate first.at(0)
+    print('{value} {rows.length} {inserted.length}')
+
+    let shared = rows
+    rows[0][0] = 12
+    let copied_row = propagate rows.at(0)
+    let shared_row = propagate shared.at(0)
+    print('{propagate copied_row.at(0)} {propagate shared_row.at(0)}')
+
+    let filled: int64[][] = array_filled(2, [5])
+    let repeated = propagate filled.at(1)
+    let words: string[] = ['removed:{3 + 4}', 'left']
+    let remaining, removed = propagate words.remove_at(0)
+    print('{propagate repeated.at(0)} {remaining.length} {removed}')
+    return void

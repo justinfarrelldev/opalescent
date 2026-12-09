@@ -16,8 +16,10 @@ use super::helpers::{
     retain_rc_element_if_needed, set_array_payload_length, store_array_binding,
     store_array_binding_with_mode, trap_on_invalid_array_state, validate_array_operation_metadata,
 };
-use crate::ast::{Expr, LiteralValue};
-use crate::codegen::binding_store::StoreMode;
+use crate::ast::Expr;
+use crate::codegen::binding_store::{
+    StoreMode, release_binding_value_if_needed, value_expr_is_borrowed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
@@ -180,7 +182,7 @@ fn codegen_array_filled_call<'context>(
         "array_filled.length",
     )?;
 
-    let element_core_type = infer_array_filled_element_core_type(env, &args[1]);
+    let element_core_type = infer_array_filled_element_core_type(codegen_context, env, &args[1]);
     let filled_value =
         codegen_expression(codegen_context, env, &args[1], Some(&element_core_type))?;
 
@@ -268,6 +270,14 @@ fn codegen_array_filled_call<'context>(
         length_value,
         "array_filled",
     )?;
+    if !value_expr_is_borrowed(env, &args[1]) {
+        release_binding_value_if_needed(
+            codegen_context,
+            &element_core_type,
+            filled_value,
+            "array_filled operand",
+        )?;
+    }
     Ok(result_array.as_basic_value_enum())
 }
 
@@ -661,7 +671,11 @@ fn codegen_array_clear_call<'context>(
     Ok(result_array.as_basic_value_enum())
 }
 
-fn infer_array_filled_element_core_type(env: &CodegenEnv<'_>, value_expr: &Expr) -> CoreType {
+fn infer_array_filled_element_core_type<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
+    value_expr: &Expr,
+) -> CoreType {
     if let Expr::Cast {
         ref target_type, ..
     } = *value_expr
@@ -670,14 +684,7 @@ fn infer_array_filled_element_core_type(env: &CodegenEnv<'_>, value_expr: &Expr)
             return core_type;
         }
     }
-    if let Expr::Literal {
-        value: LiteralValue::Integer(_),
-        ..
-    } = *value_expr
-    {
-        return CoreType::Int64;
-    }
-    infer_expression_core_type(env, value_expr).unwrap_or(CoreType::Int64)
+    crate::codegen::statements::inference::infer_core_type_from_expr(codegen, env, value_expr)
 }
 
 #[expect(
@@ -707,26 +714,21 @@ fn codegen_array_push_call<'context>(
         )));
     };
 
+    let element_core_type = infer_expression_core_type(env, receiver)
+        .and_then(|core_type| core_type.array_element_type().cloned())
+        .ok_or_else(|| CodegenError::new("push expects an array receiver"))?;
+    let appended_value =
+        codegen_expression(codegen_context, env, &args[0], Some(&element_core_type))?;
+    // A mutable receiver denotes a slot. Read its payload only after the
+    // operand has run, because a call in the operand can rebind the slot.
     let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
         resolve_array_identifier_binding(codegen_context, env, "push", receiver)?;
     let array_value = load_array_payload_ptr_from_binding(
         codegen_context,
         env,
         receiver_name.as_str(),
-        array_binding.clone(),
+        array_binding,
     )?;
-    let element_core_type = array_binding
-        .core_type
-        .array_element_type()
-        .ok_or_else(|| {
-            CodegenError::new(format!(
-                "push expects an array receiver, found '{}'",
-                array_binding.core_type
-            ))
-        })?
-        .clone();
-    let appended_value =
-        codegen_expression(codegen_context, env, &args[0], Some(&element_core_type))?;
     validate_array_operation_metadata(
         codegen_context,
         env,
@@ -958,6 +960,14 @@ fn codegen_array_push_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
+    if !value_expr_is_borrowed(env, &args[0]) {
+        release_binding_value_if_needed(
+            codegen_context,
+            &element_core_type,
+            appended_value,
+            "push operand",
+        )?;
+    }
     Ok(codegen_context
         .context
         .struct_type(&[], false)

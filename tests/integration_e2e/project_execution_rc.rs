@@ -55,6 +55,26 @@ fn perceus_accepts_disjoint_heap_borrows() -> Result<(), String> {
 }
 
 #[test]
+fn perceus_module_values_respect_static_string_lifetime() -> Result<(), String> {
+    let project =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/perceus-module-owned-values");
+    let target_dir = unique_probe_target_dir("perceus-module-owned-values");
+    prepare_dir(&target_dir).map_err(|error| error.to_string())?;
+    let run = compile_project_for_tests(&project, &target_dir, &TargetTriple::host())
+        .map_err(|error| error.to_string())
+        .and_then(|binary| run_binary_with_timeout(&binary, "module string RC"));
+    cleanup_dir(&target_dir).map_err(|error| error.to_string())?;
+    let output = run?;
+    if output.status.success() && output.stdout == b"static greeting\nstatic greeting\n" {
+        Ok(())
+    } else {
+        Err(format!(
+            "both cache reads should return the same static literal safely: {output:?}"
+        ))
+    }
+}
+
+#[test]
 fn perceus_borrowed_import_preserves_the_callee_parameter_modes() -> Result<(), String> {
     let project =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/perceus-borrowed-imports");

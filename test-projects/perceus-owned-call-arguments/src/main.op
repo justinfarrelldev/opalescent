@@ -1,0 +1,25 @@
+import type Payload from ./model.types
+import weak_ref from standard
+
+let make = f(): Payload =>
+    return new Payload:
+        values: [81]
+        marker: 7
+
+let show = f(item: Payload): void =>
+    print(item.marker)
+
+let show_handle = f(observer: Weak<Payload>): void =>
+    guard observer into item else error =>
+        print(error)
+        return void
+    print(item.marker)
+
+##
+    Description: Caller and callee release their independent ownership of a temporary argument.
+##
+entry main = f(): void =>
+    show(make())
+    let original = make()
+    show_handle(weak_ref(original))
+    return void

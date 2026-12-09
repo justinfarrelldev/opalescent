@@ -181,7 +181,7 @@ pub(crate) fn retain_string_for_expr_boundary<'context>(
     expr: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    if string_expr_needs_retain_at_ownership_boundary(expr) {
+    if crate::codegen::binding_store::value_expr_is_borrowed(env, expr) {
         emit_string_retain(
             codegen_context,
             value,

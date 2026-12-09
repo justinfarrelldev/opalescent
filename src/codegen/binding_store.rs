@@ -144,6 +144,30 @@ pub(crate) fn binding_requires_rc_cleanup(
             if type_args.is_empty() && codegen.is_managed_nominal(name))
 }
 
+/// A slot or field read borrows its storage. A lazy module accessor, despite
+/// being spelled as an identifier, returns a new owned reference.
+pub(crate) fn value_expr_is_borrowed(env: &CodegenEnv<'_>, mut expr: &crate::ast::Expr) -> bool {
+    use crate::ast::Expr;
+    loop {
+        match *expr {
+            Expr::Identifier { ref name, .. } => {
+                return env.variables.contains_key(name) || !env.value_accessors.contains_key(name);
+            }
+            Expr::Member { .. } => return true,
+            Expr::BorrowArgument {
+                target: ref inner, ..
+            }
+            | Expr::Parenthesized {
+                expr: ref inner, ..
+            }
+            | Expr::Constrain {
+                value: ref inner, ..
+            } => expr = inner,
+            _ => return false,
+        }
+    }
+}
+
 /// Hold a managed initializer until the enclosing allocation takes ownership.
 /// On a nonlocal error or return the ordinary scope cleanup releases this reference.
 pub(crate) fn hold_managed_initializer<'context>(

@@ -1,9 +1,8 @@
 //! Attempt-local lazy values use ordinary typed initializers and preserve native aborts.
 use super::{CodegenContext, CodegenError, source::SourceFunction, symbol};
 use crate::codegen::{
-    binding_store::binding_requires_rc_cleanup,
+    binding_store::retain_new_binding_value_if_needed,
     expressions::{CodegenEnv, ValueAccessorBinding},
-    rc_emitter::RcEmitter,
     types::core_type_to_llvm,
 };
 use crate::type_system::types::CoreType;
@@ -108,9 +107,7 @@ pub(super) fn emit<'ctx>(
     let loaded = ctx
         .builder
         .build_load(cache.as_pointer_value(), "module.value")?;
-    if binding_requires_rc_cleanup(ctx, core(value)?) {
-        RcEmitter::new(&ctx.builder, &ctx.module).emit_inc(loaded.into_pointer_value())?;
-    }
+    retain_new_binding_value_if_needed(ctx, core(value)?, loaded)?;
     let completed = outcome.build_completed(ctx, Some(loaded))?;
     ctx.builder.build_return(Some(&completed))?;
     Ok(())

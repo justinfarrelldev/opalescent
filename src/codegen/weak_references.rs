@@ -3,7 +3,7 @@
 use crate::ast::Expr;
 use crate::codegen::binding_store::{
     binding_requires_rc_cleanup, release_binding_value_if_needed,
-    retain_new_binding_value_if_needed,
+    retain_new_binding_value_if_needed, value_expr_is_borrowed,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -13,7 +13,6 @@ use crate::codegen::expressions::{
 };
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::statements::inference::infer_core_type_from_expr;
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::type_system::heap_class::weak_target_type;
 use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValue, BasicValueEnum};
@@ -43,7 +42,7 @@ pub(super) fn create<'context>(
     } else {
         emitter.emit_weak_alloc(value.into_pointer_value())?
     };
-    if !string_expr_needs_retain_at_ownership_boundary(subject) {
+    if !value_expr_is_borrowed(env, subject) {
         release_binding_value_if_needed(codegen, &subject_type, value, "weak reference temporary")?;
     }
     let parent = current_function(codegen)?;
@@ -62,19 +61,6 @@ pub(super) fn create<'context>(
     codegen.builder.build_unreachable()?;
     codegen.builder.position_at_end(ready);
     Ok(weak.as_basic_value_enum())
-}
-
-/// An expression-form guard transfers ownership even when its fallback reads a local.
-pub(super) fn retain_fallback_if_borrowed<'context>(
-    codegen: &CodegenContext<'context>,
-    core_type: &CoreType,
-    fallback: &Expr,
-    value: BasicValueEnum<'context>,
-) -> Result<(), CodegenError> {
-    if string_expr_needs_retain_at_ownership_boundary(fallback) {
-        retain_new_binding_value_if_needed(codegen, core_type, value)?;
-    }
-    Ok(())
 }
 
 /// Lower a guard subject once; weak values get the same success/error ABI as calls.
@@ -101,7 +87,7 @@ pub(super) fn guard_subject<'context>(
     // The C upgrade API only observes the pointer. The result owns a reference.
     // The single-threaded runtime prevents an intervening drop before the retain.
     retain_new_binding_value_if_needed(codegen, target_type, upgraded.as_basic_value_enum())?;
-    if !string_expr_needs_retain_at_ownership_boundary(expression) {
+    if !value_expr_is_borrowed(env, expression) {
         release_binding_value_if_needed(codegen, &subject_type, subject, "temporary weak guard")?;
     }
     let expired = codegen.builder.build_is_null(upgraded, "weak.expired")?;

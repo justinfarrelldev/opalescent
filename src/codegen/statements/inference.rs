@@ -110,13 +110,14 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
             .get(name)
             .map(|binding| binding.core_type.clone())
             .or_else(|| {
-                if !crate::codegen::native_callable::active(codegen_context) {
-                    return None;
-                }
                 env.value_accessors
                     .get(name)
                     .map(|binding| binding.core_type.clone())
-                    .or_else(|| env.imported_signatures.get(name).cloned())
+            })
+            .or_else(|| {
+                crate::codegen::native_callable::active(codegen_context)
+                    .then(|| env.imported_signatures.get(name).cloned())
+                    .flatten()
             })
             .unwrap_or(CoreType::Int64),
         Expr::Member {
@@ -229,7 +230,7 @@ fn infer_weak_guard_result<'context>(
     }
     let subject_type = infer_core_type_from_expr(codegen, env, subject);
     let Some(target) = crate::type_system::heap_class::weak_target_type(&subject_type) else {
-        return CoreType::Int64;
+        return subject_type;
     };
     if let Expr::Call { ref callee, .. } = *subject {
         if let Expr::Identifier { ref name, .. } = **callee {

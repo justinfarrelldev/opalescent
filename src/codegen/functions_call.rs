@@ -77,9 +77,9 @@ pub fn build_function_type<'context>(
     tail::build_function_type(codegen_context, parameters, returns, error_types)
 }
 
-pub fn emit_default_return(
-    codegen_context: &CodegenContext<'_>,
-    env: &mut CodegenEnv<'_>,
+pub fn emit_default_return<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
     returns: &[CoreType],
 ) -> Result<(), CodegenError> {
     tail::emit_default_return(codegen_context, env, returns)
@@ -811,7 +811,6 @@ pub fn codegen_guard_expression<'context>(
                     )));
                 };
 
-                let weak_guard = upgraded_type.is_some();
                 let binding_core_type = upgraded_type
                     .or_else(|| expected_type.cloned())
                     .unwrap_or_else(|| {
@@ -913,11 +912,10 @@ pub fn codegen_guard_expression<'context>(
                     raw_else_value,
                     &binding_core_type,
                 )?;
-                if weak_guard {
-                    super::weak_references::retain_fallback_if_borrowed(
+                if super::binding_store::value_expr_is_borrowed(env, expr) {
+                    super::binding_store::retain_new_binding_value_if_needed(
                         codegen_context,
                         &binding_core_type,
-                        expr,
                         else_value,
                     )?;
                 }

@@ -6,12 +6,11 @@
 extern crate alloc;
 
 use crate::ast::{Expr, LabeledValue};
-use crate::codegen::binding_store::retain_new_binding_value_if_needed;
+use crate::codegen::binding_store::{retain_new_binding_value_if_needed, value_expr_is_borrowed};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::is_error_abi_struct_type;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::type_system::types::CoreType;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -44,7 +43,7 @@ pub(crate) fn retain_borrowed_return<'context>(
     let Some(core_type) = core_type else {
         return Ok(());
     };
-    if !string_expr_needs_retain_at_ownership_boundary(expression) {
+    if !value_expr_is_borrowed(env, expression) {
         return Ok(());
     }
     if let Expr::Identifier { ref name, .. } = *expression {
@@ -55,10 +54,6 @@ pub(crate) fn retain_borrowed_return<'context>(
             )
         });
         if local_owner && !already_transferred {
-            return Ok(());
-        }
-        // Accessors produce an owned result, rather than a borrowed slot load.
-        if !env.variables.contains_key(name) && env.value_accessors.contains_key(name) {
             return Ok(());
         }
     }

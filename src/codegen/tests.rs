@@ -4656,19 +4656,18 @@ entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError => {
 }
 
 #[test]
-fn test_array_remove_string_duplicate_allocation_failure_is_checked() {
+fn test_array_remove_string_retains_only_after_result_allocation() {
     let source = "
 import print from standard
 
 ##
-    Description: Entry function validates array remove_at string duplication checks allocation errors.
+    Description: An owned string result does not require an additional allocation.
 ##
-entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError => {
+entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError =>
     let values: string[] = ['alpha', 'beta']
     let updated, removed = propagate values.remove_at(0 as int64)
     print('{updated.length}:{removed}')
     return void
-}
 ";
 
     let context = Context::create();
@@ -4682,12 +4681,18 @@ entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError => {
     };
     let ir = module.print_to_string().to_string();
     assert!(
-        ir.contains("array.remove_at.duplicate.error"),
-        "array remove_at string lowering should inspect the string_insert_at error field: {ir}"
+        !ir.contains("array.remove_at.duplicate")
+            && ir.contains("array.remove_at.removed.string.retain"),
+        "the removed string should transfer an independent reference without being duplicated: {ir}"
     );
+    let allocation_error_block = ir
+        .split("\narray.remove_at.alloc.error.")
+        .nth(1)
+        .and_then(|block| block.split("\n\n").next());
     assert!(
-        ir.contains("AllocationFailureError"),
-        "array remove_at should materialize AllocationFailureError for array or removed string allocation failures: {ir}"
+        allocation_error_block.is_some_and(|block| !block.contains("opal_string_retain"))
+            && ir.contains("AllocationFailureError"),
+        "a failed result allocation must not take ownership of the removed string: {ir}"
     );
     assert!(
         !ir.contains("remove_at array allocation failed"),

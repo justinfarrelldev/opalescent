@@ -1,0 +1,6 @@
+##
+    Description: A nominal argument with its own retained array.
+##
+public type Payload:
+    values: int64[]
+    marker: int64

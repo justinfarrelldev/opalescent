@@ -199,8 +199,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
             Ok(())
         }
         Stmt::Expression { ref expr, .. } => {
-            let _value = codegen_expression(codegen_context, env, expr, None)?;
-            Ok(())
+            codegen_discarded_expression(codegen_context, env, expr)
         }
         Stmt::Break { ref values, .. } => {
             codegen_break_statement(codegen_context, env, values.as_slice())
@@ -216,6 +215,26 @@ pub(super) fn codegen_statement_on_edge<'context>(
         } => codegen_using_statement(codegen_context, env, binding, acquisition, body.as_ref()),
         Stmt::Comment { .. } => Ok(()),
     }
+}
+
+/// Expression statements own fresh results until the statement discards them.
+fn codegen_discarded_expression<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    expr: &Expr,
+) -> Result<(), CodegenError> {
+    let value = codegen_expression(codegen, env, expr, None)?;
+    if value.is_pointer_value() && !crate::codegen::binding_store::value_expr_is_borrowed(env, expr)
+    {
+        let core_type = infer_core_type_from_expr(codegen, env, expr);
+        crate::codegen::binding_store::release_binding_value_if_needed(
+            codegen,
+            &core_type,
+            value,
+            "discarded expression",
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn unwind_scope_without_cleanup<'context>(env: &mut CodegenEnv<'context>) {
@@ -762,7 +781,7 @@ fn codegen_assignment<'context>(
                 crate::type_system::rc_analysis::ReuseSources::default(),
                 overwrite,
             )?;
-            match assignment_store_mode(codegen_context, value, &binding_type) {
+            match assignment_store_mode(codegen_context, env, value, &binding_type) {
                 StoreMode::Retain => store_binding_overwrite_rc_safe(
                     codegen_context,
                     env,

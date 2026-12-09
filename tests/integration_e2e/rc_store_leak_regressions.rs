@@ -521,6 +521,119 @@ fn perceus_sum_reuse_replaces_its_child_drop_callback() {
 }
 
 #[test]
+fn perceus_consumes_owned_array_operation_operands() {
+    let source = include_str!("../../test-projects/perceus-array-operands/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-array-operands",
+        "perceus_array_operands.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("3 2 3\n12 3\n5 1 removed:7\n"),
+            "array operations must preserve logical contents: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-array-operands")
+    });
+    assert_eq!(
+        result,
+        Ok(()),
+        "fresh elements must be released or transferred to their array"
+    );
+}
+
+#[test]
+fn perceus_releases_discarded_owned_expression_results() {
+    let source = include_str!("../../test-projects/perceus-discarded-results/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-discarded-results",
+        "perceus_discarded_results.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("discarded\n"),
+            "discarded calls failed: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-discarded-results")?;
+        parse_counter_line(&stdout, "strings")
+    });
+    assert_eq!(
+        result,
+        Ok((1, 1, 0)),
+        "unused result ownership must not leak"
+    );
+}
+
+#[test]
+fn perceus_keeps_earlier_call_operands_alive_during_later_effects() {
+    let source = include_str!("../../test-projects/perceus-call-operand-lifetime/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-call-operand-lifetime",
+        "perceus_call_operand_lifetime.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("11 101\n"),
+            "the earlier operand must retain the old array: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-call-operand-lifetime")
+    });
+    assert_eq!(
+        result,
+        Ok(()),
+        "argument evaluation and call cleanup must preserve both owners"
+    );
+}
+
+#[test]
+fn perceus_releases_owned_nominal_and_weak_arguments() {
+    let result = measure_managed_project("perceus-owned-call-arguments").and_then(|stdout| {
+        assert!(
+            stdout.starts_with("7\n7\n"),
+            "temporary arguments must survive their calls: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-owned-call-arguments")
+    });
+    assert_eq!(
+        result,
+        Ok(()),
+        "callers must release both nominal and weak temporaries"
+    );
+}
+
+#[test]
+fn perceus_recursive_nominal_payloads_drop_without_recursing() {
+    let result = measure_managed_project("perceus-deep-structure").and_then(|stdout| {
+        assert!(
+            stdout.starts_with("32768\n"),
+            "deep construction corrupted its root: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-deep-structure")?;
+        parse_counter_line(&stdout, "arrays")
+    });
+    assert_eq!(
+        result,
+        Ok((0x8001, 0x8001, 0)),
+        "drop must visit the full product/array chain"
+    );
+}
+
+#[test]
+fn perceus_weak_nominals_keep_their_identity_without_owning_children() {
+    let result = measure_managed_project("perceus-weak-nominal").and_then(|stdout| {
+        assert!(
+            stdout.starts_with("live: 1 2\nWeakReferenceExpiredError\n"),
+            "weak observation must preserve the old nominal identity: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-weak-nominal")?;
+        parse_metric(&stdout, "rc_store_reuses=")
+    });
+    assert_eq!(result, Ok(0), "a weak-observed record is not reused");
+}
+
+#[test]
 fn perceus_owned_product_releases_nested_array_after_aliases_drop() {
     assert_managed_project_balanced("perceus-owned-products", "child: 14 22 92");
 }

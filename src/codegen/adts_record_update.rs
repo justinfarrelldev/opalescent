@@ -9,13 +9,12 @@ use super::{
     adts_fields, adts_sum, declare_or_get_nominal_drop_children_fn, infer_product_core_type,
 };
 use crate::ast::Expr;
-use crate::codegen::binding_store::binding_requires_rc_cleanup;
+use crate::codegen::binding_store::{binding_requires_rc_cleanup, value_expr_is_borrowed};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use crate::codegen::expressions_array::requires_rc_runtime_hooks;
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
@@ -106,6 +105,7 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
     // The RHS may call into user code or propagate. Keep every initialized
     // value owned until the result can take over all fields at once.
     let _provisional_scope = env.enter_scope();
+    let receiver_is_borrowed = value_expr_is_borrowed(env, receiver);
     let receiver_owner = binding_requires_rc_cleanup(codegen_context, &receiver_core_type)
         .then(|| {
             adts_fields::hold_managed_field(
@@ -113,7 +113,7 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
                 env,
                 &receiver_core_type,
                 receiver_value,
-                string_expr_needs_retain_at_ownership_boundary(receiver),
+                receiver_is_borrowed,
             )
         })
         .transpose()?;
@@ -269,7 +269,7 @@ fn retain_record_update_field_if_needed<'context>(
 ) -> Result<(), CodegenError> {
     if binding_requires_rc_cleanup(codegen_context, field_type) {
         let retain = copied_from_receiver
-            || source_expr.is_some_and(string_expr_needs_retain_at_ownership_boundary);
+            || source_expr.is_some_and(|expr| value_expr_is_borrowed(env, expr));
         let _owner =
             adts_fields::hold_managed_field(codegen_context, env, field_type, value, retain)?;
     }

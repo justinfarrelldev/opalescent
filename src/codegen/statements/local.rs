@@ -5,7 +5,7 @@ use super::codegen_let_destructure_statement;
 use super::inference::{infer_core_type_from_expr, lower_let_annotation};
 use crate::ast::{Expr, LetBinding};
 use crate::codegen::adts::product_field_indices_from_constructor;
-use crate::codegen::binding_store::initialize_binding_value;
+use crate::codegen::binding_store::{initialize_binding_value, value_expr_is_borrowed};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
@@ -14,7 +14,6 @@ use crate::codegen::expressions_string::codegen_string_interpolation_reusing;
 use crate::codegen::scope_tracker::{
     expr_requires_malloc_string_cleanup, mark_binding_malloc_string_cleanup,
 };
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::rc_analysis::ReuseSources;
 use crate::type_system::types::CoreType;
@@ -69,7 +68,7 @@ pub(super) fn codegen_let_statement<'context>(
         {
             mark_binding_malloc_string_cleanup(env, binding.name.as_str());
         }
-        let retain = string_expr_needs_retain_at_ownership_boundary(expression);
+        let retain = value_expr_is_borrowed(env, expression);
         initialize_binding_value(
             codegen,
             env,

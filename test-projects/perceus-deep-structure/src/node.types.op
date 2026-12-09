@@ -1,0 +1,6 @@
+##
+    Description: A recursive nominal payload with a managed child array.
+##
+public type Node:
+    descendants: Node[]
+    number: int64

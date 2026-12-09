@@ -3,12 +3,12 @@
 extern crate alloc;
 
 use crate::ast::{ConstructorField, Expr};
+use crate::codegen::binding_store::value_expr_is_borrowed;
 use crate::codegen::binding_store::{binding_requires_rc_cleanup, initialize_binding_value};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::statements::unwind_scope_without_cleanup;
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
 use inkwell::values::BasicValueEnum;
@@ -55,13 +55,8 @@ pub(super) fn own_managed_field<'context>(
     expr: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    let _owner = hold_managed_field(
-        context,
-        env,
-        field_type,
-        value,
-        string_expr_needs_retain_at_ownership_boundary(expr),
-    )?;
+    let retain = value_expr_is_borrowed(env, expr);
+    let _owner = hold_managed_field(context, env, field_type, value, retain)?;
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use super::helpers::{
     retain_rc_element_if_needed, set_array_payload_length, validate_array_operation_metadata,
 };
 use crate::ast::Expr;
+use crate::codegen::binding_store::{hold_managed_initializer, value_expr_is_borrowed};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::{
@@ -19,15 +20,52 @@ use crate::codegen::error_abi::{
     intern_variant_name,
 };
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
-use crate::codegen::expressions_array::load_array_data_ptr_for_element_type;
+use crate::codegen::expressions_array::{
+    load_array_data_ptr_for_element_type, load_array_payload_ptr_from_binding,
+};
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
 use alloc::format;
-use alloc::string::String;
-use inkwell::AddressSpace;
 use inkwell::basic_block::BasicBlock;
 use inkwell::types::StructType;
 use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
+
+/// Metadata and an owning reference to the receiver before later operands run.
+struct EditSnapshot<'context> {
+    element_core_type: CoreType,
+    base_ptr: PointerValue<'context>,
+    length_value: IntValue<'context>,
+    capacity_value: IntValue<'context>,
+}
+
+fn hold_edit_snapshot<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    operation: &str,
+    receiver: &Expr,
+) -> Result<EditSnapshot<'context>, CodegenError> {
+    let (name, binding, base_ptr, length_value, capacity_value) =
+        resolve_array_identifier_binding(codegen, env, operation, receiver)?;
+    let array_type = binding.core_type.clone();
+    let element_core_type = array_type
+        .array_element_type()
+        .cloned()
+        .ok_or_else(|| CodegenError::new(format!("{operation} expects an array receiver")))?;
+    let payload = load_array_payload_ptr_from_binding(codegen, env, &name, binding)?;
+    hold_managed_initializer(
+        codegen,
+        env,
+        &array_type,
+        payload.as_basic_value_enum(),
+        true,
+    )?;
+    Ok(EditSnapshot {
+        element_core_type,
+        base_ptr,
+        length_value,
+        capacity_value,
+    })
+}
 
 #[expect(
     clippy::too_many_lines,
@@ -47,22 +85,25 @@ pub(super) fn codegen_array_insert_call<'context>(
     }
 
     let operation = "insert";
-    let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
-        resolve_array_identifier_binding(codegen_context, env, operation, receiver)?;
-    let element_core_type = array_binding
-        .core_type
-        .array_element_type()
-        .ok_or_else(|| {
-            CodegenError::new(format!(
-                "insert expects an array receiver, found '{}'",
-                array_binding.core_type
-            ))
-        })?
-        .clone();
+    let _operand_scope = env.enter_scope();
+    let EditSnapshot {
+        element_core_type,
+        base_ptr,
+        length_value,
+        capacity_value,
+    } = hold_edit_snapshot(codegen_context, env, operation, receiver)?;
     let index_value = codegen_expression(codegen_context, env, &args[0], Some(&CoreType::Int64))?
         .into_int_value();
     let inserted_value =
         codegen_expression(codegen_context, env, &args[1], Some(&element_core_type))?;
+    let borrowed = value_expr_is_borrowed(env, &args[1]);
+    hold_managed_initializer(
+        codegen_context,
+        env,
+        &element_core_type,
+        inserted_value,
+        borrowed,
+    )?;
 
     validate_array_operation_metadata(
         codegen_context,
@@ -217,6 +258,7 @@ pub(super) fn codegen_array_insert_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
+    env.exit_scope_cleanup(codegen_context, &[])?;
     codegen_context
         .builder
         .build_load(result_alloca, &env.next_name("array.insert.result.load"))
@@ -241,18 +283,13 @@ pub(super) fn codegen_array_remove_at_call<'context>(
     }
 
     let operation = "remove_at";
-    let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
-        resolve_array_identifier_binding(codegen_context, env, operation, receiver)?;
-    let element_core_type = array_binding
-        .core_type
-        .array_element_type()
-        .ok_or_else(|| {
-            CodegenError::new(format!(
-                "remove_at expects an array receiver, found '{}'",
-                array_binding.core_type
-            ))
-        })?
-        .clone();
+    let _operand_scope = env.enter_scope();
+    let EditSnapshot {
+        element_core_type,
+        base_ptr,
+        length_value,
+        capacity_value,
+    } = hold_edit_snapshot(codegen_context, env, operation, receiver)?;
     let index_value = codegen_expression(codegen_context, env, &args[0], Some(&CoreType::Int64))?
         .into_int_value();
 
@@ -323,28 +360,6 @@ pub(super) fn codegen_array_remove_at_call<'context>(
     let removed_value = codegen_context
         .builder
         .build_load(removed_slot, &env.next_name("array.remove_at.removed"))?;
-    let (returned_removed_value, duplicate_error) = duplicate_removed_string_if_needed(
-        codegen_context,
-        env,
-        &element_core_type,
-        removed_value,
-    )?;
-    branch_on_error_pointer_result(
-        codegen_context,
-        env,
-        duplicate_error,
-        result_type,
-        result_alloca,
-        cont_block,
-        "array.remove_at.duplicate",
-    )?;
-    retain_rc_element_if_needed(
-        codegen_context,
-        env,
-        &element_core_type,
-        returned_removed_value,
-        "array.remove_at.removed",
-    )?;
     let next_length = codegen_context.builder.build_int_sub(
         length_value,
         codegen_context.context.i64_type().const_int(1, false),
@@ -406,6 +421,15 @@ pub(super) fn codegen_array_remove_at_call<'context>(
         "array.remove_at.tail",
     )?;
     set_array_payload_length(codegen_context, env, result_array, next_length, operation)?;
+    // The source snapshot owns the removed element through any failed
+    // allocation. Only the completed result takes an independent reference.
+    retain_rc_element_if_needed(
+        codegen_context,
+        env,
+        &element_core_type,
+        removed_value,
+        "array.remove_at.removed",
+    )?;
     let mut success_value = success_type.get_undef();
     success_value = codegen_context
         .builder
@@ -420,7 +444,7 @@ pub(super) fn codegen_array_remove_at_call<'context>(
         .builder
         .build_insert_value(
             success_value,
-            returned_removed_value,
+            removed_value,
             1,
             &env.next_name("array.remove_at.success.value"),
         )?
@@ -446,6 +470,7 @@ pub(super) fn codegen_array_remove_at_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
+    env.exit_scope_cleanup(codegen_context, &[])?;
     codegen_context
         .builder
         .build_load(result_alloca, &env.next_name("array.remove_at.result.load"))
@@ -491,90 +516,6 @@ fn branch_on_allocation_result<'context>(
 
     codegen_context.builder.position_at_end(ok_block);
     Ok(())
-}
-
-fn branch_on_error_pointer_result<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    error_ptr: PointerValue<'context>,
-    result_type: StructType<'context>,
-    result_alloca: PointerValue<'context>,
-    cont_block: BasicBlock<'context>,
-    name_prefix: &str,
-) -> Result<(), CodegenError> {
-    let current_fn = current_function(codegen_context)?;
-    let error_block = codegen_context.context.append_basic_block(
-        current_fn,
-        &env.next_name(format!("{name_prefix}.error").as_str()),
-    );
-    let ok_block = codegen_context.context.append_basic_block(
-        current_fn,
-        &env.next_name(format!("{name_prefix}.ok").as_str()),
-    );
-    let is_error = codegen_context.builder.build_is_not_null(
-        error_ptr,
-        &env.next_name(format!("{name_prefix}.is_error").as_str()),
-    )?;
-    codegen_context
-        .builder
-        .build_conditional_branch(is_error, error_block, ok_block)?;
-
-    codegen_context.builder.position_at_end(error_block);
-    let error_result =
-        build_error_aggregate_for_return_type(codegen_context, result_type, error_ptr)?;
-    codegen_context
-        .builder
-        .build_store(result_alloca, error_result)?;
-    codegen_context
-        .builder
-        .build_unconditional_branch(cont_block)?;
-
-    codegen_context.builder.position_at_end(ok_block);
-    Ok(())
-}
-
-fn duplicate_removed_string_if_needed<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    element_core_type: &CoreType,
-    removed_value: BasicValueEnum<'context>,
-) -> Result<(BasicValueEnum<'context>, PointerValue<'context>), CodegenError> {
-    let i8_ptr = codegen_context
-        .context
-        .i8_type()
-        .ptr_type(AddressSpace::default());
-    if !matches!(element_core_type, CoreType::String) {
-        return Ok((removed_value, i8_ptr.const_null()));
-    }
-    let duplicate_fn = crate::codegen::functions_stdlib::declare_stdlib_function(
-        codegen_context,
-        "string_insert_at",
-    )
-    .ok_or_else(|| CodegenError::new(String::from("string_insert_at declaration missing")))?;
-    let empty = codegen_context
-        .builder
-        .build_global_string_ptr("", &env.next_name("array.remove_at.empty"))?
-        .as_pointer_value();
-    let zero = codegen_context.context.i64_type().const_zero();
-    let call = codegen_context.builder.build_call(
-        duplicate_fn,
-        &[empty.into(), zero.into(), removed_value.into()],
-        &env.next_name("array.remove_at.duplicate"),
-    )?;
-    let result = call
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new(String::from("string_insert_at returned void")))?
-        .into_struct_value();
-    let value = codegen_context
-        .builder
-        .build_extract_value(result, 0, &env.next_name("array.remove_at.duplicate.value"))?
-        .as_basic_value_enum();
-    let error = codegen_context
-        .builder
-        .build_extract_value(result, 1, &env.next_name("array.remove_at.duplicate.error"))?
-        .into_pointer_value();
-    Ok((value, error))
 }
 
 fn copy_array_range_with_offsets<'context>(

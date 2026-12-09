@@ -120,12 +120,17 @@ pub fn build_function_type<'context>(
     .fn_type(parameters, false));
 }
 
-pub fn emit_default_return(
-    codegen_context: &CodegenContext<'_>,
-    env: &mut CodegenEnv<'_>,
+pub fn emit_default_return<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
     returns: &[CoreType],
 ) -> Result<(), CodegenError> {
     if returns.is_empty() || (returns.len() == 1 && matches!(returns[0], CoreType::Unit)) {
+        crate::codegen::scope_tracker::cleanup_return_scopes_preserving_codegen_env(
+            codegen_context,
+            env,
+            &[],
+        )?;
         let function_return_type = codegen_context
             .builder
             .get_insert_block()

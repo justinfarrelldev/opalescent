@@ -21,7 +21,11 @@
   - [x] Borrow ABI commit `0a97d82` cleared the unchanged hook (262 E2E tests).
   - [x] Owned-array parameter red/green: four allocations and one leaked temporary became two allocations with neither leaked. The regression also covers an alias assigned back to its original binding. Commit `5fc8963` passed the unchanged hook; isolated full suite passed 263 E2E and 58 array tests.
   - [x] Payload alias TDD: differently named aliases of the same managed array previously passed exclusive borrow validation. Now they are rejected, while separately allocated arrays remain valid. Unknown or reassigned origins are treated conservatively.
-  - [ ] Verify the provenance hook and remaining owned-parameter lifetime paths.
+  - [x] Provenance `7ba53c9` passed the unchanged hook (279 E2E tests).
+  - [x] Call/effect TDD: a later argument formerly destroyed an earlier one (`101 101` instead of `11 101`). Owned nominal and weak arguments leaked on callee fallthrough. Managed caller operand scopes and implicit exit cleanup fix both.
+  - [x] Discarded call results and cached literal TDD: release unused array/string results and use safe string retains in plain/native value accessors instead of crashing on a literal's nonexistent header.
+  - [x] Nested array operation TDD: staged operands bring three leaked child arrays to zero, including fallible editing and nested copy-on-write paths.
+  - [ ] Full hook for the revised ownership boundary changes.
 - [ ] Audit/test arrays, strings, user-defined heap types, weak references, deep drops, and callback lifetime across modules.
   - [x] String ABI/work-list red/green: managed strings now carry the common RC header and aggregate callbacks enqueue string children. Raw FFI adoption propagates the new pointer. Isolated full suite passed (1,847 library, 58 array, and 260 E2E tests).
   - [x] String ABI commit `605b329` passed the main-worktree hook (263 E2E tests).
@@ -33,7 +37,8 @@
   - [x] Native sum regression went from a leaked selected variant and its array to no live heap allocations; branch refinement takes a separate owned reference.
   - [x] `43ec5ef` passed the unchanged hook: 1,849 unit and 267 project E2E tests passed.
   - [x] Hot-reload callback lifetime: `6a4db13` pins the defining module through invocation and reuse, passes the four hot reload integration cases, ASan/UBSan native probe and full commit hook.
-  - [ ] Nominal reuse full gate, native test-artifact parity, and remaining lifetime paths.
+  - [x] A compiled 32,768-edge record/array chain drops iteratively, and observed nominal payloads preserve identity/expiration with balanced allocation counters.
+  - [ ] Finish audit of large variant layouts and native test-artifact ownership paths.
 - [ ] Keep baseline test projects working; run focused and full gates.
 - [ ] Thorough self-review and matching independent Sol conformance reviews.
 - [ ] Atomic commits through unchanged hook; clean every five Cargo builds.

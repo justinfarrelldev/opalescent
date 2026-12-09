@@ -1,0 +1,29 @@
+import type Payload from ./model.types
+import weak_ref from standard
+
+let dead_handle = f(): Weak<Payload> =>
+    let item: Payload = new Payload:
+        values: [3]
+        marker: 3
+    return weak_ref(item)
+
+##
+    Description: A weak observer sees a live nominal value or the expiration of its payload.
+##
+entry main = f(): void =>
+    let item: Payload = new Payload:
+        values: [1]
+        marker: 1
+    let observer = weak_ref(item)
+    let replacement = item with:
+        marker: 2
+    guard observer into prior else error =>
+        print(error)
+        return void
+    print('live: {prior.marker} {replacement.marker}')
+    let expired = dead_handle()
+    guard expired into unexpected else error =>
+        print(error)
+        return void
+    print(unexpected.marker)
+    return void

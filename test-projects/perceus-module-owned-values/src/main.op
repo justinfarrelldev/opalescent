@@ -1,0 +1,10 @@
+let greeting: string = 'static greeting'
+
+##
+    Description: A lazy module value may expose a static literal without accessing an RC header.
+##
+entry main = f(): void =>
+    let first = greeting
+    print(first)
+    print(greeting)
+    return void
