@@ -6,9 +6,7 @@ use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use crate::codegen::expressions_array::infer_expression_core_type;
 use crate::codegen::scope_tracker::runtime_returns_owned_string;
-use crate::codegen::string_ownership::{
-    declare_or_get_opal_string_alloc, declare_or_get_opal_string_release,
-};
+use crate::codegen::string_ownership::declare_or_get_opal_string_alloc;
 use crate::type_system::types::CoreType;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,9 +41,11 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
         return Ok(ptr.as_basic_value_enum());
     }
 
+    // Pointer operands are read during both formatting passes. Hold them across
+    // later operand effects and across the decision to recycle the old slot.
+    let _operands_scope = env.enter_scope();
     let mut format_text = String::new();
     let mut format_args: Vec<BasicMetadataValueEnum<'context>> = Vec::new();
-    let mut temporary_string_allocations: Vec<PointerValue<'context>> = Vec::new();
 
     for part in parts {
         match *part {
@@ -54,7 +54,7 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
             }
             StringPart::Expression(ref expr) => {
                 let value = codegen_expression(codegen_context, env, expr, None)?;
-                let (lowered, temporary_allocation) = lower_interpolation_argument(
+                let lowered = lower_interpolation_argument(
                     codegen_context,
                     env,
                     expr,
@@ -62,9 +62,6 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
                     &mut format_text,
                 )?;
                 format_args.push(lowered.into());
-                if let Some(temporary_string_ptr) = temporary_allocation {
-                    temporary_string_allocations.push(temporary_string_ptr);
-                }
             }
         }
     }
@@ -95,17 +92,7 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
         &env.next_name("interp.snprintf"),
     )?;
 
-    if !temporary_string_allocations.is_empty() {
-        let release_function = declare_or_get_opal_string_release(codegen_context);
-        for temporary_string_ptr in temporary_string_allocations {
-            let _release_call = codegen_context.builder.build_call(
-                release_function,
-                &[temporary_string_ptr.into()],
-                &env.next_name("interp.release"),
-            )?;
-        }
-    }
-
+    env.exit_scope_cleanup(codegen_context, &[])?;
     Ok(buffer_ptr.as_basic_value_enum())
 }
 
@@ -238,12 +225,18 @@ fn lower_interpolation_argument<'context>(
     expr: &Expr,
     value: BasicValueEnum<'context>,
     format_text: &mut String,
-) -> Result<(BasicValueEnum<'context>, Option<PointerValue<'context>>), CodegenError> {
+) -> Result<BasicValueEnum<'context>, CodegenError> {
     if value.is_pointer_value() {
         format_text.push_str("%s");
-        let temporary_allocation = should_release_interpolation_pointer_argument(env, expr)
-            .then(|| value.into_pointer_value());
-        return Ok((value, temporary_allocation));
+        let borrowed = !should_release_interpolation_pointer_argument(env, expr);
+        crate::codegen::binding_store::hold_managed_initializer(
+            codegen_context,
+            env,
+            &CoreType::String,
+            value,
+            borrowed,
+        )?;
+        return Ok(value);
     }
 
     if value.is_int_value() {
@@ -256,7 +249,7 @@ fn lower_interpolation_argument<'context>(
                 codegen_context.context.i32_type(),
                 &env.next_name("interp.bool.i32"),
             )?;
-            return Ok((widened.as_basic_value_enum(), None));
+            return Ok(widened.as_basic_value_enum());
         }
 
         format_text.push_str("%lld");
@@ -273,7 +266,7 @@ fn lower_interpolation_argument<'context>(
             )?,
             core::cmp::Ordering::Equal => int_value,
         };
-        return Ok((lowered.as_basic_value_enum(), None));
+        return Ok(lowered.as_basic_value_enum());
     }
 
     if value.is_float_value() {
@@ -293,7 +286,7 @@ fn lower_interpolation_argument<'context>(
             )?,
             core::cmp::Ordering::Equal => float_value,
         };
-        return Ok((lowered.as_basic_value_enum(), None));
+        return Ok(lowered.as_basic_value_enum());
     }
 
     Err(CodegenError::new(String::from(

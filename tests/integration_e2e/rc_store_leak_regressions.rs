@@ -276,15 +276,15 @@ fn perceus_string_reassignment_transfers_recycled_storage() {
     )
     .and_then(|stdout| {
         assert!(
-            stdout.lines().any(|line| line == "item:42"),
-            "the final value must survive until its last read: {stdout}"
+            stdout.starts_with("item:42\nself:9\n"),
+            "operands must survive through interpolation's final formatting pass: {stdout}"
         );
         parse_counter_line(&stdout, "strings")
     });
     assert_eq!(
         result,
-        Ok((1, 1, 0)),
-        "string reconstruction should allocate and release only its first buffer"
+        Ok((3, 3, 0)),
+        "recycle dead storage, but not the operand of an in-progress render"
     );
 }
 

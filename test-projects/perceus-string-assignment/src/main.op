@@ -5,4 +5,7 @@ entry main = f(): void =>
     let mutable item = 'item:{20 + 1}'
     item = 'item:{40 + 2}'
     print(item)
+    let mutable self_text = 'self:{9}'
+    self_text = '{self_text}'
+    print(self_text)
     return void
