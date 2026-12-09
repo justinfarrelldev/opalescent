@@ -233,6 +233,29 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_owned_array_parameters_retain_instead_of_copying() {
+    let source = include_str!("../../test-projects/perceus-owned-array-parameters/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-owned-array-parameters",
+        "perceus_owned_array_parameters.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert_rc_store_balanced(&stdout, "perceus-owned-array-parameters")?;
+        assert!(
+            stdout.lines().any(|line| line == "11 12 31"),
+            "returning the parameter should preserve all caller references: {stdout}"
+        );
+        parse_counter_line(&stdout, "arrays")
+    });
+    assert_eq!(
+        result,
+        Ok((2, 2, 0)),
+        "the owned-parameter ABI should retain each original array, without copying or leaking it"
+    );
+}
+
+#[test]
 fn perceus_second_class_parameters_borrow_original_storage() {
     let source = include_str!("../../test-projects/perceus-borrowed-parameters/src/main.op");
     let result = execute_rc_store_case(
@@ -433,42 +456,4 @@ entry main = f(args: string[]): void errors IndexOutOfBoundsError =>
         "board_reassignment_from_user_fn_no_leak",
         source,
     );
-}
-
-#[test]
-#[ignore = "known limitation: alias-return ownership provenance is out of scope for this plan"]
-#[serial(fs)]
-fn alias_return_assignment_known_limitation() -> Result<(), String> {
-    let source = "
-##
-  Description: Returns the same board reference to characterize alias-return ownership limitations.
-##
-let alias_board = f(board: int8[]): int8[] =>
-    return board
-
-##
-  Description: Characterizes alias-return assignment before introducing freshness tracking.
-##
-entry main = f(args: string[]): void =>
-    let mutable board: int8[] = [1, 0, 1, 0]
-    board = alias_board(board)
-    return void
-";
-
-    let stdout = execute_rc_store_case(
-        "alias_return_assignment_known_limitation",
-        "alias_return_assignment_known_limitation",
-        source,
-    )?;
-
-    let (array_alloc, array_free, array_live) = parse_counter_line(&stdout, "arrays")?;
-    let live_heap = parse_metric(&stdout, "rc_store_live_heap_bytes=")?;
-
-    Err(format!(
-        "KNOWN LIMITATION: alias-returning user functions do not prove fresh RC ownership. \
-assignment currently stays balanced here only because ordinary call assignments retain by default; \
-aligning assignment with let-style owned-call semantics requires separate alias/provenance tracking. \
-Observed counters: alloc={array_alloc}, free={array_free}, live={array_live}, live_heap={live_heap}. \
-Harness stdout: {stdout}"
-    ))
 }

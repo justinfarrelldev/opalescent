@@ -89,10 +89,22 @@ fn call_arg_cleanup_disposition<'context>(
     CallArgCleanupDisposition::CleanupByCaller
 }
 
+/// Array expressions that return one owned reference, not a read from a binding or field.
+fn is_owned_array_temporary(argument: &Expr) -> bool {
+    match *argument {
+        Expr::Array { .. } | Expr::Call { .. } | Expr::Index { .. } => true,
+        Expr::Parenthesized { ref expr, .. } | Expr::Propagate { call: ref expr, .. } => {
+            is_owned_array_temporary(expr)
+        }
+        _ => false,
+    }
+}
+
 fn register_call_arg_cleanup_binding<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     value: BasicValueEnum<'context>,
+    core_type: &CoreType,
 ) -> Result<String, CodegenError> {
     if !value.is_pointer_value() {
         return Err(CodegenError::new(String::from(
@@ -109,14 +121,16 @@ fn register_call_arg_cleanup_binding<'context>(
         binding_name.clone(),
         VariableBinding {
             alloca,
-            core_type: CoreType::String,
+            core_type: core_type.clone(),
             length: None,
             capacity: None,
             is_mutable: false,
         },
     );
     env.register_scope_binding(binding_name.as_str());
-    mark_binding_malloc_string_cleanup(env, binding_name.as_str());
+    if *core_type == CoreType::String {
+        mark_binding_malloc_string_cleanup(env, binding_name.as_str());
+    }
     Ok(binding_name)
 }
 
@@ -130,10 +144,18 @@ pub(super) fn lower_call_argument<'context>(
     cleanup_records: &mut Vec<CallArgCleanupRecord>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let lowered = codegen_expression(codegen_context, env, argument, expected_type)?;
-    let disposition =
-        call_arg_cleanup_disposition(codegen_context, env, callee, argument, arg_index);
+    let (disposition, cleanup_type) = match expected_type {
+        Some(core_type @ &CoreType::Array(_)) if is_owned_array_temporary(argument) => {
+            (CallArgCleanupDisposition::CleanupByCaller, core_type)
+        }
+        _ => (
+            call_arg_cleanup_disposition(codegen_context, env, callee, argument, arg_index),
+            &CoreType::String,
+        ),
+    };
     if disposition != CallArgCleanupDisposition::Borrowed {
-        let binding_name = register_call_arg_cleanup_binding(codegen_context, env, lowered)?;
+        let binding_name =
+            register_call_arg_cleanup_binding(codegen_context, env, lowered, cleanup_type)?;
         cleanup_records.push(CallArgCleanupRecord {
             binding_name,
             disposition,

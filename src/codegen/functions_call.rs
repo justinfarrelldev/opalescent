@@ -208,15 +208,17 @@ pub fn codegen_call_expression<'context>(
         if !specialized {
             for (index, arg) in args.iter().enumerate() {
                 let expected_arg_type = expected_argument_core_type(env, callee, function, index);
-                let source_borrow = if let Expr::Identifier { ref name, .. } = *callee {
+                let source_mode = if let Expr::Identifier { ref name, .. } = *callee {
                     env.source_borrow_modes
                         .get(name)
                         .and_then(|modes| modes.get(index))
-                        .is_some_and(|mode| *mode != crate::ast::BorrowKind::Owned)
+                        .copied()
                 } else {
-                    false
+                    None
                 };
-                if source_borrow || codegen_context.native_function_outcome(function).is_some() {
+                if source_mode.is_some()
+                    || codegen_context.native_function_outcome(function).is_some()
+                {
                     let lowered = native::lower_native_argument(
                         codegen_context,
                         env,

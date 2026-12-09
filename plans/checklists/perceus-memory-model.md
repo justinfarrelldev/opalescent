@@ -10,7 +10,8 @@
   - [ ] Support compatible assignment/other allocation sites, model owned parameters and branch/loop lifetimes, and close alias-provenance gaps.
 - [ ] Compiler: audit owned parameter entry, assignment, and drop on all paths; audit borrow lowering and escape rules.
   - [x] Red/Green regressions for plain application borrowed parameters, aliased inter-module borrowed calls, and rejection of overlapping mutable/readonly arguments. Direct borrow does not copy the array.
-  - [ ] Run the borrow change through the main-worktree gate and atomic commit.
+  - [x] Borrow ABI commit `0a97d82` cleared the unchanged hook (262 E2E tests).
+  - [x] Owned-array parameter red/green: four allocations and one leaked temporary became two allocations with neither leaked. The regression also covers a returned alias assigned back to the original binding. Isolated full integration suite: 263 E2E and 58 array tests passed.
   - [ ] Verify all other escape rules and owned-parameter RC paths.
 - [ ] Audit/test arrays, strings, user-defined heap types, weak references, deep drops, and callback lifetime across modules.
 - [ ] Keep baseline test projects working; run focused and full gates.
