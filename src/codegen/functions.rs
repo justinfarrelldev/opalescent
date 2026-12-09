@@ -370,7 +370,7 @@ pub fn codegen_import_declaration<'context>(
                 if source == "standard"
                     && matches!(
                         name.as_str(),
-                        "append" | "array_filled" | "reserve" | "clear"
+                        "append" | "array_filled" | "reserve" | "clear" | "weak_ref"
                     )
                 {
                     env.imported_functions.insert(local_name, name.clone());

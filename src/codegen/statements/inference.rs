@@ -85,6 +85,12 @@ pub(super) fn infer_core_type_from_expr<'context>(
             infer_core_type_from_expr(codegen_context, env, value.as_ref())
         }
         Expr::Refinement { .. } => CoreType::Boolean,
+        Expr::Guard { ref expr, .. } => {
+            let subject = infer_core_type_from_expr(codegen_context, env, expr);
+            crate::type_system::heap_class::weak_target_type(&subject)
+                .cloned()
+                .unwrap_or(CoreType::Int64)
+        }
         Expr::Propagate { ref call, .. } => {
             if let Expr::Call { ref callee, .. } = *call.as_ref() {
                 if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
@@ -237,6 +243,18 @@ pub(super) fn infer_call_return_types<'context>(
         return None;
     };
 
+    if env
+        .imported_functions
+        .get(name)
+        .is_some_and(|symbol| symbol == "weak_ref")
+    {
+        return args.first().map(|subject| {
+            vec![CoreType::Generic {
+                name: "Weak".to_owned(),
+                type_args: vec![infer_core_type_from_expr(codegen_context, env, subject)],
+            }]
+        });
+    }
     if name == "append" || name == "reserve" || name == "clear" {
         return args.first().and_then(|array_expr| {
             let array_type = infer_core_type_from_expr(codegen_context, env, array_expr);

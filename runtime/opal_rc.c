@@ -27,6 +27,7 @@
 typedef struct OpalRcTrackedAllocation {
     size_t tracked_bytes;
     OpalRcDebugCounterKind counter_kind;
+    int destroying;
     OpalRcHeader header;
 } OpalRcTrackedAllocation;
 
@@ -220,6 +221,7 @@ void *opal_rc_alloc_tracked(size_t payload_size,
 
     allocation->tracked_bytes = tracked_bytes;
     allocation->counter_kind = counter_kind;
+    allocation->destroying = 0;
     header = &allocation->header;
     header->refcount = 1;
     header->weak_count = 0;
@@ -331,9 +333,12 @@ static void opal_rc_free_allocation(OpalRcHeader *header) {
 
 static void opal_rc_destroy_payload(void *obj, void ***stack, size_t *top, size_t *cap) {
     OpalRcHeader *header = obj_to_header(obj);
+    OpalRcTrackedAllocation *allocation = header_to_allocation(header);
+    allocation->destroying = 1;
     if (header->drop_children_fn) {
         header->drop_children_fn(obj, stack, top, cap);
     }
+    allocation->destroying = 0;
     if (header->weak_count == 0) {
         opal_rc_free_allocation(header);
     }
@@ -466,10 +471,22 @@ const void *opal_array_data_const(const void *array, size_t elem_align) {
     return (const void *)((const unsigned char *)array + opal_array_data_offset(array, elem_align));
 }
 
+static void opal_weak_drop_payload(void *payload, void ***stack, size_t *top, size_t *cap) {
+    (void)stack;
+    (void)top;
+    (void)cap;
+    OpalWeakRef *weak = payload;
+    OpalRcHeader *header = weak->header;
+    if (header && --header->weak_count == 0 && header->refcount == 0 &&
+        !header_to_allocation(header)->destroying) {
+        opal_rc_free_allocation(header);
+    }
+}
+
 OpalWeakRef *opal_weak_alloc(void *strong_obj) {
     if (!strong_obj) return NULL;
 
-    OpalWeakRef *weak = (OpalWeakRef *)malloc(sizeof(OpalWeakRef));
+    OpalWeakRef *weak = opal_rc_alloc(sizeof(*weak), opal_weak_drop_payload);
     if (!weak) return NULL;
 
     OpalRcHeader *header = obj_to_header(strong_obj);
@@ -479,8 +496,16 @@ OpalWeakRef *opal_weak_alloc(void *strong_obj) {
     return weak;
 }
 
+OpalWeakRef *opal_weak_alloc_static_string(const char *literal) {
+    if (!literal) return NULL;
+    OpalWeakRef *weak = opal_rc_alloc(sizeof(*weak), NULL);
+    if (weak) weak->static_string = literal;
+    return weak;
+}
+
 void *opal_weak_upgrade(OpalWeakRef *weak) {
-    if (!weak || !weak->header) return NULL;
+    if (!weak) return NULL;
+    if (!weak->header) return (void *)weak->static_string;
 
     if (weak->header->refcount > 0) {
         return (void *)(weak->header + 1);
@@ -521,17 +546,5 @@ size_t opal_rc_debug_free_count_for_test(OpalRcDebugCounterKind kind) {
 #endif
 
 void opal_weak_dec(OpalWeakRef *weak) {
-    if (!weak) return;
-
-    OpalRcHeader *header = weak->header;
-    if (header) {
-        if (header->weak_count > 0) {
-            header->weak_count--;
-        }
-        if (header->refcount == 0 && header->weak_count == 0) {
-            opal_rc_free_allocation(header);
-        }
-    }
-
-    free(weak);
+    opal_rc_dec(weak);
 }

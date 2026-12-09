@@ -1,0 +1,24 @@
+import weak_ref from standard
+
+let expired_array = f(): Weak<int64[]> =>
+    let value: int64[] = [99]
+    return weak_ref(value)
+
+##
+    Description: Guards both live and expired Weak references to managed arrays.
+##
+entry main = f(): void =>
+    let original: int64[] = [11, 12]
+    let observer = weak_ref(original)
+    let alias = observer
+    guard alias into upgraded else err =>
+        print('unexpected expiration: {err}')
+        return void
+    print('live: {upgraded.length}')
+
+    let dangling = expired_array()
+    guard dangling into impossible else err =>
+        print('expired: {err}')
+        return void
+    print('unexpected upgrade: {impossible.length}')
+    return void

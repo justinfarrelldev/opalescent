@@ -60,6 +60,7 @@ typedef struct OpalArrayPayloadHeader {
 /* Weak reference — holds a pointer to the header (not the payload) */
 typedef struct OpalWeakRef {
     OpalRcHeader *header;
+    const char *static_string;
 } OpalWeakRef;
 
 typedef enum OpalRcDebugCounterKind {
@@ -290,6 +291,12 @@ const void *opal_array_data_const(const void *array, size_t elem_align);
  */
 OpalWeakRef *opal_weak_alloc(void *strong_obj);
 
+/** Observe a process-lifetime string literal without reading a nonexistent header. */
+OpalWeakRef *opal_weak_alloc_static_string(const char *literal);
+
+/** Create a weak reference to a managed string or a static literal. */
+OpalWeakRef *opal_weak_alloc_string(char *value);
+
 /**
  * opal_weak_upgrade — attempt to upgrade a weak reference to a strong one.
  * Returns the payload pointer if the object is still alive (refcount > 0),
@@ -341,7 +348,7 @@ void opal_rc_drop_child(void *obj,
  * Decrements weak_count. If both refcount == 0 and weak_count == 0,
  * frees the header memory.
  *
- * @param weak  weak reference to release (freed after this call)
+ * @param weak  one owned reference to the weak handle
  */
 void opal_weak_dec(OpalWeakRef *weak);
 

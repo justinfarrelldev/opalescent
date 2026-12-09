@@ -318,6 +318,20 @@ impl TypeChecker {
                 span,
                 ..
             } => self.classify_constrain_fallible_expression(target_type, value, *span),
+            Expr::Identifier { .. } if context == FallibleExpressionContext::Guard => {
+                let weak = self.type_check_expr(expr)?;
+                let target = crate::type_system::heap_class::weak_target_type(&weak)
+                    .ok_or_else(|| Self::non_error_expression_type_error(context, expr.span()))?;
+                Ok(FallibleExpressionInfo {
+                    success_type: target.clone(),
+                    error_types: vec![CoreType::Generic {
+                        name: "WeakReferenceExpiredError".to_owned(),
+                        type_args: Vec::new(),
+                    }],
+                    expression_kind: FallibleExpressionKind::WeakUpgrade,
+                    constructor_entry: None,
+                })
+            }
             _ => Err(Self::non_error_expression_type_error(context, expr.span())),
         }
     }

@@ -1,0 +1,37 @@
+import weak_ref from standard
+
+let permanent = f(): Weak<string> =>
+    let text = 'literal'
+    return weak_ref(text)
+
+let expired = f(): Weak<string> =>
+    let text = 'owned {41 + 1}'
+    return weak_ref(text)
+
+##
+    Description: A weak string can observe managed text or a literal with static lifetime.
+##
+entry main = f(): void =>
+    let immortal = permanent()
+    guard immortal into forever else err =>
+        print('unexpected expiration: {err}')
+        return void
+    print('static: {forever}')
+
+    let value = 'managed {41 + 2}'
+    let observer = weak_ref(value)
+    guard observer into alive else err =>
+        print('unexpected expiration: {err}')
+        return void
+    print('live: {alive}')
+    let still_alive = guard observer into found else 'unreachable fallback'
+    print('expression: {still_alive}')
+
+    let old = expired()
+    let recovered = guard old into before else 'fallback'
+    print('recovered: {recovered}')
+    guard old into gone else err =>
+        print('expired: {err}')
+        return void
+    print('unexpected upgrade: {gone}')
+    return void

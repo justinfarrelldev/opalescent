@@ -45,11 +45,30 @@ pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
     }
 }
 
+/// Return the observed type of a well-formed `Weak<T>` value.
+#[must_use]
+pub fn weak_target_type(weak_type: &CoreType) -> Option<&CoreType> {
+    if let CoreType::Generic {
+        ref name,
+        ref type_args,
+    } = *weak_type
+    {
+        if name == "Weak" && type_args.len() == 1 {
+            return type_args.first();
+        }
+    }
+    None
+}
+
 /// Classify a resolved [`CoreType`] into the canonical heap/ownership category.
 #[must_use]
 pub fn classify_core_type(core_type: &CoreType) -> HeapClass {
     match *core_type {
         CoreType::String | CoreType::Array(_) => HeapClass::ReferenceCounted,
+        CoreType::Generic {
+            ref name,
+            ref type_args,
+        } if name == "Weak" && type_args.len() == 1 => HeapClass::ReferenceCounted,
         CoreType::Generic {
             ref name,
             ref type_args,

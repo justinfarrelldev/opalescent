@@ -781,7 +781,14 @@ fn codegen_guard_statement<'context>(
     error_binding: &str,
     else_body: &Stmt,
 ) -> Result<(), CodegenError> {
-    let value = codegen_expression(codegen_context, env, expression, None)?;
+    let (value, upgraded_type) =
+        match super::weak_references::guard_subject(codegen_context, env, expression)? {
+            Some((result, target_type)) => (result, Some(target_type)),
+            None => (
+                codegen_expression(codegen_context, env, expression, None)?,
+                None,
+            ),
+        };
     if value.is_struct_value() {
         let struct_value = value.into_struct_value();
         let field_count = struct_value.get_type().count_fields();
@@ -857,8 +864,9 @@ fn codegen_guard_statement<'context>(
                         0,
                         env.next_name("guard.ok").as_str(),
                     )?;
-                    let success_core_type =
-                        infer_guard_success_core_type(env, expression, success_value.get_type());
+                    let success_core_type = upgraded_type.unwrap_or_else(|| {
+                        infer_guard_success_core_type(env, expression, success_value.get_type())
+                    });
                     let normalized_success_value = if error_field_index == 2 {
                         if let CoreType::Array(ref element_core_type) = success_core_type {
                             if success_value.is_pointer_value() {

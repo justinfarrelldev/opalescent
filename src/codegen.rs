@@ -81,6 +81,7 @@ pub mod statements;
 pub mod string_ownership;
 pub mod types;
 pub mod values;
+mod weak_references;
 
 #[cfg(test)]
 mod native_assertion_tests;

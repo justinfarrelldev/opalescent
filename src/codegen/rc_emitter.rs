@@ -97,7 +97,24 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         &self,
         strong_ptr: PointerValue<'context>,
     ) -> Result<PointerValue<'context>, CodegenError> {
-        let function = self.declare_or_get_weak_alloc();
+        self.emit_weak_alloc_call(strong_ptr, "opal_weak_alloc")
+    }
+
+    /// Observe a managed string or a process-lifetime literal.
+    pub fn emit_weak_alloc_string(
+        &self,
+        string_ptr: PointerValue<'context>,
+    ) -> Result<PointerValue<'context>, CodegenError> {
+        self.emit_weak_alloc_call(string_ptr, "opal_weak_alloc_string")
+    }
+
+    /// Both weak allocators return an owned weak handle.
+    fn emit_weak_alloc_call(
+        &self,
+        strong_ptr: PointerValue<'context>,
+        symbol: &str,
+    ) -> Result<PointerValue<'context>, CodegenError> {
+        let function = self.declare_or_get_weak_alloc(symbol);
         let casted = self.cast_to_i8_ptr(strong_ptr, "weak.alloc.cast")?;
         let args: [BasicMetadataValueEnum<'context>; 1] = [casted.into()];
         let call_site = self.builder.build_call(function, &args, "weak.alloc")?;
@@ -221,8 +238,8 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
     }
 
     /// Declare or get the `opal_weak_alloc` function.
-    fn declare_or_get_weak_alloc(&self) -> inkwell::values::FunctionValue<'context> {
-        if let Some(existing) = self.module.get_function("opal_weak_alloc") {
+    fn declare_or_get_weak_alloc(&self, symbol: &str) -> inkwell::values::FunctionValue<'context> {
+        if let Some(existing) = self.module.get_function(symbol) {
             return existing;
         }
 
@@ -230,7 +247,7 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
         let fn_type = i8_ptr.fn_type(&[i8_ptr.into()], false);
         self.module
-            .add_function("opal_weak_alloc", fn_type, Some(Linkage::External))
+            .add_function(symbol, fn_type, Some(Linkage::External))
     }
 
     /// Declare or get the `opal_weak_upgrade` function.

@@ -107,6 +107,11 @@ void opal_string_release(char* value) {
     if (value && *opal_string_find_slot(value)) opal_rc_dec(value);
 }
 
+OpalWeakRef* opal_weak_alloc_string(char* value) {
+    if (value && *opal_string_find_slot(value)) return opal_weak_alloc(value);
+    return opal_weak_alloc_static_string(value);
+}
+
 void opal_string_drop_child(char* value, void*** stack, size_t* top, size_t* cap) {
     if (value && *opal_string_find_slot(value)) opal_rc_drop_child(value, stack, top, cap);
 }

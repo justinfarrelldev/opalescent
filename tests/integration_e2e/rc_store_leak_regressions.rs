@@ -233,6 +233,48 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_guard_upgrades_live_weak_values_and_observes_expiration() {
+    let source = include_str!("../../test-projects/perceus-weak-upgrade/src/main.op");
+    let result = execute_rc_store_case("perceus-weak-upgrade", "perceus_weak_upgrade.op", source)
+        .and_then(|stdout| {
+            assert_rc_store_balanced(&stdout, "perceus-weak-upgrade")?;
+            assert!(
+                stdout.contains("live: 2\n")
+                    && stdout.contains("expired:")
+                    && !stdout.contains("unexpected"),
+                "expected one live upgrade and one expiration: {stdout}"
+            );
+            parse_counter_line(&stdout, "arrays")
+        });
+    assert_eq!(
+        result,
+        Ok((2, 2, 0)),
+        "weak aliases must not keep either array alive at exit"
+    );
+}
+
+#[test]
+fn perceus_weak_string_observes_managed_and_static_lifetimes() {
+    let source = include_str!("../../test-projects/perceus-weak-strings/src/main.op");
+    let result = execute_rc_store_case("perceus-weak-strings", "perceus_weak_strings.op", source)
+        .and_then(|stdout| {
+            assert!(
+                stdout.contains("static: literal\n")
+                    && stdout.contains("live: managed 43\n")
+                    && stdout.contains("expired:")
+                    && !stdout.contains("unexpected"),
+                "weak references must preserve these three lifetime cases: {stdout}"
+            );
+            parse_metric(&stdout, "rc_store_live_heap_bytes=")
+        });
+    assert_eq!(
+        result,
+        Ok(0),
+        "the string and weak handle payloads must all be released"
+    );
+}
+
+#[test]
 fn perceus_owned_array_parameters_retain_instead_of_copying() {
     let source = include_str!("../../test-projects/perceus-owned-array-parameters/src/main.op");
     let result = execute_rc_store_case(

@@ -17,7 +17,7 @@ extern crate alloc;
 
 use super::control_flow::{GuardCheckRequest, GuardUsage};
 use super::helpers::{coerce_literal_to_expected, ensure_boolean_type};
-use super::{FallibleExpressionContext, FallibleExpressionInfo};
+use super::{FallibleExpressionContext, FallibleExpressionInfo, FallibleExpressionKind};
 use crate::ast::{AstNode, Expr, LabeledValue, LetBinding, Stmt};
 use crate::token::Span;
 use crate::type_system::checker::{ActiveGuardErrorBinding, TypeChecker};
@@ -52,9 +52,27 @@ struct GuardElseScopeRequest<'types, 'branch, 'binding, 'expected> {
     error_binding: Option<&'binding str>,
     pending_success_bindings: &'binding [String],
     allow_terminal_named_propagate: bool,
+    weak_upgrade: bool,
     usage: GuardUsage,
     success_type: &'types CoreType,
     expected_return: Option<&'expected [CoreType]>,
+}
+
+/// A statement guard cannot continue with an uninitialized strong result.
+fn weak_failure_exits(stmt: &Stmt) -> bool {
+    match *stmt {
+        Stmt::Return { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => true,
+        Stmt::Block { ref statements, .. } => statements.iter().any(weak_failure_exits),
+        Stmt::If {
+            ref then_branch,
+            ref else_branch,
+            ..
+        } => {
+            weak_failure_exits(then_branch)
+                && else_branch.as_deref().is_some_and(weak_failure_exits)
+        }
+        _ => false,
+    }
 }
 
 impl TypeChecker {
@@ -79,8 +97,16 @@ impl TypeChecker {
         let FallibleExpressionInfo {
             success_type,
             error_types: callee_error_types,
+            expression_kind,
             ..
         } = self.classify_fallible_expression(expr, FallibleExpressionContext::Guard)?;
+        let weak_upgrade = expression_kind == FallibleExpressionKind::WeakUpgrade;
+        if weak_upgrade && usage == GuardUsage::Statement && binding.name == "_" {
+            return Err(TypeError::ConstraintSolvingFailed {
+                reason: "weak guard requires a named strong success binding".to_owned(),
+                span: TypeError::span_from_span(binding.span),
+            });
+        }
 
         if let Some(annotated_type_ast) = binding.annotation {
             let annotated_type = self.native_annotation_type(annotated_type_ast)?;
@@ -107,6 +133,7 @@ impl TypeChecker {
             error_binding,
             pending_success_bindings: pending_success_bindings.as_slice(),
             allow_terminal_named_propagate: false,
+            weak_upgrade,
             usage,
             success_type: &success_type,
             expected_return,
@@ -165,6 +192,7 @@ impl TypeChecker {
             error_binding: Some(error_binding),
             pending_success_bindings: pending_success_bindings.as_slice(),
             allow_terminal_named_propagate: true,
+            weak_upgrade: false,
             usage: GuardUsage::Statement,
             success_type: &success_type_fallback,
             expected_return,
@@ -184,6 +212,7 @@ impl TypeChecker {
             error_binding,
             pending_success_bindings,
             allow_terminal_named_propagate,
+            weak_upgrade,
             usage,
             success_type,
             expected_return,
@@ -227,15 +256,26 @@ impl TypeChecker {
                 });
         }
 
-        let else_result = self.type_check_guard_else_branch(
-            else_branch,
-            callee_error_types,
-            error_binding,
-            allow_terminal_named_propagate,
-            usage,
-            success_type,
-            expected_return,
-        );
+        let else_result = if weak_upgrade && usage == GuardUsage::Statement {
+            if weak_failure_exits(else_branch) {
+                self.type_check_stmt_with_return(else_branch, expected_return)
+                    .map(|()| GuardElseOutcome::ControlFlow)
+            } else {
+                Err(TypeError::GuardErrorClauseMissingTerminal {
+                    clause_span: TypeError::span_from_span(else_branch.span()),
+                })
+            }
+        } else {
+            self.type_check_guard_else_branch(
+                else_branch,
+                callee_error_types,
+                error_binding,
+                allow_terminal_named_propagate,
+                usage,
+                success_type,
+                expected_return,
+            )
+        };
 
         if error_binding.is_some() {
             let popped_error_binding = self.context.active_guard_error_bindings.pop();

@@ -121,6 +121,9 @@ pub fn codegen_call_expression<'context>(
     }
     if let Expr::Identifier { ref name, .. } = *callee {
         let imported_name = env.imported_functions.get(name).cloned();
+        if imported_name.as_deref() == Some("weak_ref") {
+            return super::weak_references::create(codegen_context, env, args, expected_type);
+        }
         if imported_name.as_deref() == Some("attach_text") && !env.variables.contains_key(name) {
             return super::native_attachments::lower(codegen_context, env, args);
         }
@@ -784,23 +787,14 @@ pub fn codegen_guard_expression<'context>(
     else_branch: &Stmt,
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let value = if let Expr::Call {
-        ref callee,
-        ref args,
-        ..
-    } = *guarded_expr
-    {
-        codegen_call_expression(
-            codegen_context,
-            env,
-            callee.as_ref(),
-            None,
-            args.as_slice(),
-            expected_type,
-        )?
-    } else {
-        codegen_expression(codegen_context, env, guarded_expr, expected_type)?
-    };
+    let (value, upgraded_type) =
+        match super::weak_references::guard_subject(codegen_context, env, guarded_expr)? {
+            Some((result, target)) => (result, Some(target)),
+            None => (
+                codegen_expression(codegen_context, env, guarded_expr, expected_type)?,
+                None,
+            ),
+        };
     if value.is_struct_value() {
         let struct_value = value.into_struct_value();
         let field_count = struct_value.get_type().count_fields();
@@ -823,9 +817,12 @@ pub fn codegen_guard_expression<'context>(
                     )));
                 };
 
-                let binding_core_type = expected_type.cloned().unwrap_or_else(|| {
-                    infer_guard_binding_core_type(env, guarded_expr, success_value.get_type())
-                });
+                let weak_guard = upgraded_type.is_some();
+                let binding_core_type = upgraded_type
+                    .or_else(|| expected_type.cloned())
+                    .unwrap_or_else(|| {
+                        infer_guard_binding_core_type(env, guarded_expr, success_value.get_type())
+                    });
                 let normalized_success_value = normalize_guard_success_value_for_core_type(
                     codegen_context,
                     env,
@@ -922,6 +919,14 @@ pub fn codegen_guard_expression<'context>(
                     raw_else_value,
                     &binding_core_type,
                 )?;
+                if weak_guard {
+                    super::weak_references::retain_fallback_if_borrowed(
+                        codegen_context,
+                        &binding_core_type,
+                        expr,
+                        else_value,
+                    )?;
+                }
                 let else_end = codegen_context.builder.get_insert_block().ok_or_else(|| {
                     CodegenError::new(String::from("guard expression else block missing"))
                 })?;
