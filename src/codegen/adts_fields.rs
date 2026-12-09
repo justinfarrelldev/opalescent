@@ -28,7 +28,7 @@ pub(super) fn lower_product_fields<'context>(
         .map(|field| (field.name.as_str(), &field.value))
         .collect::<BTreeMap<_, _>>();
     let mut values = Vec::with_capacity(layout.len());
-    env.scope_stack.push(Vec::new());
+    let _provisional_scope = env.enter_scope();
     for field in layout {
         let (field_name, field_type) = (&field.0, &field.1);
         let expr = field_map.get(field_name.as_str()).copied().ok_or_else(|| {

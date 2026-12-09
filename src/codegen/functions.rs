@@ -147,7 +147,7 @@ pub fn codegen_function_declaration<'context>(
             .ok_or_else(|| CodegenError::new("missing function parameter"))?;
         let borrowed = parameter.borrow_kind != BorrowKind::Owned;
         let alloca = if borrowed {
-            value.into_pointer_value()
+            crate::codegen::binding_store::load_borrowed_address(codegen_context, value)?
         } else {
             codegen_context
                 .builder

@@ -1,0 +1,17 @@
+import weak_ref from standard
+
+let expired = f(): Weak<string> =>
+    let source = 'expired:{5 + 4}'
+    return weak_ref(source)
+
+##
+    Description: A named guard result is initialized on both paths and owns a separate reference.
+##
+entry main = f(): void =>
+    let selected = 'fallback:{3 + 4}'
+    let mutable result = guard expired() into selected else selected
+    print(result)
+    result = 'replace:{2 + 6}'
+    print(selected)
+    print(result)
+    return void

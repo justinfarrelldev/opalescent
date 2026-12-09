@@ -20,7 +20,7 @@ use crate::codegen::binding_store::{
 use crate::codegen::context::CodegenContext;
 use crate::codegen::control_flow::{
     codegen_if_statement, codegen_loop_expression_into_slots, codegen_loop_statement,
-    codegen_return_statement,
+    codegen_return_statement_reusing,
 };
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::build_error_aggregate;
@@ -43,6 +43,7 @@ use inkwell::values::{BasicValue, FunctionValue};
 #[doc = "Expression and annotation type inference helpers for statement lowering."]
 pub(super) mod inference;
 mod local;
+pub(super) use self::local::codegen_initializer;
 use self::local::codegen_let_statement;
 #[path = "statements/runtime_type_info.rs"]
 #[doc = "Runtime return and guard-success type mapping helpers for statement lowering."]
@@ -148,9 +149,15 @@ pub(super) fn codegen_statement_on_edge<'context>(
         } => {
             codegen_guard_error_propagation_statement(codegen_context, env, error_binding.as_str())
         }
-        Stmt::Return { ref values, .. } => {
-            codegen_return_statement(codegen_context, env, values.as_slice())
-        }
+        Stmt::Return { ref values, .. } => codegen_return_statement_reusing(
+            codegen_context,
+            env,
+            values.as_slice(),
+            crate::type_system::rc_analysis::ReuseSources {
+                before: inherited,
+                after: inherited,
+            },
+        ),
         Stmt::Block { ref statements, .. } => {
             let _block_scope_depth = env.enter_scope();
             let analysis =
@@ -168,6 +175,13 @@ pub(super) fn codegen_statement_on_edge<'context>(
                         env,
                         binding,
                         initializer.as_ref(),
+                        candidates,
+                    )?;
+                } else if let &Stmt::Return { ref values, .. } = statement {
+                    codegen_return_statement_reusing(
+                        codegen_context,
+                        env,
+                        values.as_slice(),
                         candidates,
                     )?;
                 } else if matches!(*statement, Stmt::Block { .. } | Stmt::If { .. }) {
@@ -238,15 +252,7 @@ fn codegen_discarded_expression<'context>(
 }
 
 pub(crate) fn unwind_scope_without_cleanup<'context>(env: &mut CodegenEnv<'context>) {
-    let Some(scope_bindings) = env.scope_stack.pop() else {
-        return;
-    };
-
-    for binding_name in scope_bindings.into_iter().rev() {
-        let _removed_binding = env.variables.remove(binding_name.as_str());
-        let _removed_indices = env.variable_field_indices.remove(binding_name.as_str());
-        let _removed_aliases = env.variable_field_aliases.remove(binding_name.as_str());
-    }
+    env.discard_scope();
 }
 
 /// Lower a destructuring `let` from a loop expression or ordinary multi-return call.
@@ -259,6 +265,7 @@ fn codegen_let_destructure_statement<'context>(
     if let Expr::Loop { ref body, .. } = *initializer {
         let mut slots = Vec::new();
         let mut labels = Vec::new();
+        let mut staged_bindings = Vec::new();
         for binding in bindings {
             let binding_type = if let Some(annotation) = binding.type_annotation.as_ref() {
                 inference::lower_let_annotation(env, annotation)?
@@ -282,37 +289,37 @@ fn codegen_let_destructure_statement<'context>(
                     .clone()
                     .unwrap_or_else(|| binding.name.clone()),
             );
-            env.variables.insert(
-                binding.name.clone(),
-                VariableBinding {
-                    alloca,
-                    core_type: binding_type.clone(),
-                    length: None,
-                    capacity: None,
-                    is_mutable: binding.is_mutable,
-                },
-            );
-            env.register_scope_binding(binding.name.as_str());
-            if binding_type == CoreType::String
+            let is_malloc_string = binding_type == CoreType::String
                 && infer_loop_break_binding_requires_malloc_string_cleanup(
                     codegen_context,
                     env,
                     body.as_ref(),
                     bindings,
                     binding.name.as_str(),
-                )
-            {
+                );
+            staged_bindings.push((
+                binding,
+                VariableBinding {
+                    alloca,
+                    core_type: binding_type,
+                    length: None,
+                    capacity: None,
+                    is_mutable: binding.is_mutable,
+                },
+                is_malloc_string,
+            ));
+        }
+
+        codegen_loop_expression_into_slots(codegen_context, env, body.as_ref(), &slots, &labels)?;
+        for (binding, value, is_malloc_string) in staged_bindings {
+            env.prepare_binding_shadow(&binding.name);
+            env.variables.insert(binding.name.clone(), value);
+            env.register_scope_binding(binding.name.as_str());
+            if is_malloc_string {
                 mark_binding_malloc_string_cleanup(env, binding.name.as_str());
             }
         }
-
-        return codegen_loop_expression_into_slots(
-            codegen_context,
-            env,
-            body.as_ref(),
-            slots.as_slice(),
-            labels.as_slice(),
-        );
+        return Ok(());
     }
 
     let (callee, args) = match *initializer {
@@ -358,6 +365,8 @@ fn codegen_let_destructure_statement<'context>(
         )));
     }
 
+    // Evaluate before publishing outputs that may shadow operand bindings.
+    let aggregate = codegen_expression(codegen_context, env, initializer, None)?;
     for (binding, binding_type) in bindings.iter().zip(return_types.iter()) {
         let storage_type = if let Some(annotation) = binding.type_annotation.as_ref() {
             inference::lower_let_annotation(env, annotation)?
@@ -371,6 +380,7 @@ fn codegen_let_destructure_statement<'context>(
         codegen_context
             .builder
             .build_store(alloca, slot_type.const_zero())?;
+        env.prepare_binding_shadow(&binding.name);
         env.variables.insert(
             binding.name.clone(),
             VariableBinding {
@@ -387,7 +397,6 @@ fn codegen_let_destructure_statement<'context>(
         }
     }
 
-    let aggregate = codegen_expression(codegen_context, env, initializer, None)?;
     let struct_value = if aggregate.is_struct_value() {
         aggregate.into_struct_value()
     } else {
@@ -768,10 +777,7 @@ fn codegen_assignment<'context>(
                 )));
             }
             let binding_type = binding_snapshot.core_type.clone();
-            let owns_target = env
-                .scope_stack
-                .iter()
-                .any(|scope| scope.iter().any(|local| local == name));
+            let owns_target = env.scope_stack.iter().any(|scope| scope.contains(name));
             let overwrite = owns_target.then_some((name.as_str(), binding_snapshot.alloca));
             let rhs_value = local::codegen_initializer(
                 codegen_context,
@@ -1024,7 +1030,8 @@ fn codegen_guard_statement<'context>(
                 let _store_err = codegen_context
                     .builder
                     .build_store(error_alloca, error_value)?;
-                let previous_error_binding = env.variables.insert(
+                env.prepare_binding_shadow(error_binding);
+                env.variables.insert(
                     error_binding.to_owned(),
                     VariableBinding {
                         alloca: error_alloca,
@@ -1060,12 +1067,6 @@ fn codegen_guard_statement<'context>(
                     unwind_scope_without_cleanup(env);
                 }
 
-                if let Some(previous) = previous_error_binding {
-                    env.variables.insert(error_binding.to_owned(), previous);
-                } else {
-                    let _: Option<_> = env.variables.remove(error_binding);
-                }
-
                 if let Some(block) = codegen_context.builder.get_insert_block() {
                     if block.get_terminator().is_none() {
                         let _jump_merge = codegen_context
@@ -1081,6 +1082,7 @@ fn codegen_guard_statement<'context>(
                         .zip(success_slots.iter())
                         .zip(success_slot_types.iter())
                     {
+                        env.prepare_binding_shadow(&binding.name);
                         env.variables.insert(
                             binding.name.clone(),
                             VariableBinding {
@@ -1099,6 +1101,7 @@ fn codegen_guard_statement<'context>(
                             "guard success binding slot missing in bound guard path",
                         )));
                     };
+                    env.prepare_binding_shadow(success_binding_name);
                     env.variables.insert(
                         success_binding_name.to_owned(),
                         VariableBinding {
@@ -1124,6 +1127,7 @@ fn codegen_guard_statement<'context>(
             .build_alloca(value.get_type(), success_name)?;
         let _store_instruction = codegen_context.builder.build_store(alloca, value)?;
 
+        env.prepare_binding_shadow(success_name);
         env.variables.insert(
             success_name.to_owned(),
             VariableBinding {

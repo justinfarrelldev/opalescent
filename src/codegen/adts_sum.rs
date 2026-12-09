@@ -137,7 +137,7 @@ pub fn codegen_sum_variant_constructor<'context>(
         )?;
         // Keep provisional array owners live until all payload initializers succeed.
         if owns_payload {
-            env.scope_stack.push(Vec::new());
+            let _provisional_scope = env.enter_scope();
         }
         for (field_index, &(ref field_name, ref field_type)) in field_layout.iter().enumerate() {
             let Some(constructor_field) = fields.iter().find(|field| field.name == *field_name)

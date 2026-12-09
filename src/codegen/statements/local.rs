@@ -51,6 +51,8 @@ pub(super) fn codegen_let_statement<'context>(
     let alloca = codegen
         .builder
         .build_alloca(llvm_type, binding.name.as_str())?;
+    let retain = initializer.is_some_and(|expression| value_expr_is_borrowed(env, expression));
+    env.prepare_binding_shadow(&binding.name);
     env.variables.insert(
         binding.name.clone(),
         VariableBinding {
@@ -68,7 +70,6 @@ pub(super) fn codegen_let_statement<'context>(
         {
             mark_binding_malloc_string_cleanup(env, binding.name.as_str());
         }
-        let retain = value_expr_is_borrowed(env, expression);
         initialize_binding_value(
             codegen,
             env,
@@ -84,7 +85,7 @@ pub(super) fn codegen_let_statement<'context>(
 
 /// Lower a root allocation with the dead owners proved by analysis, or with
 /// the old value of a slot that the assignment is about to overwrite.
-pub(super) fn codegen_initializer<'context>(
+pub(in crate::codegen) fn codegen_initializer<'context>(
     codegen: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     expr: &Expr,

@@ -18,7 +18,6 @@ use crate::type_system::types::CoreType;
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 use inkwell::AddressSpace;
 use inkwell::types::BasicType;
@@ -26,10 +25,39 @@ use inkwell::types::BasicType;
 pub(crate) const MALLOC_STRING_CLEANUP_KEY: &str = "__opal_cleanup_kind__";
 pub(crate) const MALLOC_STRING_CLEANUP_VALUE: &str = "malloc_string";
 
+/// Ownership and visibility state for one lexical frame.
+#[derive(Clone, Debug, Default)]
+pub struct OwnershipFrame<'context> {
+    /// Owned binding names in creation order.
+    bindings: Vec<String>,
+    /// Hidden outer bindings, restored when this frame is left.
+    shadows: BTreeMap<String, ShadowedSlot<'context>>,
+}
+
+/// Storage and field metadata of an outer binding hidden by a declaration.
+#[derive(Clone, Debug)]
+struct ShadowedSlot<'context> {
+    /// The original storage and type, not a second ownership reference.
+    binding: crate::codegen::expressions::VariableBinding<'context>,
+    /// Field access metadata of the original value.
+    field_indices: Option<BTreeMap<String, u32>>,
+    /// Field and cleanup annotations of the original value.
+    field_aliases: Option<BTreeMap<String, String>>,
+    /// Resource cleanup registered for this particular slot, if any.
+    using_cleanup: Option<crate::codegen::expressions::UsingCleanupObligation<'context>>,
+}
+
+impl OwnershipFrame<'_> {
+    /// Test whether this frame owns the visible binding name.
+    pub fn contains(&self, name: &str) -> bool {
+        self.bindings.iter().any(|binding| binding == name)
+    }
+}
+
 impl<'context> CodegenEnv<'context> {
     #[must_use]
     pub fn enter_scope(&mut self) -> usize {
-        self.scope_stack.push(Vec::new());
+        self.scope_stack.push(OwnershipFrame::default());
         self.scope_stack.len()
     }
 
@@ -39,14 +67,86 @@ impl<'context> CodegenEnv<'context> {
     }
 
     pub fn register_scope_binding(&mut self, name: &str) {
-        let Some(scope_bindings) = self.scope_stack.last_mut() else {
+        let Some(frame) = self.scope_stack.last_mut() else {
             return;
         };
-        if !scope_bindings
+        if !frame.contains(name) {
+            frame.bindings.push(name.to_owned());
+        }
+    }
+
+    /// Preserve the previous owner before publishing a scoped declaration.
+    pub(super) fn prepare_binding_shadow(&mut self, name: &str) {
+        let Some(redeclared) = self.scope_stack.last().map(|frame| frame.contains(name)) else {
+            return;
+        };
+        let Some(previous_binding) = self.variables.remove(name) else {
+            return;
+        };
+        let using_cleanup = self
+            .using_cleanup_obligations
             .iter()
-            .any(|binding_name| binding_name == name)
-        {
-            scope_bindings.push(name.to_owned());
+            .rposition(|obligation| obligation.binding_name == name)
+            .map(|index| self.using_cleanup_obligations.remove(index));
+        let saved = ShadowedSlot {
+            binding: previous_binding,
+            field_indices: self.variable_field_indices.remove(name),
+            field_aliases: self.variable_field_aliases.remove(name),
+            using_cleanup,
+        };
+        if redeclared {
+            // A same-frame declaration ends visibility, not ownership. Keep
+            // the old slot independently tracked until that frame is cleaned.
+            let hidden = self.next_name("__opal_shadow_owner");
+            if let Some(old_name) = self.scope_stack.last_mut().and_then(|frame| {
+                frame
+                    .bindings
+                    .iter_mut()
+                    .find(|binding| binding.as_str() == name)
+            }) {
+                // Preserve creation order: the new declaration is appended by
+                // its caller; the hidden binding keeps its old position.
+                old_name.clone_from(&hidden);
+            }
+            self.restore_shadowed_slot(hidden, saved);
+        } else if let Some(frame) = self.scope_stack.last_mut() {
+            frame.shadows.insert(name.to_owned(), saved);
+        }
+    }
+
+    /// Drop only compiler metadata on an already-terminated control-flow edge.
+    pub(super) fn discard_scope(&mut self) {
+        if let Some(frame) = self.scope_stack.pop() {
+            for name in frame.bindings {
+                self.variables.remove(&name);
+                self.variable_field_indices.remove(&name);
+                self.variable_field_aliases.remove(&name);
+                self.using_cleanup_obligations
+                    .retain(|obligation| obligation.binding_name != name);
+            }
+            self.restore_frame_shadows(frame.shadows);
+        }
+    }
+
+    /// Publish storage and field metadata again once an inner binding is gone.
+    fn restore_shadowed_slot(&mut self, name: String, saved: ShadowedSlot<'context>) {
+        if let Some(indices) = saved.field_indices {
+            self.variable_field_indices.insert(name.clone(), indices);
+        }
+        if let Some(aliases) = saved.field_aliases {
+            self.variable_field_aliases.insert(name.clone(), aliases);
+        }
+        if let Some(mut obligation) = saved.using_cleanup {
+            obligation.binding_name.clone_from(&name);
+            self.using_cleanup_obligations.push(obligation);
+        }
+        self.variables.insert(name, saved.binding);
+    }
+
+    /// Restore the enclosing scope's view after leaving a lexical frame.
+    fn restore_frame_shadows(&mut self, shadows: BTreeMap<String, ShadowedSlot<'context>>) {
+        for (name, saved) in shadows {
+            self.restore_shadowed_slot(name, saved);
         }
     }
 
@@ -292,11 +392,11 @@ impl<'context> CodegenEnv<'context> {
         transferred_names: &[String],
         primary_cleanup_error: Option<inkwell::values::PointerValue<'context>>,
     ) -> Result<(), CodegenError> {
-        let Some(scope_bindings) = self.scope_stack.pop() else {
+        let Some(frame) = self.scope_stack.pop() else {
             return Ok(());
         };
 
-        for binding_name in scope_bindings.into_iter().rev() {
+        for binding_name in frame.bindings.into_iter().rev() {
             self.release_using_cleanup_obligation(
                 codegen_context,
                 binding_name.as_str(),
@@ -309,6 +409,7 @@ impl<'context> CodegenEnv<'context> {
                 transferred_names,
             )?;
         }
+        self.restore_frame_shadows(frame.shadows);
         Ok(())
     }
 
@@ -341,10 +442,29 @@ impl<'context> CodegenEnv<'context> {
         transferred_names: &[String],
         primary_cleanup_error: Option<inkwell::values::PointerValue<'context>>,
     ) -> Result<(), CodegenError> {
+        // Normalizing one name to its current slot distinguishes a returned
+        // shadow from an outer owner that becomes visible during unwinding.
+        let transferred_slots: Vec<_> = transferred_names
+            .iter()
+            .filter_map(|name| {
+                self.variables
+                    .get(name)
+                    .map(|binding| (name, binding.alloca))
+            })
+            .collect();
         while self.scope_stack.len() > target_depth {
+            let active_transfers: Vec<_> = transferred_slots
+                .iter()
+                .filter(|&&(name, slot)| {
+                    self.variables
+                        .get(name)
+                        .is_some_and(|binding| binding.alloca == slot)
+                })
+                .map(|&(name, _)| name.clone())
+                .collect();
             self.exit_scope_cleanup_with_error_slot(
                 codegen_context,
-                transferred_names,
+                &active_transfers,
                 primary_cleanup_error,
             )?;
         }
@@ -391,12 +511,10 @@ pub(crate) fn cleanup_return_scopes_preserving_codegen_env<'context>(
     let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
 
     let args_binding_is_unregistered = env.variables.contains_key("args")
-        && !env
-            .scope_stack
-            .iter()
-            .any(|scope| scope.iter().any(|binding_name| binding_name == "args"));
+        && !env.scope_stack.iter().any(|scope| scope.contains("args"));
     if args_binding_is_unregistered {
-        env.scope_stack.push(vec![String::from("args")]);
+        let _args_scope = env.enter_scope();
+        env.register_scope_binding("args");
     }
 
     let cleanup_result = cleanup_scopes_to_depth_with_malloc_string_release(
@@ -436,12 +554,10 @@ pub(crate) fn cleanup_return_scopes_preserving_codegen_env_with_error<'context>(
     let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
 
     let args_binding_is_unregistered = env.variables.contains_key("args")
-        && !env
-            .scope_stack
-            .iter()
-            .any(|scope| scope.iter().any(|binding_name| binding_name == "args"));
+        && !env.scope_stack.iter().any(|scope| scope.contains("args"));
     if args_binding_is_unregistered {
-        env.scope_stack.push(vec![String::from("args")]);
+        let _args_scope = env.enter_scope();
+        env.register_scope_binding("args");
     }
 
     let cleanup_result = cleanup_scopes_to_depth_with_error_slot(

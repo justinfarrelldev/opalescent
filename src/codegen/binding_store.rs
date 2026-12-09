@@ -144,6 +144,26 @@ pub(crate) fn binding_requires_rc_cleanup(
             if type_args.is_empty() && codegen.is_managed_nominal(name))
 }
 
+/// Decode a second-class parameter without acquiring ownership of the value.
+/// The parameter stores only the raw caller address. Loading through that
+/// address reads or writes the caller's slot, never a shallow local copy.
+pub(crate) fn load_borrowed_address<'context>(
+    codegen: &CodegenContext<'context>,
+    argument: BasicValueEnum<'context>,
+) -> Result<inkwell::values::PointerValue<'context>, CodegenError> {
+    if !argument.is_pointer_value() {
+        return Err(CodegenError::new(
+            "borrowed parameter requires a raw address",
+        ));
+    }
+    let slot = codegen
+        .builder
+        .build_alloca(argument.get_type(), "borrow.address")?;
+    codegen.builder.build_store(slot, argument)?;
+    let address = codegen.builder.build_load(slot, "borrow.address.load")?;
+    Ok(address.into_pointer_value())
+}
+
 /// A slot or field read borrows its storage. A lazy module accessor, despite
 /// being spelled as an identifier, returns a new owned reference.
 pub(crate) fn value_expr_is_borrowed(env: &CodegenEnv<'_>, mut expr: &crate::ast::Expr) -> bool {

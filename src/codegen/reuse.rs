@@ -30,7 +30,7 @@ pub(super) fn local_slot<'context>(
         (env.scope_stack
             .iter()
             .rev()
-            .any(|scope| scope.iter().any(|local| local == name))
+            .any(|scope| scope.contains(name))
             && &binding.core_type == target_type)
             .then_some(binding.alloca)
     })

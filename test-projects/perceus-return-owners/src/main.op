@@ -1,0 +1,23 @@
+let build = f(): int64[] =>
+    let donor: int64[] = [11]
+    print(donor.length)
+    return [22]
+
+let try_pair = f(): left: int64[], right: int64 errors IndexOutOfBoundsError =>
+    let empty: int64[] = []
+    return left: [55], right: propagate empty.at(0)
+
+let use_pair = f(): int64 errors IndexOutOfBoundsError =>
+    let left, right = propagate try_pair()
+    print(left.length)
+    return right
+
+##
+    Description: Allocating returns donate dead storage and roll back already evaluated results on failure.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let built = build()
+    print(propagate built.at(0))
+    let recovered: int64 = guard use_pair() into value: int64 else -1
+    print(recovered)
+    return void

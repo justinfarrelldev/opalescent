@@ -131,7 +131,7 @@ pub struct CodegenEnv<'context> {
     /// Every lexical `let`, destructure, or guard binding inserted into `variables` must also be
     /// registered here via `register_scope_binding`, unless the entry is explicitly a
     /// function/global/non-owned binding that should not participate in scope-exit cleanup.
-    pub scope_stack: Vec<Vec<String>>,
+    pub scope_stack: Vec<crate::codegen::scope_tracker::OwnershipFrame<'context>>,
     pub using_cleanup_obligations: Vec<UsingCleanupObligation<'context>>,
     pub loop_stack: Vec<LoopContext<'context>>,
     pub current_function_return_types: Vec<Vec<CoreType>>,

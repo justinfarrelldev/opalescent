@@ -1,0 +1,24 @@
+let take_first = f(): string =>
+    let items: string[] = ['text:{21 + 1}']
+    for text in items:
+        return text
+    return 'empty'
+
+##
+    Description: Loop snapshots and per-iteration bindings own values until their exit edges.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    for value in [11, 12]:
+        print(value)
+    let mutable values: int64[] = [21, 22]
+    for value in values:
+        print(value)
+        values = [80, 81]
+        values = [90, 91]
+    print(propagate values.at(0))
+    let first = take_first()
+    print(first)
+    for text in ['stop:{5 + 1}']:
+        print(text)
+        break
+    return void

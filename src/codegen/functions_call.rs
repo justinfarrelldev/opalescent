@@ -822,21 +822,6 @@ pub fn codegen_guard_expression<'context>(
                     success_value,
                     &binding_core_type,
                 )?;
-                let binding_alloca = codegen_context.builder.build_alloca(
-                    normalized_success_value.get_type(),
-                    env.next_name("guard.bind").as_str(),
-                )?;
-                env.variables.insert(
-                    binding_name.to_owned(),
-                    VariableBinding {
-                        alloca: binding_alloca,
-                        core_type: binding_core_type.clone(),
-                        length: None,
-                        capacity: None,
-                        is_mutable: false,
-                    },
-                );
-
                 let current_fn = current_function(codegen_context)?;
                 let success_block = codegen_context
                     .context
@@ -882,9 +867,6 @@ pub fn codegen_guard_expression<'context>(
                 if let Some(flag) = using_cleanup_success_flag {
                     mark_using_cleanup_success(codegen_context, flag)?;
                 }
-                codegen_context
-                    .builder
-                    .build_store(binding_alloca, normalized_success_value)?;
                 let success_end = codegen_context.builder.get_insert_block().ok_or_else(|| {
                     CodegenError::new(String::from("guard expression success block missing"))
                 })?;
@@ -935,7 +917,36 @@ pub fn codegen_guard_expression<'context>(
                     (&normalized_success_value, success_end),
                     (&else_value, else_end),
                 ]);
-                return Ok(phi.as_basic_value());
+                let result = phi.as_basic_value();
+                if binding_name != "_" {
+                    // The name is visible after the expression, so it owns
+                    // the selected value on both the success and fallback
+                    // edges. Do not hide a prior name before evaluating else.
+                    let alloca = codegen_context
+                        .builder
+                        .build_alloca(result.get_type(), "guard.bind")?;
+                    env.prepare_binding_shadow(binding_name);
+                    env.variables.insert(
+                        binding_name.to_owned(),
+                        VariableBinding {
+                            alloca,
+                            core_type: binding_core_type,
+                            length: None,
+                            capacity: None,
+                            is_mutable: false,
+                        },
+                    );
+                    env.register_scope_binding(binding_name);
+                    super::binding_store::initialize_binding_value(
+                        codegen_context,
+                        env,
+                        binding_name,
+                        result,
+                        "guard.bind",
+                        true,
+                    )?;
+                }
+                return Ok(result);
             }
         }
     }

@@ -52,7 +52,7 @@ impl<'ast> RcAnalysis<'ast> {
             .map(|&name| (name, OwnerOrigin::Inherited))
             .collect();
         let mut uses = BTreeMap::new();
-        let mut captured = BTreeSet::new();
+        let mut obscured_owners = BTreeSet::new();
         let mut following = BTreeMap::new();
         let mut previous = None;
         let mut first = None;
@@ -103,10 +103,10 @@ impl<'ast> RcAnalysis<'ast> {
                 }
                 _ => {}
             }
-            visit_statement(statement, false, &mut |name, inside_closure| {
+            visit_statement(statement, false, &mut |name, obscured| {
                 uses.insert(name, index);
-                if inside_closure {
-                    captured.insert(name);
+                if obscured {
+                    obscured_owners.insert(name);
                 }
             });
         }
@@ -114,7 +114,7 @@ impl<'ast> RcAnalysis<'ast> {
         let mut reuse_sources: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
         let mut dead_on_exit: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
         for (name, origin) in locals {
-            if captured.contains(name) {
+            if obscured_owners.contains(name) {
                 continue;
             }
             let last_read = uses.get(name).copied();
@@ -347,11 +347,14 @@ fn visit_expression<'ast>(
         }
         Expr::Guard {
             expr: guarded,
+            binding_name,
             else_branch,
             ..
         } => {
             visit_expression(guarded, closure, visit);
             visit_statement(else_branch, closure, visit);
+            // Evaluation publishes a new binding that can shadow a donor.
+            visit(binding_name, true);
         }
         Expr::Propagate { call, cause, .. } => {
             visit_expression(call, closure, visit);

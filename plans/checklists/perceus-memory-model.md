@@ -40,7 +40,11 @@
   - [x] A compiled 32,768-edge record/array chain drops iteratively, and observed nominal payloads preserve identity/expiration with balanced allocation counters.
   - [x] Large-variant TDD: the fixed 64-byte buffer produced a native crash. Construction, projection, and destruction now use the same concrete variant field layout; the focused project reads `1 10 52` and releases its array.
   - [x] Shadow and iteration TDD in isolation: name shadowing hid an outer owner and early return failed compilation; array iteration misread literal storage or borrowed a returned string. Binding-scoped unwind and retained iterable snapshots passed all 22 focused cases.
-  - [ ] Pass the main-tree gates for variant layout and lexical ownership; finish native artifact audit.
+  - [x] `aa21dab` passed the unchanged hook (287 E2E). Managed sum allocation uses the concrete payload shape while retaining the tag and RC-header ABI.
+  - [x] Return TDD: a fallible tuple leaked its first array and used four allocations with no reuse. Successful allocating returns now donate storage; failed tuples release provisional operands (3 allocations / 3 releases).
+  - [x] Native parameter IR initially released nominal/weak arguments without retaining them. It now shows two owned retains and releases, two loads for the borrowed slot, and no reference ownership for that borrow. Negative cases exercise borrow return, local/array storage, capture, and call-site overlap.
+  - [x] Named expression guards formerly exposed an uninitialized alias on fallback. Scoped ownership on both edges preserves the earlier alias during fallback evaluation and balances all allocations.
+  - [ ] Main-tree gate for lexical, return, and native parameter ownership; final conformance review.
 - [ ] Keep baseline test projects working; run focused and full gates.
 - [ ] Thorough self-review and matching independent Sol conformance reviews.
 - [ ] Atomic commits through unchanged hook; clean every five Cargo builds.

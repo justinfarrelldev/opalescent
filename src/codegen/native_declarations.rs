@@ -140,7 +140,7 @@ fn bind_parameters<'context>(
         })?;
         let borrowed = parameter.borrow_kind != BorrowKind::Owned;
         let slot = if borrowed {
-            argument.into_pointer_value()
+            crate::codegen::binding_store::load_borrowed_address(codegen, argument)?
         } else {
             codegen
                 .builder
@@ -167,7 +167,7 @@ fn bind_parameters<'context>(
                 &parameter.name,
                 argument,
                 "native parameter",
-                matches!(*core, CoreType::String | CoreType::Array(_)),
+                true,
             )?;
         }
     }

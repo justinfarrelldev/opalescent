@@ -22,6 +22,41 @@ fn run_binary_with_timeout(
 }
 
 #[test]
+fn perceus_second_class_reference_cannot_escape() {
+    let cases = [
+        (
+            "return",
+            "let leak = f(ref values: int64[]): int64[] =>\n    return values\n",
+        ),
+        (
+            "store in a local",
+            "let leak = f(ref values: int64[]): void =>\n    let alias = values\n    return void\n",
+        ),
+        (
+            "store in an array",
+            "let leak = f(ref values: int64[]): void =>\n    let aliases = [values]\n    return void\n",
+        ),
+        (
+            "closure capture",
+            "let leak = f(ref values: int64[]): void =>\n    let reader = f(): int64 =>\n        return values.length\n    return void\n",
+        ),
+    ];
+    for (label, definition) in cases {
+        let source = format!(
+            "{definition}\n##\n    Description: A borrowed parameter cannot escape into an owned value.\n##\nentry main = f(): void =>\n    return void\n"
+        );
+        let context = inkwell::context::Context::create();
+        let failure = compile_to_module(&context, Path::new("perceus_borrow_escape.op"), &source)
+            .expect_err("second-class reference escape must be rejected");
+        let diagnostic = format!("{failure:?}");
+        assert!(
+            diagnostic.contains("TypeChecker") && diagnostic.contains("second-class borrow"),
+            "{label}: expected the borrow escape diagnosis, got {diagnostic}"
+        );
+    }
+}
+
+#[test]
 fn perceus_rejects_borrows_of_two_names_for_the_same_payload() {
     let source = include_str!("../../test-projects/perceus-payload-alias/src/main.op");
     let context = inkwell::context::Context::create();

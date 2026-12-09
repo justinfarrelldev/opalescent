@@ -244,6 +244,91 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_for_loop_owns_its_snapshot_and_live_iteration() {
+    let source = include_str!("../../test-projects/perceus-iterator-owners/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-iterator-owners",
+        "perceus_iterator_owners.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("11\n12\n21\n22\n90\ntext:22\nstop:6\n"),
+            "the snapshot and returned element must remain independently alive: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-iterator-owners")
+    });
+    assert_eq!(
+        result,
+        Ok(()),
+        "fallthrough, break and return must each release the right loop owners"
+    );
+}
+
+#[test]
+fn perceus_shadowed_owners_release_by_binding_not_name() {
+    let source = include_str!("../../test-projects/perceus-shadowed-owners/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-shadowed-owners",
+        "perceus_shadowed_owners.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("22 11\n32\n31\n42\n"),
+            "outer and inner owners are distinct: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, "perceus-shadowed-owners")
+    });
+    assert_eq!(
+        result,
+        Ok(()),
+        "return should transfer only the visible owner and release the shadowed one"
+    );
+}
+
+#[test]
+fn perceus_named_guard_expression_owns_its_result_on_both_edges() {
+    let source = include_str!("../../test-projects/perceus-guard-expression-owners/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-guard-expression-owners",
+        "perceus_guard_expression_owners.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.starts_with("fallback:7\nfallback:7\nreplace:8\n"),
+            "the fallback must read the outer slot and initialize the new one: {stdout}"
+        );
+        parse_metric(&stdout, "rc_store_live_heap_bytes=")
+    });
+    assert_eq!(
+        result,
+        Ok(0),
+        "the guard binding and expression result must release independent references"
+    );
+}
+
+#[test]
+fn perceus_return_allocations_reuse_and_release_partially_evaluated_results() {
+    let source = include_str!("../../test-projects/perceus-return-owners/src/main.op");
+    let result = execute_rc_store_case("perceus-return-owners", "perceus_return_owners.op", source)
+        .and_then(|stdout| {
+            assert!(
+                stdout.starts_with("1\n22\n-1\n"),
+                "allocating return or rollback changed the result: {stdout}"
+            );
+            assert_rc_store_balanced(&stdout, "perceus-return-owners")?;
+            parse_counter_line(&stdout, "arrays")
+        });
+    assert_eq!(
+        result,
+        Ok((3, 3, 0)),
+        "successful return should reuse, and failed return must clean provisional results"
+    );
+}
+
+#[test]
 fn perceus_tracks_dead_owners_on_each_branch_edge() {
     let source = include_str!("../../test-projects/perceus-branch-liveness/src/main.op");
     let result = execute_rc_store_case(
