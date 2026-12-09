@@ -13,6 +13,7 @@
  *   only when both refcount == 0 AND weak_count == 0.
  */
 
+#include "opal_portability.h"
 #define OPAL_RC_DEBUG_NOTES_IMPLEMENTED 1
 #include "opal_rc.h"
 #include <stddef.h>
@@ -20,6 +21,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if OPAL_WINDOWS
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+typedef void (*OpalDropCallback)(void *, void ***, size_t *, size_t *);
 
 /* Initial capacity of the iterative drop work-list stack. */
 #define OPAL_DROP_STACK_INIT 64
@@ -28,6 +36,7 @@ typedef struct OpalRcTrackedAllocation {
     size_t tracked_bytes;
     OpalRcDebugCounterKind counter_kind;
     int destroying;
+    void *callback_module;
     OpalRcHeader header;
 } OpalRcTrackedAllocation;
 
@@ -159,6 +168,34 @@ static int opal_size_mul_overflow(size_t left, size_t right, size_t *out) {
     return 0;
 }
 
+/* Hold a loader reference independently of the host's active module handle.
+ * The reference must cover both live objects and queued work-list entries. */
+static void *opal_rc_pin_callback(OpalDropCallback callback) {
+    if (!callback) return NULL;
+#if OPAL_WINDOWS
+    HMODULE module = NULL;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           (LPCSTR)callback, &module)) {
+        return module;
+    }
+    return NULL;
+#else
+    Dl_info info;
+    if (!dladdr((const void *)callback, &info) || !info.dli_fname) return NULL;
+    /* The main executable is not loadable with dlopen and cannot be unloaded. */
+    return dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+#endif
+}
+
+static void opal_rc_unpin_callback(void *module) {
+    if (!module) return;
+#if OPAL_WINDOWS
+    FreeLibrary((HMODULE)module);
+#else
+    dlclose(module);
+#endif
+}
+
 static void opal_rc_fatal_drop_stack_oom(void) {
     fputs("Runtime error: out of memory while growing iterative RC drop stack\n", stderr);
     fflush(stderr);
@@ -222,6 +259,7 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     allocation->tracked_bytes = tracked_bytes;
     allocation->counter_kind = counter_kind;
     allocation->destroying = 0;
+    allocation->callback_module = opal_rc_pin_callback(drop_children_fn);
     header = &allocation->header;
     header->refcount = 1;
     header->weak_count = 0;
@@ -337,6 +375,9 @@ static void opal_rc_destroy_payload(void *obj, void ***stack, size_t *top, size_
     allocation->destroying = 1;
     if (header->drop_children_fn) {
         header->drop_children_fn(obj, stack, top, cap);
+        header->drop_children_fn = NULL;
+        opal_rc_unpin_callback(allocation->callback_module);
+        allocation->callback_module = NULL;
     }
     allocation->destroying = 0;
     if (header->weak_count == 0) {
@@ -372,6 +413,11 @@ void opal_rc_reuse(void *obj,
     if (!opal_rc_can_reuse(obj, payload_size)) return;
 
     OpalRcHeader *header = obj_to_header(obj);
+    OpalRcTrackedAllocation *allocation = header_to_allocation(header);
+    /* Acquire the new pin before releasing the old one: both callbacks may
+     * reside in the same already-retired library. */
+    void *new_module = new_drop_fn == header->drop_children_fn
+        ? allocation->callback_module : opal_rc_pin_callback(new_drop_fn);
     if (header->drop_children_fn) {
         size_t stack_cap = OPAL_DROP_STACK_INIT;
         size_t stack_top = 0;
@@ -380,6 +426,10 @@ void opal_rc_reuse(void *obj,
         opal_rc_drain_drop_stack(stack, stack_top, stack_cap);
     }
 
+    if (new_drop_fn != header->drop_children_fn) {
+        opal_rc_unpin_callback(allocation->callback_module);
+        allocation->callback_module = new_module;
+    }
     memset(obj, 0, payload_size);
     header->refcount = 1;
     header->weak_count = 0;

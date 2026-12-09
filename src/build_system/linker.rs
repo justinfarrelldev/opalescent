@@ -221,6 +221,9 @@ impl LinkerCommand {
             Linker::Msvc => unreachable!(),
         }
 
+        if self.target.platform == Platform::Linux && self.runtime.is_some() {
+            cmd.arg("-ldl");
+        }
         cmd
     }
 

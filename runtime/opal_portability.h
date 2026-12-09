@@ -13,6 +13,14 @@
 
 #if !defined(_WIN32)
 #  define _POSIX_C_SOURCE 200809L
+/* Loader address queries need the platform extensions to POSIX. This must
+ * precede all system headers, including in the amalgamated compiler runtime. */
+#  if !defined(_GNU_SOURCE)
+#    define _GNU_SOURCE 1
+#  endif
+#  if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#    define _DARWIN_C_SOURCE 1
+#  endif
 #endif
 
 /* ── Platform detection ─────────────────────────────────────────────────── */

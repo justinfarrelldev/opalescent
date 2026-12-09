@@ -163,7 +163,7 @@ The 24-byte RC header is considered a permanent part of the Opalescent ABI. This
 ### 7.2 Module Boundaries
 When objects cross module boundaries:
 - The `drop_children_fn` pointer must remain valid.
-- Module hot-swapping must ensure that pending drop operations in the work-list don't call into unloaded code (handled by the host-orchestrated swap).
+- A module can be retired by the host before its objects die. Each installed callback keeps its originating dynamic library mapped through the last invocation, including when its object is queued. Reuse acquires the replacement callback's lifetime before retiring the old callback. This does not change the 24-byte object header.
 
 ## 8. Invariants and Safety Guarantees
 
