@@ -5,7 +5,7 @@
 )]
 extern crate alloc;
 
-use crate::ast::{Decl, Expr, ImportItem, Visibility};
+use crate::ast::{BorrowKind, Decl, Expr, ImportItem, Visibility};
 use crate::codegen::binding_store::{binding_requires_rc_cleanup, initialize_binding_value};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -99,20 +99,13 @@ pub fn codegen_function_declaration<'context>(
         name.clone()
     };
 
-    let mut parameter_types = Vec::new();
-    for core_type in &parameter_core_types {
-        match core_type {
-            CoreType::Array(element_type) if !is_entry => {
-                parameter_types.push(
-                    core_type_to_llvm(codegen_context.context, element_type.as_ref())
-                        .ptr_type(AddressSpace::default())
-                        .into(),
-                );
-                parameter_types.push(codegen_context.context.i64_type().into());
-            }
-            _ => parameter_types.push(core_type_to_llvm(codegen_context.context, core_type).into()),
-        }
-    }
+    let modes: Vec<_> = parameters
+        .iter()
+        .map(|parameter| parameter.borrow_kind)
+        .collect();
+    let parameter_types =
+        source_parameter_types(codegen_context, &parameter_core_types, &modes, is_entry);
+    env.source_borrow_modes.insert(name.clone(), modes);
     let function_type = build_function_type(
         codegen_context,
         &parameter_types,
@@ -148,7 +141,30 @@ pub fn codegen_function_declaration<'context>(
 
     let _function_scope_depth = env.enter_scope();
     let mut llvm_param_index = 0_usize;
+    let mut shadowed_borrow_slots = Vec::new();
     for (index, parameter) in parameters.iter().enumerate() {
+        if parameter.borrow_kind != BorrowKind::Owned {
+            let slot = function
+                .get_nth_param(
+                    u32::try_from(llvm_param_index)
+                        .map_err(|error| CodegenError::new(error.to_string()))?,
+                )
+                .ok_or_else(|| CodegenError::new("missing borrowed function parameter"))?
+                .into_pointer_value();
+            let shadowed = env.variables.insert(
+                parameter.name.clone(),
+                VariableBinding {
+                    alloca: slot,
+                    core_type: parameter_core_types[index].clone(),
+                    length: None,
+                    capacity: None,
+                    is_mutable: parameter.borrow_kind == BorrowKind::MutableRef,
+                },
+            );
+            shadowed_borrow_slots.push((&parameter.name, shadowed));
+            llvm_param_index = llvm_param_index.saturating_add(1);
+            continue;
+        }
         match &parameter_core_types[index] {
             CoreType::Array(element_type) if !is_entry => {
                 let Some(data_param) =
@@ -253,6 +269,12 @@ pub fn codegen_function_declaration<'context>(
     }
 
     unwind_scope_without_cleanup(env);
+    for (parameter_name, shadowed) in shadowed_borrow_slots {
+        env.variables.remove(parameter_name);
+        if let Some(previous) = shadowed {
+            env.variables.insert(parameter_name.clone(), previous);
+        }
+    }
     Ok(function)
 }
 
@@ -522,6 +544,42 @@ pub fn codegen_import_declaration<'context>(
     Ok(())
 }
 
+/// Compute identical source parameter layouts for definitions and import declarations.
+fn source_parameter_types<'context>(
+    codegen: &CodegenContext<'context>,
+    parameters: &[CoreType],
+    modes: &[BorrowKind],
+    is_entry: bool,
+) -> Vec<BasicMetadataTypeEnum<'context>> {
+    let mut result = Vec::with_capacity(parameters.len());
+    for (index, parameter) in parameters.iter().enumerate() {
+        if modes
+            .get(index)
+            .is_some_and(|mode| *mode != BorrowKind::Owned)
+        {
+            result.push(
+                core_type_to_llvm(codegen.context, parameter)
+                    .ptr_type(AddressSpace::default())
+                    .into(),
+            );
+        } else if let CoreType::Array(element) = parameter {
+            if is_entry {
+                result.push(core_type_to_llvm(codegen.context, parameter).into());
+            } else {
+                result.push(
+                    core_type_to_llvm(codegen.context, element)
+                        .ptr_type(AddressSpace::default())
+                        .into(),
+                );
+                result.push(codegen.context.i64_type().into());
+            }
+        } else {
+            result.push(core_type_to_llvm(codegen.context, parameter).into());
+        }
+    }
+    result
+}
+
 /// Declare extern functions for local (file-based) imports using resolved type signatures.
 fn codegen_local_import_declaration<'context>(
     codegen_context: &CodegenContext<'context>,
@@ -538,7 +596,12 @@ fn codegen_local_import_declaration<'context>(
             } => {
                 let local_name = alias.as_ref().unwrap_or(name).clone();
                 // Look up the resolved type signature from the imported_signatures map.
-                let Some(core_type) = env.imported_signatures.get(name).cloned() else {
+                let Some(core_type) = env
+                    .imported_signatures
+                    .get(&local_name)
+                    .or_else(|| env.imported_signatures.get(name))
+                    .cloned()
+                else {
                     // Symbol not found in signatures — may be a type-only import; skip.
                     continue;
                 };
@@ -571,21 +634,12 @@ fn codegen_local_import_declaration<'context>(
                     );
                     continue;
                 };
-                // Build lowered parameter types (arrays get an extra length i64 param).
-                let mut lowered_params: Vec<BasicMetadataTypeEnum<'context>> = Vec::new();
-                for param_type in parameters {
-                    lowered_params.push(match param_type {
-                        CoreType::Array(element_type) => {
-                            core_type_to_llvm(codegen_context.context, element_type)
-                                .ptr_type(AddressSpace::default())
-                                .into()
-                        }
-                        _ => core_type_to_llvm(codegen_context.context, param_type).into(),
-                    });
-                    if matches!(*param_type, CoreType::Array(_)) {
-                        lowered_params.push(codegen_context.context.i64_type().into());
-                    }
-                }
+                let modes = env
+                    .source_borrow_modes
+                    .get(&local_name)
+                    .map_or(&[][..], Vec::as_slice);
+                let lowered_params =
+                    source_parameter_types(codegen_context, parameters, modes, false);
                 let fn_type = build_function_type(
                     codegen_context,
                     &lowered_params,
@@ -598,13 +652,11 @@ fn codegen_local_import_declaration<'context>(
                     fn_type,
                     Some(Linkage::External),
                 );
-                env.imported_functions.insert(
-                    local_name,
-                    extern_fn
-                        .get_name()
-                        .to_str()
-                        .map_or_else(|_| name.clone(), alloc::borrow::ToOwned::to_owned),
-                );
+                let symbol = extern_fn
+                    .get_name()
+                    .to_str()
+                    .map_or_else(|_| name.clone(), alloc::borrow::ToOwned::to_owned);
+                env.imported_functions.insert(local_name, symbol);
             }
             ImportItem::Type { .. } => {
                 // Type imports have no runtime representation — skip.

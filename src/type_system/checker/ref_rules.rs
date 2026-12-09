@@ -405,6 +405,39 @@ impl TypeChecker {
             _ => None,
         }
     }
+    /// Reject a call that simultaneously borrows one binding through a mutable alias.
+    pub(super) fn validate_call_borrows(&self, args: &[Expr]) -> Result<(), TypeError> {
+        self.validate_native_world_call_borrows(args)?;
+        let mut seen = BTreeMap::new();
+        for arg in args {
+            let Expr::BorrowArgument {
+                ref target,
+                borrow_kind,
+                span,
+                ..
+            } = *arg
+            else {
+                continue;
+            };
+            let Expr::Identifier { ref name, .. } = **target else {
+                continue;
+            };
+            if seen
+                .insert(name.as_str(), borrow_kind)
+                .is_some_and(|prior| {
+                    prior == BorrowKind::MutableRef || borrow_kind == BorrowKind::MutableRef
+                })
+            {
+                return Err(Self::borrow_escape_error(
+                    name,
+                    "be passed in overlapping arguments when one is mutable",
+                    span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Type-check explicit `ref` or `mutable ref` call syntax.
     pub(super) fn type_check_explicit_borrow_argument(
         &mut self,

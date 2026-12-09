@@ -6,9 +6,12 @@
 - [ ] Compiler: binding-aware last-use / layout plan and real reuse lowering with fallback.
   - [x] Array literal Red/Green: the same-layout/alias/size fixture went from four to three allocations. A second red test with a parenthesized alias observed overwritten contents; retaining the alias fixed the result without compromising reuse.
   - [x] Array literal refactor: all eight active RC-store E2E tests passed; strict lint passed.
-  - [ ] Array literal atomic commit via the full hook.
+  - [x] Array literal atomic commit `096734a` passed the unchanged hook (260 E2E tests).
   - [ ] Support compatible assignment/other allocation sites, model owned parameters and branch/loop lifetimes, and close alias-provenance gaps.
 - [ ] Compiler: audit owned parameter entry, assignment, and drop on all paths; audit borrow lowering and escape rules.
+  - [x] Red/Green regressions for plain application borrowed parameters, aliased inter-module borrowed calls, and rejection of overlapping mutable/readonly arguments. Direct borrow does not copy the array.
+  - [ ] Run the borrow change through the main-worktree gate and atomic commit.
+  - [ ] Verify all other escape rules and owned-parameter RC paths.
 - [ ] Audit/test arrays, strings, user-defined heap types, weak references, deep drops, and callback lifetime across modules.
 - [ ] Keep baseline test projects working; run focused and full gates.
 - [ ] Thorough self-review and matching independent Sol conformance reviews.

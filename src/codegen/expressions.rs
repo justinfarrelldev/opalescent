@@ -93,6 +93,8 @@ pub struct CodegenEnv<'context> {
     pub value_accessors: BTreeMap<String, ValueAccessorBinding>,
     /// Type signatures for imported symbols keyed by import-visible symbol name.
     pub imported_signatures: BTreeMap<String, CoreType>,
+    /// Passing modes of source ABI functions keyed by the call-site name.
+    pub source_borrow_modes: BTreeMap<String, Vec<crate::ast::BorrowKind>>,
     /// Function names proven to return caller-owned malloc strings.
     pub owned_string_functions: BTreeMap<String, bool>,
     /// Normalized source path for the module currently being lowered.
@@ -146,6 +148,7 @@ impl<'context> CodegenEnv<'context> {
             imported_functions: BTreeMap::new(),
             value_accessors: BTreeMap::new(),
             imported_signatures: BTreeMap::new(),
+            source_borrow_modes: BTreeMap::new(),
             owned_string_functions: BTreeMap::new(),
             current_source_path: String::new(),
             current_source_text: String::new(),

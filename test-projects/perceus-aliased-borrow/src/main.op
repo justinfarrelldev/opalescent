@@ -1,0 +1,12 @@
+let exchange = f(mutable ref target: int64, ref source: int64): void =>
+    target = source + 1
+    return void
+
+##
+    Description: Compile-fail example that overlaps readonly and mutable borrows.
+##
+entry main = f(): void =>
+    let mutable value: int64 = 41
+    exchange(mutable ref value, ref value)
+    print(value)
+    return void

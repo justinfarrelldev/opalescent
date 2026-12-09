@@ -233,6 +233,29 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_second_class_parameters_borrow_original_storage() {
+    let source = include_str!("../../test-projects/perceus-borrowed-parameters/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-borrowed-parameters",
+        "perceus_borrowed_parameters.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert_rc_store_balanced(&stdout, "perceus-borrowed-parameters")?;
+        assert!(
+            stdout.lines().any(|line| line == "42 2"),
+            "the caller's original storage must be read and updated: {stdout}"
+        );
+        parse_counter_line(&stdout, "arrays")
+    });
+    assert_eq!(
+        result,
+        Ok((1, 1, 0)),
+        "passing an array through ref must not allocate a copy"
+    );
+}
+
+#[test]
 fn perceus_same_layout_reuses_only_unshared_last_use() {
     let source = include_str!("../../test-projects/perceus-array-reuse/src/main.op");
     let result = execute_rc_store_case("perceus-array-reuse", "perceus_array_reuse.op", source)

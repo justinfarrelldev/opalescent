@@ -22,6 +22,28 @@ fn run_binary_with_timeout(
 }
 
 #[test]
+fn perceus_borrowed_import_preserves_the_callee_parameter_modes() -> Result<(), String> {
+    let project =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/perceus-borrowed-imports");
+    let target_dir = unique_probe_target_dir("perceus-borrowed-imports");
+    prepare_dir(&target_dir).map_err(|error| error.to_string())?;
+    let run = compile_project_for_tests(&project, &target_dir, &TargetTriple::host())
+        .map_err(|error| error.to_string())
+        .and_then(|binary| run_binary_with_timeout(&binary, "cross-module borrows"));
+    cleanup_dir(&target_dir).map_err(|error| error.to_string())?;
+    let output = run?;
+    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "42" {
+        return Err(format!(
+            "aliased import should update the caller's value to 42; status {}, stdout {}, stderr {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn rc_basic_compiles_and_runs() {
     let cwd = std::env::current_dir();
     assert!(

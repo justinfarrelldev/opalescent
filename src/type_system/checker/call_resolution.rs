@@ -188,7 +188,7 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<ResolvedCallType, TypeError> {
-        self.validate_native_world_call_borrows(args)?;
+        self.validate_call_borrows(args)?;
         let callee_type = self.type_check_expr(callee)?;
         match callee_type {
             CoreType::Function {

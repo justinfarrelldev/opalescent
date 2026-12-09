@@ -1,0 +1,11 @@
+import adjust as add_length from ./borrowed
+
+##
+    Description: Passes references through an aliased cross-module function import.
+##
+entry main = f(): void =>
+    let values: int64[] = [1, 2]
+    let mutable number: int64 = 40
+    add_length(mutable ref number, ref values)
+    print(number)
+    return void

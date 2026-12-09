@@ -1,0 +1,6 @@
+##
+    Description: Changes the scalar passed by mutable second-class reference.
+##
+public let adjust = f(mutable ref number: int64, ref values: int64[]): void =>
+    number = number + values.length
+    return void

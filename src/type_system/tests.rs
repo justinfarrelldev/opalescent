@@ -2406,6 +2406,19 @@ fn expression_guard_bare_fallible_fallback_requires_handling() {
 }
 
 #[test]
+fn perceus_rejects_overlapping_mutable_and_readonly_arguments() {
+    let source = include_str!("../../test-projects/perceus-aliased-borrow/src/main.op");
+    let program = parse_program_from_source_with_spaces(source);
+    let result = TypeChecker::new().type_check_program(&program);
+    assert!(
+        result.as_ref().is_err_and(|errors| errors
+            .iter()
+            .any(|error| { error.to_string().contains("overlapping") })),
+        "the checker should reject overlapping second-class references: {result:?}"
+    );
+}
+
+#[test]
 fn type_check_guard_shorthand_discards_success_binding() {
     let program = parse_program_from_source_with_spaces(
         "

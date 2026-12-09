@@ -830,7 +830,7 @@ impl TypeChecker {
                     visibility: Visibility::Private,
                     source_location: param.span(),
                     is_let_binding: false,
-                    is_mutable: false,
+                    is_mutable: param.borrow_kind == crate::ast::BorrowKind::MutableRef,
                     read_count: 0,
                     is_pure: false,
                 });
