@@ -6,15 +6,18 @@
 extern crate alloc;
 
 use crate::ast::{Expr, LabeledValue};
+use crate::codegen::binding_store::retain_new_binding_value_if_needed;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::is_error_abi_struct_type;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
+use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
+use crate::type_system::types::CoreType;
 use alloc::string::String;
 use alloc::vec::Vec;
 use inkwell::basic_block::BasicBlock;
 use inkwell::types::StructType;
-use inkwell::values::FunctionValue;
+use inkwell::values::{BasicValueEnum, FunctionValue};
 
 /// Collect identifier names whose bindings are transferred directly by a return.
 pub(crate) fn collect_transferred_return_identifier_names(values: &[LabeledValue]) -> Vec<String> {
@@ -26,6 +29,40 @@ pub(crate) fn collect_transferred_return_identifier_names(values: &[LabeledValue
             _ => None,
         })
         .collect::<Vec<_>>()
+}
+
+/// A returned projection needs its own reference. The first occurrence of an
+/// owning local transfers that local's reference; repeated fields retain again.
+pub(crate) fn retain_borrowed_return<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
+    core_type: Option<&CoreType>,
+    previous_values: &[LabeledValue],
+    expression: &Expr,
+    value: BasicValueEnum<'context>,
+) -> Result<(), CodegenError> {
+    let Some(core_type) = core_type else {
+        return Ok(());
+    };
+    if !string_expr_needs_retain_at_ownership_boundary(expression) {
+        return Ok(());
+    }
+    if let Expr::Identifier { ref name, .. } = *expression {
+        let local_owner = env.scope_stack.iter().any(|scope| scope.contains(name));
+        let already_transferred = previous_values.iter().any(|previous| {
+            matches!(
+                previous.value, Expr::Identifier { name: ref prior, .. } if prior == name
+            )
+        });
+        if local_owner && !already_transferred {
+            return Ok(());
+        }
+        // Accessors produce an owned result, rather than a borrowed slot load.
+        if !env.variables.contains_key(name) && env.value_accessors.contains_key(name) {
+            return Ok(());
+        }
+    }
+    retain_new_binding_value_if_needed(codegen, core_type, value)
 }
 
 /// Return the active function's error ABI return type when it has one.

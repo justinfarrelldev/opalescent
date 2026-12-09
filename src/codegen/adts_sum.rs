@@ -1,6 +1,6 @@
 extern crate alloc;
 
-use super::adts_fields::own_array_field;
+use super::adts_fields::own_managed_field;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
@@ -162,18 +162,23 @@ pub fn codegen_sum_variant_constructor<'context>(
                     &constructor_field.value,
                     Some(field_type),
                 )?;
-                if field_type == &CoreType::String {
-                    retain_string_for_expr_boundary(
+                if owns_payload
+                    && crate::codegen::binding_store::binding_requires_rc_cleanup(
                         codegen_context,
-                        env,
-                        &constructor_field.value,
-                        lowered_value,
-                    )?;
-                } else if owns_payload && matches!(*field_type, CoreType::Array(_)) {
-                    own_array_field(
+                        field_type,
+                    )
+                {
+                    own_managed_field(
                         codegen_context,
                         env,
                         field_type,
+                        &constructor_field.value,
+                        lowered_value,
+                    )?;
+                } else if field_type == &CoreType::String {
+                    retain_string_for_expr_boundary(
+                        codegen_context,
+                        env,
                         &constructor_field.value,
                         lowered_value,
                     )?;
@@ -217,7 +222,8 @@ pub fn codegen_sum_variant_constructor<'context>(
         let drop_children_fn = match (variant_layout_name, variant_field_layout.as_deref()) {
             (Some(layout_name), Some(field_layout))
                 if field_layout.iter().any(|&(_, ref field_type)| {
-                    requires_rc_runtime_hooks(field_type) || field_type == &CoreType::String
+                    requires_rc_runtime_hooks(codegen_context, field_type)
+                        || field_type == &CoreType::String
                 }) =>
             {
                 Some(declare_or_get_sum_variant_drop_children_fn(
@@ -347,7 +353,9 @@ fn declare_or_get_sum_variant_drop_children_fn<'context>(
         "sum.drop.payload.cast",
     )?;
     for (index, &(_, ref field_type)) in field_layout.iter().enumerate() {
-        if !requires_rc_runtime_hooks(field_type) && field_type != &CoreType::String {
+        if !requires_rc_runtime_hooks(codegen_context, field_type)
+            && field_type != &CoreType::String
+        {
             continue;
         }
         let converted_index = u64::try_from(index)

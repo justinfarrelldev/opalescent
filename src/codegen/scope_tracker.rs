@@ -262,7 +262,7 @@ impl<'context> CodegenEnv<'context> {
         let _removed_indices = self.variable_field_indices.remove(name);
         let _removed_aliases = self.variable_field_aliases.remove(name);
 
-        if !binding_requires_rc_cleanup(&binding.core_type) {
+        if !binding_requires_rc_cleanup(codegen_context, &binding.core_type) {
             return Ok(());
         }
 

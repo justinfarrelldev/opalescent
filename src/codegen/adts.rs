@@ -775,7 +775,8 @@ pub(crate) fn codegen_product_constructor<'context>(
             let nominal_core_type =
                 expected_type.expect("nominal constructor expected type should exist");
             let drop_children_fn = if field_layout.iter().any(|&(_, ref field_type)| {
-                requires_rc_runtime_hooks(field_type) || field_type == &CoreType::String
+                requires_rc_runtime_hooks(codegen_context, field_type)
+                    || field_type == &CoreType::String
             }) {
                 let callback = declare_or_get_nominal_drop_children_fn(
                     codegen_context,
@@ -949,7 +950,9 @@ pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
         "nominal.drop.payload.cast",
     )?;
     for (index, &(_, ref field_type)) in field_layout.iter().enumerate() {
-        if !requires_rc_runtime_hooks(field_type) && field_type != &CoreType::String {
+        if !requires_rc_runtime_hooks(codegen_context, field_type)
+            && field_type != &CoreType::String
+        {
             continue;
         }
         let converted_index = u64::try_from(index)

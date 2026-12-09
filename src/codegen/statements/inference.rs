@@ -143,6 +143,10 @@ pub(super) fn infer_core_type_from_expr<'context>(
                     "second" => type_args[1].clone(),
                     _ => CoreType::Int64,
                 },
+                CoreType::Generic { ref name, .. } => env
+                    .adt_field_layout(name)
+                    .and_then(|layout| layout.iter().find(|field| field.0 == *member))
+                    .map_or(CoreType::Int64, |field| field.1.clone()),
                 _ => CoreType::Int64,
             }
         }
@@ -387,7 +391,8 @@ fn infer_member_call_return_type(
     match (receiver_type, member) {
         (&CoreType::Array(_), "length") => Some(CoreType::Int64),
         (CoreType::Array(_), "push") => Some(CoreType::Unit),
-        (CoreType::Array(element_type), "pop") => Some(element_type.as_ref().clone()),
+        (CoreType::Array(element_type), "pop" | "at") => Some(element_type.as_ref().clone()),
+        (&CoreType::String, "at") => Some(CoreType::String),
         (CoreType::Array(element_type), "insert" | "filter") => {
             Some(CoreType::Array(Box::new(element_type.as_ref().clone())))
         }

@@ -128,7 +128,7 @@ pub(super) fn retain_rc_element_if_needed<'context>(
                 .as_str(),
         );
     }
-    if !requires_rc_runtime_hooks(element_core_type) {
+    if !requires_rc_runtime_hooks(codegen_context, element_core_type) {
         return Ok(());
     }
     if !value.is_pointer_value() {

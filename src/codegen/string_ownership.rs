@@ -191,26 +191,6 @@ pub(crate) fn retain_string_for_expr_boundary<'context>(
     Ok(())
 }
 
-/// Retain a returned string unless its local binding is transferred by the return.
-pub(crate) fn retain_string_return_value_if_needed<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    expr: &Expr,
-    value: BasicValueEnum<'context>,
-    transferred_names: &[String],
-) -> Result<(), CodegenError> {
-    let transferred = match expr.clone() {
-        Expr::Identifier { name, .. } => {
-            transferred_names.iter().any(|candidate| candidate == &name)
-        }
-        _ => false,
-    };
-    if !transferred {
-        retain_string_for_expr_boundary(codegen_context, env, expr, value)?;
-    }
-    Ok(())
-}
-
 /// Adopt a direct or fallible call result when the callee returns a fresh string.
 pub(crate) fn adopt_string_call_result_if_needed<'context>(
     codegen_context: &CodegenContext<'context>,

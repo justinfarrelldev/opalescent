@@ -2,7 +2,8 @@
 
 use crate::ast::Expr;
 use crate::codegen::binding_store::{
-    release_binding_value_if_needed, retain_new_binding_value_if_needed,
+    binding_requires_rc_cleanup, release_binding_value_if_needed,
+    retain_new_binding_value_if_needed,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -12,7 +13,7 @@ use crate::codegen::expressions::{
 };
 use crate::codegen::expressions_array::infer_expression_core_type;
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::type_system::heap_class::{HeapClass, classify_core_type, weak_target_type};
+use crate::type_system::heap_class::weak_target_type;
 use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValue, BasicValueEnum};
 
@@ -32,7 +33,7 @@ pub(super) fn create<'context>(
         .cloned()
         .or_else(|| infer_expression_core_type(env, subject))
         .ok_or_else(|| CodegenError::new("cannot infer the weak reference target type"))?;
-    if classify_core_type(&subject_type) != HeapClass::ReferenceCounted {
+    if !binding_requires_rc_cleanup(codegen, &subject_type) {
         return Err(CodegenError::new("weak_ref requires an RC-managed target"));
     }
     let value = codegen_expression(codegen, env, subject, Some(&subject_type))?;

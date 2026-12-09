@@ -3013,6 +3013,35 @@ fn test_codegen_nested_nominal_field_access_infers_intermediate_receiver_type() 
 }
 
 #[test]
+fn source_product_array_elements_need_iterative_drop_hooks() {
+    let context = Context::create();
+    let codegen = CodegenContext::new(&context, "nominal_array_drop");
+    codegen.set_managed_nominals(core::iter::once(String::from("Boxed")).collect());
+    let _host = create_codegen_function(&codegen, "host");
+    let mut env = CodegenEnv::new(false);
+    let element = CoreType::Generic {
+        name: String::from("Boxed"),
+        type_args: vec![],
+    };
+    let array = CoreType::Array(Box::new(element));
+    let result = crate::codegen::expressions_array::codegen_array_literal(
+        &codegen,
+        &mut env,
+        &[],
+        Some(&array),
+    );
+    assert!(
+        result.is_ok(),
+        "array of nominal owners should lower: {result:?}"
+    );
+    let ir = codegen.module.print_to_string().to_string();
+    assert!(
+        ir.contains("@opal_array_drop_children") && ir.contains("call void @opal_rc_drop_child"),
+        "the array must enqueue its nominal child owners: {ir}"
+    );
+}
+
+#[test]
 fn managed_string_array_drop_queues_elements_on_the_iterative_worklist() {
     let context = Context::create();
     let codegen_context = CodegenContext::new(&context, "string_children_drop");

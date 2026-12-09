@@ -3,6 +3,9 @@
 extern crate alloc;
 
 use crate::ast::{BinaryOp, Expr};
+use crate::codegen::binding_store::{
+    binding_requires_rc_cleanup, retain_new_binding_value_if_needed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
@@ -124,8 +127,20 @@ pub(super) fn apply_variant_refinement<'context>(
         } else {
             None
         };
-        let payload_alloca = if let Some(alloca) = payload_alloca {
-            alloca
+        let payload_alloca = if let Some(slot) = payload_alloca {
+            if binding_requires_rc_cleanup(codegen_context, &variant_core_type) {
+                let value = codegen_context
+                    .builder
+                    .build_load(slot, "refinement.owner.load")?;
+                retain_new_binding_value_if_needed(codegen_context, &variant_core_type, value)?;
+                let alloca = codegen_context
+                    .builder
+                    .build_alloca(value.get_type(), "refinement.owner")?;
+                codegen_context.builder.build_store(alloca, value)?;
+                alloca
+            } else {
+                slot
+            }
         } else {
             let llvm_type = core_type_to_llvm(codegen_context.context, &variant_core_type);
             let alloca = codegen_context

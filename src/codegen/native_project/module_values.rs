@@ -108,7 +108,7 @@ pub(super) fn emit<'ctx>(
     let loaded = ctx
         .builder
         .build_load(cache.as_pointer_value(), "module.value")?;
-    if binding_requires_rc_cleanup(core(value)?) {
+    if binding_requires_rc_cleanup(ctx, core(value)?) {
         RcEmitter::new(&ctx.builder, &ctx.module).emit_inc(loaded.into_pointer_value())?;
     }
     let completed = outcome.build_completed(ctx, Some(loaded))?;

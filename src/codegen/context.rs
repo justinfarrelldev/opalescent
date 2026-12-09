@@ -9,7 +9,7 @@ use inkwell::targets::{
     CodeModel, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
 extern crate alloc;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use core::cell::RefCell;
 
 /// Error type for code generation context creation.
@@ -37,6 +37,8 @@ pub struct CodegenContext<'context> {
     pub target: crate::build_system::targets::TargetTriple,
     /// Explicit test-build declarations; never inferred from LLVM struct shapes.
     pub(super) native_functions: RefCell<BTreeMap<String, NativeFunctionAbi<'context>>>,
+    /// Source nominal values whose ABI uses an RC payload, not a C opaque pointer.
+    managed_nominals: RefCell<BTreeSet<String>>,
     /// Declared concrete generic bodies awaiting emission in their source modules.
     pub(super) native_specializations:
         RefCell<BTreeMap<String, super::native_generics::Specialization>>,
@@ -76,8 +78,23 @@ impl<'context> CodegenContext<'context> {
             target_machine: Some(target_machine),
             target: target.clone(),
             native_functions: RefCell::new(BTreeMap::new()),
+            managed_nominals: RefCell::new(BTreeSet::new()),
             native_specializations: RefCell::new(BTreeMap::new()),
         })
+    }
+
+    /// Register source nominal ABI names before lowering any function bodies.
+    pub(crate) fn set_managed_nominals(&self, products: BTreeSet<String>) {
+        self.managed_nominals.replace(products);
+    }
+
+    /// Whether an otherwise nominal pointer has a compiler-owned RC header.
+    pub(crate) fn is_managed_nominal(&self, name: &str) -> bool {
+        let nominal_types = self.managed_nominals.borrow();
+        nominal_types.contains(name)
+            || name
+                .rsplit_once('.')
+                .is_some_and(|(family, _)| nominal_types.contains(family))
     }
 
     /// Create a new codegen context with host target triple.

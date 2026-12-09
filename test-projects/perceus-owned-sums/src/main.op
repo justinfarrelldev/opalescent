@@ -1,0 +1,17 @@
+import type Event from ./event.types
+
+let receive = f(): Event =>
+    return new Event.Data:
+        values: [17, 18]
+
+##
+    Description: Releases the selected variant payload and its managed array.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let received = receive()
+    let observer = received
+    if observer is Event.Data into data:
+        let values: int64[] = data.values
+        let first = propagate values.at(0)
+        print(first)
+    return void

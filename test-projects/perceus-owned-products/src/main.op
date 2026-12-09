@@ -1,0 +1,33 @@
+import type Boxed from ./model.types
+
+let wrap = f(values: int64[]): Boxed =>
+    return new Boxed:
+        values: values
+
+let wrap_many = f(values: int64[]): Boxed[] =>
+    let item = wrap(values)
+    return [item]
+
+let unwrap = f(record: Boxed): int64[] =>
+    return record.values
+
+let detached_child = f(): int64[] =>
+    let record = wrap([21, 22])
+    return record.values
+
+##
+    Description: Returns products through an array, aliases one, and reads its array child.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let original: int64[] = [13, 14]
+    let products = wrap_many(original)
+    let boxed = propagate products.at(0)
+    let alias = boxed
+    let child = unwrap(alias)
+    let observed = propagate child.at(1)
+    let detached = detached_child()
+    let competing: int64[] = [91, 92]
+    let after_drop = propagate detached.at(1)
+    let other = propagate competing.at(1)
+    print('child: {observed} {after_drop} {other}')
+    return void

@@ -626,7 +626,7 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
     let overwrite_slot =
         build_array_element_ptr(codegen_context, env, source_data_ptr, index_value)?;
     let overwritten_value_unique = (matches!(element_core_type, CoreType::String)
-        || requires_rc_runtime_hooks(element_core_type))
+        || requires_rc_runtime_hooks(codegen_context, element_core_type))
     .then(|| {
         codegen_context.builder.build_load(
             overwrite_slot,
@@ -672,7 +672,7 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
     let shared_overwrite_slot =
         build_array_element_ptr(codegen_context, env, cloned_data_ptr, index_value)?;
     let overwritten_value_shared = (matches!(element_core_type, CoreType::String)
-        || requires_rc_runtime_hooks(element_core_type))
+        || requires_rc_runtime_hooks(codegen_context, element_core_type))
     .then(|| {
         codegen_context.builder.build_load(
             shared_overwrite_slot,
@@ -869,7 +869,9 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
         let value = codegen_expression(codegen_context, env, element_expr, Some(element_core))?;
         if matches!(element_core, CoreType::String) {
             retain_string_for_expr_boundary(codegen_context, env, element_expr, value)?;
-        } else {
+        } else if crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary(
+            element_expr,
+        ) {
             retain_rc_value_if_needed(codegen_context, element_core, value)?;
         }
         let _store_instruction = codegen_context.builder.build_store(ptr, value)?;
@@ -1316,7 +1318,7 @@ fn array_drop_children_fn_ptr<'context>(
             .as_pointer_value()
             .const_cast(i8_ptr_type));
     }
-    if !requires_rc_runtime_hooks(element_core_type) {
+    if !requires_rc_runtime_hooks(codegen_context, element_core_type) {
         return Ok(i8_ptr_type.const_null());
     }
 
@@ -1615,7 +1617,7 @@ fn retain_rc_value_if_needed<'context>(
     if matches!(element_core_type, CoreType::String) {
         return emit_string_retain(codegen_context, value, "array.string.retain");
     }
-    if !requires_rc_runtime_hooks(element_core_type) {
+    if !requires_rc_runtime_hooks(codegen_context, element_core_type) {
         return Ok(());
     }
     if !value.is_pointer_value() {
@@ -1635,7 +1637,7 @@ fn release_rc_value_if_needed<'context>(
     if matches!(element_core_type, CoreType::String) {
         return emit_string_release(codegen_context, value, "array.string.release");
     }
-    if !requires_rc_runtime_hooks(element_core_type) {
+    if !requires_rc_runtime_hooks(codegen_context, element_core_type) {
         return Ok(());
     }
     if !value.is_pointer_value() {
@@ -1666,10 +1668,14 @@ pub(crate) fn is_rc_bearing_element_type(element_core_type: &CoreType) -> bool {
     }
 }
 
-pub(crate) const fn requires_rc_runtime_hooks(element_core_type: &CoreType) -> bool {
-    // Runtime RC child hooks currently operate on RC payload pointers (`opal_rc_drop_child`).
-    // Strings use string-specific retain/release hooks and therefore are intentionally excluded.
-    matches!(element_core_type, CoreType::Array(_))
+/// Whether the ordinary payload hooks can operate on this value.
+pub(crate) fn requires_rc_runtime_hooks(
+    codegen: &CodegenContext<'_>,
+    core_type: &CoreType,
+) -> bool {
+    // String-specific hooks must check for static literals before reading the header.
+    *core_type != CoreType::String
+        && crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, core_type)
 }
 
 #[cfg(test)]

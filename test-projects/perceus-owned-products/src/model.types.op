@@ -1,0 +1,5 @@
+##
+    Description: An owned product holding an owned array payload.
+##
+public type Boxed:
+    values: int64[]

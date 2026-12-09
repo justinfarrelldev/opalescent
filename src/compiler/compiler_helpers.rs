@@ -20,7 +20,7 @@ use crate::type_system::AdtLayoutManifestKind;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::type_mapping::ast_type_to_core_type;
 use crate::type_system::types::CoreType;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use inkwell::context::Context;
@@ -533,8 +533,35 @@ pub fn collect_imported_symbol_signatures(
                             ref alias,
                             ..
                         } => {
+                            let import_name = alias.as_deref().unwrap_or(name).to_owned();
+                            if source_abi {
+                                if let Some(manifest) = interface
+                                    .adt_layout_manifests
+                                    .values()
+                                    .find(|entry| entry.type_id.type_name == *name)
+                                {
+                                    let canonical = manifest.type_id.layout_key();
+                                    if matches!(
+                                        manifest.kind,
+                                        AdtLayoutManifestKind::Product { .. }
+                                    ) {
+                                        imported_signatures
+                                            .product_layouts
+                                            .insert(canonical.clone());
+                                    }
+                                    if matches!(
+                                        manifest.kind,
+                                        AdtLayoutManifestKind::Product { .. }
+                                            | AdtLayoutManifestKind::Sum { .. }
+                                    ) {
+                                        imported_signatures
+                                            .managed_nominals
+                                            .insert(import_name.clone());
+                                        imported_signatures.managed_nominals.insert(canonical);
+                                    }
+                                }
+                            }
                             if let Some(exported_symbol) = interface.exports.get(name) {
-                                let import_name = alias.as_deref().unwrap_or(name).to_owned();
                                 if let Some(modes) =
                                     interface.function_borrow_kinds(name).filter(|_| source_abi)
                                 {
@@ -578,6 +605,10 @@ pub struct ImportedSymbolSignatures {
     pub types: BTreeMap<String, CoreType>,
     /// Passing modes keyed by the same visible name, including import aliases.
     pub borrow_modes: BTreeMap<String, Vec<BorrowKind>>,
+    /// Imported source products and sums are RC-managed, unlike standard C handles.
+    pub managed_nominals: BTreeSet<String>,
+    /// Product keys whose canonical name contains dots from the source path.
+    pub product_layouts: BTreeSet<String>,
 }
 
 /// Compiles a type-checked program into an LLVM module.
@@ -601,6 +632,8 @@ pub fn compile_checked_program_to_module<'context>(
     let codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
     let mut env = CodegenEnv::new(true);
+    codegen_context.set_managed_nominals(imported_signatures.managed_nominals);
+    env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;
     env.source_borrow_modes = imported_signatures.borrow_modes;
     env.current_source_path = source_path.display().to_string();

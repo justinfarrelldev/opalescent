@@ -1208,7 +1208,7 @@ fn codegen_array_pop_call<'context>(
     )?;
 
     codegen_context.builder.position_at_end(unique_block);
-    if requires_rc_runtime_hooks(&element_core_type) {
+    if requires_rc_runtime_hooks(codegen_context, &element_core_type) {
         retain_rc_element_if_needed(
             codegen_context,
             env,
@@ -1232,7 +1232,7 @@ fn codegen_array_pop_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(shared_block);
-    if requires_rc_runtime_hooks(&element_core_type) {
+    if requires_rc_runtime_hooks(codegen_context, &element_core_type) {
         retain_rc_element_if_needed(
             codegen_context,
             env,
@@ -1299,7 +1299,7 @@ fn release_array_live_elements_if_needed<'context>(
     live_length: inkwell::values::IntValue<'context>,
     operation: &str,
 ) -> Result<(), CodegenError> {
-    if !requires_rc_runtime_hooks(element_core_type)
+    if !requires_rc_runtime_hooks(codegen_context, element_core_type)
         && !matches!(element_core_type, CoreType::String)
     {
         return Ok(());

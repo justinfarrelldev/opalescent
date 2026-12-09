@@ -293,7 +293,7 @@ pub fn codegen_top_level_value_declaration<'context>(
     let cached_value = codegen_context
         .builder
         .build_load(cache_global.as_pointer_value(), "value.cached.load")?;
-    if binding_requires_rc_cleanup(core_type) {
+    if binding_requires_rc_cleanup(codegen_context, core_type) {
         let pointer_value = cached_value.into_pointer_value();
         let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
         emitter.emit_inc(pointer_value)?;
@@ -307,7 +307,7 @@ pub fn codegen_top_level_value_declaration<'context>(
         initializer,
         Some(core_type),
     )?;
-    if binding_requires_rc_cleanup(core_type) {
+    if binding_requires_rc_cleanup(codegen_context, core_type) {
         let pointer_value = initialized_value.into_pointer_value();
         let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
         emitter.emit_inc(pointer_value)?;

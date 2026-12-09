@@ -16,8 +16,8 @@ use crate::codegen::scope_tracker::{
 use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
-use inkwell::values::BasicValueEnum;
 use alloc::collections::BTreeMap;
+use inkwell::values::BasicValueEnum;
 
 /// Lower a local declaration. The analysis provides dead owners from the same scope.
 pub(super) fn codegen_let_statement<'context>(
@@ -67,7 +67,7 @@ pub(super) fn codegen_let_statement<'context>(
         {
             mark_binding_malloc_string_cleanup(env, binding.name.as_str());
         }
-        let retain = initializer_borrows_value(expression, &declared_type);
+        let retain = string_expr_needs_retain_at_ownership_boundary(expression);
         initialize_binding_value(
             codegen,
             env,
@@ -79,19 +79,6 @@ pub(super) fn codegen_let_statement<'context>(
         record_product_field_metadata(env, binding, expression);
     }
     Ok(())
-}
-
-/// Parentheses preserve ownership. A field load borrows the array, while
-/// indexing and calls may return already-owned values.
-fn initializer_borrows_value(mut expr: &Expr, core_type: &CoreType) -> bool {
-    if *core_type == CoreType::String {
-        return string_expr_needs_retain_at_ownership_boundary(expr);
-    }
-    while let &Expr::Parenthesized { expr: ref inner, .. } = expr {
-        expr = inner;
-    }
-    matches!(expr, &Expr::Identifier { .. })
-        || (matches!(core_type, &CoreType::Array(_)) && matches!(expr, &Expr::Member { .. }))
 }
 
 /// Lower only the root array literal with the statement's reuse candidates.

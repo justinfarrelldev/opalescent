@@ -175,7 +175,7 @@ pub fn codegen_record_update_expression<'context>(
         ))
     })?;
     let drop_children_fn = if field_layout.iter().any(|&(_, ref field_type)| {
-        requires_rc_runtime_hooks(field_type) || field_type == &CoreType::String
+        requires_rc_runtime_hooks(codegen_context, field_type) || field_type == &CoreType::String
     }) {
         let callback = declare_or_get_nominal_drop_children_fn(
             codegen_context,
@@ -243,7 +243,7 @@ fn retain_record_update_field_if_needed<'context>(
             env.next_name("record.update.string.retain").as_str(),
         );
     }
-    if !requires_rc_runtime_hooks(field_type) {
+    if !requires_rc_runtime_hooks(codegen_context, field_type) {
         return Ok(());
     }
     if !value.is_pointer_value() {

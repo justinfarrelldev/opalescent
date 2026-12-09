@@ -18,14 +18,22 @@ fn compile_rc_store_binary(
     source: &str,
 ) -> Result<PathBuf, String> {
     let context = inkwell::context::Context::create();
-    let module = compile_to_module(&context, Path::new(fixture_name), source)
+    let source_path = Path::new(fixture_name);
+    let module = compile_to_module(&context, source_path, source)
         .map_err(|error| format!("{fixture_name} should compile into an LLVM module: {error:?}"))?;
 
-    let object_path = temp_dir.join(format!("{fixture_name}.o"));
+    let object_path = temp_dir.join("fixture.o");
     emit_object_file(&module, &object_path, &TargetTriple::host())
         .map_err(|error| format!("{fixture_name} object emission should succeed: {error}"))?;
+    link_rc_counter_harness(temp_dir, fixture_name, &[object_path])
+}
 
-    let harness_bin = temp_dir.join(format!("{fixture_name}_rc_store_harness"));
+fn link_rc_counter_harness(
+    temp_dir: &Path,
+    fixture_name: &str,
+    object_paths: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let harness_bin = temp_dir.join("rc_store_harness");
     let fixture_path =
         repo_root().join("tests/integration_e2e/fixtures/rc_store_leak_regressions.c");
 
@@ -45,7 +53,7 @@ fn compile_rc_store_binary(
         .arg("runtime/opal_bytes.c")
         .arg("runtime/opal_rc.c")
         .arg("runtime/opal_fs.c")
-        .arg(&object_path)
+        .args(object_paths)
         .arg(&fixture_path)
         .arg("-o")
         .arg(&harness_bin)
@@ -71,14 +79,17 @@ fn compile_rc_store_binary(
 
 fn run_rc_store_case(temp_dir: &Path, fixture_name: &str, source: &str) -> Result<String, String> {
     let harness_bin = compile_rc_store_binary(temp_dir, fixture_name, source)?;
+    run_rc_counter_harness(&harness_bin, fixture_name)
+}
 
+fn run_rc_counter_harness(harness_bin: &Path, fixture_name: &str) -> Result<String, String> {
     let output = run_binary_output_with_timeout(
-        &harness_bin,
+        harness_bin,
         RC_STORE_HARNESS_TIMEOUT,
         "rc store leak harness",
     )?;
 
-    drop(std::fs::remove_file(&harness_bin));
+    drop(std::fs::remove_file(harness_bin));
 
     if !output.status.success() {
         return Err(format!(
@@ -272,6 +283,54 @@ fn perceus_weak_string_observes_managed_and_static_lifetimes() {
         Ok(0),
         "the string and weak handle payloads must all be released"
     );
+}
+
+fn assert_managed_project_balanced(project: &str, expected_line: &str) {
+    let target_dir = unique_probe_target_dir(project);
+    let fixture = repo_root().join("test-projects").join(project);
+    let result = (|| -> Result<String, String> {
+        prepare_dir(&target_dir).map_err(|error| error.to_string())?;
+        let _program = compile_project_for_tests(&fixture, &target_dir, &TargetTriple::host())
+            .map_err(|error| error.to_string())?;
+        let paths = std::fs::read_dir(&target_dir)
+            .map_err(|error| error.to_string())?
+            .map(|entry| entry.map(|file| file.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        let objects: Vec<_> = paths
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "o"))
+            .collect();
+        let binary = link_rc_counter_harness(&target_dir, project, &objects)?;
+        run_rc_counter_harness(&binary, project)
+    })()
+    .and_then(|stdout| {
+        assert!(
+            stdout.lines().any(|line| line == expected_line),
+            "{project} should observe '{expected_line}', got: {stdout}"
+        );
+        assert_rc_store_balanced(&stdout, project)
+    });
+    let cleanup = cleanup_dir(&target_dir);
+    assert!(
+        cleanup.is_ok(),
+        "remove product test artifacts: {cleanup:?}"
+    );
+    assert_eq!(
+        result,
+        Ok(()),
+        "{project} should release all managed allocations at exit"
+    );
+}
+
+#[test]
+fn perceus_owned_product_releases_nested_array_after_aliases_drop() {
+    assert_managed_project_balanced("perceus-owned-products", "child: 14 22 92");
+}
+
+#[test]
+fn perceus_owned_sum_releases_its_variant_array() {
+    assert_managed_project_balanced("perceus-owned-sums", "17");
 }
 
 #[test]

@@ -721,7 +721,7 @@ fn codegen_assignment<'context>(
             let binding_type = binding_snapshot.core_type.clone();
 
             let rhs_value = codegen_expression(codegen_context, env, value, Some(&binding_type))?;
-            match assignment_store_mode(value, &binding_type) {
+            match assignment_store_mode(codegen_context, value, &binding_type) {
                 StoreMode::Retain => store_binding_overwrite_rc_safe(
                     codegen_context,
                     env,

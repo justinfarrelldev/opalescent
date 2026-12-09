@@ -14,7 +14,7 @@ use crate::codegen::binding_store::initialize_binding_value;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::control_flow_return::{
     collect_transferred_return_identifier_names, current_error_return_type,
-    extract_error_variant_name, extract_guard_wrapper_error_variant,
+    extract_error_variant_name, extract_guard_wrapper_error_variant, retain_borrowed_return,
 };
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::{
@@ -27,7 +27,6 @@ use crate::codegen::scope_tracker::{
     cleanup_scopes_to_depth_with_malloc_string_release,
 };
 use crate::codegen::statements::{codegen_statement, unwind_scope_without_cleanup};
-use crate::codegen::string_ownership::retain_string_return_value_if_needed;
 use crate::type_system::types::CoreType;
 use alloc::boxed::Box;
 use alloc::format;
@@ -559,7 +558,10 @@ pub fn codegen_loop_statement<'context>(
                 },
             );
             let iteration_binding_requires_cleanup =
-                crate::codegen::expressions_array::requires_rc_runtime_hooks(&element_core_type);
+                crate::codegen::expressions_array::requires_rc_runtime_hooks(
+                    codegen_context,
+                    &element_core_type,
+                );
             env.register_scope_binding(variable.as_str());
             initialize_binding_value(
                 codegen_context,
@@ -723,15 +725,14 @@ pub fn codegen_return_statement<'context>(
             let _ret = codegen_context.emit_application_return(None)?;
             return Ok(());
         }
-        if expected_return_types.first() == Some(&CoreType::String) {
-            retain_string_return_value_if_needed(
-                codegen_context,
-                env,
-                &values[0].value,
-                value,
-                &transferred_names,
-            )?;
-        }
+        retain_borrowed_return(
+            codegen_context,
+            env,
+            expected_return_types.first(),
+            &[],
+            &values[0].value,
+            value,
+        )?;
         cleanup_return_scopes_preserving_codegen_env(
             codegen_context,
             env,
@@ -753,15 +754,14 @@ pub fn codegen_return_statement<'context>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for (index, value) in lowered.iter().enumerate() {
-        if expected_return_types.get(index) == Some(&CoreType::String) {
-            retain_string_return_value_if_needed(
-                codegen_context,
-                env,
-                &values[index].value,
-                *value,
-                &transferred_names,
-            )?;
-        }
+        retain_borrowed_return(
+            codegen_context,
+            env,
+            expected_return_types.get(index),
+            &values[..index],
+            &values[index].value,
+            *value,
+        )?;
     }
     let aggregate_type = codegen_context.context.struct_type(
         lowered
@@ -862,7 +862,11 @@ fn codegen_error_aware_return_statement<'context>(
     }
 
     let transferred_names = collect_transferred_return_identifier_names(values);
-    let expected_success_types = current_error_success_core_types(error_return_type);
+    let expected_success_types = env
+        .current_function_return_types
+        .last()
+        .cloned()
+        .unwrap_or_else(|| current_error_success_core_types(error_return_type));
     let lowered = values
         .iter()
         .enumerate()
@@ -877,15 +881,14 @@ fn codegen_error_aware_return_statement<'context>(
         .collect::<Result<Vec<_>, _>>()?;
 
     for (index, value) in lowered.iter().enumerate() {
-        if expected_success_types.get(index) == Some(&CoreType::String) {
-            retain_string_return_value_if_needed(
-                codegen_context,
-                env,
-                &values[index].value,
-                *value,
-                &transferred_names,
-            )?;
-        }
+        retain_borrowed_return(
+            codegen_context,
+            env,
+            expected_success_types.get(index),
+            &values[..index],
+            &values[index].value,
+            *value,
+        )?;
     }
 
     let success_value = if lowered.len() == 1 {

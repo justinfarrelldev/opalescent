@@ -166,7 +166,7 @@ fn emit_nominal_aggregate_payload<'context>(
     };
     let drop_children_fn = if field_layout
         .iter()
-        .any(|field| requires_rc_runtime_hooks(&field.1))
+        .any(|field| requires_rc_runtime_hooks(codegen_context, &field.1))
     {
         let callback = declare_or_get_nominal_drop_children_fn(
             codegen_context,

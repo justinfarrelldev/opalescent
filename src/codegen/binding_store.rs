@@ -101,7 +101,7 @@ pub(crate) fn overwrite_typed_slot<'context>(
     operation: &str,
     store_mode: StoreMode,
 ) -> Result<(), CodegenError> {
-    let old_value = binding_requires_rc_cleanup(core_type)
+    let old_value = binding_requires_rc_cleanup(codegen_context, core_type)
         .then(|| {
             codegen_context
                 .builder
@@ -135,8 +135,13 @@ fn binding_heap_class(core_type: &CoreType) -> HeapClass {
     classify_core_type(core_type)
 }
 
-pub(crate) fn binding_requires_rc_cleanup(core_type: &CoreType) -> bool {
+pub(crate) fn binding_requires_rc_cleanup(
+    codegen: &CodegenContext<'_>,
+    core_type: &CoreType,
+) -> bool {
     matches!(binding_heap_class(core_type), HeapClass::ReferenceCounted)
+        || matches!(*core_type, CoreType::Generic { ref name, ref type_args }
+            if type_args.is_empty() && codegen.is_managed_nominal(name))
 }
 
 pub(crate) fn retain_new_binding_value_if_needed<'context>(
@@ -144,7 +149,7 @@ pub(crate) fn retain_new_binding_value_if_needed<'context>(
     core_type: &CoreType,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    if !binding_requires_rc_cleanup(core_type) {
+    if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
     if core_type == &CoreType::String {
@@ -167,7 +172,7 @@ fn prepare_new_binding_value_for_store_mode<'context>(
     store_mode: StoreMode,
     operation: &str,
 ) -> Result<(), CodegenError> {
-    if !binding_requires_rc_cleanup(core_type) {
+    if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
     if !value.is_pointer_value() {
@@ -188,7 +193,7 @@ pub(crate) fn release_binding_value_if_needed<'context>(
     value: BasicValueEnum<'context>,
     operation: impl Into<Cow<'static, str>>,
 ) -> Result<(), CodegenError> {
-    if !binding_requires_rc_cleanup(core_type) {
+    if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
     if core_type == &CoreType::String {
