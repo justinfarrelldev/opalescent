@@ -788,13 +788,7 @@ pub fn codegen_guard_expression<'context>(
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let (value, upgraded_type) =
-        match super::weak_references::guard_subject(codegen_context, env, guarded_expr)? {
-            Some((result, target)) => (result, Some(target)),
-            None => (
-                codegen_expression(codegen_context, env, guarded_expr, expected_type)?,
-                None,
-            ),
-        };
+        super::weak_references::guard_subject(codegen_context, env, guarded_expr, expected_type)?;
     if value.is_struct_value() {
         let struct_value = value.into_struct_value();
         let field_count = struct_value.get_type().count_fields();

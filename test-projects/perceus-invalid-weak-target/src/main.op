@@ -1,0 +1,8 @@
+import weak_ref as observe from standard
+
+##
+    Description: Inline integers have no weakly observable RC header.
+##
+entry main = f(): void =>
+    let observer = observe(42)
+    return void

@@ -48,7 +48,7 @@ pub(super) fn lower_let_annotation(
 }
 
 /// Infer the lowered core type for an expression when statement lowering must allocate storage.
-pub(super) fn infer_core_type_from_expr<'context>(
+pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &CodegenEnv<'context>,
     expr: &Expr,
@@ -85,12 +85,7 @@ pub(super) fn infer_core_type_from_expr<'context>(
             infer_core_type_from_expr(codegen_context, env, value.as_ref())
         }
         Expr::Refinement { .. } => CoreType::Boolean,
-        Expr::Guard { ref expr, .. } => {
-            let subject = infer_core_type_from_expr(codegen_context, env, expr);
-            crate::type_system::heap_class::weak_target_type(&subject)
-                .cloned()
-                .unwrap_or(CoreType::Int64)
-        }
+        Expr::Guard { ref expr, .. } => infer_weak_guard_result(codegen_context, env, expr),
         Expr::Propagate { ref call, .. } => {
             if let Expr::Call { ref callee, .. } = *call.as_ref() {
                 if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
@@ -213,8 +208,49 @@ pub(super) fn infer_core_type_from_expr<'context>(
             }
             CoreType::Int64
         }
-        _ => CoreType::Int64,
+        _ => crate::codegen::expressions_array::infer_expression_core_type(env, expr)
+            .unwrap_or(CoreType::Int64),
     }
+}
+
+/// A weak-valued fallible call yields its handle on success; a plain weak
+/// value yields the referent. Do not conflate the two ownership types.
+fn infer_weak_guard_result<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
+    mut subject: &Expr,
+) -> CoreType {
+    while let Expr::Parenthesized { ref expr, .. } = *subject {
+        subject = expr;
+    }
+    let subject_type = infer_core_type_from_expr(codegen, env, subject);
+    let Some(target) = crate::type_system::heap_class::weak_target_type(&subject_type) else {
+        return CoreType::Int64;
+    };
+    if let Expr::Call { ref callee, .. } = *subject {
+        if let Expr::Identifier { ref name, .. } = **callee {
+            let signature = env.imported_signatures.get(name);
+            let runtime_name = env
+                .imported_functions
+                .get(name)
+                .map_or(name.as_str(), String::as_str);
+            let has_error_return = matches!(signature, Some(&CoreType::Function { ref error_types, .. }) if !error_types.is_empty())
+                || codegen
+                    .module
+                    .get_function(runtime_name)
+                    .and_then(|function| function.get_type().get_return_type())
+                    .is_some_and(|llvm_type| {
+                        llvm_type.is_struct_type()
+                            && crate::codegen::error_abi::is_error_abi_struct_type(
+                                llvm_type.into_struct_type(),
+                            )
+                    });
+            if has_error_return {
+                return subject_type;
+            }
+        }
+    }
+    target.clone()
 }
 
 #[expect(

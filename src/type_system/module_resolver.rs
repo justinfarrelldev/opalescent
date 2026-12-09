@@ -625,6 +625,14 @@ impl ModuleResolver {
         Ok(())
     }
 
+    /// Return the module that introduced an import-visible binding.
+    pub(super) fn import_binding_source(&self, module: &str, local_name: &str) -> Option<&str> {
+        self.import_name_bindings
+            .get(module)?
+            .get(local_name)
+            .map(String::as_str)
+    }
+
     /// Resolve a named symbol import from a source module.
     ///
     /// # Errors

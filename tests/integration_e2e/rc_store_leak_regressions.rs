@@ -307,6 +307,38 @@ fn perceus_equal_size_dynamic_strings_recycle_a_dead_buffer() {
 }
 
 #[test]
+fn perceus_invalid_weak_target_is_a_type_error_even_under_import_alias() {
+    let source = include_str!("../../test-projects/perceus-invalid-weak-target/src/main.op");
+    let context = inkwell::context::Context::create();
+    let result = compile_to_module(&context, Path::new("invalid_weak_target.op"), source);
+    let failure = result.expect_err("weak reference to an inline integer must be rejected");
+    let message = format!("{failure:?}");
+    assert!(
+        message.contains("TypeChecker")
+            && message.contains("weak_ref requires an RC-managed target"),
+        "expected a type error, not a lowering failure: {message}"
+    );
+}
+
+#[test]
+fn perceus_weak_guard_consumes_call_results() {
+    let source = include_str!("../../test-projects/perceus-weak-subjects/src/main.op");
+    let result = execute_rc_store_case("perceus-weak-subjects", "perceus_weak_subjects.op", source)
+        .and_then(|stdout| {
+            assert!(
+                stdout.starts_with("2\n7\n2\n7\n2\nWeakReferenceExpiredError\n"),
+                "unexpected upgrade result: {stdout}"
+            );
+            assert_rc_store_balanced(&stdout, "perceus-weak-subjects")
+        });
+    assert_eq!(
+        result,
+        Ok(()),
+        "owned handle temporaries must not keep dead headers alive"
+    );
+}
+
+#[test]
 fn perceus_guard_upgrades_live_weak_values_and_observes_expiration() {
     let source = include_str!("../../test-projects/perceus-weak-upgrade/src/main.op");
     let result = execute_rc_store_case("perceus-weak-upgrade", "perceus_weak_upgrade.op", source)

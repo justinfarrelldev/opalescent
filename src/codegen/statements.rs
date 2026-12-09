@@ -41,7 +41,7 @@ use inkwell::values::{BasicValue, FunctionValue};
 
 #[path = "statements/inference.rs"]
 #[doc = "Expression and annotation type inference helpers for statement lowering."]
-mod inference;
+pub(super) mod inference;
 mod local;
 use self::local::codegen_let_statement;
 #[path = "statements/runtime_type_info.rs"]
@@ -805,13 +805,7 @@ fn codegen_guard_statement<'context>(
     else_body: &Stmt,
 ) -> Result<(), CodegenError> {
     let (value, upgraded_type) =
-        match super::weak_references::guard_subject(codegen_context, env, expression)? {
-            Some((result, target_type)) => (result, Some(target_type)),
-            None => (
-                codegen_expression(codegen_context, env, expression, None)?,
-                None,
-            ),
-        };
+        super::weak_references::guard_subject(codegen_context, env, expression, None)?;
     if value.is_struct_value() {
         let struct_value = value.into_struct_value();
         let field_count = struct_value.get_type().count_fields();

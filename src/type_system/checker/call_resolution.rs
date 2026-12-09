@@ -181,6 +181,49 @@ impl TypeChecker {
             })
     }
 
+    /// The standard weak constructor only accepts values with an RC header
+    /// (or static strings, tracked by the string runtime). Match the import
+    /// provenance as well as the return shape so import aliases work too.
+    fn validate_weak_construction(
+        &self,
+        callee: &Expr,
+        returns: &[CoreType],
+        span: Span,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::heap_class::{HeapClass, classify_core_type, weak_target_type};
+        let Expr::Identifier { ref name, .. } = *callee else {
+            return Ok(());
+        };
+        if self
+            .module_resolver
+            .import_binding_source(&self.current_module_path, name)
+            != Some("standard")
+        {
+            return Ok(());
+        }
+        let Some(target) = returns.first().and_then(weak_target_type) else {
+            return Ok(());
+        };
+        let supported = match *target {
+            CoreType::Variable(_) => true, // Rechecked with the concrete type at lowering.
+            CoreType::Generic {
+                name: ref nominal, ..
+            } if classify_core_type(target) == HeapClass::InlineValue => {
+                self.adt_fields.contains_key(nominal) || self.adt_variants.contains_key(nominal)
+            }
+            _ => classify_core_type(target) == HeapClass::ReferenceCounted,
+        };
+        if supported {
+            Ok(())
+        } else {
+            Err(TypeError::InvalidOperation {
+                operation: "weak_ref requires an RC-managed target".to_owned(),
+                type_name: target.to_string(),
+                span: TypeError::span_from_span(span),
+            })
+        }
+    }
+
     pub(super) fn resolve_call_type(
         &mut self,
         callee: &Expr,
@@ -385,6 +428,8 @@ impl TypeChecker {
                         span: TypeError::span_from_span(span),
                     });
                 }
+
+                self.validate_weak_construction(callee, &resolved_return_types, span)?;
 
                 let mut inferred_generic_type_args = Vec::new();
                 let mut has_unresolved_generic = false;

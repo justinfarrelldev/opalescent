@@ -11,8 +11,9 @@ use crate::codegen::error_abi::build_error_return_type;
 use crate::codegen::expressions::{
     CodegenEnv, codegen_expression, current_function, emit_trap_call,
 };
-use crate::codegen::expressions_array::infer_expression_core_type;
 use crate::codegen::rc_emitter::RcEmitter;
+use crate::codegen::statements::inference::infer_core_type_from_expr;
+use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::type_system::heap_class::weak_target_type;
 use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValue, BasicValueEnum};
@@ -31,8 +32,7 @@ pub(super) fn create<'context>(
     let subject_type = expected
         .and_then(weak_target_type)
         .cloned()
-        .or_else(|| infer_expression_core_type(env, subject))
-        .ok_or_else(|| CodegenError::new("cannot infer the weak reference target type"))?;
+        .unwrap_or_else(|| infer_core_type_from_expr(codegen, env, subject));
     if !binding_requires_rc_cleanup(codegen, &subject_type) {
         return Err(CodegenError::new("weak_ref requires an RC-managed target"));
     }
@@ -43,7 +43,7 @@ pub(super) fn create<'context>(
     } else {
         emitter.emit_weak_alloc(value.into_pointer_value())?
     };
-    if owned_temporary(subject) {
+    if !string_expr_needs_retain_at_ownership_boundary(subject) {
         release_binding_value_if_needed(codegen, &subject_type, value, "weak reference temporary")?;
     }
     let parent = current_function(codegen)?;
@@ -64,57 +64,46 @@ pub(super) fn create<'context>(
     Ok(weak.as_basic_value_enum())
 }
 
-/// Unlike an identifier or field, these expression roots produce an owned result.
-fn owned_temporary(expr: &Expr) -> bool {
-    match *expr {
-        Expr::Array { .. }
-        | Expr::Call { .. }
-        | Expr::Index { .. }
-        | Expr::StringInterpolation { .. } => true,
-        Expr::Parenthesized { ref expr, .. } | Expr::Propagate { call: ref expr, .. } => {
-            owned_temporary(expr)
-        }
-        _ => false,
-    }
-}
-
 /// An expression-form guard transfers ownership even when its fallback reads a local.
 pub(super) fn retain_fallback_if_borrowed<'context>(
     codegen: &CodegenContext<'context>,
     core_type: &CoreType,
-    mut fallback: &Expr,
+    fallback: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    while let Expr::Parenthesized { ref expr, .. } = *fallback {
-        fallback = expr;
-    }
-    if matches!(*fallback, Expr::Identifier { .. } | Expr::Member { .. }) {
+    if string_expr_needs_retain_at_ownership_boundary(fallback) {
         retain_new_binding_value_if_needed(codegen, core_type, value)?;
     }
     Ok(())
 }
 
-/// Produce the standard fallible value shape for a weak-valued guard subject.
+/// Lower a guard subject once; weak values get the same success/error ABI as calls.
 pub(super) fn guard_subject<'context>(
     codegen: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
-    mut expression: &Expr,
-) -> Result<Option<(BasicValueEnum<'context>, CoreType)>, CodegenError> {
-    while let Expr::Parenthesized { ref expr, .. } = *expression {
-        expression = expr;
+    expression: &Expr,
+    expected: Option<&CoreType>,
+) -> Result<(BasicValueEnum<'context>, Option<CoreType>), CodegenError> {
+    let subject_type = infer_core_type_from_expr(codegen, env, expression);
+    let target_type = weak_target_type(&subject_type);
+    let lower_expected = target_type.map(|_| &subject_type).or(expected);
+    let subject = codegen_expression(codegen, env, expression, lower_expected)?;
+    let Some(target_type) = target_type else {
+        return Ok((subject, None));
+    };
+    if subject.is_struct_value() {
+        // A fallible call returning Weak<T> has a separate application error.
+        // Bind the handle itself (with ownership), not the referent.
+        return Ok((subject, Some(subject_type)));
     }
-    let Some(weak_type) = infer_expression_core_type(env, expression) else {
-        return Ok(None);
-    };
-    let Some(target_type) = weak_target_type(&weak_type) else {
-        return Ok(None);
-    };
-    let weak = codegen_expression(codegen, env, expression, Some(&weak_type))?.into_pointer_value();
     let emitter = RcEmitter::new(&codegen.builder, &codegen.module);
-    let upgraded = emitter.emit_weak_upgrade(weak)?;
+    let upgraded = emitter.emit_weak_upgrade(subject.into_pointer_value())?;
     // The C upgrade API only observes the pointer. The result owns a reference.
     // The single-threaded runtime prevents an intervening drop before the retain.
     retain_new_binding_value_if_needed(codegen, target_type, upgraded.as_basic_value_enum())?;
+    if !string_expr_needs_retain_at_ownership_boundary(expression) {
+        release_binding_value_if_needed(codegen, &subject_type, subject, "temporary weak guard")?;
+    }
     let expired = codegen.builder.build_is_null(upgraded, "weak.expired")?;
     let expired_error = codegen
         .builder
@@ -135,8 +124,5 @@ pub(super) fn guard_subject<'context>(
         .builder
         .build_insert_value(with_value, error, 1, "weak.result.error")?
         .into_struct_value();
-    Ok(Some((
-        with_error.as_basic_value_enum(),
-        target_type.clone(),
-    )))
+    Ok((with_error.as_basic_value_enum(), Some(target_type.clone())))
 }
