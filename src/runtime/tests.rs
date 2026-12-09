@@ -2930,6 +2930,122 @@ int main(void) {
 }
 
 #[test]
+fn rc_drop_worklist_decrements_children_after_enqueuing() {
+    compile_and_run_array_rc_c_test(
+        "rc_drop_worklist_decrements_children_after_enqueuing",
+        r#"
+#include <stdio.h>
+#include "opal_rc.h"
+
+static int early_decrement = 0;
+
+static void drop_link(void *obj, void ***stack, size_t *top, size_t *cap) {
+    void *child = *(void **)obj;
+    if (!child) return;
+    size_t before = opal_rc_strong_count_for_test(child);
+    opal_rc_drop_child(child, stack, top, cap);
+    if (opal_rc_strong_count_for_test(child) != before) early_decrement = 1;
+}
+
+int main(void) {
+    void *root = NULL;
+    for (size_t i = 0; i < 64000; ++i) {
+        void **parent = opal_rc_alloc(sizeof(root), drop_link);
+        if (!parent) return 1;
+        *parent = root;
+        root = parent;
+    }
+    void *first_child = *(void **)root;
+    opal_rc_inc(first_child);
+    opal_rc_dec(root);
+    if (opal_rc_strong_count_for_test(first_child) != 1) return 2;
+    opal_rc_dec(first_child);
+    if (early_decrement) {
+        fprintf(stderr, "drop callback decremented a child's count before the work-list drained\n");
+        return 3;
+    }
+    return opal_runtime_live_heap_bytes() != 0;
+}
+"#,
+    );
+}
+
+#[test]
+fn rc_reuse_drops_old_children_and_preserves_only_the_allocation() {
+    compile_and_run_array_rc_c_test(
+        "rc_reuse_drops_old_children_and_preserves_only_the_allocation",
+        r#"
+#include <stdio.h>
+#include "opal_rc.h"
+
+static void drop_child(void *obj, void ***stack, size_t *top, size_t *cap) {
+    opal_rc_drop_child(*(void **)obj, stack, top, cap);
+}
+
+int main(void) {
+    void **obj = opal_rc_alloc(sizeof(void *), drop_child);
+    void *child = opal_rc_alloc(sizeof(int), NULL);
+    if (!obj || !child) return 1;
+    *obj = child;
+    size_t live_before = opal_runtime_live_heap_bytes();
+
+    opal_rc_reuse(obj, NULL, sizeof(void *));
+    if (opal_runtime_live_heap_bytes() != live_before - OPAL_RC_HEADER_SIZE - sizeof(int)) {
+        fprintf(stderr, "reuse did not drop the old child\n");
+        return 2;
+    }
+    if (*obj || !opal_rc_is_reuse_eligible(obj)) return 3;
+    opal_rc_dec(obj);
+    return opal_runtime_live_heap_bytes() != 0;
+}
+"#,
+    );
+}
+
+#[test]
+fn rc_reuse_refuses_shared_weak_or_wrong_size_storage() {
+    compile_and_run_array_rc_c_test(
+        "rc_reuse_refuses_shared_weak_or_wrong_size_storage",
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+#include "opal_rc.h"
+
+int main(void) {
+    uint64_t *obj = opal_rc_alloc(sizeof(*obj), NULL);
+    if (!obj) return 1;
+    *obj = UINT64_MAX;
+
+    opal_rc_inc(obj);
+    opal_rc_reuse(obj, NULL, sizeof(*obj));
+    if (*obj != UINT64_MAX || opal_rc_strong_count_for_test(obj) != 2) {
+        fprintf(stderr, "reuse overwrote shared storage\n");
+        return 2;
+    }
+    opal_rc_dec(obj);
+
+    OpalWeakRef *weak = opal_weak_alloc(obj);
+    if (!weak) return 3;
+    opal_rc_reuse(obj, NULL, sizeof(*obj));
+    if (*obj != UINT64_MAX || opal_rc_weak_count_for_test(obj) != 1) {
+        fprintf(stderr, "reuse overwrote weak-observed storage\n");
+        return 4;
+    }
+    opal_weak_dec(weak);
+
+    opal_rc_reuse(obj, NULL, sizeof(uint32_t));
+    if (*obj != UINT64_MAX) {
+        fprintf(stderr, "reuse overwrote incompatible storage\n");
+        return 5;
+    }
+    opal_rc_dec(obj);
+    return opal_runtime_live_heap_bytes() != 0;
+}
+"#,
+    );
+}
+
+#[test]
 fn allocation_fault_injection_is_one_shot_resettable_and_preserves_realloc_input() {
     compile_and_run_array_rc_c_test(
         "allocation_fault_injection_is_one_shot_resettable_and_preserves_realloc_input",

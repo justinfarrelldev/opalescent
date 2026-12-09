@@ -117,16 +117,17 @@ void *opal_rc_alloc_tracked(size_t payload_size,
 /**
  * opal_rc_reuse — reset an RC object for reuse by a new allocation.
  *
- * This is a Perceus optimization hook used when the caller has proven unique
- * ownership (`refcount == 1`) and wants to reuse the existing allocation
- * instead of performing free + malloc.
+ * The caller must own the reference, have reached its last use, and know the
+ * old and new payload alignments agree. Check opal_rc_can_reuse before bypassing
+ * the normal release and allocation path. In the single-threaded runtime no
+ * intervening operation may invalidate that check.
  *
- * The function resets strong/weak counters, installs the new drop callback,
- * and zeroes the payload.
+ * If eligible, drop the old payload's children, reset the counts, install the
+ * new callback, and zero the payload. Otherwise leave the object unchanged.
  *
  * @param obj              payload pointer to the reusable allocation
  * @param new_drop_fn      drop callback for the new logical object
- * @param payload_size     payload size in bytes to clear
+ * @param payload_size     exact size of the old and new payloads
  */
 void opal_rc_reuse(void *obj,
                    void (*new_drop_fn)(void *, void ***, size_t *, size_t *),
@@ -153,6 +154,9 @@ int opal_rc_is_unique(const void *obj);
  * @return non-zero when refcount == 1 && weak_count == 0, otherwise 0
  */
 int opal_rc_is_reuse_eligible(const void *obj);
+
+/** Like opal_rc_is_reuse_eligible, but also checks the exact allocation size. */
+int opal_rc_can_reuse(const void *obj, size_t payload_size);
 
 /**
  * opal_rc_inc — increment the strong reference count of an RC object.
@@ -314,10 +318,10 @@ void *opal_test_realloc_for_test(void *ptr, size_t size);
 #endif
 
 /**
- * opal_rc_drop_child — decrement a child reference during iterative drop.
+ * opal_rc_drop_child — enqueue one owned child reference during iterative drop.
  *
- * When the child strong count reaches zero, its payload is pushed onto the
- * caller's iterative-drop work-list instead of recursing.
+ * The work-list decrements the count when it processes the reference. Queue one
+ * entry per owned edge even when the same child occurs more than once.
  */
 void opal_rc_drop_child(void *obj,
                         void ***stack,
