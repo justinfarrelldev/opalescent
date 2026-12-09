@@ -233,6 +233,25 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_same_layout_reuses_only_unshared_last_use() {
+    let source = include_str!("../../test-projects/perceus-array-reuse/src/main.op");
+    let result = execute_rc_store_case("perceus-array-reuse", "perceus_array_reuse.op", source)
+        .and_then(|stdout| {
+            assert_rc_store_balanced(&stdout, "perceus-array-reuse")?;
+            assert!(
+                stdout.lines().any(|line| line == "11 22 21 32 41"),
+                "reuse must preserve all values and the outstanding alias: {stdout}"
+            );
+            parse_counter_line(&stdout, "arrays")
+        });
+    assert_eq!(
+        result,
+        Ok((3, 3, 0)),
+        "four literals should allocate three arrays: reuse the first, but not a shared or differently sized payload"
+    );
+}
+
+#[test]
 #[serial(fs)]
 fn rc_store_direct_assignment() {
     let source = "

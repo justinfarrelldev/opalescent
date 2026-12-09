@@ -37,7 +37,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use inkwell::module::Linkage;
-use inkwell::types::BasicType;
+use inkwell::types::{BasicMetadataTypeEnum, BasicType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
@@ -50,21 +50,7 @@ pub fn codegen_array_literal<'context>(
     elements: &[Expr],
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let element_core = array_literal_element_core_type(expected_type);
-    let count = u32::try_from(elements.len()).map_err(|conversion_error| {
-        CodegenError::new(format!("array literal is too large: {conversion_error}"))
-    })?;
-
-    match *element_core {
-        CoreType::Array(ref nested_element_core) => codegen_nested_array_literal(
-            codegen_context,
-            env,
-            elements,
-            nested_element_core.as_ref(),
-            count,
-        ),
-        _ => codegen_flat_array_literal(codegen_context, env, elements, element_core, count),
-    }
+    codegen_array_literal_reusing(codegen_context, env, elements, expected_type, None)
 }
 
 /// Lower array indexing against RC-backed payload headers.
@@ -809,35 +795,69 @@ fn array_literal_element_core_type(expected_type: Option<&CoreType>) -> &CoreTyp
     })
 }
 
-fn codegen_nested_array_literal<'context>(
+/// Move an owned, same-element-layout array out of its local slot for reuse.
+pub(crate) fn take_array_reuse_source<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
-    elements: &[Expr],
-    nested_element_core: &CoreType,
-    count: u32,
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let nested_array_core = CoreType::Array(Box::new(nested_element_core.clone()));
-    codegen_flat_array_literal(codegen_context, env, elements, &nested_array_core, count)
+    target_type: &CoreType,
+    candidates: &[&str],
+) -> Result<Option<PointerValue<'context>>, CodegenError> {
+    for &name in candidates {
+        if !env
+            .scope_stack
+            .last()
+            .is_some_and(|scope| scope.iter().any(|local| local == name))
+        {
+            continue;
+        }
+        let Some(binding) = env.variables.get(name) else {
+            continue;
+        };
+        if &binding.core_type != target_type {
+            continue;
+        }
+        let slot = binding.alloca;
+        let previous = codegen_context
+            .builder
+            .build_load(slot, "array.reuse.load")?
+            .into_pointer_value();
+        codegen_context
+            .builder
+            .build_store(slot, previous.get_type().const_null())?;
+        return Ok(Some(cast_array_payload_to_i8_ptr(
+            codegen_context,
+            env,
+            previous,
+            "array.reuse",
+        )?));
+    }
+    Ok(None)
 }
 
-fn codegen_flat_array_literal<'context>(
+/// Lower an array literal with an optional last-use allocation to consume.
+pub(crate) fn codegen_array_literal_reusing<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     elements: &[Expr],
-    element_core: &CoreType,
-    count: u32,
+    expected_type: Option<&CoreType>,
+    old_array: Option<PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
+    let element_core = array_literal_element_core_type(expected_type);
+    let count = u32::try_from(elements.len()).map_err(|conversion_error| {
+        CodegenError::new(format!("array literal is too large: {conversion_error}"))
+    })?;
     let count_value = codegen_context
         .context
         .i64_type()
         .const_int(u64::from(count), false);
-    let (array_value, data_ptr) = allocate_array_payload(
+    let (array_value, data_ptr) = allocate_array_payload_with_reuse(
         codegen_context,
         env,
         element_core,
         count_value,
         count_value,
         "array.literal",
+        old_array,
     )?;
 
     for (index, element_expr) in elements.iter().enumerate() {
@@ -866,18 +886,41 @@ pub(crate) fn allocate_array_payload_or_null<'context>(
     capacity: IntValue<'context>,
     name_prefix: &str,
 ) -> Result<PointerValue<'context>, CodegenError> {
+    allocate_array_or_reuse(
+        codegen_context,
+        env,
+        element_core_type,
+        length,
+        capacity,
+        name_prefix,
+        None,
+    )
+}
+
+fn allocate_array_or_reuse<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    element_core_type: &CoreType,
+    length: IntValue<'context>,
+    capacity: IntValue<'context>,
+    name_prefix: &str,
+    old_array: Option<PointerValue<'context>>,
+) -> Result<PointerValue<'context>, CodegenError> {
     let (element_size, element_align) = array_element_layout(codegen_context, element_core_type)?;
-    let alloc_fn = declare_or_get_opal_array_alloc(codegen_context);
+    let alloc_fn = declare_or_get_opal_array_alloc(codegen_context, old_array.is_some());
     let drop_children_fn = array_drop_children_fn_ptr(codegen_context, element_core_type)?;
+    let mut arguments = Vec::with_capacity(6);
+    arguments.extend(old_array.map(BasicMetadataValueEnum::from));
+    arguments.extend::<[BasicMetadataValueEnum<'context>; 5]>([
+        element_size.into(),
+        element_align.into(),
+        size_t_value(codegen_context, env, length, name_prefix)?.into(),
+        size_t_value(codegen_context, env, capacity, name_prefix)?.into(),
+        drop_children_fn.into(),
+    ]);
     let call = codegen_context.builder.build_call(
         alloc_fn,
-        &[
-            element_size.into(),
-            element_align.into(),
-            size_t_value(codegen_context, env, length, name_prefix)?.into(),
-            size_t_value(codegen_context, env, capacity, name_prefix)?.into(),
-            drop_children_fn.into(),
-        ],
+        &arguments,
         &env.next_name(format!("{name_prefix}.alloc").as_str()),
     )?;
     call.try_as_basic_value()
@@ -894,13 +937,34 @@ pub(crate) fn allocate_array_payload<'context>(
     capacity: IntValue<'context>,
     name_prefix: &str,
 ) -> Result<(PointerValue<'context>, PointerValue<'context>), CodegenError> {
-    let array_value = allocate_array_payload_or_null(
+    allocate_array_payload_with_reuse(
         codegen_context,
         env,
         element_core_type,
         length,
         capacity,
         name_prefix,
+        None,
+    )
+}
+
+fn allocate_array_payload_with_reuse<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    element_core_type: &CoreType,
+    length: IntValue<'context>,
+    capacity: IntValue<'context>,
+    name_prefix: &str,
+    old_array: Option<PointerValue<'context>>,
+) -> Result<(PointerValue<'context>, PointerValue<'context>), CodegenError> {
+    let array_value = allocate_array_or_reuse(
+        codegen_context,
+        env,
+        element_core_type,
+        length,
+        capacity,
+        name_prefix,
+        old_array,
     )?;
     trap_on_null_array_allocation(codegen_context, env, array_value, name_prefix)?;
     let data_ptr = load_array_data_ptr_for_element_type(
@@ -1158,9 +1222,15 @@ pub(crate) fn load_array_data_ptr_for_element_type<'context>(
 
 fn declare_or_get_opal_array_alloc<'context>(
     codegen_context: &CodegenContext<'context>,
+    reuse: bool,
 ) -> FunctionValue<'context> {
+    let name = if reuse {
+        "opal_array_alloc_reusing"
+    } else {
+        "opal_array_alloc"
+    };
     let module = &codegen_context.module;
-    if let Some(function) = module.get_function("opal_array_alloc") {
+    if let Some(function) = module.get_function(name) {
         return function;
     }
     let i64_type = codegen_context.context.i64_type();
@@ -1168,17 +1238,19 @@ fn declare_or_get_opal_array_alloc<'context>(
         .context
         .i8_type()
         .ptr_type(AddressSpace::default());
-    let function_type = i8_ptr_type.fn_type(
-        &[
-            i64_type.into(),
-            i64_type.into(),
-            i64_type.into(),
-            i64_type.into(),
-            i8_ptr_type.into(),
-        ],
-        false,
-    );
-    module.add_function("opal_array_alloc", function_type, None)
+    let mut parameters = Vec::with_capacity(6);
+    if reuse {
+        parameters.push(i8_ptr_type.into());
+    }
+    parameters.extend::<[BasicMetadataTypeEnum<'context>; 5]>([
+        i64_type.into(),
+        i64_type.into(),
+        i64_type.into(),
+        i64_type.into(),
+        i8_ptr_type.into(),
+    ]);
+    let function_type = i8_ptr_type.fn_type(&parameters, false);
+    module.add_function(name, function_type, None)
 }
 
 fn declare_or_get_opal_array_len<'context>(

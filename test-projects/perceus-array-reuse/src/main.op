@@ -1,0 +1,16 @@
+##
+    Description: Recycles same-layout array storage without affecting shared arrays.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let first: int64[] = [11, 12]
+    let first_value = propagate first.at(0)
+    let second: int64[] = [21, 22]
+    let observer = (second)
+    let second_value = propagate second.at(1)
+    let third: int64[] = [31, 32]
+    let observed_value = propagate observer.at(0)
+    let third_value = propagate third.at(1)
+    let different_size: int64[] = [41]
+    let last_value = propagate different_size.at(0)
+    print('{first_value} {second_value} {observed_value} {third_value} {last_value}')
+    return void

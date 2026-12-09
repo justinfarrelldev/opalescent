@@ -13,7 +13,6 @@ pub(crate) mod store_mode;
 use self::store_mode::assignment_store_mode;
 
 use crate::ast::{Expr, LabeledValue, LetBinding, Stmt};
-use crate::codegen::adts::product_field_indices_from_constructor;
 use crate::codegen::binding_store::{
     StoreMode, initialize_binding_value, store_binding_overwrite_rc_safe,
     store_binding_overwrite_rc_safe_with_mode,
@@ -31,10 +30,8 @@ use crate::codegen::expressions_array::{
 };
 use crate::codegen::scope_tracker::{
     cleanup_return_scopes_preserving_codegen_env, cleanup_scopes_to_depth_preserving_codegen_env,
-    expr_requires_malloc_string_cleanup, infer_loop_break_binding_requires_malloc_string_cleanup,
-    mark_binding_malloc_string_cleanup,
+    infer_loop_break_binding_requires_malloc_string_cleanup, mark_binding_malloc_string_cleanup,
 };
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
@@ -45,6 +42,8 @@ use inkwell::values::{BasicValue, FunctionValue};
 #[path = "statements/inference.rs"]
 #[doc = "Expression and annotation type inference helpers for statement lowering."]
 mod inference;
+mod local;
+use self::local::codegen_let_statement;
 #[path = "statements/runtime_type_info.rs"]
 #[doc = "Runtime return and guard-success type mapping helpers for statement lowering."]
 mod runtime_type_info;
@@ -77,7 +76,7 @@ pub fn codegen_statement<'context>(
             ref binding,
             ref initializer,
             ..
-        } => codegen_let_statement(codegen_context, env, binding, initializer.as_ref()),
+        } => codegen_let_statement(codegen_context, env, binding, initializer.as_ref(), &[]),
         Stmt::LetDestructure {
             ref bindings,
             ref initializer,
@@ -134,8 +133,24 @@ pub fn codegen_statement<'context>(
         }
         Stmt::Block { ref statements, .. } => {
             let _block_scope_depth = env.enter_scope();
-            for statement in statements {
-                codegen_statement(codegen_context, env, statement)?;
+            let analysis = crate::type_system::rc_analysis::RcAnalysis::analyze_block(statements);
+            for (index, statement) in statements.iter().enumerate() {
+                if let &Stmt::Let {
+                    ref binding,
+                    ref initializer,
+                    ..
+                } = statement
+                {
+                    codegen_let_statement(
+                        codegen_context,
+                        env,
+                        binding,
+                        initializer.as_ref(),
+                        analysis.reuse_sources(index),
+                    )?;
+                } else {
+                    codegen_statement(codegen_context, env, statement)?;
+                }
             }
             if let Some(current_block) = codegen_context.builder.get_insert_block() {
                 if current_block.get_terminator().is_none() {
@@ -183,120 +198,6 @@ pub(crate) fn unwind_scope_without_cleanup<'context>(env: &mut CodegenEnv<'conte
         let _removed_indices = env.variable_field_indices.remove(binding_name.as_str());
         let _removed_aliases = env.variable_field_aliases.remove(binding_name.as_str());
     }
-}
-
-/// Lower a `let` statement by allocating storage and binding initializer values.
-fn codegen_let_statement<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    binding: &LetBinding,
-    initializer: Option<&Expr>,
-) -> Result<(), CodegenError> {
-    if let Some(initializer_expr) = initializer {
-        if let &Expr::Loop { .. } = initializer_expr {
-            let loop_binding = [binding.clone()];
-            return codegen_let_destructure_statement(
-                codegen_context,
-                env,
-                loop_binding.as_slice(),
-                initializer_expr,
-            );
-        }
-    }
-    let (declared_type, lowered_initializer) = if let Some(ref annotation) = binding.type_annotation
-    {
-        let declared_type = inference::lower_let_annotation(env, annotation)?;
-        let lowered = if let Some(init_expr) = initializer {
-            Some(codegen_expression(
-                codegen_context,
-                env,
-                init_expr,
-                Some(&declared_type),
-            )?)
-        } else {
-            None
-        };
-        (declared_type, lowered)
-    } else if let Some(init_expr) = initializer {
-        let inferred_type = infer_core_type_from_expr(codegen_context, env, init_expr);
-        let lowered = codegen_expression(codegen_context, env, init_expr, Some(&inferred_type))?;
-        (inferred_type, Some(lowered))
-    } else {
-        (CoreType::Unit, None)
-    };
-
-    let alloca = if let Some(initializer_value) = lowered_initializer {
-        codegen_context
-            .builder
-            .build_alloca(initializer_value.get_type(), binding.name.as_str())?
-    } else {
-        let alloca_type = core_type_to_llvm(codegen_context.context, &declared_type);
-        codegen_context
-            .builder
-            .build_alloca(alloca_type, binding.name.as_str())?
-    };
-
-    env.variables.insert(
-        binding.name.clone(),
-        VariableBinding {
-            alloca,
-            core_type: declared_type.clone(),
-            length: None,
-            capacity: None,
-            is_mutable: binding.is_mutable,
-        },
-    );
-    env.register_scope_binding(binding.name.as_str());
-    if declared_type == CoreType::String
-        && initializer.is_some_and(|initializer_expr| {
-            expr_requires_malloc_string_cleanup(
-                codegen_context,
-                env,
-                initializer_expr,
-                &BTreeMap::new(),
-            )
-        })
-    {
-        mark_binding_malloc_string_cleanup(env, binding.name.as_str());
-    }
-    if let (Some(initializer_expr), Some(initializer_value)) = (initializer, lowered_initializer) {
-        let retain_new_value = match (&declared_type, initializer_expr) {
-            (CoreType::String, _) => {
-                string_expr_needs_retain_at_ownership_boundary(initializer_expr)
-            }
-            // A field load borrows the array; the local will release its own reference.
-            (CoreType::Array(_), Expr::Member { .. }) | (_, Expr::Identifier { .. }) => true,
-            _ => false,
-        };
-        initialize_binding_value(
-            codegen_context,
-            env,
-            binding.name.as_str(),
-            initializer_value,
-            "let.init",
-            retain_new_value,
-        )?;
-    }
-    if let Some(&Expr::Constructor { .. }) = initializer {
-        if let Some(field_indices) = initializer.and_then(product_field_indices_from_constructor) {
-            env.variable_field_indices
-                .insert(binding.name.clone(), field_indices);
-            if let Some(&Expr::Constructor { ref fields, .. }) = initializer {
-                let mut field_aliases = alloc::collections::BTreeMap::new();
-                for field in fields {
-                    if let Expr::Identifier { ref name, .. } = field.value {
-                        field_aliases.insert(field.name.clone(), name.clone());
-                    }
-                }
-                if !field_aliases.is_empty() {
-                    env.variable_field_aliases
-                        .insert(binding.name.clone(), field_aliases);
-                }
-            }
-        }
-    }
-
-    Ok(())
 }
 
 /// Lower a destructuring `let` from a loop expression or ordinary multi-return call.

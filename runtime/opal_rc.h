@@ -239,6 +239,14 @@ void *opal_array_alloc(size_t elem_size,
                        size_t cap,
                        void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
 
+/** Consume one old array reference (same element layout), recycling it if eligible. */
+void *opal_array_alloc_reusing(void *old_array,
+                               size_t elem_size,
+                               size_t elem_align,
+                               size_t len,
+                               size_t cap,
+                               void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
+
 /**
  * opal_array_len — read the logical length from an array payload.
  */

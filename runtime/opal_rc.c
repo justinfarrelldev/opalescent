@@ -388,11 +388,12 @@ size_t opal_array_data_offset(const void *array, size_t elem_align) {
     return (size_t)(aligned_data - payload_addr);
 }
 
-void *opal_array_alloc(size_t elem_size,
-                       size_t elem_align,
-                       size_t len,
-                       size_t cap,
-                       void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
+void *opal_array_alloc_reusing(void *old_array,
+                               size_t elem_size,
+                               size_t elem_align,
+                               size_t len,
+                               size_t cap,
+                               void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
     size_t normalized_align = opal_array_normalize_align(elem_align);
     size_t max_padding = normalized_align - (size_t)1;
     size_t header_bytes = 0;
@@ -402,17 +403,20 @@ void *opal_array_alloc(size_t elem_size,
     void *array = NULL;
     OpalArrayPayloadHeader *header = NULL;
 
-    if (opal_size_add_overflow(sizeof(OpalArrayPayloadHeader), max_padding, &header_bytes)) {
-        return NULL;
-    }
-    if (opal_size_mul_overflow(elem_size, capacity, &element_bytes)) {
-        return NULL;
-    }
-    if (opal_size_add_overflow(header_bytes, element_bytes, &payload_size)) {
+    if (opal_size_add_overflow(sizeof(OpalArrayPayloadHeader), max_padding, &header_bytes) ||
+        opal_size_mul_overflow(elem_size, capacity, &element_bytes) ||
+        opal_size_add_overflow(header_bytes, element_bytes, &payload_size)) {
+        opal_rc_dec(old_array);
         return NULL;
     }
 
-    array = opal_rc_alloc_tracked(payload_size, drop_children_fn, OPAL_RC_DEBUG_COUNTER_ARRAYS);
+    if (opal_rc_can_reuse(old_array, payload_size)) {
+        opal_rc_reuse(old_array, drop_children_fn, payload_size);
+        array = old_array;
+    } else {
+        opal_rc_dec(old_array);
+        array = opal_rc_alloc_tracked(payload_size, drop_children_fn, OPAL_RC_DEBUG_COUNTER_ARRAYS);
+    }
     if (!array) {
         return NULL;
     }
@@ -422,6 +426,14 @@ void *opal_array_alloc(size_t elem_size,
     header->cap = capacity;
 
     return array;
+}
+
+void *opal_array_alloc(size_t elem_size,
+                       size_t elem_align,
+                       size_t len,
+                       size_t cap,
+                       void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
+    return opal_array_alloc_reusing(NULL, elem_size, elem_align, len, cap, drop_children_fn);
 }
 
 size_t opal_array_len(const void *array) {
