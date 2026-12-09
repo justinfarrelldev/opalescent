@@ -25,7 +25,7 @@
   - [x] Call/effect TDD: a later argument formerly destroyed an earlier one (`101 101` instead of `11 101`). Owned nominal and weak arguments leaked on callee fallthrough. Managed caller operand scopes and implicit exit cleanup fix both.
   - [x] Discarded call results and cached literal TDD: release unused array/string results and use safe string retains in plain/native value accessors instead of crashing on a literal's nonexistent header.
   - [x] Nested array operation TDD: staged operands bring three leaked child arrays to zero, including fallible editing and nested copy-on-write paths.
-  - [ ] Full hook for the revised ownership boundary changes.
+  - [x] `5aacfca` passed the unchanged hook with the revised ownership boundaries and removed-string retention test.
 - [ ] Audit/test arrays, strings, user-defined heap types, weak references, deep drops, and callback lifetime across modules.
   - [x] String ABI/work-list red/green: managed strings now carry the common RC header and aggregate callbacks enqueue string children. Raw FFI adoption propagates the new pointer. Isolated full suite passed (1,847 library, 58 array, and 260 E2E tests).
   - [x] String ABI commit `605b329` passed the main-worktree hook (263 E2E tests).
@@ -38,7 +38,9 @@
   - [x] `43ec5ef` passed the unchanged hook: 1,849 unit and 267 project E2E tests passed.
   - [x] Hot-reload callback lifetime: `6a4db13` pins the defining module through invocation and reuse, passes the four hot reload integration cases, ASan/UBSan native probe and full commit hook.
   - [x] A compiled 32,768-edge record/array chain drops iteratively, and observed nominal payloads preserve identity/expiration with balanced allocation counters.
-  - [ ] Finish audit of large variant layouts and native test-artifact ownership paths.
+  - [x] Large-variant TDD: the fixed 64-byte buffer produced a native crash. Construction, projection, and destruction now use the same concrete variant field layout; the focused project reads `1 10 52` and releases its array.
+  - [x] Shadow and iteration TDD in isolation: name shadowing hid an outer owner and early return failed compilation; array iteration misread literal storage or borrowed a returned string. Binding-scoped unwind and retained iterable snapshots passed all 22 focused cases.
+  - [ ] Pass the main-tree gates for variant layout and lexical ownership; finish native artifact audit.
 - [ ] Keep baseline test projects working; run focused and full gates.
 - [ ] Thorough self-review and matching independent Sol conformance reviews.
 - [ ] Atomic commits through unchanged hook; clean every five Cargo builds.

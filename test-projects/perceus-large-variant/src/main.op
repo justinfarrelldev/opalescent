@@ -1,0 +1,23 @@
+import type Event from ./event.types
+
+##
+    Description: Field reads and child drops use the actual allocated variant layout.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let event = new Event.Big:
+        first: 1
+        second: 2
+        third: 3
+        fourth: 4
+        fifth: 5
+        sixth: 6
+        seventh: 7
+        eighth: 8
+        ninth: 9
+        tenth: 10
+        values: [51, 52]
+    if event is Event.Big into big:
+        let values = big.values
+        let last = propagate values.at(1)
+        print('{big.first} {big.tenth} {last}')
+    return void

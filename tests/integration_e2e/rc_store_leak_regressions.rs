@@ -639,6 +639,11 @@ fn perceus_owned_product_releases_nested_array_after_aliases_drop() {
 }
 
 #[test]
+fn perceus_allocation_uses_the_actual_large_variant_layout() {
+    assert_managed_project_balanced("perceus-large-variant", "1 10 52");
+}
+
+#[test]
 fn perceus_owned_sum_releases_its_variant_array() {
     assert_managed_project_balanced("perceus-owned-sums", "17");
 }

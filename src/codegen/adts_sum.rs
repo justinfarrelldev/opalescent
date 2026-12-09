@@ -11,9 +11,30 @@ use crate::codegen::string_ownership::retain_string_for_expr_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
 use alloc::string::String;
+use alloc::vec::Vec;
 use inkwell::AddressSpace;
-use inkwell::types::StructType;
+use inkwell::types::{BasicTypeEnum, StructType};
 use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
+
+/// One field layout determines construction, projected field addresses, and drops.
+fn variant_fields_type<'context>(
+    context: &'context inkwell::context::Context,
+    fields: &[(String, CoreType)],
+) -> StructType<'context> {
+    let elements: Vec<_> = fields
+        .iter()
+        .map(|&(_, ref ty)| core_type_to_llvm(context, ty))
+        .collect();
+    context.struct_type(&elements, false)
+}
+
+/// All sum shapes start with the same tag; only the selected payload follows it.
+fn tagged_variant_type<'context>(
+    context: &'context inkwell::context::Context,
+    payload: BasicTypeEnum<'context>,
+) -> StructType<'context> {
+    context.struct_type(&[context.i64_type().into(), payload], false)
+}
 
 /// Cast a pointer-backed nominal for field access, routing sum variants through their payload.
 pub fn pointer_for_pointer_backed_field_access<'context>(
@@ -31,36 +52,15 @@ pub fn pointer_for_pointer_backed_field_access<'context>(
             .adt_product_layouts
             .contains(env.adt_layout_key(type_name))
     {
-        let tagged_type = codegen_context.context.struct_type(
-            &[
-                codegen_context.context.i64_type().into(),
-                codegen_context.context.i8_type().array_type(64).into(),
-            ],
-            false,
-        );
+        let tagged_type = tagged_variant_type(codegen_context.context, struct_type.into());
         let tagged_ptr = codegen_context.builder.build_pointer_cast(
             object_ptr,
             tagged_type.ptr_type(AddressSpace::default()),
             &env.next_name("variant.field.tagged.cast"),
         )?;
-        // SAFETY: GEP selects the payload byte-array field inside the tagged union.
-        let payload_array_ptr = unsafe {
-            codegen_context.builder.build_in_bounds_gep(
-                tagged_ptr,
-                &[
-                    codegen_context.context.i32_type().const_zero(),
-                    codegen_context.context.i32_type().const_int(1, false),
-                ],
-                &env.next_name("variant.field.payload.ptr"),
-            )?
-        };
         return codegen_context
             .builder
-            .build_pointer_cast(
-                payload_array_ptr,
-                struct_type.ptr_type(AddressSpace::default()),
-                &env.next_name("variant.field.payload.cast"),
-            )
+            .build_struct_gep(tagged_ptr, 1, &env.next_name("variant.field.payload.ptr"))
             .map_err(CodegenError::from);
     }
     codegen_context
@@ -87,13 +87,18 @@ pub fn codegen_sum_variant_constructor<'context>(
     variant_layout_name: Option<&str>,
     reuse_slot: Option<PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let tagged_type = codegen_context.context.struct_type(
-        &[
-            codegen_context.context.i64_type().into(),
-            codegen_context.context.i8_type().array_type(64).into(),
-        ],
-        false,
+    let owns_payload = matches!(expected_type, Some(&CoreType::Generic { .. }));
+    let variant_field_layout = variant_layout_name
+        .and_then(|name| env.adt_field_layout(name))
+        .cloned();
+    let payload_type = variant_field_layout
+        .as_deref()
+        .map(|layout| variant_fields_type(codegen_context.context, layout));
+    let payload_storage = payload_type.map_or_else(
+        || codegen_context.context.i8_type().array_type(64).into(),
+        BasicTypeEnum::from,
     );
+    let tagged_type = tagged_variant_type(codegen_context.context, payload_storage);
     let alloca = codegen_context
         .builder
         .build_alloca(tagged_type, &env.next_name("sum.alloca"))?;
@@ -117,102 +122,78 @@ pub fn codegen_sum_variant_constructor<'context>(
             .const_int(u64::try_from(variant_tag).unwrap_or_default(), true),
     )?;
 
-    let owns_payload = matches!(expected_type, Some(&CoreType::Generic { .. }));
-    let mut variant_field_layout: Option<alloc::vec::Vec<(String, CoreType)>> = None;
-    if let Some(layout_name) = variant_layout_name {
-        if let Some(field_layout) = env.adt_field_layout(layout_name).cloned() {
-            variant_field_layout = Some(field_layout.clone());
-            let payload_struct_type = codegen_context.context.struct_type(
-                field_layout
-                    .iter()
-                    .map(|&(_, ref field_type)| {
-                        core_type_to_llvm(codegen_context.context, field_type)
-                    })
-                    .collect::<alloc::vec::Vec<_>>()
-                    .as_slice(),
-                false,
-            );
-            // SAFETY: GEP selects the payload byte-array field inside the tagged union alloca.
-            let payload_array_ptr = unsafe {
-                codegen_context.builder.build_in_bounds_gep(
-                    alloca,
-                    &[
-                        codegen_context.context.i32_type().const_zero(),
-                        codegen_context.context.i32_type().const_int(1, false),
-                    ],
-                    &env.next_name("sum.payload.ptr"),
-                )?
+    if let Some((field_layout, payload_struct_type)) =
+        variant_field_layout.as_deref().zip(payload_type)
+    {
+        let payload_array_ptr = codegen_context.builder.build_struct_gep(
+            alloca,
+            1,
+            &env.next_name("sum.payload.ptr"),
+        )?;
+        let payload_struct_ptr = codegen_context.builder.build_pointer_cast(
+            payload_array_ptr,
+            payload_struct_type.ptr_type(AddressSpace::default()),
+            &env.next_name("sum.payload.struct.cast"),
+        )?;
+        // Keep provisional array owners live until all payload initializers succeed.
+        if owns_payload {
+            env.scope_stack.push(Vec::new());
+        }
+        for (field_index, &(ref field_name, ref field_type)) in field_layout.iter().enumerate() {
+            let Some(constructor_field) = fields.iter().find(|field| field.name == *field_name)
+            else {
+                continue;
             };
-            let payload_struct_ptr = codegen_context.builder.build_pointer_cast(
-                payload_array_ptr,
-                payload_struct_type.ptr_type(AddressSpace::default()),
-                &env.next_name("sum.payload.struct.cast"),
+            let lowered_value = codegen_expression(
+                codegen_context,
+                env,
+                &constructor_field.value,
+                Some(field_type),
             )?;
-            // Keep provisional array owners live until all payload initializers succeed.
-            if owns_payload {
-                env.scope_stack.push(Vec::new());
-            }
-            for (field_index, &(ref field_name, ref field_type)) in field_layout.iter().enumerate()
+            if owns_payload
+                && crate::codegen::binding_store::binding_requires_rc_cleanup(
+                    codegen_context,
+                    field_type,
+                )
             {
-                let Some(constructor_field) = fields.iter().find(|field| field.name == *field_name)
-                else {
-                    continue;
-                };
-                let lowered_value = codegen_expression(
+                own_managed_field(
+                    codegen_context,
+                    env,
+                    field_type,
+                    &constructor_field.value,
+                    lowered_value,
+                )?;
+            } else if field_type == &CoreType::String {
+                retain_string_for_expr_boundary(
                     codegen_context,
                     env,
                     &constructor_field.value,
-                    Some(field_type),
+                    lowered_value,
                 )?;
-                if owns_payload
-                    && crate::codegen::binding_store::binding_requires_rc_cleanup(
-                        codegen_context,
-                        field_type,
-                    )
-                {
-                    own_managed_field(
-                        codegen_context,
-                        env,
-                        field_type,
-                        &constructor_field.value,
-                        lowered_value,
-                    )?;
-                } else if field_type == &CoreType::String {
-                    retain_string_for_expr_boundary(
-                        codegen_context,
-                        env,
-                        &constructor_field.value,
-                        lowered_value,
-                    )?;
-                }
-                let Ok(converted_index) = u64::try_from(field_index) else {
-                    continue;
-                };
-                // SAFETY: GEP indexes a field within the payload struct using a known layout index.
-                let field_ptr = unsafe {
-                    codegen_context.builder.build_in_bounds_gep(
-                        payload_struct_ptr,
-                        &[
-                            codegen_context.context.i32_type().const_zero(),
-                            codegen_context
-                                .context
-                                .i32_type()
-                                .const_int(converted_index, false),
-                        ],
-                        &env.next_name("sum.payload.field.ptr"),
-                    )?
-                };
-                let _store_field = codegen_context
-                    .builder
-                    .build_store(field_ptr, lowered_value)?;
             }
-            if owns_payload {
-                unwind_scope_without_cleanup(env);
-            }
-        } else {
-            for field in fields {
-                let _payload_value = codegen_expression(codegen_context, env, &field.value, None)?;
-            }
+            let Ok(converted_index) = u64::try_from(field_index) else {
+                continue;
+            };
+            // SAFETY: GEP indexes a field within the payload struct using a known layout index.
+            let field_ptr = unsafe {
+                codegen_context.builder.build_in_bounds_gep(
+                    payload_struct_ptr,
+                    &[
+                        codegen_context.context.i32_type().const_zero(),
+                        codegen_context
+                            .context
+                            .i32_type()
+                            .const_int(converted_index, false),
+                    ],
+                    &env.next_name("sum.payload.field.ptr"),
+                )?
+            };
+            let _store_field = codegen_context
+                .builder
+                .build_store(field_ptr, lowered_value)?;
+        }
+        if owns_payload {
+            unwind_scope_without_cleanup(env);
         }
     } else {
         for field in fields {
@@ -319,42 +300,17 @@ fn declare_or_get_sum_variant_drop_children_fn<'context>(
         .expect("sum child-drop callback should receive stack_cap")
         .into_pointer_value();
 
-    let tagged_type = context.struct_type(
-        &[
-            context.i64_type().into(),
-            context.i8_type().array_type(64).into(),
-        ],
-        false,
-    );
+    let payload_type = variant_fields_type(context, field_layout);
+    let tagged_type = tagged_variant_type(context, payload_type.into());
     let tagged_ptr = codegen_context.builder.build_pointer_cast(
         payload,
         tagged_type.ptr_type(AddressSpace::default()),
         "sum.drop.tagged.cast",
     )?;
-    // SAFETY: GEP selects the payload byte-array field within the tagged union payload.
-    let payload_array_ptr = unsafe {
-        codegen_context.builder.build_in_bounds_gep(
-            tagged_ptr,
-            &[
-                context.i32_type().const_zero(),
-                context.i32_type().const_int(1, false),
-            ],
-            "sum.drop.payload.ptr",
-        )?
-    };
-    let payload_struct_type = context.struct_type(
-        field_layout
-            .iter()
-            .map(|&(_, ref field_type)| core_type_to_llvm(context, field_type))
-            .collect::<alloc::vec::Vec<_>>()
-            .as_slice(),
-        false,
-    );
-    let payload_struct_ptr = codegen_context.builder.build_pointer_cast(
-        payload_array_ptr,
-        payload_struct_type.ptr_type(AddressSpace::default()),
-        "sum.drop.payload.cast",
-    )?;
+    let payload_struct_ptr =
+        codegen_context
+            .builder
+            .build_struct_gep(tagged_ptr, 1, "sum.drop.payload.ptr")?;
     for (index, &(_, ref field_type)) in field_layout.iter().enumerate() {
         if !requires_rc_runtime_hooks(codegen_context, field_type)
             && field_type != &CoreType::String
