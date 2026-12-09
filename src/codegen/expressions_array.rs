@@ -26,7 +26,7 @@ use crate::codegen::expressions_array_string::{
 };
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::string_ownership::{
-    emit_string_adopt, emit_string_release, emit_string_retain, retain_string_for_expr_boundary,
+    emit_string_adopt, emit_string_release, emit_string_retain,
     string_expr_needs_retain_at_ownership_boundary,
 };
 use crate::codegen::types::core_type_to_llvm;
@@ -795,57 +795,41 @@ fn array_literal_element_core_type(expected_type: Option<&CoreType>) -> &CoreTyp
     })
 }
 
-/// Move an owned, same-element-layout array out of its local slot for reuse.
-pub(crate) fn take_array_reuse_source<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    target_type: &CoreType,
-    candidates: &[&str],
-) -> Result<Option<PointerValue<'context>>, CodegenError> {
-    for &name in candidates {
-        if !env
-            .scope_stack
-            .last()
-            .is_some_and(|scope| scope.iter().any(|local| local == name))
-        {
-            continue;
-        }
-        let Some(binding) = env.variables.get(name) else {
-            continue;
-        };
-        if &binding.core_type != target_type {
-            continue;
-        }
-        let slot = binding.alloca;
-        let previous = codegen_context
-            .builder
-            .build_load(slot, "array.reuse.load")?
-            .into_pointer_value();
-        codegen_context
-            .builder
-            .build_store(slot, previous.get_type().const_null())?;
-        return Ok(Some(cast_array_payload_to_i8_ptr(
-            codegen_context,
-            env,
-            previous,
-            "array.reuse",
-        )?));
-    }
-    Ok(None)
-}
-
 /// Lower an array literal with an optional last-use allocation to consume.
 pub(crate) fn codegen_array_literal_reusing<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     elements: &[Expr],
     expected_type: Option<&CoreType>,
-    old_array: Option<PointerValue<'context>>,
+    reuse_slot: Option<PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let element_core = array_literal_element_core_type(expected_type);
     let count = u32::try_from(elements.len()).map_err(|conversion_error| {
         CodegenError::new(format!("array literal is too large: {conversion_error}"))
     })?;
+    // Finish the fallible part while the old slot is unchanged. If an element
+    // exits, prior element references are cleaned up like ordinary locals.
+    let _provisional_scope = env.enter_scope();
+    let mut values = Vec::with_capacity(elements.len());
+    for element in elements {
+        let value = codegen_expression(codegen_context, env, element, Some(element_core))?;
+        crate::codegen::binding_store::hold_managed_initializer(
+            codegen_context,
+            env,
+            element_core,
+            value,
+            crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary(
+                element,
+            ),
+        )?;
+        values.push(value);
+    }
+    let old_array = reuse_slot
+        .map(|slot| {
+            let previous = crate::codegen::reuse::take_slot(codegen_context, slot)?;
+            cast_array_payload_to_i8_ptr(codegen_context, env, previous, "array.reuse")
+        })
+        .transpose()?;
     let count_value = codegen_context
         .context
         .i64_type()
@@ -860,23 +844,15 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
         old_array,
     )?;
 
-    for (index, element_expr) in elements.iter().enumerate() {
+    for (index, value) in values.into_iter().enumerate() {
         let idx = u64::try_from(index).map_err(|conversion_error| {
             CodegenError::new(format!("array index conversion failed: {conversion_error}"))
         })?;
         let index_value = codegen_context.context.i64_type().const_int(idx, false);
         let ptr = build_array_element_ptr(codegen_context, env, data_ptr, index_value)?;
-        let value = codegen_expression(codegen_context, env, element_expr, Some(element_core))?;
-        if matches!(element_core, CoreType::String) {
-            retain_string_for_expr_boundary(codegen_context, env, element_expr, value)?;
-        } else if crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary(
-            element_expr,
-        ) {
-            retain_rc_value_if_needed(codegen_context, element_core, value)?;
-        }
         let _store_instruction = codegen_context.builder.build_store(ptr, value)?;
     }
-
+    crate::codegen::statements::unwind_scope_without_cleanup(env);
     Ok(array_value.as_basic_value_enum())
 }
 

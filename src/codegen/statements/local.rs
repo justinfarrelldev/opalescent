@@ -9,7 +9,8 @@ use crate::codegen::binding_store::initialize_binding_value;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
-use crate::codegen::expressions_array::{codegen_array_literal_reusing, take_array_reuse_source};
+use crate::codegen::expressions_array::codegen_array_literal_reusing;
+use crate::codegen::expressions_string::codegen_string_interpolation_reusing;
 use crate::codegen::scope_tracker::{
     expr_requires_malloc_string_cleanup, mark_binding_malloc_string_cleanup,
 };
@@ -81,7 +82,7 @@ pub(super) fn codegen_let_statement<'context>(
     Ok(())
 }
 
-/// Lower only the root array literal with the statement's reuse candidates.
+/// Lower a root allocation with the statement's reuse candidates.
 fn codegen_initializer<'context>(
     codegen: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
@@ -90,8 +91,12 @@ fn codegen_initializer<'context>(
     reuse_sources: &[&str],
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let (&Expr::Array { ref elements, .. }, &CoreType::Array(_)) = (expr, core_type) {
-        let previous = take_array_reuse_source(codegen, env, core_type, reuse_sources)?;
-        return codegen_array_literal_reusing(codegen, env, elements, Some(core_type), previous);
+        let slot = crate::codegen::reuse::local_slot(env, core_type, reuse_sources);
+        return codegen_array_literal_reusing(codegen, env, elements, Some(core_type), slot);
+    }
+    if let (&Expr::StringInterpolation { ref parts, .. }, &CoreType::String) = (expr, core_type) {
+        let slot = crate::codegen::reuse::local_slot(env, core_type, reuse_sources);
+        return codegen_string_interpolation_reusing(codegen, env, parts, slot);
     }
     codegen_expression(codegen, env, expr, Some(core_type))
 }

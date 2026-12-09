@@ -1,0 +1,22 @@
+import weak_ref from standard
+
+let observe_old_string = f(): Weak<string> =>
+    let old = 'old:{20 + 2}'
+    let observer = weak_ref(old)
+    let replacement = 'new:{20 + 3}'
+    print(replacement)
+    return observer
+
+##
+    Description: Reuses dead managed interpolation storage, but not weak-observed storage.
+##
+entry main = f(): void =>
+    let first = 'item:{21 + 1}'
+    let size = first.length
+    let second = 'item:{40 + 2}'
+    print(size)
+    print(second)
+    let observer = observe_old_string()
+    let value = guard observer into still_alive else 'expired'
+    print(value)
+    return void

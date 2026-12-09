@@ -25,6 +25,16 @@ pub fn codegen_string_interpolation<'context>(
     env: &mut CodegenEnv<'context>,
     parts: &[StringPart],
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
+    codegen_string_interpolation_reusing(codegen_context, env, parts, None)
+}
+
+/// Fill an exact-sized buffer, optionally reusing a dead string owner.
+pub(crate) fn codegen_string_interpolation_reusing<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    parts: &[StringPart],
+    reuse_slot: Option<PointerValue<'context>>,
+) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(literal_text) = interpolation_literal_only(parts) {
         let ptr = codegen_context
             .builder
@@ -70,6 +80,7 @@ pub fn codegen_string_interpolation<'context>(
         snprintf_function,
         format_ptr,
         format_args.as_slice(),
+        reuse_slot,
     )?;
 
     let mut call_args = Vec::with_capacity(format_args.len().saturating_add(3_usize));
@@ -106,6 +117,7 @@ fn allocate_interpolation_buffer<'context>(
     snprintf_function: FunctionValue<'context>,
     format_ptr: PointerValue<'context>,
     format_args: &[BasicMetadataValueEnum<'context>],
+    reuse_slot: Option<PointerValue<'context>>,
 ) -> Result<(PointerValue<'context>, inkwell::values::IntValue<'context>), CodegenError> {
     let i8_ptr_type = codegen_context
         .context
@@ -153,14 +165,38 @@ fn allocate_interpolation_buffer<'context>(
         codegen_context.context.i64_type().const_int(1_u64, false),
         &env.next_name("interp.snprintf.size_plus_nul"),
     )?;
-    let alloc_fn = declare_or_get_opal_string_alloc(codegen_context);
-    let buffer_ptr: PointerValue<'context> = codegen_context
-        .builder
-        .build_call(
-            alloc_fn,
+    let buffer_call = if let Some(slot) = reuse_slot {
+        let previous = super::reuse::take_slot(codegen_context, slot)?;
+        let symbol = "opal_string_alloc_reusing";
+        let function = codegen_context
+            .module
+            .get_function(symbol)
+            .unwrap_or_else(|| {
+                let function_type = i8_ptr_type.fn_type(
+                    &[
+                        i8_ptr_type.into(),
+                        codegen_context.context.i64_type().into(),
+                    ],
+                    false,
+                );
+                codegen_context
+                    .module
+                    .add_function(symbol, function_type, None)
+            });
+        codegen_context.builder.build_call(
+            function,
+            &[previous.into(), buffer_size.into()],
+            &env.next_name("interp.reuse"),
+        )?
+    } else {
+        let function = declare_or_get_opal_string_alloc(codegen_context);
+        codegen_context.builder.build_call(
+            function,
             &[buffer_size.into()],
             &env.next_name("interp.buf"),
         )?
+    };
+    let buffer_ptr: PointerValue<'context> = buffer_call
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("opal_string_alloc returned void".to_owned()))?

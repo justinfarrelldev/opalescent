@@ -144,6 +144,34 @@ pub(crate) fn binding_requires_rc_cleanup(
             if type_args.is_empty() && codegen.is_managed_nominal(name))
 }
 
+/// Hold a managed initializer until the enclosing allocation takes ownership.
+/// On a nonlocal error or return the ordinary scope cleanup releases this reference.
+pub(crate) fn hold_managed_initializer<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    core_type: &CoreType,
+    value: BasicValueEnum<'context>,
+    retain: bool,
+) -> Result<(), CodegenError> {
+    if !binding_requires_rc_cleanup(codegen, core_type) {
+        return Ok(());
+    }
+    let name = env.next_name("initializer.temporary");
+    let alloca = codegen.builder.build_alloca(value.get_type(), &name)?;
+    env.variables.insert(
+        name.clone(),
+        super::expressions::VariableBinding {
+            alloca,
+            core_type: core_type.clone(),
+            length: None,
+            capacity: None,
+            is_mutable: false,
+        },
+    );
+    env.register_scope_binding(&name);
+    initialize_binding_value(codegen, env, &name, value, "initializer.temporary", retain)
+}
+
 pub(crate) fn retain_new_binding_value_if_needed<'context>(
     codegen_context: &CodegenContext<'context>,
     core_type: &CoreType,

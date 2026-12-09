@@ -244,6 +244,69 @@ fn run_rc_store_test_case(test_name: &str, fixture_name: &str, source: &str) {
 }
 
 #[test]
+fn perceus_reconstructs_owned_array_at_assignment_after_reading_old_value() {
+    let source = include_str!("../../test-projects/perceus-array-assignment/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-array-assignment",
+        "perceus_array_assignment.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert_rc_store_balanced(&stdout, "perceus-array-assignment")?;
+        assert!(
+            stdout.lines().any(|line| line == "11 12"),
+            "the assignment must read the old array before reusing it: {stdout}"
+        );
+        parse_counter_line(&stdout, "arrays")
+    });
+    assert_eq!(
+        result,
+        Ok((1, 1, 0)),
+        "same-layout reassignment in a loop should recycle the original array every iteration"
+    );
+}
+
+#[test]
+fn perceus_string_reassignment_transfers_recycled_storage() {
+    let source = include_str!("../../test-projects/perceus-string-assignment/src/main.op");
+    let result = execute_rc_store_case(
+        "perceus-string-assignment",
+        "perceus_string_assignment.op",
+        source,
+    )
+    .and_then(|stdout| {
+        assert!(
+            stdout.lines().any(|line| line == "item:42"),
+            "the final value must survive until its last read: {stdout}"
+        );
+        parse_counter_line(&stdout, "strings")
+    });
+    assert_eq!(
+        result,
+        Ok((1, 1, 0)),
+        "string reconstruction should allocate and release only its first buffer"
+    );
+}
+
+#[test]
+fn perceus_equal_size_dynamic_strings_recycle_a_dead_buffer() {
+    let source = include_str!("../../test-projects/perceus-string-reuse/src/main.op");
+    let result = execute_rc_store_case("perceus-string-reuse", "perceus_string_reuse.op", source)
+        .and_then(|stdout| {
+            assert!(
+                stdout.starts_with("7\nitem:42\nnew:23\nexpired\n"),
+                "reuse must render correct output: {stdout}"
+            );
+            parse_counter_line(&stdout, "strings")
+        });
+    assert_eq!(
+        result,
+        Ok((3, 3, 0)),
+        "only the second interpolation may reuse the first buffer; weak observation prevents reuse"
+    );
+}
+
+#[test]
 fn perceus_guard_upgrades_live_weak_values_and_observes_expiration() {
     let source = include_str!("../../test-projects/perceus-weak-upgrade/src/main.op");
     let result = execute_rc_store_case("perceus-weak-upgrade", "perceus_weak_upgrade.op", source)

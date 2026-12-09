@@ -11,7 +11,7 @@ pub fn assignment_store_mode(
     binding_type: &CoreType,
 ) -> StoreMode {
     match *value {
-        Expr::Array { .. } => StoreMode::TakeOwned,
+        Expr::Array { .. } | Expr::StringInterpolation { .. } => StoreMode::TakeOwned,
         Expr::Call { ref callee, .. } if reserve_call_returns_owned_alias(callee.as_ref()) => {
             StoreMode::TakeOwned
         }

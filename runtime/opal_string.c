@@ -107,6 +107,23 @@ void opal_string_release(char* value) {
     if (value && *opal_string_find_slot(value)) opal_rc_dec(value);
 }
 
+char* opal_string_alloc_reusing(char* old_value, uint64_t size) {
+    if (!old_value) return opal_string_alloc(size);
+    OpalManagedStringEntry** slot = opal_string_find_slot(old_value);
+    OpalManagedStringEntry* entry = *slot;
+    if (entry && size <= SIZE_MAX && opal_rc_can_reuse(old_value, (size_t)size)) {
+        /* The string's current drop callback would unlink/free the registry
+         * entry. Keep that entry for the new string as well as its payload. */
+        *slot = entry->next;
+        opal_rc_reuse(old_value, opal_string_drop_payload, (size_t)size);
+        entry->next = OPAL_MANAGED_STRINGS;
+        OPAL_MANAGED_STRINGS = entry;
+        return old_value;
+    }
+    if (entry) opal_rc_dec(old_value);
+    return opal_string_alloc(size);
+}
+
 OpalWeakRef* opal_weak_alloc_string(char* value) {
     if (value && *opal_string_find_slot(value)) return opal_weak_alloc(value);
     return opal_weak_alloc_static_string(value);

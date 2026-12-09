@@ -32,6 +32,11 @@ static void report_rc_store_counters(void) {
         );
     }
 
+    printf("rc_store_counter:strings alloc=%zu free=%zu live=%zu\n",
+           opal_rc_debug_alloc_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS),
+           opal_rc_debug_free_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS),
+           opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS));
+
     {
         size_t live_heap = opal_runtime_live_heap_bytes();
         size_t peak_heap = opal_runtime_peak_heap_bytes();

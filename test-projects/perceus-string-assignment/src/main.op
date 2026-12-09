@@ -1,0 +1,8 @@
+##
+    Description: Reconstructs a same-size owned string in its original slot.
+##
+entry main = f(): void =>
+    let mutable item = 'item:{20 + 1}'
+    item = 'item:{40 + 2}'
+    print(item)
+    return void

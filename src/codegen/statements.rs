@@ -719,8 +719,31 @@ fn codegen_assignment<'context>(
                 )));
             }
             let binding_type = binding_snapshot.core_type.clone();
-
-            let rhs_value = codegen_expression(codegen_context, env, value, Some(&binding_type))?;
+            let owns_target = env
+                .scope_stack
+                .iter()
+                .any(|scope| scope.iter().any(|local| local == name));
+            let slot = owns_target.then_some(binding_snapshot.alloca);
+            let rhs_value = match (value, &binding_type) {
+                (&Expr::Array { ref elements, .. }, &CoreType::Array(_)) => {
+                    crate::codegen::expressions_array::codegen_array_literal_reusing(
+                        codegen_context,
+                        env,
+                        elements,
+                        Some(&binding_type),
+                        slot,
+                    )?
+                }
+                (&Expr::StringInterpolation { ref parts, .. }, &CoreType::String) => {
+                    crate::codegen::expressions_string::codegen_string_interpolation_reusing(
+                        codegen_context,
+                        env,
+                        parts,
+                        slot,
+                    )?
+                }
+                _ => codegen_expression(codegen_context, env, value, Some(&binding_type))?,
+            };
             match assignment_store_mode(codegen_context, value, &binding_type) {
                 StoreMode::Retain => store_binding_overwrite_rc_safe(
                     codegen_context,
