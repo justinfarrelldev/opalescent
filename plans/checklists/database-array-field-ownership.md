@@ -1,4 +1,4 @@
-# DB-001: returned record array field ownership
+# COMPILER-001: returned record array field ownership
 
 - [x] Obtain approval for the compiler fix and separate regression tests.
 - [x] Reproduce the lost array ownership in dedicated production and native regression tests (red).
