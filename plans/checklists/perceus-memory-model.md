@@ -11,9 +11,12 @@
 - [ ] Compiler: audit owned parameter entry, assignment, and drop on all paths; audit borrow lowering and escape rules.
   - [x] Red/Green regressions for plain application borrowed parameters, aliased inter-module borrowed calls, and rejection of overlapping mutable/readonly arguments. Direct borrow does not copy the array.
   - [x] Borrow ABI commit `0a97d82` cleared the unchanged hook (262 E2E tests).
-  - [x] Owned-array parameter red/green: four allocations and one leaked temporary became two allocations with neither leaked. The regression also covers a returned alias assigned back to the original binding. Isolated full integration suite: 263 E2E and 58 array tests passed.
+  - [x] Owned-array parameter red/green: four allocations and one leaked temporary became two allocations with neither leaked. The regression also covers an alias assigned back to its original binding. Commit `5fc8963` passed the unchanged hook; isolated full suite passed 263 E2E and 58 array tests.
   - [ ] Verify all other escape rules and owned-parameter RC paths.
 - [ ] Audit/test arrays, strings, user-defined heap types, weak references, deep drops, and callback lifetime across modules.
+  - [x] String ABI/work-list red/green: managed strings now carry the common RC header and aggregate callbacks enqueue string children. Raw FFI adoption propagates the new pointer. Isolated full suite passed (1,847 library, 58 array, and 260 E2E tests).
+  - [ ] String ABI atomic commit through the main-worktree hook.
+  - [ ] Language weak construction/upgrades, nominal ownership, and hot-reload callback lifetime.
 - [ ] Keep baseline test projects working; run focused and full gates.
 - [ ] Thorough self-review and matching independent Sol conformance reviews.
 - [ ] Atomic commits through unchanged hook; clean every five Cargo builds.

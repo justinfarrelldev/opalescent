@@ -1327,11 +1327,18 @@ fn array_drop_children_fn_ptr<'context>(
         .const_cast(i8_ptr_type))
 }
 
-pub(crate) fn declare_or_get_opal_rc_drop_child<'context>(
+/// Declare the work-list helper appropriate to a child pointer's representation.
+pub(crate) fn declare_or_get_drop_child<'context>(
     codegen_context: &CodegenContext<'context>,
+    string_child: bool,
 ) -> FunctionValue<'context> {
+    let symbol = if string_child {
+        "opal_string_drop_child"
+    } else {
+        "opal_rc_drop_child"
+    };
     let module = &codegen_context.module;
-    if let Some(function) = module.get_function("opal_rc_drop_child") {
+    if let Some(function) = module.get_function(symbol) {
         return function;
     }
 
@@ -1349,7 +1356,7 @@ pub(crate) fn declare_or_get_opal_rc_drop_child<'context>(
         ],
         false,
     );
-    module.add_function("opal_rc_drop_child", function_type, None)
+    module.add_function(symbol, function_type, None)
 }
 
 fn array_element_layout<'context>(

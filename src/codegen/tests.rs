@@ -3013,6 +3013,26 @@ fn test_codegen_nested_nominal_field_access_infers_intermediate_receiver_type() 
 }
 
 #[test]
+fn managed_string_array_drop_queues_elements_on_the_iterative_worklist() {
+    let context = Context::create();
+    let codegen_context = CodegenContext::new(&context, "string_children_drop");
+    let result =
+        crate::codegen::expressions_array_string::declare_or_get_string_array_drop_children_fn(
+            &codegen_context,
+        );
+    assert!(
+        result.is_ok(),
+        "string array drop callback should lower: {result:?}"
+    );
+    let ir = codegen_context.module.print_to_string().to_string();
+    assert!(
+        ir.contains("call void @opal_string_drop_child")
+            && !ir.contains("call void @opal_string_release"),
+        "a drop callback should queue string children, not decrement them itself: {ir}"
+    );
+}
+
+#[test]
 fn test_codegen_nominal_product_with_array_child_emits_drop_callback() {
     let context = Context::create();
     let codegen_context = CodegenContext::new(&context, "nominal_product_array_child_drop");

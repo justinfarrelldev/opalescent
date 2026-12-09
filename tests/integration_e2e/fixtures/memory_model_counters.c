@@ -95,7 +95,7 @@ static int build_path(char* out, size_t out_size, const char* base, const char* 
     return 0;
 }
 
-static void free_owned_string(char* value) {
+static void free_raw_filesystem_string(char* value) {
     if (!value) {
         return;
     }
@@ -176,10 +176,10 @@ static int run_positive_scenario(const char* workspace_root) {
     if (!hex_text || strcmp(hex_text, "414243") != 0) {
         fprintf(stderr, "bytes_to_hex should roundtrip 414243, got %s\n", hex_text ? hex_text : "<null>");
         free_owned_bytes(hex_bytes);
-        free_owned_string(hex_text);
+        opal_string_release(hex_text);
         return 23;
     }
-    free_owned_string(hex_text);
+    opal_string_release(hex_text);
     free_owned_bytes(hex_bytes);
 
     builder = string_builder_new();
@@ -196,14 +196,14 @@ static int run_positive_scenario(const char* workspace_root) {
     finished = finish_result.value;
     if (strcmp(finished, "builder-payload") != 0) {
         fprintf(stderr, "string_builder_finish returned unexpected value '%s'\n", finished);
-        free_owned_string(finished);
+        opal_string_release(finished);
         return 26;
     }
-    free_owned_string(finished);
+    opal_string_release(finished);
 
     payload_path_owned = path_from(payload_path);
     read_result = read_contents_sync(payload_path_owned);
-    free_owned_string(payload_path_owned);
+    free_raw_filesystem_string(payload_path_owned);
     if (read_result.error != NULL || read_result.value == NULL) {
         fprintf(stderr, "read_contents_sync should succeed, error=%s\n", read_result.error ? read_result.error : "<null>");
         return 27;
@@ -218,7 +218,7 @@ static int run_positive_scenario(const char* workspace_root) {
 
     metadata_path_owned = path_from(payload_path);
     metadata_result = read_metadata_sync(metadata_path_owned);
-    free_owned_string(metadata_path_owned);
+    free_raw_filesystem_string(metadata_path_owned);
     if (metadata_result.error != NULL || metadata_result.value == NULL) {
         fprintf(stderr, "read_metadata_sync should succeed, error=%s\n", metadata_result.error ? metadata_result.error : "<null>");
         return 29;
@@ -235,7 +235,7 @@ static int run_positive_scenario(const char* workspace_root) {
 
     missing_path_owned = path_from("/tmp/opalescent-missing-memory-model-counters-fixture");
     missing_result = read_metadata_sync(missing_path_owned);
-    free_owned_string(missing_path_owned);
+    free_raw_filesystem_string(missing_path_owned);
     if (missing_result.error == NULL) {
         fprintf(stderr, "missing metadata probe should produce an error payload\n");
         return 31;

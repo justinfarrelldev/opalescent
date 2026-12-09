@@ -21,11 +21,10 @@ use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::expressions_array::{
-    declare_or_get_opal_rc_drop_child, load_array_length_from_value,
-    load_array_payload_ptr_from_binding, requires_rc_runtime_hooks,
+    declare_or_get_drop_child, load_array_length_from_value, load_array_payload_ptr_from_binding,
+    requires_rc_runtime_hooks,
 };
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::string_ownership::emit_string_release;
 use crate::codegen::types::{core_type_to_llvm, integer_literal_bits};
 use crate::type_system::fallible_constructors::{
     CanonicalTypeIdentity, FallibleConstructorEntry, lookup_fallible_constructor,
@@ -949,7 +948,6 @@ pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
         struct_type.ptr_type(AddressSpace::default()),
         "nominal.drop.payload.cast",
     )?;
-    let drop_child_fn = declare_or_get_opal_rc_drop_child(codegen_context);
     for (index, &(_, ref field_type)) in field_layout.iter().enumerate() {
         if !requires_rc_runtime_hooks(field_type) && field_type != &CoreType::String {
             continue;
@@ -971,14 +969,8 @@ pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
             .builder
             .build_load(field_ptr, "nominal.drop.field.load")?
             .into_pointer_value();
-        if field_type == &CoreType::String {
-            emit_string_release(
-                codegen_context,
-                field_value.as_basic_value_enum(),
-                "nominal.drop.string.release",
-            )?;
-            continue;
-        }
+        let drop_child_fn =
+            declare_or_get_drop_child(codegen_context, field_type == &CoreType::String);
         let child_ptr = codegen_context.builder.build_pointer_cast(
             field_value,
             i8_ptr_type,

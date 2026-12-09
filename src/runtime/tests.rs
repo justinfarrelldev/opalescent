@@ -2127,7 +2127,7 @@ int main(void) {
     assert(accepted_input.error == NULL);
     assert(accepted_input.value != NULL);
     assert(strcmp(accepted_input.value, "accepted") == 0);
-    free(accepted_input.value);
+    opal_string_release(accepted_input.value);
     FsHandleResult old_writer_result = stdout_writer();
     FsHandleResult old_terminal_result = stdout_terminal();
     assert(old_writer_result.error == NULL);
@@ -2633,6 +2633,43 @@ fn compile_and_run_filesystem_c_test(test_name: &str, source: &str) -> std::proc
     Command::new(&binary_path)
         .output()
         .unwrap_or_else(|error| panic!("failed to run compiled test {test_name}: {error}"))
+}
+
+#[test]
+fn managed_string_payload_uses_the_stable_rc_header() {
+    compile_and_run_string_builder_c_test(
+        "managed_string_payload_uses_the_stable_rc_header",
+        r#"
+#include "opal_runtime.h"
+#include "opal_rc.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char *owned = opal_string_alloc(4);
+    if (!owned) return 1;
+    if (opal_runtime_live_heap_bytes() != OPAL_RC_HEADER_SIZE + 4) {
+        fprintf(stderr, "managed string was not allocated with the runtime RC header\n");
+        return 2;
+    }
+    memcpy(owned, "old", 4);
+    OpalWeakRef *weak = opal_weak_alloc(owned);
+    if (!weak) return 3;
+    opal_string_retain(owned);
+    if (opal_rc_strong_count_for_test(owned) != 2) return 4;
+    opal_string_release(owned);
+    if (opal_weak_upgrade(weak) != owned) return 5;
+    opal_string_release(owned);
+    if (opal_weak_upgrade(weak)) return 6;
+    opal_weak_dec(weak);
+
+    char literal[] = "static";
+    opal_string_retain(literal);
+    opal_string_release(literal);
+    return opal_runtime_live_heap_bytes() != 0 || strcmp(literal, "static") != 0;
+}
+"#,
+    );
 }
 
 #[test]

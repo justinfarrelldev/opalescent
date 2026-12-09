@@ -6,7 +6,7 @@
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::CodegenEnv;
-use crate::codegen::string_ownership::declare_or_get_opal_string_release;
+use crate::codegen::expressions_array::declare_or_get_drop_child;
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::values::{FunctionValue, IntValue, PointerValue};
@@ -37,74 +37,45 @@ pub(crate) fn free_owned_raw_string_array<'context>(
     Ok(())
 }
 
-/// Declare or return the callback that releases all string elements in an array.
+/// Declare the array callback that queues managed strings but ignores literals.
 pub(crate) fn declare_or_get_string_array_drop_children_fn<'context>(
     codegen_context: &CodegenContext<'context>,
 ) -> Result<FunctionValue<'context>, CodegenError> {
-    let module = &codegen_context.module;
-    if let Some(existing_function) = module.get_function("opal_array_drop_strings") {
-        return Ok(existing_function);
-    }
-
-    let drop_function = declare_drop_children_function(codegen_context, "opal_array_drop_strings");
-    let current_block = codegen_context.builder.get_insert_block();
-    let entry_block = codegen_context
-        .context
-        .append_basic_block(drop_function, "entry");
-    codegen_context.builder.position_at_end(entry_block);
-
-    let array_payload = get_pointer_param(drop_function, 0, "opal_array_drop_strings payload")?;
-    let (length_value, typed_data_ptr) =
-        load_drop_array_state(codegen_context, array_payload, "array.drop.strings")?;
-    let release_fn = declare_or_get_opal_string_release(codegen_context);
-    let (index_alloca, loop_block, body_block, exit_block) =
-        create_drop_loop_blocks(codegen_context, drop_function, "array.drop.strings")?;
-    let index_value = emit_drop_loop_condition(
-        codegen_context,
-        index_alloca,
-        length_value,
-        loop_block,
-        body_block,
-        exit_block,
-        "array.drop.strings",
-    )?;
-
-    codegen_context.builder.position_at_end(body_block);
-    emit_string_drop_body(codegen_context, typed_data_ptr, index_value, release_fn)?;
-    emit_drop_loop_backedge(
-        codegen_context,
-        index_alloca,
-        index_value,
-        loop_block,
-        "array.drop.strings",
-    )?;
-    emit_drop_loop_exit(codegen_context, exit_block, current_block)?;
-    Ok(drop_function)
+    declare_array_drop_callback(codegen_context, "opal_array_drop_strings", true)
 }
 
-/// Declare or return the callback that decrements all RC child elements in an array.
+/// Declare the array callback that queues ordinary RC children.
 pub(crate) fn declare_or_get_array_drop_children_fn<'context>(
     codegen_context: &CodegenContext<'context>,
 ) -> Result<FunctionValue<'context>, CodegenError> {
+    declare_array_drop_callback(codegen_context, "opal_array_drop_children", false)
+}
+
+/// The loop and work-list ABI are the same for strings and all other RC children.
+fn declare_array_drop_callback<'context>(
+    codegen_context: &CodegenContext<'context>,
+    symbol: &str,
+    string_elements: bool,
+) -> Result<FunctionValue<'context>, CodegenError> {
     let module = &codegen_context.module;
-    if let Some(existing_function) = module.get_function("opal_array_drop_children") {
+    if let Some(existing_function) = module.get_function(symbol) {
         return Ok(existing_function);
     }
 
-    let drop_function = declare_drop_children_function(codegen_context, "opal_array_drop_children");
+    let drop_function = declare_drop_children_function(codegen_context, symbol);
     let current_block = codegen_context.builder.get_insert_block();
     let entry_block = codegen_context
         .context
         .append_basic_block(drop_function, "entry");
     codegen_context.builder.position_at_end(entry_block);
 
-    let array_payload = get_pointer_param(drop_function, 0, "opal_array_drop_children payload")?;
-    let stack = get_pointer_param(drop_function, 1, "opal_array_drop_children stack")?;
-    let stack_top = get_pointer_param(drop_function, 2, "opal_array_drop_children stack_top")?;
-    let stack_cap = get_pointer_param(drop_function, 3, "opal_array_drop_children stack_cap")?;
+    let array_payload = get_pointer_param(drop_function, 0, symbol)?;
+    let stack = get_pointer_param(drop_function, 1, symbol)?;
+    let stack_top = get_pointer_param(drop_function, 2, symbol)?;
+    let stack_cap = get_pointer_param(drop_function, 3, symbol)?;
     let (length_value, typed_data_ptr) =
         load_drop_array_state(codegen_context, array_payload, "array.drop")?;
-    let drop_child_fn = declare_or_get_opal_rc_drop_child(codegen_context);
+    let drop_child_fn = declare_or_get_drop_child(codegen_context, string_elements);
     let (index_alloca, loop_block, body_block, exit_block) =
         create_drop_loop_blocks(codegen_context, drop_function, "array.drop")?;
     let index_value = emit_drop_loop_condition(
@@ -277,35 +248,7 @@ fn emit_drop_loop_condition<'context>(
     Ok(index_value)
 }
 
-/// Emit one string-element release for a string array drop callback.
-fn emit_string_drop_body<'context>(
-    codegen_context: &CodegenContext<'context>,
-    typed_data_ptr: PointerValue<'context>,
-    index_value: IntValue<'context>,
-    release_fn: FunctionValue<'context>,
-) -> Result<(), CodegenError> {
-    // SAFETY: `typed_data_ptr` is the start of the array payload's element
-    // storage and `index_value` is guarded by the loop's length comparison.
-    let element_slot = unsafe {
-        codegen_context.builder.build_in_bounds_gep(
-            typed_data_ptr,
-            &[index_value],
-            "array.drop.strings.slot",
-        )?
-    };
-    let string_value = codegen_context
-        .builder
-        .build_load(element_slot, "array.drop.strings.value")?
-        .into_pointer_value();
-    let _: inkwell::values::CallSiteValue = codegen_context.builder.build_call(
-        release_fn,
-        &[string_value.into()],
-        "array.drop.strings.release",
-    )?;
-    Ok(())
-}
-
-/// Emit one RC-child decrement for an array drop callback.
+/// Queue one array element for the iterative drop loop to release.
 fn emit_rc_child_drop_body<'context>(
     codegen_context: &CodegenContext<'context>,
     typed_data_ptr: PointerValue<'context>,
@@ -395,35 +338,6 @@ fn declare_or_get_opal_string_array_free<'context>(
         .void_type()
         .fn_type(&[i8_ptr_ptr_type.into()], false);
     module.add_function("opal_string_array_free", function_type, None)
-}
-
-/// Declare or return the runtime helper that drops one RC child element.
-fn declare_or_get_opal_rc_drop_child<'context>(
-    codegen_context: &CodegenContext<'context>,
-) -> FunctionValue<'context> {
-    let module = &codegen_context.module;
-    if let Some(existing_function) = module.get_function("opal_rc_drop_child") {
-        return existing_function;
-    }
-    let i8_ptr_type = codegen_context
-        .context
-        .i8_type()
-        .ptr_type(AddressSpace::default());
-    let i8_ptr_ptr_type = i8_ptr_type.ptr_type(AddressSpace::default());
-    let size_t_ptr_type = codegen_context
-        .context
-        .i64_type()
-        .ptr_type(AddressSpace::default());
-    let function_type = codegen_context.context.void_type().fn_type(
-        &[
-            i8_ptr_type.into(),
-            i8_ptr_ptr_type.ptr_type(AddressSpace::default()).into(),
-            size_t_ptr_type.into(),
-            size_t_ptr_type.into(),
-        ],
-        false,
-    );
-    module.add_function("opal_rc_drop_child", function_type, None)
 }
 
 /// Declare or return the runtime helper that reads an array payload length.
