@@ -1,17 +1,22 @@
 //! Actual compiler CLI discovery, selection, native scheduling and report dispatch.
 extern crate alloc;
 mod options;
+mod progress;
 mod report;
+#[cfg(test)]
+mod terminal_tests;
 use super::{
     artifact_cache::cached_native_artifact,
     checking::check_project,
     identity::DeclarationIdentity,
     project::NativeTestProject,
-    scheduler::{CaseOutcome, NativeRunOptions, ScheduledCase, run_cases},
+    scheduler::{CaseOutcome, NativeRunOptions, ScheduledCase, run_cases_with_progress},
 };
 use alloc::collections::BTreeSet;
 use options::{Options, Reporter};
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use thiserror::Error;
 
 /// CLI output is separate from user test stdout/stderr captures.
@@ -68,9 +73,22 @@ impl NativeCommandError {
 /// Returns malformed argument or report-file errors; source/build failures are
 /// rendered with a machine-distinguishable category and nonzero exit status.
 pub fn execute(args: &[String]) -> Result<NativeCommandOutput, NativeCommandError> {
+    execute_with_terminal(args, None)
+}
+
+/// Only the CLI can opt into live output. Saved reports always use the stable renderer.
+fn execute_with_terminal(
+    args: &[String],
+    terminal: Option<&mut dyn Write>,
+) -> Result<NativeCommandOutput, NativeCommandError> {
     let options = Options::parse(args)?;
-    let (text, exit_code) = match execute_options(&options) {
+    let mut terminal = terminal.filter(|_| {
+        options.reporter == Reporter::Text && options.output.is_none() && !options.list
+    });
+    let interactive = terminal.is_some();
+    let (text, exit_code) = match execute_options(&options, &mut terminal) {
         Ok(output) => output,
+        Err(error) if interactive => (progress::error(&error), 2_i32),
         Err(error) => (error_report(&error, options.reporter)?, 2_i32),
     };
     if let Some(ref path) = options.output {
@@ -91,7 +109,12 @@ pub fn execute(args: &[String]) -> Result<NativeCommandOutput, NativeCommandErro
 
 /// Compiler CLI adapter; the reusable command logic is directly testable.
 pub fn run(args: &[String]) -> Result<(), i32> {
-    match execute(args) {
+    let mut stdout = std::io::stdout();
+    let interactive = stdout.is_terminal()
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var("TERM").as_deref() != Ok("dumb");
+    let terminal = interactive.then_some::<&mut dyn Write>(&mut stdout);
+    match execute_with_terminal(args, terminal) {
         Ok(output) => {
             if output.written_to.is_none() {
                 println!("{}", output.text);
@@ -168,10 +191,11 @@ fn cached_worker(
     )
 }
 
-/// Discover/check once, build once, then schedule selected cases independently.
-fn execute_options(options: &Options) -> Result<(String, i32), NativeCommandError> {
-    let root = std::fs::canonicalize(&options.root).map_err(NativeCommandError::infrastructure)?;
-    let (project, checked) = load_project(&root)?;
+/// Apply every selector before computing the progress denominator.
+fn select_cases(
+    options: &Options,
+    checked: &super::checking::CheckedNativeProject,
+) -> Result<BTreeSet<super::identity::CaseIdentity>, NativeCommandError> {
     let mut selected = BTreeSet::new();
     for case in &checked.suite.cases {
         let body = &checked.suite.bodies[&case.body_identity];
@@ -205,10 +229,29 @@ fn execute_options(options: &Options) -> Result<(String, i32), NativeCommandErro
         }
         selected.insert(case.identity.clone());
     }
+    Ok(selected)
+}
+
+/// Discover/check once, build once, then schedule selected cases independently.
+fn execute_options(
+    options: &Options,
+    terminal: &mut Option<&mut dyn Write>,
+) -> Result<(String, i32), NativeCommandError> {
+    let started = Instant::now();
+    let root = std::fs::canonicalize(&options.root).map_err(NativeCommandError::infrastructure)?;
+    let (project, checked) = load_project(&root)?;
+    let selected = select_cases(options, &checked)?;
     if options.list || selected.is_empty() {
         let code = i32::from(selected.is_empty() && !options.allow_empty);
         return Ok((
-            report::render(&checked, &selected, None, options.list, options.reporter)?,
+            report::render(
+                &checked,
+                &selected,
+                None,
+                options.list,
+                options.reporter,
+                terminal.as_ref().map(|_| (&project, started.elapsed())),
+            )?,
             code,
         ));
     }
@@ -219,6 +262,9 @@ fn execute_options(options: &Options) -> Result<(String, i32), NativeCommandErro
         return Err(NativeCommandError::compilation(
             "native worker execution currently requires the host target",
         ));
+    }
+    if let Some(writer) = terminal.as_deref_mut() {
+        progress::header(writer, selected.len());
     }
     let directory = run_directory(&root)?;
     let artifact = cached_worker(&project, &checked, &root)?;
@@ -236,8 +282,17 @@ fn execute_options(options: &Options) -> Result<(String, i32), NativeCommandErro
         working_directory: root,
         output_directory: directory.join("attempts"),
     };
-    let executions =
-        run_cases(&artifact, &cases, &controls).map_err(NativeCommandError::infrastructure)?;
+    let mut update = |done| {
+        if let Some(writer) = terminal.as_deref_mut() {
+            progress::draw(writer, done, cases.len());
+        }
+    };
+    update(0);
+    let executions = run_cases_with_progress(&artifact, &cases, &controls, update);
+    if let Some(writer) = terminal.as_deref_mut() {
+        drop(writeln!(writer));
+    }
+    let executions = executions.map_err(NativeCommandError::infrastructure)?;
     let code = if executions
         .cases
         .iter()
@@ -259,6 +314,7 @@ fn execute_options(options: &Options) -> Result<(String, i32), NativeCommandErro
             Some(&executions),
             false,
             options.reporter,
+            terminal.as_ref().map(|_| (&project, started.elapsed())),
         )?,
         code,
     ))

@@ -250,6 +250,16 @@ pub fn run_cases(
     cases: &[ScheduledCase],
     options: &NativeRunOptions,
 ) -> Result<SchedulerReport, std::io::Error> {
+    run_cases_with_progress(artifact, cases, options, |_| {})
+}
+
+/// Notify the coordinator's caller when the number of finalized cases changes.
+pub(super) fn run_cases_with_progress(
+    artifact: &NativeTestArtifact,
+    cases: &[ScheduledCase],
+    options: &NativeRunOptions,
+    progress: impl FnMut(usize),
+) -> Result<SchedulerReport, std::io::Error> {
     if options.jobs == 0 || options.timeout.is_zero() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -265,5 +275,5 @@ pub fn run_cases(
             ));
         }
     }
-    processes::run(artifact, cases, options)
+    processes::run(artifact, cases, options, progress)
 }

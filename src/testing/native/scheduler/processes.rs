@@ -69,6 +69,7 @@ pub(super) fn run(
     artifact: &NativeTestArtifact,
     cases: &[ScheduledCase],
     options: &NativeRunOptions,
+    mut progress: impl FnMut(usize),
 ) -> Result<SchedulerReport, std::io::Error> {
     std::fs::create_dir_all(&options.output_directory)?;
     let now = Instant::now();
@@ -91,9 +92,19 @@ pub(super) fn run(
         attempts: vec![Vec::new(); cases.len()],
         peak: 0,
     };
+    let mut completed = 0;
     while !coordinator.pending.is_empty() || !coordinator.running.is_empty() {
         coordinator.admit();
         coordinator.poll();
+        // Retried cases are already back in the queue at this boundary.
+        let finalized = cases
+            .len()
+            .saturating_sub(coordinator.pending.len())
+            .saturating_sub(coordinator.running.len());
+        if finalized != completed {
+            completed = finalized;
+            progress(completed);
+        }
         if !coordinator.running.is_empty() {
             std::thread::sleep(Duration::from_millis(5));
         }

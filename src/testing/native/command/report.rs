@@ -1,5 +1,6 @@
 //! Behavior/function/World views over one canonical case record collection.
 extern crate alloc;
+mod terminal;
 #[path = "report_views.rs"]
 mod views;
 use super::{NativeCommandError, options::Reporter};
@@ -164,6 +165,7 @@ pub(super) fn render(
     executions: Option<&SchedulerReport>,
     list: bool,
     reporter: Reporter,
+    interactive: Option<(&super::NativeTestProject, std::time::Duration)>,
 ) -> Result<String, NativeCommandError> {
     let mut records = Vec::new();
     let mut totals = Totals::default();
@@ -257,7 +259,12 @@ pub(super) fn render(
     };
     match reporter {
         Reporter::Json => serde_json::to_string_pretty(&report).map_err(NativeCommandError::report),
-        Reporter::Text => text(&report),
+        Reporter::Text => match interactive {
+            Some((project, duration)) => {
+                terminal::render(&report, project, duration).map_err(NativeCommandError::report)
+            }
+            None => text(&report),
+        },
         Reporter::Junit => junit(&report),
     }
 }

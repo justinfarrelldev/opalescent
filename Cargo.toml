@@ -10,6 +10,7 @@ readme = "README.md"
 
 [dependencies]
 miette = { version = "7.0", features = ["fancy"] }
+terminal_size = "0.4"
 thiserror = "1.0"
 unicode-xid = "0.2"
 libloading = "0.8"

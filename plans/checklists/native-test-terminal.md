@@ -1,0 +1,5 @@
+- [x] Review native CLI, scheduler and compiler diagnostics.
+- [x] Red: exercise interactive reporting and retry progress.
+- [x] Green: wire case progress and miette rendering into terminal-only text runs.
+- [x] Refactor and review output, compatibility and error paths.
+- [x] Document and verify terminal and nonterminal runs.

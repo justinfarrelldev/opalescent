@@ -223,6 +223,15 @@ Unsupported indirect or foreign interception paths are not general-purpose mocks
 
 ## CLI, scheduling, and reports
 
+In an interactive terminal, `opal test` shows a live progress bar, groups results
+by file and scenario, and highlights failing expressions with the compiler’s
+miette diagnostics. The bar counts selected cases, not attempts. Case timings
+include retries; the total duration includes checking and building.
+
+Set `NO_COLOR=1`, redirect stdout, or use `--output` for the detailed plain-text
+report with callback and association records. `--list`, JSON, and JUnit never
+include progress frames or terminal styling.
+
 | Option | Behavior |
 |---|---|
 | `--root <directory>` | Project root; defaults to the working directory. |
