@@ -16,7 +16,7 @@ Use atomic commits. You are not allowed to modify or skip the pre-commit hook.
 
 ## Reviews
 
-After all planned work has been implemented, you must do a thorough code review of the work you have done to ensure it fully implements what was specified in a maintainable, safe manner. This is not a toy project - spare no expense on maintainability and readability over the long-term. This includes with code written in Opalescent.
+After all planned work has been implemented, a subagent must do a thorough code review of the work you have done to ensure it fully implements what was specified in a maintainable, safe manner. This is not a toy project - spare no expense on maintainability and readability over the long-term. This includes with code written in Opalescent.
 
 ## On Match Statements
 
@@ -55,3 +55,7 @@ if num1 is 0 {
     print('Number is 0')
 }
 ```
+
+## Commands
+
+Prefer your built-in searching commands for actions like finding files. Do not use grep, sed or ripgrep for these actions (or any other grepping-utility for finding files) when they could be done with your internal tools relatively easily. The same goes with using cat for reading files. Additionally, do not pipe long chains of commands together - make sure your command outputs are simple and make sense at a glance. Where there is ambiguity, state what you will do out-loud before doing them - for example "Now I will use xyz to do abc"
