@@ -1,8 +1,10 @@
 import type { OpalescentSymbol, OpalescentSymbolKind } from './symbols.js';
 
-import { moduleSpecifierForLocalImport } from './project.js';
+import { isTestSource, moduleSpecifierForLocalImport } from './project.js';
 import { withStdlibDocumentation } from './stdlib_docs.js';
 import { additionalStdlibExternalCompletions } from './stdlib_metadata.js';
+import { testBuiltins, testHelpers, testHovers, testSnippets } from './testCompletions.js';
+import { fixtureBindings, fixtureImports } from './testSyntax.js';
 
 export type OpalescentCompletionKind = 'keyword' | 'snippet' | OpalescentSymbolKind;
 
@@ -26,6 +28,7 @@ export interface OpalescentCompletionItem {
 
 export interface OpalescentCompletionRequest {
   currentFilePath: string;
+  line?: number;
   source: string;
   symbols: OpalescentSymbol[];
 }
@@ -45,6 +48,8 @@ interface ExternalCompletionDefinition {
 }
 
 const sameFileCompletionKinds = new Set<OpalescentSymbolKind>([
+  'world',
+  'double',
   'entry',
   'error_set',
   'function',
@@ -52,7 +57,7 @@ const sameFileCompletionKinds = new Set<OpalescentSymbolKind>([
   'parameter',
   'type'
 ]);
-const autoImportCompletionKinds = new Set<OpalescentSymbolKind>(['error_set', 'function', 'let', 'type']);
+const autoImportCompletionKinds = new Set<OpalescentSymbolKind>(['double', 'error_set', 'function', 'let', 'type', 'world']);
 const typeOnlyImportKinds = new Set<OpalescentSymbolKind>(['error_set', 'type']);
 const keywordNames = [
   'and',
@@ -529,8 +534,12 @@ function externalDefinitions(moduleName: string, definitions: Array<[string, str
 export function completionItemsForSymbols(request: OpalescentCompletionRequest): OpalescentCompletionItem[] {
   const items: OpalescentCompletionItem[] = staticCompletionItemsForRequest(request);
   const seen = new Set<string>();
+  const fixtures = isTestSource(request.currentFilePath) ? fixtureImports(request.source) : [];
 
   for (const symbol of request.symbols) {
+    if (symbol.scopeKind === 'function' && request.line !== undefined && (request.line < symbol.line || request.line > symbol.scopeEndLine)) {
+      continue;
+    }
     if (!isCompletionSymbolForRequest(symbol, request.currentFilePath)) {
       continue;
     }
@@ -545,15 +554,10 @@ export function completionItemsForSymbols(request: OpalescentCompletionRequest):
     const sourceModule = sameFilePath(symbol.filePath, request.currentFilePath)
       ? undefined
       : moduleSpecifierForLocalImport(request.currentFilePath, symbol.filePath);
-    items.push({
-      autoImportEdit,
-      documentation: symbol.documentation,
-      insertText: symbol.name,
-      kind: symbol.kind,
-      name: symbol.name,
-      sourceModule,
-      symbol
-    });
+    const aliases = fixtureBindings(fixtures, request.currentFilePath, symbol).map(binding => binding.local);
+    for (const name of aliases.length ? aliases : [symbol.name]) {
+      items.push({ autoImportEdit, documentation: symbol.documentation, insertText: name, kind: symbol.kind, name, sourceModule, symbol });
+    }
   }
 
   return items.sort(compareCompletionItems);
@@ -562,9 +566,13 @@ export function completionItemsForSymbols(request: OpalescentCompletionRequest):
 /**
  * Finds hover metadata for built-in keywords, primitive types, and standard-library symbols.
  * @param word Identifier under the cursor.
+ * @param filePath Source path used to enable native test vocabulary.
  * @returns Static hover information, or undefined when the word is not a documented static symbol.
  */
-export function staticHoverInfoForWord(word: string): OpalescentStaticHoverInfo | undefined {
+export function staticHoverInfoForWord(word: string, filePath = ''): OpalescentStaticHoverInfo | undefined {
+  if (isTestSource(filePath) && testHovers.has(word)) {
+    return testHovers.get(word);
+  }
   const keywordName = keywordNames.find((name) => name === word);
   if (keywordName) {
     const keyword = keywordCompletion(keywordName);
@@ -586,7 +594,14 @@ export function staticHoverInfoForWord(word: string): OpalescentStaticHoverInfo 
  * @returns Static completion items.
  */
 function staticCompletionItemsForRequest(request: OpalescentCompletionRequest): OpalescentCompletionItem[] {
+  const testing = isTestSource(request.currentFilePath) && !request.currentFilePath.endsWith('.types.op');
+  const testItems: OpalescentCompletionItem[] = testing ? [
+    ...testSnippets,
+    ...testBuiltins.map(item => ({ ...item, insertText: item.name, kind: 'keyword' as const })),
+    ...testHelpers.map(item => externalCompletionForRequest(item, request.source))
+  ] : [];
   return [
+    ...testItems,
     ...keywordNames.map(keywordCompletion),
     ...snippetCompletions,
     ...externalCompletions.map((completion) => externalCompletionForRequest(completion, request.source))
@@ -641,7 +656,8 @@ export function importLineForSymbol(symbol: OpalescentSymbol, currentFilePath: s
     return undefined;
   }
 
-  const importKind = typeOnlyImportKinds.has(symbol.kind) ? 'import type' : 'import';
+  const fixture = symbol.kind === 'world' || symbol.kind === 'double';
+  const importKind = fixture ? `import ${symbol.kind}` : typeOnlyImportKinds.has(symbol.kind) ? 'import type' : 'import';
   const sourceModule = moduleSpecifierForLocalImport(currentFilePath, symbol.filePath);
   return `${importKind} ${symbol.name} from ${sourceModule}`;
 }
@@ -686,6 +702,9 @@ function isCompletionSymbolForRequest(symbol: OpalescentSymbol, currentFilePath:
     return sameFileCompletionKinds.has(symbol.kind);
   }
 
+  if (isTestSource(symbol.filePath) && !isTestSource(currentFilePath)) {
+    return false;
+  }
   return isAutoImportableSymbol(symbol);
 }
 
@@ -799,7 +818,7 @@ function sourceAlreadyImportsSymbol(source: string, name: string, sourceModule: 
  * @returns Imported names and module specifier, or undefined for non-import lines.
  */
 function parseImportLine(line: string): { names: string[]; sourceModule: string } | undefined {
-  const match = /^\s*import\s+(?:type\s+)?(.+?)\s+from\s+(?:'([^']+)'|"([^"]+)"|([^\s#]+))/.exec(line);
+  const match = /^\s*import\s+(?:(?:type|world|double)\s+)?(.+?)\s+from\s+(?:'([^']+)'|"([^"]+)"|([^\s#]+))/.exec(line);
   const namesText = match?.[1];
   const sourceModule = match?.[2] ?? match?.[3] ?? match?.[4];
   if (!namesText || !sourceModule) {

@@ -20,6 +20,7 @@
     "onCommand:opalescent.lintCurrentFile",
     "onCommand:opalescent.formatDocument",
     "onCommand:opalescent.buildProject",
+    "onCommand:opalescent.runTests",
     "onCommand:opalescent.runProject"
   ],
   "main": "./out/extension.js",
@@ -82,6 +83,11 @@
         "category": "Opalescent"
       },
       {
+        "command": "opalescent.runTests",
+        "title": "Opalescent: Run Tests",
+        "category": "Opalescent"
+      },
+      {
         "command": "opalescent.runProject",
         "title": "Opalescent: Run Project",
         "category": "Opalescent"
@@ -96,6 +102,7 @@
         ],
         "extensions": [
           ".op",
+          ".test.op",
           ".types.op"
         ],
         "configuration": "./language-configuration.json"

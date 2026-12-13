@@ -21,10 +21,11 @@ import {
   PROPAGATE_ERROR_MISMATCH_CODE,
   diagnosticsByFile,
   parseOpalescentDiagnosticReport,
+  parseTestDiagnosticReport,
   propagateErrorMismatchQuickFixEdit
 } from './diagnostics.js';
 import { collectLocalLintDiagnostics } from './lint.js';
-import { findProjectRoot, isOpalescentFile, resolveLocalImportPath } from './project.js';
+import { findProjectRoot, isOpalescentFile, isTestSource, resolveLocalImportPath } from './project.js';
 import {
   type OpalescentLookupPosition,
   type OpalescentSymbol,
@@ -36,9 +37,11 @@ import {
   importTargetAtPosition,
   wordAtPosition
 } from './symbols.js';
+import { testDeclaration, testRunTargets } from './testSyntax.js';
 
 const languageId = 'opalescent';
 const diagnosticCollection = vscode.languages.createDiagnosticCollection('opalescent');
+const testDiagnostics = vscode.languages.createDiagnosticCollection('opalescent-tests');
 const outputChannel = vscode.window.createOutputChannel('Opalescent');
 const diagnosticTimers = new Map<string, NodeJS.Timeout>();
 let resolvedBinary: string | undefined;
@@ -59,7 +62,7 @@ interface ProjectSymbolIndex {
  * @param context VS Code extension context used to manage subscriptions.
  */
 export function activate(context: vscode.ExtensionContext): void {
-  context.subscriptions.push(diagnosticCollection, outputChannel);
+  context.subscriptions.push(diagnosticCollection, testDiagnostics, outputChannel);
   context.subscriptions.push(
     vscode.commands.registerCommand('opalescent.selectBinary', async () => {
       await selectBinary();
@@ -77,6 +80,12 @@ export function activate(context: vscode.ExtensionContext): void {
       const document = await documentFromCommand(uri);
       if (document) {
         await runBuildOrRun(document, 'build');
+      }
+    }),
+    vscode.commands.registerCommand('opalescent.runTests', async (uri?: vscode.Uri, filter?: string) => {
+      const document = await documentFromCommand(uri);
+      if (document) {
+        await runBuildOrRun(document, 'test', filter);
       }
     }),
     vscode.commands.registerCommand('opalescent.runProject', async (uri?: vscode.Uri) => {
@@ -120,6 +129,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (isOpalescentDocument(document)) {
         diagnosticCollection.delete(document.uri);
+        testDiagnostics.delete(document.uri);
       }
     })
   );
@@ -305,10 +315,14 @@ function scheduleDiagnostics(document: vscode.TextDocument, promptUser: boolean)
  * @param promptUser Whether diagnostics may prompt for a compiler binary.
  */
 async function runDiagnostics(document: vscode.TextDocument, promptUser: boolean): Promise<void> {
-  const localDiagnostics = collectLocalLintDiagnostics(document.getText(), document.uri.fsPath);
+  const source = document.getText();
+  const testing = isTestSource(document.uri.fsPath);
+  const collection = testing ? testDiagnostics : diagnosticCollection;
+  const localDiagnostics = collectLocalLintDiagnostics(source, document.uri.fsPath);
+  const localReport = { diagnostics: localDiagnostics, success: localDiagnostics.length === 0 };
   const binary = await resolveBinary(promptUser);
   if (!binary) {
-    applyDiagnostics({ diagnostics: localDiagnostics, success: localDiagnostics.length === 0 });
+    applyDiagnostics(localReport, collection);
     return;
   }
 
@@ -320,17 +334,17 @@ async function runDiagnostics(document: vscode.TextDocument, promptUser: boolean
     if (result.stderr) {
       outputChannel.appendLine(result.stderr);
     }
-    applyDiagnostics({ diagnostics: localDiagnostics, success: localDiagnostics.length === 0 });
+    applyDiagnostics(localReport, collection);
     return;
   }
 
   try {
-    const report = parseOpalescentDiagnosticReport(jsonText);
-    applyDiagnostics({ ...report, diagnostics: mergeDiagnostics(report.diagnostics, localDiagnostics) });
+    const report = testing ? parseTestDiagnosticReport(jsonText, context.filePath, source) : parseOpalescentDiagnosticReport(jsonText);
+    applyDiagnostics({ ...report, diagnostics: mergeDiagnostics(report.diagnostics, localDiagnostics) }, collection);
   } catch (error) {
     outputChannel.appendLine(`Failed to parse Opalescent diagnostics: ${String(error)}`);
     outputChannel.appendLine(jsonText);
-    applyDiagnostics({ diagnostics: localDiagnostics, success: localDiagnostics.length === 0 });
+    applyDiagnostics(localReport, collection);
   }
 }
 
@@ -372,11 +386,12 @@ function diagnosticKey(diagnostic: OpalescentDiagnostic): string {
 /**
  * Replaces the extension diagnostic collection with compiler report contents.
  * @param report Parsed compiler diagnostic report.
+ * @param collection Test listings must not clear application diagnostics or vice versa.
  */
-function applyDiagnostics(report: ReturnType<typeof parseOpalescentDiagnosticReport>): void {
-  diagnosticCollection.clear();
+function applyDiagnostics(report: ReturnType<typeof parseOpalescentDiagnosticReport>, collection: vscode.DiagnosticCollection): void {
+  collection.clear();
   for (const [filePath, diagnostics] of diagnosticsByFile(report)) {
-    diagnosticCollection.set(vscode.Uri.file(filePath), diagnostics.map(toVsCodeDiagnostic));
+    collection.set(vscode.Uri.file(filePath), diagnostics.map(toVsCodeDiagnostic));
   }
 }
 
@@ -422,6 +437,10 @@ function toSeverity(severity: OpalescentDiagnostic['severity']): vscode.Diagnost
  * @returns Replacement edits containing formatted text, or an empty list on failure.
  */
 async function formatDocument(document: vscode.TextDocument): Promise<vscode.TextEdit[]> {
+  // The production formatter cannot parse native declarations or prose titles.
+  if (document.uri.fsPath.endsWith('.test.op') || (isTestSource(document.uri.fsPath) && document.getText().split('\n').some(line => testDeclaration.test(line)))) {
+    return [];
+  }
   const binary = await resolveBinary(true);
   if (!binary) {
     return [];
@@ -462,15 +481,28 @@ function fullDocumentRange(document: vscode.TextDocument): vscode.Range {
  * Opens a VS Code terminal and starts a build or run command.
  * @param document Document used to determine project context.
  * @param mode Command mode to execute.
+ * @param filter Optional native runner display substring.
  */
-async function runBuildOrRun(document: vscode.TextDocument, mode: 'build' | 'run'): Promise<void> {
+async function runBuildOrRun(document: vscode.TextDocument, mode: 'build' | 'run' | 'test', filter?: string): Promise<void> {
   const binary = await resolveBinary(true);
   if (!binary) {
     return;
   }
   const context = commandContextForDocument(document);
-  const args = mode === 'build' ? buildArgsForContext(context) : runArgsForContext(context);
+  const args = mode === 'test' ? ['test'] : mode === 'build' ? buildArgsForContext(context) : runArgsForContext(context);
   const cwd = context.projectRoot ?? path.dirname(context.filePath);
+  if (args[0] === 'test') {
+    if (document.isDirty && !(await document.save())) {
+      return;
+    }
+    // Titles are arbitrary prose. Pass them directly as argv, never through a shell.
+    if (filter) {
+      args.push('--filter', filter);
+    }
+    const execution = new vscode.ProcessExecution(binary, args, { cwd });
+    await vscode.tasks.executeTask(new vscode.Task({ type: 'opalescent' }, vscode.TaskScope.Workspace, 'Run Tests', 'Opalescent', execution));
+    return;
+  }
   const terminal = vscode.window.createTerminal({ cwd, name: mode === 'build' ? 'Opalescent Build' : 'Opalescent Run' });
   terminal.show();
   terminal.sendText([shellQuote(binary), ...args.map(shellQuote)].join(' '));
@@ -581,6 +613,13 @@ class OpalescentCodeLensProvider implements vscode.CodeLensProvider {
    * @returns Code lenses for each entry declaration.
    */
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+    if (document.uri.fsPath.endsWith('.test.op')) {
+      return testRunTargets(document.getText()).map(({ filter, line }) => new vscode.CodeLens(new vscode.Range(line, 0, line, 0), {
+        arguments: [document.uri, filter],
+        command: 'opalescent.runTests',
+        title: filter ? 'Run Matching Tests' : 'Run Tests'
+      }));
+    }
     return findEntryLines(document.getText()).flatMap((line) => {
       const range = new vscode.Range(line, 0, line, 0);
       return [
@@ -611,6 +650,7 @@ class OpalescentCompletionProvider implements vscode.CompletionItemProvider {
     const range = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
     return completionItemsForSymbols({
       currentFilePath: document.uri.fsPath,
+      line: position.line,
       source: document.getText(),
       symbols: projectIndex.symbols
     }).map((completion) => toVsCodeCompletionItem(completion, range));
@@ -630,7 +670,7 @@ class OpalescentDefinitionProvider implements vscode.DefinitionProvider {
       return importLocation;
     }
 
-    const word = wordAtPosition(document.getText(), position.line, position.character);
+    const word = wordAtPosition(document.getText(), position.line, position.character, document.uri.fsPath);
     if (!word) {
       return undefined;
     }
@@ -657,11 +697,14 @@ class OpalescentImplementationProvider implements vscode.ImplementationProvider 
    * @returns Matching implementation locations.
    */
   async provideImplementation(document: vscode.TextDocument, position: vscode.Position): Promise<vscode.Location[]> {
-    const word = wordAtPosition(document.getText(), position.line, position.character);
+    const word = wordAtPosition(document.getText(), position.line, position.character, document.uri.fsPath);
     if (!word) {
       return [];
     }
     const symbols = await collectProjectSymbols(document);
+    if (isTestSource(document.uri.fsPath)) {
+      return definitionSymbolsForWord(symbols, word, lookupPositionForDocument(document, position)).map(symbolLocation);
+    }
     return symbols
       .filter((candidate) => candidate.name === word)
       .map(symbolLocation);
@@ -676,7 +719,7 @@ class OpalescentHoverProvider implements vscode.HoverProvider {
    * @returns Hover text for documented symbols, or undefined.
    */
   async provideHover(document: vscode.TextDocument, position: vscode.Position): Promise<undefined | vscode.Hover> {
-    const word = wordAtPosition(document.getText(), position.line, position.character);
+    const word = wordAtPosition(document.getText(), position.line, position.character, document.uri.fsPath);
     if (!word) {
       return undefined;
     }
@@ -689,7 +732,7 @@ class OpalescentHoverProvider implements vscode.HoverProvider {
       return new vscode.Hover(contents);
     }
 
-    const staticHover = staticHoverInfoForWord(word);
+    const staticHover = staticHoverInfoForWord(word, document.uri.fsPath);
     if (!staticHover) {
       return undefined;
     }
@@ -759,6 +802,8 @@ function toCompletionItemKind(kind: OpalescentCompletionKind): vscode.Completion
       return vscode.CompletionItemKind.Variable;
     case 'let':
       return vscode.CompletionItemKind.Variable;
+    case 'world':
+    case 'double':
     case 'type':
       return vscode.CompletionItemKind.Class;
     case 'type_field':
@@ -858,7 +903,7 @@ function importLocationForPosition(document: vscode.TextDocument, position: vsco
  * @returns Lookup position used by symbol helpers.
  */
 function lookupPositionForDocument(document: vscode.TextDocument, position: vscode.Position): OpalescentLookupPosition {
-  return { character: position.character, filePath: document.uri.fsPath, line: position.line };
+  return { character: position.character, filePath: document.uri.fsPath, line: position.line, source: document.getText() };
 }
 
 /**

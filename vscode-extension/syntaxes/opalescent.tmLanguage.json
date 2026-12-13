@@ -3,6 +3,7 @@
   "name": "Opalescent",
   "scopeName": "source.opalescent",
   "patterns": [
+    { "include": "#testing" },
     { "include": "#block-comment" },
     { "include": "#line-comment" },
     { "include": "#string" },
@@ -16,6 +17,49 @@
     { "include": "#identifier" }
   ],
   "repository": {
+    "testing": {
+      "patterns": [
+        {
+          "match": "^\\s*(scenario|it\\s+should|example)(?:\\s+('(?:\\\\.|[^'\\\\])*'|[^:]*))?\\s*:",
+          "captures": {
+            "1": { "name": "keyword.declaration.test.opalescent" },
+            "2": { "name": "entity.name.function.test.opalescent" }
+          }
+        },
+        {
+          "match": "^\\s*(world|double|examples\\s+of)\\s+([A-Z]\\w*)\\b(?:\\s+(replaces)\\s+(\\w+))?",
+          "captures": {
+            "1": { "name": "keyword.declaration.test.opalescent" },
+            "2": { "name": "entity.name.type.opalescent" },
+            "3": { "name": "keyword.operator.test.opalescent" },
+            "4": { "name": "entity.name.function.opalescent" }
+          }
+        },
+        {
+          "match": "^\\s*(kind|(?:activate )?worlds)\\s*:\\s*(unit|integration|end_to_end|none)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.test.opalescent" },
+            "2": { "name": "constant.language.test.opalescent" }
+          }
+        },
+        {
+          "name": "keyword.other.test.opalescent",
+          "match": "^\\s*(?:(?:setup|cleanup|(?:before|after) each test|units? under test|(?:activate )?worlds|requires exclusive access to|kind)(?=\\s*:)|as used by\\b|otherwise fail the test\\b|fails with\\b|returns(?=\\s+[^=\\s]))|\\bimport\\s+(?:world|double)\\b"
+        },
+        {
+          "begin": "^\\s*(expect|stub|spy|verify|restore)(?=\\s+[^=\\s])",
+          "beginCaptures": { "1": { "name": "keyword.control.test.opalescent" } },
+          "end": "$",
+          "patterns": [
+            {
+              "name": "keyword.operator.test.opalescent",
+              "match": "\\b(eventually|(?:not )?to (?:be(?: greater than| less than| at least| at most| empty| the)?|contain(?: exactly)?|start with|end with|have (?:never )?been called(?: once| exactly| with)?)|variant of|in order|within|seconds|times|returns|fails with|using(?: original)?)\\b"
+            },
+            { "include": "$self" }
+          ]
+        }
+      ]
+    },
     "block-comment": {
       "name": "comment.block.documentation.opalescent",
       "begin": "##",
@@ -124,13 +168,14 @@
     },
     "errors-clause": {
       "name": "meta.errors-clause.opalescent",
-      "begin": "\\berrors\\b",
+      "begin": "(?<!\\.)\\berrors\\b",
       "beginCaptures": {
         "0": { "name": "keyword.other.errors.opalescent" }
       },
       "end": "(?==>)",
       "patterns": [
         { "include": "#type-name" },
+        { "name": "keyword.other.inferred.opalescent", "match": "\\binferred\\b" },
         {
           "name": "punctuation.separator.comma.opalescent",
           "match": ","

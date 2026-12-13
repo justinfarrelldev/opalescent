@@ -1,3 +1,5 @@
+import { isTestSource } from './project.js';
+
 export interface OpalescentCommandContext {
   filePath: string;
   projectRoot?: string;
@@ -9,6 +11,9 @@ export interface OpalescentCommandContext {
  * @returns Arguments for `opal check`.
  */
 export function checkArgsForContext(context: OpalescentCommandContext): string[] {
+  if (isTestSource(context.filePath)) {
+    return ['test', '--list', '--reporter', 'json', '--allow-empty'];
+  }
   if (context.projectRoot) {
     return ['check', '--json', '--project', context.projectRoot];
   }
@@ -33,6 +38,9 @@ export function buildArgsForContext(context: OpalescentCommandContext): string[]
  * @returns Arguments for project or single-file run execution.
  */
 export function runArgsForContext(context: OpalescentCommandContext): string[] {
+  if (isTestSource(context.filePath)) {
+    return ['test'];
+  }
   if (context.projectRoot) {
     return ['run'];
   }

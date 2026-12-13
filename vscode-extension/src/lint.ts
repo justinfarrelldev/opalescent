@@ -1,5 +1,8 @@
 import type { OpalescentDiagnostic } from './diagnostics.js';
 
+import { isTestSource } from './project.js';
+import { maskTestTitle, testCallback } from './testSyntax.js';
+
 const identifierPattern = '[A-Za-z_][A-Za-z0-9_]*';
 const letPattern = new RegExp(`\\blet\\s+(?:mutable\\s+)?(${identifierPattern})\\b`, 'g');
 const documentedFunctionPattern = new RegExp(`^\\s*(?:public\\s+let\\s+(?:mutable\\s+)?${identifierPattern}\\s*=\\s*f\\b|entry\\s+${identifierPattern}\\s*=\\s*f\\b)`);
@@ -14,7 +17,8 @@ const snakeCasePattern = /^_?[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
  */
 export function collectLocalLintDiagnostics(source: string, sourcePath: string): OpalescentDiagnostic[] {
   const diagnostics: OpalescentDiagnostic[] = [];
-  const lines = source.split('\n');
+  const testing = isTestSource(sourcePath);
+  const lines = source.split('\n').map(line => testing ? maskTestTitle(line) : line);
   let insideDocumentationBlock = false;
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
@@ -33,7 +37,7 @@ export function collectLocalLintDiagnostics(source: string, sourcePath: string):
       diagnostics.push(missingDocumentationDiagnostic(sourcePath, lineIndex, firstNonWhitespaceCharacter(line)));
     }
 
-    if (line.includes('= f')) {
+    if (line.includes('= f') || (testing && testCallback.test(line))) {
       diagnostics.push(...lintFunctionParameters(lines, lineIndex, sourcePath));
     }
   }

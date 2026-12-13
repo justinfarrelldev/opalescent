@@ -1,10 +1,14 @@
-export type OpalescentSymbolKind = 'entry' | 'error_set' | 'function' | 'let' | 'parameter' | 'type' | 'type_field' | 'type_variant';
+import { isTestSource } from './project.js';
+import { fixtureBindings, fixtureImports, inTestTitle, maskTestTitle, testCallback, testDeclaration } from './testSyntax.js';
+
+export type OpalescentSymbolKind = 'double' | 'entry' | 'error_set' | 'function' | 'let' | 'parameter' | 'type' | 'type_field' | 'type_variant' | 'world';
 export type OpalescentSymbolScopeKind = 'file' | 'function';
 
 export interface OpalescentLookupPosition {
   character: number;
   filePath: string;
   line: number;
+  source?: string;
 }
 
 export interface OpalescentImportTarget {
@@ -62,11 +66,28 @@ const topLevelDeclarationPattern = /^(?:public\s+)?(?:entry|error\s+set|let|type
 export function collectSymbolsFromSource(source: string, filePath: string): OpalescentSymbol[] {
   const symbols: OpalescentSymbol[] = [];
   const lines = source.split('\n');
-  const topLevelLines = collectTopLevelDeclarationLines(lines);
+  const testing = isTestSource(filePath);
+  const topLevelLines = collectTopLevelDeclarationLines(lines, testing);
   const functionScopes: FunctionScope[] = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex] ?? '';
+    if (testing) {
+      const declaration = /^(world|double)\s+([A-Z]\w*)\b/.exec(line);
+      if (declaration?.[2]) {
+        const kind = declaration[1] === 'world' ? 'world' : 'double';
+        const symbol = fileSymbolFromMatch(lines, lineIndex, filePath, declaration[2], kind, true);
+        symbol.documentation ??= `\`${line.trim()}\``;
+        symbols.push(symbol);
+        continue;
+      }
+      if (testCallback.test(maskTestTitle(line))) {
+        const scope = callbackScope(lines, lineIndex);
+        functionScopes.push(scope);
+        symbols.push(...parameterSymbolsForFunction(lines, filePath, scope));
+        continue;
+      }
+    }
     if (!topLevelDeclarationPattern.test(line)) {
       continue;
     }
@@ -143,13 +164,20 @@ export function definitionSymbolsForWord(
   word: string,
   position: OpalescentLookupPosition
 ): OpalescentSymbol[] {
+  if (position.source && isTestSource(position.filePath)) {
+    const imports = fixtureImports(position.source).filter(item => item.local === word || item.original === word);
+    if (imports.length) {
+      return symbols.filter(symbol => fixtureBindings(imports, position.filePath, symbol).length > 0);
+    }
+  }
   const sameNameSymbols = implementationSymbolsForWord(symbols, word);
   const definitionAtCursor = sameNameSymbols.find((symbol) => isPositionOnSymbolDefinition(symbol, position));
   if (definitionAtCursor) {
     return sameNameSymbols.filter((symbol) => sharesImplementationDomain(definitionAtCursor, symbol));
   }
 
-  const bestSymbol = bestDefinitionSymbol(sameNameSymbols, position);
+  const visible = isTestSource(position.filePath) ? sameNameSymbols : sameNameSymbols.filter(symbol => !isTestSource(symbol.filePath));
+  const bestSymbol = bestDefinitionSymbol(visible, position);
   return bestSymbol ? [bestSymbol] : [];
 }
 
@@ -218,7 +246,7 @@ export function importTargetAtPosition(source: string, line: number, character: 
     return undefined;
   }
 
-  const match = /\bfrom\s+(?:'([^']+)'|"([^"]+)"|([^\s#]+))/.exec(lineText);
+  const match = /(?:\bfrom|\bas\s+used\s+by)\s+(?:'([^']+)'|"([^"]+)"|([^\s#]+))/.exec(lineText);
   const moduleSpecifier = match?.[1] ?? match?.[2] ?? match?.[3];
   if (!match || !moduleSpecifier) {
     return undefined;
@@ -281,6 +309,17 @@ export function definitionReferenceSymbolsForWordInSources(
 
   const references: OpalescentSymbol[] = [];
   for (const [filePath, source] of sources) {
+    if ((definition.kind === 'world' || definition.kind === 'double') && !sameFilePath(filePath, definition.filePath)) {
+      const bindings = fixtureBindings(fixtureImports(source), filePath, definition);
+      if (!bindings.length) {
+        continue;
+      }
+      for (const name of new Set(bindings.map(binding => binding.local))) {
+        if (name !== definition.name) {
+          references.push(...referenceTargetsForSymbolInSource(source, filePath, { ...definition, name }));
+        }
+      }
+    }
     references.push(...referenceTargetsForSymbolInSource(source, filePath, definition));
   }
   return references.sort(compareSymbolsInSourceOrder);
@@ -304,7 +343,8 @@ function referenceTargetsForSymbolInSource(source: string, filePath: string, sym
   const endLine = sameFilePath(filePath, symbol.filePath) && symbol.scopeKind === 'function' ? symbol.scopeEndLine : lines.length - 1;
   const wordPattern = new RegExp(`\\b${escapeRegExp(symbol.name)}\\b`, 'g');
   for (let lineIndex = startLine; lineIndex <= endLine && lineIndex < lines.length; lineIndex += 1) {
-    const lineText = lines[lineIndex] ?? '';
+    const raw = lines[lineIndex] ?? '';
+    const lineText = isTestSource(filePath) ? maskTestTitle(raw) : raw;
     let match = wordPattern.exec(lineText);
     while (match) {
       if (!(sameFilePath(filePath, symbol.filePath) && lineIndex === symbol.line && match.index === symbol.character)) {
@@ -321,11 +361,15 @@ function referenceTargetsForSymbolInSource(source: string, filePath: string, sym
  * @param source Source text to inspect.
  * @param line Zero-based line index.
  * @param character Zero-based character index.
+ * @param filePath Optional file path for test title handling.
  * @returns The identifier at or before the position, or undefined.
  */
-export function wordAtPosition(source: string, line: number, character: number): string | undefined {
+export function wordAtPosition(source: string, line: number, character: number, filePath = ''): string | undefined {
   const lines = source.split('\n');
   const lineText = lines[line];
+  if (lineText && isTestSource(filePath) && inTestTitle(lineText, character)) {
+    return undefined;
+  }
   if (lineText === undefined || lineText.length === 0) {
     return undefined;
   }
@@ -377,18 +421,20 @@ function bestDefinitionSymbol(symbols: OpalescentSymbol[], position: OpalescentL
   }
 
   const exportedSymbols = symbols.filter((symbol) => symbol.exported && symbol.scopeKind === 'file').sort(compareSymbolsInSourceOrder);
-  return exportedSymbols[0] ?? symbols.sort(compareSymbolsInSourceOrder)[0];
+  return exportedSymbols[0] ?? symbols.filter(symbol => symbol.scopeKind === 'file').sort(compareSymbolsInSourceOrder)[0];
 }
 
 /**
  * Collects top-level declaration line numbers for scope boundary calculations.
  * @param lines Source lines.
+ * @param testing Whether test declarations also terminate functions.
  * @returns Lines that begin top-level declarations.
  */
-function collectTopLevelDeclarationLines(lines: string[]): number[] {
+function collectTopLevelDeclarationLines(lines: string[], testing: boolean): number[] {
   const declarations: number[] = [];
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    if (topLevelDeclarationPattern.test(lines[lineIndex] ?? '')) {
+    const line = lines[lineIndex] ?? '';
+    if (topLevelDeclarationPattern.test(line) || (testing && testDeclaration.test(line))) {
       declarations.push(lineIndex);
     }
   }
@@ -610,6 +656,26 @@ function functionScopeForDeclaration(
 }
 
 /**
+ * Native callbacks end on dedent rather than the next top-level declaration.
+ * @param lines Unmasked lines, including the indentation of inline titles.
+ * @param startLine Callback signature line.
+ * @returns Scope for parameters and local bindings.
+ */
+function callbackScope(lines: string[], startLine: number): FunctionScope {
+  const indent = lines[startLine]?.search(/\S/) ?? 0;
+  const signatureEnd = signatureEndLine(lines, startLine);
+  let endLine = signatureEnd;
+  while (endLine + 1 < lines.length) {
+    const next = lines[endLine + 1] ?? '';
+    if (next.trim() && next.search(/\S/) <= indent) {
+      break;
+    }
+    endLine += 1;
+  }
+  return { endLine, name: 'callback', signatureEndLine: signatureEnd, startLine };
+}
+
+/**
  * Finds where a function signature ends.
  * @param lines Source lines.
  * @param declarationLine Function declaration line.
@@ -636,7 +702,7 @@ function signatureEndLine(lines: string[], declarationLine: number): number {
  */
 function parameterSymbolsForFunction(lines: string[], filePath: string, scope: FunctionScope): OpalescentSymbol[] {
   const sourceText = sourceTextWithOffsets(lines, scope.startLine, scope.signatureEndLine);
-  const parameterBounds = parameterRegionBounds(sourceText.text);
+  const parameterBounds = parameterRegionBounds(isTestSource(filePath) ? maskTestTitle(sourceText.text) : sourceText.text);
   if (!parameterBounds) {
     return [];
   }

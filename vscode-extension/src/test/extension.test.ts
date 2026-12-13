@@ -59,6 +59,9 @@ vi.mock('vscode', () => {
 
   return {
     CodeActionKind: { QuickFix: 'quickfix' },
+    CodeLens: class CodeLens {
+      public constructor(public range: unknown, public command: unknown) {}
+    },
     CompletionItem: class CompletionItem {},
     CompletionItemKind: {
       Class: 6,
@@ -184,6 +187,29 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+test('test documents list without running, offer run lenses and skip unsupported formatting', async () => {
+  const vscode = await import('vscode');
+  const { activate, deactivate } = await import('../extension.js');
+  activate({ subscriptions: vscodeState.subscriptions } as never);
+  const filePath = '/app/tests/nested/sample.test.op';
+  const document = {
+    getText: () => "scenario don't panic:\n    it should 'accept: titles': f(): void =>\n        return void",
+    languageId: 'opalescent',
+    uri: vscode.Uri.file(filePath)
+  } as import('vscode').TextDocument;
+  vscodeState.openHandlers[0]?.(document);
+  await vi.advanceTimersByTimeAsync(351);
+  expect(childProcessMock.execFile.mock.calls.at(-1)?.[1]).toEqual(['test', '--list', '--reporter', 'json', '--allow-empty']);
+  const formatter = vi.mocked(vscode.languages.registerDocumentFormattingEditProvider).mock.calls.at(-1)?.[1];
+  expect(await formatter?.provideDocumentFormattingEdits(document, {} as never, {} as never)).toEqual([]);
+  expect(childProcessMock.execFile.mock.calls.some(call => call[1][0] === 'fmt')).toBe(false);
+  const provider = vi.mocked(vscode.languages.registerCodeLensProvider).mock.calls.at(-1)?.[1];
+  const lenses = await provider?.provideCodeLenses(document, {} as never);
+  expect(lenses?.map(lens => lens.command?.title)).toEqual(['Run Tests', 'Run Matching Tests']);
+  expect(lenses?.[1]?.command?.arguments?.[1]).toBe('accept: titles');
+  deactivate();
 });
 
 test('runs compiler-backed diagnostics when an Opalescent document is opened', async () => {

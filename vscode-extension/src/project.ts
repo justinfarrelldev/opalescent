@@ -10,7 +10,16 @@ export function isOpalescentFile(filePath: string): boolean {
 }
 
 /**
- * Walks upward from a file or directory to find the nearest `opal.toml`.
+ * Recognizes native suites and their support modules, including manifestless fixtures.
+ * @param filePath Source path.
+ * @returns Whether test-only declarations and helpers are available.
+ */
+export function isTestSource(filePath: string): boolean {
+  return filePath.endsWith('.test.op') || /(?:^|[/\\])tests[/\\].+\.op$/.test(filePath);
+}
+
+/**
+ * Walks upward to the nearest manifest or native test root.
  * @param startPath File or directory path where the search starts.
  * @param exists Predicate used to test candidate manifest paths.
  * @returns The nearest project root, or undefined when none is found.
@@ -27,6 +36,9 @@ export function findProjectRoot(startPath: string, exists: (candidate: string) =
       return current;
     }
 
+    if (path.basename(current) === 'tests' && isTestSource(startPath)) {
+      return path.dirname(current);
+    }
     previous = current;
     current = path.dirname(current);
   }

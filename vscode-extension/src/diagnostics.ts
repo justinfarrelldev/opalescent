@@ -63,6 +63,38 @@ export function parseOpalescentDiagnosticReport(jsonText: string): OpalescentDia
 }
 
 /**
+ * Converts a native runner listing, which reports one project error rather than check diagnostics.
+ * @param jsonText Output of test --list --reporter json.
+ * @param filePath Current editor path (fallback for project errors).
+ * @param source Buffer for UTF-8 byte to UTF-16 position conversion.
+ * @returns An editor report; errors without a source span anchor to the first line.
+ */
+export function parseTestDiagnosticReport(jsonText: string, filePath: string, source: string): OpalescentDiagnosticReport {
+  const report: unknown = JSON.parse(jsonText);
+  if (!isRecord(report)) {
+    throw new Error('Invalid native test report');
+  }
+  if (report.list_only === true && !report.error) {
+    return { diagnostics: [], success: true };
+  }
+  if (!isRecord(report.error) || typeof report.error.message !== 'string') {
+    throw new Error('Invalid native test error');
+  }
+  const { message } = report.error;
+  const pathMatch = /^test compilation failed in ("(?:[^"\\]|\\.)*")/.exec(message);
+  const target = pathMatch?.[1] ? JSON.parse(pathMatch[1]) as string : filePath;
+  const span = target === filePath && /SourceOffset\((\d+)\), length: (\d+)/.exec(message);
+  const offset = span ? Number(span[1]) : 0;
+  const bytes = Buffer.from(source);
+  const position = (end: number) => {
+    const lines = bytes.toString('utf8', 0, end).split('\n');
+    return { character: lines.at(-1)?.length ?? 0, line: lines.length - 1 };
+  };
+  const range = { end: position(offset + (span ? Number(span[2]) : 1)), start: position(offset) };
+  return { diagnostics: [{ message, phase: 'native tests', range, severity: 'error', source_path: target }], success: false };
+}
+
+/**
  * Groups diagnostics by source file path.
  * @param report Validated compiler diagnostic report.
  * @returns Diagnostics keyed by source path.
