@@ -1,0 +1,11 @@
+import path_from, path_exists_sync, is_file_sync, is_file_nofollow_sync from standard
+
+scenario distinguishing regular files from special files:
+    it should not treat a Unix device as readable source code:
+        f(): void errors inferred =>
+            let device = path_from('/dev/null')
+            let present = propagate path_exists_sync(device)
+            if present:
+                expect propagate is_file_sync(device) to be false
+                expect propagate is_file_nofollow_sync(device) to be false
+            return void

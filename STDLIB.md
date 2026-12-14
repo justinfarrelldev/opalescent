@@ -641,11 +641,11 @@ Returns the entries inside a directory as filesystem paths.
 
 ### `is_file_sync(path: FilesystemPath): boolean errors PermissionDeniedError, InvalidPathError`
 
-Returns true if the path is a file, following symlinks.
+Returns true if the path resolves to a regular file, following symlinks. Directories, devices, sockets and named pipes are not regular files.
 
 ### `is_file_nofollow_sync(path: FilesystemPath): boolean errors PermissionDeniedError, InvalidPathError`
 
-Returns true if the path itself is a file without following symlinks.
+Returns true if the path itself is a regular file without following symlinks.
 
 ### `is_directory_sync(path: FilesystemPath): boolean errors PermissionDeniedError, InvalidPathError`
 

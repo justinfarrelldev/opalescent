@@ -540,6 +540,7 @@ static inline int opal_closedir(opal_dir_t* dir) {
 #endif /* OPAL_WINDOWS */
 
 typedef struct opal_stat_result {
+    int is_regular;
     int is_directory;
     int is_symlink;
     int64_t size;
@@ -733,12 +734,14 @@ static inline int opal_stat(const char* path, struct opal_stat_result* out) {
             opal_set_errno_from_win32(attrs_error);
             return -1;
         }
+        out->is_regular = (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0;
         out->is_directory = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
         out->is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ? 1 : 0;
         out->size = 0;
         out->modified_time = 0;
         return 0;
     }
+    out->is_regular = (st.st_mode & _S_IFMT) == _S_IFREG;
     out->is_directory = ((st.st_mode & _S_IFDIR) != 0) ? 1 : 0;
     out->is_symlink = (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) ? 1 : 0;
     out->size = (int64_t)st.st_size;
@@ -748,6 +751,7 @@ static inline int opal_stat(const char* path, struct opal_stat_result* out) {
     if (stat(path, &st) != 0) {
         return -1;
     }
+    out->is_regular = S_ISREG(st.st_mode);
     out->is_directory = S_ISDIR(st.st_mode) ? 1 : 0;
     out->is_symlink = S_ISLNK(st.st_mode) ? 1 : 0;
     out->size = (int64_t)st.st_size;
@@ -779,6 +783,7 @@ static inline int opal_stat_nofollow(const char* path, struct opal_stat_result* 
             opal_set_errno_from_win32(attrs_error);
             return -1;
         }
+        out->is_regular = (st.st_mode & _S_IFMT) == _S_IFREG;
         out->is_directory = ((st.st_mode & _S_IFDIR) != 0) ? 1 : 0;
         out->is_symlink = 0;
         out->size = (int64_t)st.st_size;
@@ -796,6 +801,7 @@ static inline int opal_stat_nofollow(const char* path, struct opal_stat_result* 
         memset(&st, 0, sizeof(st));
     }
 
+    out->is_regular = (st.st_mode & _S_IFMT) == _S_IFREG;
     out->is_directory = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
     out->is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ? 1 : 0;
     out->size = (int64_t)st.st_size;
@@ -805,6 +811,7 @@ static inline int opal_stat_nofollow(const char* path, struct opal_stat_result* 
     if (lstat(path, &st) != 0) {
         return -1;
     }
+    out->is_regular = S_ISREG(st.st_mode);
     out->is_directory = S_ISDIR(st.st_mode) ? 1 : 0;
     out->is_symlink = S_ISLNK(st.st_mode) ? 1 : 0;
     out->size = (int64_t)st.st_size;

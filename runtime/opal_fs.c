@@ -3231,7 +3231,7 @@ FsBooleanResult is_file_sync(const char* path) {
         return r;
     }
 
-    r.value = stat_result.is_directory ? 0 : 1;
+    r.value = stat_result.is_regular;
     return r;
 }
 
@@ -3257,7 +3257,7 @@ FsBooleanResult is_file_nofollow_sync(const char* path) {
         return r;
     }
 
-    r.value = (stat_result.is_directory || stat_result.is_symlink) ? 0 : 1;
+    r.value = stat_result.is_regular && !stat_result.is_symlink;
     return r;
 }
 
