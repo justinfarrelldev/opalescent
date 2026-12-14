@@ -1,0 +1,2 @@
+public let check_project = f(root: string): int64 errors FilesystemErrors =>
+    return 0

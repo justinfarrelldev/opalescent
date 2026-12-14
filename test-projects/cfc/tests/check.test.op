@@ -1,0 +1,77 @@
+import check_project from ../src/check
+import temporary_directory_create, temporary_directory_file, temporary_directory_remove from standard.testing
+import type TemporaryDirectory from standard.testing
+import path_from, write_text_sync, create_directory_sync from standard
+
+world Project:
+    setup: f(): TemporaryDirectory errors inferred =>
+        return propagate temporary_directory_create()
+    cleanup:
+        f(mutable ref directory: TemporaryDirectory): void errors inferred =>
+            propagate temporary_directory_remove(mutable ref directory)
+            return void
+
+scenario checking a project:
+    worlds: Project
+
+    it should accept empty projects and use a thousand lines without a config:
+        f(ref project: Project): void errors inferred =>
+            let root = temporary_directory_file(ref project.state, 'repo')
+            propagate create_directory_sync(path_from(root))
+            expect propagate check_project(root) to be 0
+            let mutable text = ''
+            let mutable n = 0
+            while n < 1000:
+                text = '{text}x\n'
+                n = n + 1
+            let file = path_from('{root}/lib.rs')
+            propagate write_text_sync(file, text)
+            expect propagate check_project(root) to be 0
+            propagate write_text_sync(file, '{text}x\n')
+            expect propagate check_project(root) to be 1
+            return void
+
+    it should honor exact nested overrides and count only newline characters:
+        f(ref project: Project): void errors inferred =>
+            let root = temporary_directory_file(ref project.state, 'repo')
+            propagate create_directory_sync(path_from(root))
+            propagate create_directory_sync(path_from('{root}/src'))
+            propagate write_text_sync(path_from('{root}/cfc.limits'), '# custom\n\nsrc/my file.rs = 2\ndefault = 1\n')
+            let file = path_from('{root}/src/my file.rs')
+            propagate write_text_sync(file, 'a\r\nb\nlast')
+            expect propagate check_project(root) to be 0
+            propagate write_text_sync(file, 'a\nb\nc\n')
+            expect propagate check_project(root) to be 1
+            propagate write_text_sync(file, '')
+            propagate write_text_sync(path_from('{root}/my file.rs'), 'a\nb\n')
+            expect propagate check_project(root) to be 1
+            return void
+
+    it should skip test names and root build directories but not nested target directories:
+        f(ref project: Project): void errors inferred =>
+            let root = temporary_directory_file(ref project.state, 'repo')
+            propagate create_directory_sync(path_from(root))
+            propagate write_text_sync(path_from('{root}/cfc.limits'), 'default=0')
+            let ignored = ['test_a.rs', 'a_test.rs', 'tests.rs', 'a.txt']
+            for name in ignored:
+                propagate write_text_sync(path_from('{root}/{name}'), 'x\n')
+            let dirs = ['.git', 'target', 'tests']
+            for dir in dirs:
+                propagate create_directory_sync(path_from('{root}/{dir}'))
+            propagate write_text_sync(path_from('{root}/.git/a.rs'), 'x\n')
+            propagate write_text_sync(path_from('{root}/target/a.rs'), 'x\n')
+            expect propagate check_project(root) to be 0
+            propagate create_directory_sync(path_from('{root}/tests/target'))
+            propagate write_text_sync(path_from('{root}/tests/target/a.rs'), 'x\n')
+            expect propagate check_project(root) to be 1
+            return void
+
+    it should reject invalid configuration even without any Rust files:
+        f(ref project: Project): void errors inferred =>
+            let root = temporary_directory_file(ref project.state, 'repo')
+            propagate create_directory_sync(path_from(root))
+            let invalid = ['bad', 'default=-1', 'default=oops', '=3', 'default=9223372036854775808']
+            for line in invalid:
+                propagate write_text_sync(path_from('{root}/cfc.limits'), line)
+                expect propagate check_project(root) to be 2
+            return void
