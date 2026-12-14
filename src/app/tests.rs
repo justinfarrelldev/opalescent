@@ -35,6 +35,7 @@ fn top_level_help_contains_examples_section() {
 #[test]
 fn help_pkg_shows_all_subcommands() {
     let help = help_text(Some("pkg"));
+    assert!(help.contains("not yet implemented"));
     assert!(help.contains("init"));
     assert!(help.contains("add"));
     assert!(help.contains("remove"));
@@ -54,6 +55,7 @@ fn help_fmt_shows_all_flags() {
 fn help_lsp_shows_stdio_flag() {
     let help = help_text(Some("lsp"));
     assert!(help.contains("--stdio"));
+    assert!(help.contains("no request loop"));
     assert!(!help.contains("Unknown help topic"));
 }
 
@@ -66,18 +68,18 @@ fn help_test_shows_flags() {
 }
 
 #[test]
-fn help_doc_shows_format_flag() {
+fn help_doc_describes_the_file_to_markdown_command() {
     let help = help_text(Some("doc"));
-    assert!(help.contains("--format"));
-    assert!(help.contains("md"));
-    assert!(help.contains("html"));
+    assert!(help.contains("opal doc <file.op>"));
+    assert!(help.contains("Markdown"));
+    assert!(!help.contains("html"));
     assert!(!help.contains("Unknown help topic"));
 }
 
 #[test]
 fn help_bench_shows_usage() {
     let help = help_text(Some("bench"));
-    assert!(!help.is_empty());
+    assert!(help.contains("built-in"));
     assert!(!help.contains("Unknown help topic"));
 }
 

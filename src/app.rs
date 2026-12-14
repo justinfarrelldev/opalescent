@@ -49,32 +49,34 @@ fn help_text(topic: Option<&str>) -> String {
     let mut out = String::new();
     match topic {
         Some("pkg") => {
-            out.push_str("opal pkg <command>\n\nCommands:\n  init <name>              Initialise a new project manifest\n  add <pkg> <version>      Add a dependency\n  remove <pkg>             Remove a dependency\n  install                  Install all declared dependencies\n  publish                  Publish the package to the registry\n");
+            out.push_str("opal pkg <command>\n\nPlanned commands (not yet implemented):\n  init <name>              Initialise a new project manifest\n  add <pkg> <version>      Add a dependency\n  remove <pkg>             Remove a dependency\n  install                  Install all declared dependencies\n  publish                  Publish the package to the registry\n");
         }
         Some("fmt") => {
-            out.push_str("opal fmt [--check] [--config <path>] <file>\nopal fmt --project [path] [--check] [--config <path>]\n\nFormat Opalescent source files.\n  --check     Exit with error if any file would change (CI mode)\n  --config    Path to opal-fmt.toml configuration file\n  --project   Format every .op file under a project directory (default: .)\n");
+            out.push_str("opal fmt [--check] [--config <path>] [--output <path>] <file>\nopal fmt --project [path] [--check] [--config <path>]\n\nFormat Opalescent source files.\n  --check     Exit with error if any file would change (CI mode)\n  --config    Path to opal-fmt.toml configuration file\n  --project   Format every .op file under a project directory (default: .)\n");
         }
         Some("lsp") => {
-            out.push_str("opal lsp [options]\n\nStart the Opalescent language server.\n  --stdio    Communicate over stdin/stdout (required for editor integration)\n");
+            out.push_str("opal lsp --stdio\n\nInitialize the experimental server and exit (no request loop yet).\n");
         }
         Some("test") => {
             out.push_str("opal test [options]\n\nCompile and run independent tests/**/*.test.op cases.\n  --root <directory>    Project root (default current directory)\n  --list                List checked cases without setup or builds\n  --case <case-id>       Select one exact stable identity\n  --filter <text>        Filter behavior display text\n  --kind <category>      unit, integration, or end_to_end\n  --unit <function>      Filter canonical subject associations\n  --world <world>        Filter direct/hook/activation/transitive Worlds\n  --jobs <count>         Bounded fresh-worker concurrency\n  --timeout <duration>   Per-attempt hard deadline (30s default)\n  --retries <count>      Additional fresh attempts (zero default)\n  --reporter <format>    text, json, or junit\n  --output <path>        Write the report to a file\n  --target <triple>      Native host build target\n  --allow-empty         Allow selection with no matching cases\n");
         }
         Some("doc") => {
-            out.push_str("opal doc [options]\n\nGenerate documentation for the current project.\n  --format <md|html>    Output format (default: md)\n");
+            out.push_str("opal doc <file.op>\n\nPrint Markdown generated from source documentation comments.\n");
         }
         Some("bench") => {
-            out.push_str("opal bench\n\nRun benchmarks in the current project.\n");
+            out.push_str(
+                "opal bench\n\nRun the two built-in parser and type-checker microbenchmarks.\n",
+            );
         }
         Some("run") => {
-            out.push_str("opal run <file.op> [-- args...]\n\nCompile and execute an Opalescent source file.\n  -- args...    Arguments forwarded to the compiled binary\nAlias: opal <file.op> --run\n");
+            out.push_str("opal run <file.op> [-- args...]\nopal run\n\nCompile and execute a source file or the current opal.toml project.\n  -- args...    Arguments forwarded to the compiled binary\nAlias: opal <file.op> --run\n");
         }
         Some("check") => {
             out.push_str("opal check [--json] <file.op>\nopal check [--json] --project [path]\n\nRun lex, parse, and typecheck pipeline without code generation.\n  --json       Emit machine-readable diagnostics for editor integrations\n  --project    Check every imported module reachable from path/src/main.op (default: .)\n");
         }
         Some("build") => {
             out.push_str(
-                "opal build\n\nBuild the project by reading opal.toml and compiling src/main.op.\n",
+                "opal build [--target <triple>]\n\nBuild the project by reading opal.toml and compiling src/main.op.\n",
             );
         }
         Some("watch") => {
@@ -86,7 +88,7 @@ fn help_text(topic: Option<&str>) -> String {
             out.push_str("\nRun `opal help` for the list of topics.\n");
         }
         None => {
-            out.push_str("Opalescent Compiler\n\nUsage:  opal <command> [arguments]\n\nCommands:\n  <file.op>    Compile an Opalescent source file\n  --run        Execute the compiled binary after compilation\n  help         Show this help message\n  --help       Alias for help\n  pkg          Package manager commands\n  fmt          Format Opalescent source files\n  lsp          Start the language server\n  test         Run project tests\n  doc          Generate documentation\n  bench        Run benchmarks\n  run          Compile and execute a source file\n  check        Typecheck source without code generation\n  build        Build the project from opal.toml\n  watch        Watch a file and recompile on changes\n\nExamples:\n  opal src/main.op\n  opal src/main.op --run\n  opal run src/main.op\n  opal help pkg\n  opal --help fmt\n");
+            out.push_str("Opalescent Compiler\n\nUsage:  opal <command> [arguments]\n\nCommands:\n  <file.op>    Compile an Opalescent source file\n  --run        Execute the compiled binary after compilation\n  help         Show this help message\n  --help       Alias for help\n  pkg          Preview planned package commands\n  fmt          Format Opalescent source files\n  lsp          Initialize the experimental server and exit\n  test         Run project tests\n  doc          Generate documentation\n  bench        Run built-in compiler benchmarks\n  run          Compile and execute a source file or project\n  check        Typecheck source without code generation\n  build        Build the project from opal.toml\n  watch        Watch a file and recompile on changes\n\nExamples:\n  opal src/main.op\n  opal src/main.op --run\n  opal run src/main.op\n  opal help pkg\n  opal --help fmt\n");
         }
     }
     out
@@ -915,7 +917,7 @@ fn run_build_command(args: &[String]) -> Result<(), i32> {
 
     let Ok(toml_content) = fs::read_to_string("opal.toml") else {
         eprintln!("error: no opal.toml found in current directory");
-        eprintln!("hint: run 'opal pkg init <name>' to create a project");
+        eprintln!("hint: run 'opal build' from a directory containing opal.toml and src/main.op");
         return Err(1);
     };
     if let Err(
