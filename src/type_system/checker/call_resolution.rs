@@ -10,7 +10,7 @@
 
 extern crate alloc;
 
-use crate::ast::{AstNode, Expr, Type};
+use crate::ast::{AstNode, BorrowKind, Expr, Type};
 use crate::token::Span;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::checker::helpers::{
@@ -181,6 +181,49 @@ impl TypeChecker {
             })
     }
 
+    /// The standard weak constructor only accepts values with an RC header
+    /// (or static strings, tracked by the string runtime). Match the import
+    /// provenance as well as the return shape so import aliases work too.
+    fn validate_weak_construction(
+        &self,
+        callee: &Expr,
+        returns: &[CoreType],
+        span: Span,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::heap_class::{HeapClass, classify_core_type, weak_target_type};
+        let Expr::Identifier { ref name, .. } = *callee else {
+            return Ok(());
+        };
+        if self
+            .module_resolver
+            .import_binding_source(&self.current_module_path, name)
+            != Some("standard")
+        {
+            return Ok(());
+        }
+        let Some(target) = returns.first().and_then(weak_target_type) else {
+            return Ok(());
+        };
+        let supported = match *target {
+            CoreType::Variable(_) => true, // Rechecked with the concrete type at lowering.
+            CoreType::Generic {
+                name: ref nominal, ..
+            } if classify_core_type(target) == HeapClass::InlineValue => {
+                self.adt_fields.contains_key(nominal) || self.adt_variants.contains_key(nominal)
+            }
+            _ => classify_core_type(target) == HeapClass::ReferenceCounted,
+        };
+        if supported {
+            Ok(())
+        } else {
+            Err(TypeError::InvalidOperation {
+                operation: "weak_ref requires an RC-managed target".to_owned(),
+                type_name: target.to_string(),
+                span: TypeError::span_from_span(span),
+            })
+        }
+    }
+
     pub(super) fn resolve_call_type(
         &mut self,
         callee: &Expr,
@@ -188,7 +231,7 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<ResolvedCallType, TypeError> {
-        self.validate_native_world_call_borrows(args)?;
+        self.validate_call_borrows(args)?;
         let callee_type = self.type_check_expr(callee)?;
         match callee_type {
             CoreType::Function {
@@ -363,6 +406,20 @@ impl TypeChecker {
                     ));
                 }
 
+                // Later argument expressions can rebind a previously seen
+                // borrow target. Check again after modeling those effects.
+                self.validate_call_borrows(args)?;
+                for argument in args {
+                    if let Expr::BorrowArgument {
+                        ref target,
+                        borrow_kind: BorrowKind::MutableRef,
+                        ..
+                    } = *argument
+                    {
+                        self.forget_rc_origin(target);
+                    }
+                }
+
                 let resolved_return_types = instantiated_return_types
                     .iter()
                     .map(|return_type| {
@@ -385,6 +442,8 @@ impl TypeChecker {
                         span: TypeError::span_from_span(span),
                     });
                 }
+
+                self.validate_weak_construction(callee, &resolved_return_types, span)?;
 
                 let mut inferred_generic_type_args = Vec::new();
                 let mut has_unresolved_generic = false;

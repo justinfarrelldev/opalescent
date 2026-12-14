@@ -120,12 +120,17 @@ pub fn build_function_type<'context>(
     .fn_type(parameters, false));
 }
 
-pub fn emit_default_return(
-    codegen_context: &CodegenContext<'_>,
-    env: &mut CodegenEnv<'_>,
+pub fn emit_default_return<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
     returns: &[CoreType],
 ) -> Result<(), CodegenError> {
     if returns.is_empty() || (returns.len() == 1 && matches!(returns[0], CoreType::Unit)) {
+        crate::codegen::scope_tracker::cleanup_return_scopes_preserving_codegen_env(
+            codegen_context,
+            env,
+            &[],
+        )?;
         let function_return_type = codegen_context
             .builder
             .get_insert_block()
@@ -360,7 +365,13 @@ fn build_entry_call_args<'context>(
     entry_param_core_types: &[CoreType],
     argc_param: IntValue<'context>,
     argv_param: PointerValue<'context>,
-) -> Result<Vec<BasicMetadataValueEnum<'context>>, CodegenError> {
+) -> Result<
+    (
+        Vec<BasicMetadataValueEnum<'context>>,
+        Option<PointerValue<'context>>,
+    ),
+    CodegenError,
+> {
     let parameter_types = entry_function.get_type().get_param_types();
     let mut call_args: Vec<BasicMetadataValueEnum<'context>> =
         Vec::with_capacity(parameter_types.len());
@@ -417,7 +428,7 @@ fn build_entry_call_args<'context>(
         call_args.push(argument);
     }
 
-    Ok(call_args)
+    Ok((call_args, entry_args_array))
 }
 
 fn declare_runtime_init_function<'context>(
@@ -541,7 +552,7 @@ pub fn emit_c_main_wrapper<'context>(
         entry_param_core_types.push(core_type);
     }
 
-    let call_args = build_entry_call_args(
+    let (call_args, owned_args_array) = build_entry_call_args(
         codegen_context,
         c_main,
         entry_function,
@@ -559,6 +570,13 @@ pub fn emit_c_main_wrapper<'context>(
         codegen_context
             .builder
             .build_call(entry_function, call_args.as_slice(), "entry.call")?;
+    if let Some(args) = owned_args_array {
+        crate::codegen::rc_emitter::RcEmitter::new(
+            &codegen_context.builder,
+            &codegen_context.module,
+        )
+        .emit_dec(args)?;
+    }
     emit_entry_error_trap_if_needed(codegen_context, c_main, entry_call)?;
 
     let _ret = codegen_context.builder.build_return(Some(

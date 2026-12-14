@@ -166,6 +166,7 @@ fn terminal_aggregate_constructor_path_returns_nominal_payload_pointer() {
         )
         .as_slice(),
         Some(&aggregate_core_type()),
+        None,
     )
     .expect("aggregate constructor should lower through transactional path");
 
@@ -225,6 +226,7 @@ fn terminal_aggregate_constructor_path_rolls_back_initialized_members() {
         )
         .as_slice(),
         Some(&aggregate_core_type()),
+        None,
     )
     .expect("aggregate constructor should lower rollback path");
 

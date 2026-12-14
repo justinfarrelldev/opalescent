@@ -60,6 +60,7 @@ typedef struct OpalArrayPayloadHeader {
 /* Weak reference — holds a pointer to the header (not the payload) */
 typedef struct OpalWeakRef {
     OpalRcHeader *header;
+    const char *static_string;
 } OpalWeakRef;
 
 typedef enum OpalRcDebugCounterKind {
@@ -104,6 +105,10 @@ OPAL_STATIC_ASSERT(OPAL_ARRAY_HEADER_SIZE == 16, "OpalArrayPayloadHeader size mu
 void *opal_rc_alloc(size_t payload_size,
                     void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
 
+/** Consume an old RC reference of compatible alignment, then reuse or allocate. */
+void *opal_rc_alloc_reusing(void *old, size_t payload_size,
+                            void (*drop_fn)(void *, void ***, size_t *, size_t *));
+
 /**
  * opal_rc_alloc_tracked — allocate an RC object and tag it for debug counters.
  *
@@ -117,16 +122,17 @@ void *opal_rc_alloc_tracked(size_t payload_size,
 /**
  * opal_rc_reuse — reset an RC object for reuse by a new allocation.
  *
- * This is a Perceus optimization hook used when the caller has proven unique
- * ownership (`refcount == 1`) and wants to reuse the existing allocation
- * instead of performing free + malloc.
+ * The caller must own the reference, have reached its last use, and know the
+ * old and new payload alignments agree. Check opal_rc_can_reuse before bypassing
+ * the normal release and allocation path. In the single-threaded runtime no
+ * intervening operation may invalidate that check.
  *
- * The function resets strong/weak counters, installs the new drop callback,
- * and zeroes the payload.
+ * If eligible, drop the old payload's children, reset the counts, install the
+ * new callback, and zero the payload. Otherwise leave the object unchanged.
  *
  * @param obj              payload pointer to the reusable allocation
  * @param new_drop_fn      drop callback for the new logical object
- * @param payload_size     payload size in bytes to clear
+ * @param payload_size     exact size of the old and new payloads
  */
 void opal_rc_reuse(void *obj,
                    void (*new_drop_fn)(void *, void ***, size_t *, size_t *),
@@ -153,6 +159,12 @@ int opal_rc_is_unique(const void *obj);
  * @return non-zero when refcount == 1 && weak_count == 0, otherwise 0
  */
 int opal_rc_is_reuse_eligible(const void *obj);
+
+/** Like opal_rc_is_reuse_eligible, but the caller owns a second temporary reference. */
+int opal_rc_is_reuse_eligible_with_snapshot(const void *obj);
+
+/** Like opal_rc_is_reuse_eligible, but also checks the exact allocation size. */
+int opal_rc_can_reuse(const void *obj, size_t payload_size);
 
 /**
  * opal_rc_inc — increment the strong reference count of an RC object.
@@ -235,6 +247,14 @@ void *opal_array_alloc(size_t elem_size,
                        size_t cap,
                        void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
 
+/** Consume one old array reference (same element layout), recycling it if eligible. */
+void *opal_array_alloc_reusing(void *old_array,
+                               size_t elem_size,
+                               size_t elem_align,
+                               size_t len,
+                               size_t cap,
+                               void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
+
 /**
  * opal_array_len — read the logical length from an array payload.
  */
@@ -278,6 +298,12 @@ const void *opal_array_data_const(const void *array, size_t elem_align);
  */
 OpalWeakRef *opal_weak_alloc(void *strong_obj);
 
+/** Observe a process-lifetime string literal without reading a nonexistent header. */
+OpalWeakRef *opal_weak_alloc_static_string(const char *literal);
+
+/** Create a weak reference to a managed string or a static literal. */
+OpalWeakRef *opal_weak_alloc_string(char *value);
+
 /**
  * opal_weak_upgrade — attempt to upgrade a weak reference to a strong one.
  * Returns the payload pointer if the object is still alive (refcount > 0),
@@ -297,6 +323,7 @@ void *opal_weak_upgrade(OpalWeakRef *weak);
 size_t opal_rc_strong_count_for_test(const void *obj);
 size_t opal_rc_weak_count_for_test(const void *obj);
 void opal_rc_debug_reset_counters_for_test(void);
+size_t opal_rc_reuse_count_for_test(void);
 size_t opal_rc_debug_live_count_for_test(OpalRcDebugCounterKind kind);
 size_t opal_rc_debug_alloc_count_for_test(OpalRcDebugCounterKind kind);
 size_t opal_rc_debug_free_count_for_test(OpalRcDebugCounterKind kind);
@@ -314,10 +341,10 @@ void *opal_test_realloc_for_test(void *ptr, size_t size);
 #endif
 
 /**
- * opal_rc_drop_child — decrement a child reference during iterative drop.
+ * opal_rc_drop_child — enqueue one owned child reference during iterative drop.
  *
- * When the child strong count reaches zero, its payload is pushed onto the
- * caller's iterative-drop work-list instead of recursing.
+ * The work-list decrements the count when it processes the reference. Queue one
+ * entry per owned edge even when the same child occurs more than once.
  */
 void opal_rc_drop_child(void *obj,
                         void ***stack,
@@ -329,7 +356,7 @@ void opal_rc_drop_child(void *obj,
  * Decrements weak_count. If both refcount == 0 and weak_count == 0,
  * frees the header memory.
  *
- * @param weak  weak reference to release (freed after this call)
+ * @param weak  one owned reference to the weak handle
  */
 void opal_weak_dec(OpalWeakRef *weak);
 

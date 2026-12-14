@@ -1,0 +1,17 @@
+##
+    Description: This variant exceeds the old fixed 64-byte payload budget.
+##
+public type Event:
+    Big:
+        first: int64
+        second: int64
+        third: int64
+        fourth: int64
+        fifth: int64
+        sixth: int64
+        seventh: int64
+        eighth: int64
+        ninth: int64
+        tenth: int64
+        values: int64[]
+    Empty

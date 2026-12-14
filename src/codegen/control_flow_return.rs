@@ -6,15 +6,20 @@
 extern crate alloc;
 
 use crate::ast::{Expr, LabeledValue};
+use crate::codegen::binding_store::{
+    hold_managed_initializer, retain_new_binding_value_if_needed, value_expr_is_borrowed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::is_error_abi_struct_type;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
+use crate::type_system::rc_analysis::ReuseSources;
+use crate::type_system::types::CoreType;
 use alloc::string::String;
 use alloc::vec::Vec;
 use inkwell::basic_block::BasicBlock;
 use inkwell::types::StructType;
-use inkwell::values::FunctionValue;
+use inkwell::values::{BasicValueEnum, FunctionValue};
 
 /// Collect identifier names whose bindings are transferred directly by a return.
 pub(crate) fn collect_transferred_return_identifier_names(values: &[LabeledValue]) -> Vec<String> {
@@ -26,6 +31,91 @@ pub(crate) fn collect_transferred_return_identifier_names(values: &[LabeledValue
             _ => None,
         })
         .collect::<Vec<_>>()
+}
+
+/// Lower all return operands without prematurely transferring any owner.
+/// Earlier operands survive later effects, and propagation releases an already
+/// evaluated prefix through its provisional scope.
+pub(super) fn lower_return_operands<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    values: &[LabeledValue],
+    types: &[CoreType],
+    reuse: ReuseSources<'_, '_>,
+) -> Result<(Vec<BasicValueEnum<'context>>, Vec<String>), CodegenError> {
+    if let &[ref value] = values {
+        let ty = types.first();
+        let expr = &value.value;
+        let result = lower_return_operand(codegen, env, expr, ty, reuse)?;
+        retain_borrowed_return(codegen, env, ty, expr, result)?;
+        return Ok((
+            alloc::vec![result],
+            collect_transferred_return_identifier_names(values),
+        ));
+    }
+    let _operand_scope = env.enter_scope();
+    let mut results = Vec::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate() {
+        let expr = &value.value;
+        let ty = types.get(index).cloned().unwrap_or_else(|| {
+            crate::codegen::statements::inference::infer_core_type_from_expr(codegen, env, expr)
+        });
+        // An owner may be last read by a later operand, so only use donors
+        // known dead before this statement's entire operand sequence starts.
+        let result = lower_return_operand(
+            codegen,
+            env,
+            expr,
+            Some(&ty),
+            ReuseSources {
+                before: reuse.before,
+                after: &[],
+            },
+        )?;
+        let retain = value_expr_is_borrowed(env, expr);
+        hold_managed_initializer(codegen, env, &ty, result, retain)?;
+        results.push(result);
+    }
+    crate::codegen::statements::unwind_scope_without_cleanup(env);
+    Ok((results, Vec::new()))
+}
+
+/// Apply the same layout and donor checks as a local initializer.
+fn lower_return_operand<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    expr: &Expr,
+    ty: Option<&CoreType>,
+    reuse: ReuseSources<'_, '_>,
+) -> Result<BasicValueEnum<'context>, CodegenError> {
+    if let Some(core_type) = ty {
+        crate::codegen::statements::codegen_initializer(codegen, env, expr, core_type, reuse, None)
+    } else {
+        codegen_expression(codegen, env, expr, None)
+    }
+}
+
+/// A single returned projection needs its own reference; a local can transfer its slot.
+fn retain_borrowed_return<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
+    core_type: Option<&CoreType>,
+    expression: &Expr,
+    value: BasicValueEnum<'context>,
+) -> Result<(), CodegenError> {
+    let Some(core_type) = core_type else {
+        return Ok(());
+    };
+    if !value_expr_is_borrowed(env, expression) {
+        return Ok(());
+    }
+    if let Expr::Identifier { ref name, .. } = *expression {
+        let local_owner = env.scope_stack.iter().any(|scope| scope.contains(name));
+        if local_owner {
+            return Ok(());
+        }
+    }
+    retain_new_binding_value_if_needed(codegen, core_type, value)
 }
 
 /// Return the active function's error ABI return type when it has one.

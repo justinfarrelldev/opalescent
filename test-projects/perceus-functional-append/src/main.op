@@ -1,0 +1,15 @@
+import append, reserve from standard
+
+##
+    Description: Reuses dead reserved storage without changing an aliased source.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let seed: int64[] = [1, 2]
+    let reserved = reserve(seed, 8)
+    let mutable output = append(reserved, 3)
+    output = append(output, 4)
+    let shared = output
+    let changed = append(output, 5)
+    let tail = propagate changed.at(4)
+    print('{shared.length} {changed.length} {tail}')
+    return void

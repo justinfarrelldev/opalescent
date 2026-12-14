@@ -13,6 +13,7 @@
  *   only when both refcount == 0 AND weak_count == 0.
  */
 
+#include "opal_portability.h"
 #define OPAL_RC_DEBUG_NOTES_IMPLEMENTED 1
 #include "opal_rc.h"
 #include <stddef.h>
@@ -20,13 +21,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if OPAL_WINDOWS
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
-/* Initial capacity of the iterative drop work-list stack */
+typedef void (*OpalDropCallback)(void *, void ***, size_t *, size_t *);
+
+/* Initial capacity of the iterative drop work-list stack. */
 #define OPAL_DROP_STACK_INIT 64
 
 typedef struct OpalRcTrackedAllocation {
     size_t tracked_bytes;
     OpalRcDebugCounterKind counter_kind;
+    int destroying;
+    void *callback_module;
     OpalRcHeader header;
 } OpalRcTrackedAllocation;
 
@@ -42,6 +52,7 @@ static OpalRcDebugCounterEntry opal_rc_debug_counters[OPAL_RC_DEBUG_COUNTER_KIND
 
 #if defined(OPAL_ENABLE_INTERNAL_TESTING)
 static int opal_test_fail_next_allocation = 0;
+static size_t opal_test_reuse_count = 0;
 
 static int opal_test_should_fail_allocation(void) {
     if (!opal_test_fail_next_allocation) {
@@ -158,6 +169,34 @@ static int opal_size_mul_overflow(size_t left, size_t right, size_t *out) {
     return 0;
 }
 
+/* Hold a loader reference independently of the host's active module handle.
+ * The reference must cover both live objects and queued work-list entries. */
+static void *opal_rc_pin_callback(OpalDropCallback callback) {
+    if (!callback) return NULL;
+#if OPAL_WINDOWS
+    HMODULE module = NULL;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           (LPCSTR)callback, &module)) {
+        return module;
+    }
+    return NULL;
+#else
+    Dl_info info;
+    if (!dladdr((const void *)callback, &info) || !info.dli_fname) return NULL;
+    /* The main executable is not loadable with dlopen and cannot be unloaded. */
+    return dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+#endif
+}
+
+static void opal_rc_unpin_callback(void *module) {
+    if (!module) return;
+#if OPAL_WINDOWS
+    FreeLibrary((HMODULE)module);
+#else
+    dlclose(module);
+#endif
+}
+
 static void opal_rc_fatal_drop_stack_oom(void) {
     fputs("Runtime error: out of memory while growing iterative RC drop stack\n", stderr);
     fflush(stderr);
@@ -168,13 +207,10 @@ static void opal_rc_grow_drop_stack(void ***stack, size_t *stack_cap) {
     size_t new_cap = 0;
     void **new_stack = NULL;
 
-    if (*stack_cap > SIZE_MAX - OPAL_DROP_STACK_INIT) {
+    if (*stack_cap > SIZE_MAX / sizeof(void *) / 2) {
         opal_rc_fatal_drop_stack_oom();
     }
-    new_cap = *stack_cap + OPAL_DROP_STACK_INIT;
-    if (new_cap > SIZE_MAX / sizeof(void *)) {
-        opal_rc_fatal_drop_stack_oom();
-    }
+    new_cap = *stack_cap * 2;
 
     new_stack = (void **)realloc(*stack, new_cap * sizeof(void *));
     if (!new_stack) {
@@ -223,6 +259,8 @@ void *opal_rc_alloc_tracked(size_t payload_size,
 
     allocation->tracked_bytes = tracked_bytes;
     allocation->counter_kind = counter_kind;
+    allocation->destroying = 0;
+    allocation->callback_module = opal_rc_pin_callback(drop_children_fn);
     header = &allocation->header;
     header->refcount = 1;
     header->weak_count = 0;
@@ -237,19 +275,6 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     return payload;
 }
 
-void opal_rc_reuse(void *obj,
-                   void (*new_drop_fn)(void *, void ***, size_t *, size_t *),
-                   size_t payload_size) {
-    if (!obj) return;
-
-    OpalRcHeader *header = obj_to_header(obj);
-    header->refcount = 1;
-    header->weak_count = 0;
-    header->drop_children_fn = new_drop_fn;
-
-    memset(obj, 0, payload_size);
-}
-
 int opal_rc_is_unique(const void *obj) {
     if (!obj) return 0;
 
@@ -257,11 +282,23 @@ int opal_rc_is_unique(const void *obj) {
     return header->refcount == 1 ? 1 : 0;
 }
 
-int opal_rc_is_reuse_eligible(const void *obj) {
+static int opal_rc_has_unobserved_owners(const void *obj, size_t owners) {
     if (!obj) return 0;
-
     const OpalRcHeader *header = obj_to_header_const(obj);
-    return (header->refcount == 1 && header->weak_count == 0) ? 1 : 0;
+    return header->refcount == owners && header->weak_count == 0;
+}
+
+int opal_rc_is_reuse_eligible(const void *obj) {
+    return opal_rc_has_unobserved_owners(obj, 1);
+}
+
+int opal_rc_is_reuse_eligible_with_snapshot(const void *obj) {
+    return opal_rc_has_unobserved_owners(obj, 2);
+}
+
+int opal_rc_can_reuse(const void *obj, size_t payload_size) {
+    return opal_rc_is_reuse_eligible(obj) &&
+        header_tracked_bytes(obj_to_header_const(obj)) - sizeof(OpalRcHeader) == payload_size;
 }
 
 void opal_rc_inc(void *obj) {
@@ -285,14 +322,6 @@ void opal_rc_drop_child(void *obj,
                         size_t *stack_top,
                         size_t *stack_cap) {
     if (!obj) return;
-
-    OpalRcHeader *header = obj_to_header(obj);
-    if (header->refcount == 0) return;
-
-    header->refcount--;
-    if (header->refcount != 0) {
-        return;
-    }
 
     if (*stack_top == *stack_cap) {
         opal_rc_grow_drop_stack(stack, stack_cap);
@@ -334,39 +363,98 @@ void opal_rc_debug_note_free(OpalRcDebugCounterKind kind) {
     }
 }
 
-void opal_rc_drop_iterative(void *root_obj) {
-    if (!root_obj) return;
-
-    /* Work-list stack: stores payload pointers of objects to drop */
-    size_t stack_cap = OPAL_DROP_STACK_INIT;
-    size_t stack_top = 0;
-    void **stack = (void **)malloc(stack_cap * sizeof(void *));
+static void **opal_rc_create_drop_stack(void) {
+    void **stack = (void **)malloc(OPAL_DROP_STACK_INIT * sizeof(void *));
     if (!stack) {
         opal_rc_fatal_drop_stack_oom();
     }
+    return stack;
+}
 
-    /* Push the root object */
-    stack[stack_top++] = root_obj;
+static void opal_rc_free_allocation(OpalRcHeader *header) {
+    opal_rc_debug_note_free(header_counter_kind(header));
+    opal_runtime_account_free(header_tracked_bytes(header));
+    free(header_to_allocation(header));
+}
 
+static void opal_rc_destroy_payload(void *obj, void ***stack, size_t *top, size_t *cap) {
+    OpalRcHeader *header = obj_to_header(obj);
+    OpalRcTrackedAllocation *allocation = header_to_allocation(header);
+    allocation->destroying = 1;
+    if (header->drop_children_fn) {
+        header->drop_children_fn(obj, stack, top, cap);
+        header->drop_children_fn = NULL;
+        opal_rc_unpin_callback(allocation->callback_module);
+        allocation->callback_module = NULL;
+    }
+    allocation->destroying = 0;
+    if (header->weak_count == 0) {
+        opal_rc_free_allocation(header);
+    }
+}
+
+/* Each queued pointer represents one still-owned edge, including duplicates. */
+static void opal_rc_drain_drop_stack(void **stack, size_t stack_top, size_t stack_cap) {
     while (stack_top > 0) {
         void *obj = stack[--stack_top];
         OpalRcHeader *header = obj_to_header(obj);
-
-        if (header->drop_children_fn) {
-            if (stack_cap - stack_top < OPAL_DROP_STACK_INIT) {
-                opal_rc_grow_drop_stack(&stack, &stack_cap);
-            }
-            header->drop_children_fn(obj, &stack, &stack_top, &stack_cap);
-        }
-
-        if (header->weak_count == 0) {
-            opal_rc_debug_note_free(header_counter_kind(header));
-            opal_runtime_account_free(header_tracked_bytes(header));
-            free(header_to_allocation(header));
+        if (--header->refcount == 0) {
+            opal_rc_destroy_payload(obj, &stack, &stack_top, &stack_cap);
         }
     }
-
     free(stack);
+}
+
+void opal_rc_drop_iterative(void *root_obj) {
+    if (!root_obj || obj_to_header(root_obj)->refcount != 0) return;
+
+    size_t stack_cap = OPAL_DROP_STACK_INIT;
+    size_t stack_top = 0;
+    void **stack = opal_rc_create_drop_stack();
+    opal_rc_destroy_payload(root_obj, &stack, &stack_top, &stack_cap);
+    opal_rc_drain_drop_stack(stack, stack_top, stack_cap);
+}
+
+void opal_rc_reuse(void *obj,
+                   void (*new_drop_fn)(void *, void ***, size_t *, size_t *),
+                   size_t payload_size) {
+    if (!opal_rc_can_reuse(obj, payload_size)) return;
+#if defined(OPAL_ENABLE_INTERNAL_TESTING)
+    opal_test_reuse_count++;
+#endif
+
+    OpalRcHeader *header = obj_to_header(obj);
+    OpalRcTrackedAllocation *allocation = header_to_allocation(header);
+    /* Acquire the new pin before releasing the old one: both callbacks may
+     * reside in the same already-retired library. */
+    void *new_module = new_drop_fn == header->drop_children_fn
+        ? allocation->callback_module : opal_rc_pin_callback(new_drop_fn);
+    if (header->drop_children_fn) {
+        size_t stack_cap = OPAL_DROP_STACK_INIT;
+        size_t stack_top = 0;
+        void **stack = opal_rc_create_drop_stack();
+        header->drop_children_fn(obj, &stack, &stack_top, &stack_cap);
+        opal_rc_drain_drop_stack(stack, stack_top, stack_cap);
+    }
+
+    if (new_drop_fn != header->drop_children_fn) {
+        opal_rc_unpin_callback(allocation->callback_module);
+        allocation->callback_module = new_module;
+    }
+    memset(obj, 0, payload_size);
+    header->refcount = 1;
+    header->weak_count = 0;
+    header->drop_children_fn = new_drop_fn;
+}
+
+void *opal_rc_alloc_reusing(void *old, size_t payload_size,
+                            void (*drop_fn)(void *, void ***, size_t *, size_t *)) {
+    if (opal_rc_can_reuse(old, payload_size)) {
+        opal_rc_reuse(old, drop_fn, payload_size);
+        return old;
+    }
+    opal_rc_dec(old);
+    return opal_rc_alloc(payload_size, drop_fn);
 }
 
 size_t opal_array_data_offset(const void *array, size_t elem_align) {
@@ -376,11 +464,12 @@ size_t opal_array_data_offset(const void *array, size_t elem_align) {
     return (size_t)(aligned_data - payload_addr);
 }
 
-void *opal_array_alloc(size_t elem_size,
-                       size_t elem_align,
-                       size_t len,
-                       size_t cap,
-                       void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
+void *opal_array_alloc_reusing(void *old_array,
+                               size_t elem_size,
+                               size_t elem_align,
+                               size_t len,
+                               size_t cap,
+                               void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
     size_t normalized_align = opal_array_normalize_align(elem_align);
     size_t max_padding = normalized_align - (size_t)1;
     size_t header_bytes = 0;
@@ -390,17 +479,20 @@ void *opal_array_alloc(size_t elem_size,
     void *array = NULL;
     OpalArrayPayloadHeader *header = NULL;
 
-    if (opal_size_add_overflow(sizeof(OpalArrayPayloadHeader), max_padding, &header_bytes)) {
-        return NULL;
-    }
-    if (opal_size_mul_overflow(elem_size, capacity, &element_bytes)) {
-        return NULL;
-    }
-    if (opal_size_add_overflow(header_bytes, element_bytes, &payload_size)) {
+    if (opal_size_add_overflow(sizeof(OpalArrayPayloadHeader), max_padding, &header_bytes) ||
+        opal_size_mul_overflow(elem_size, capacity, &element_bytes) ||
+        opal_size_add_overflow(header_bytes, element_bytes, &payload_size)) {
+        opal_rc_dec(old_array);
         return NULL;
     }
 
-    array = opal_rc_alloc_tracked(payload_size, drop_children_fn, OPAL_RC_DEBUG_COUNTER_ARRAYS);
+    if (opal_rc_can_reuse(old_array, payload_size)) {
+        opal_rc_reuse(old_array, drop_children_fn, payload_size);
+        array = old_array;
+    } else {
+        opal_rc_dec(old_array);
+        array = opal_rc_alloc_tracked(payload_size, drop_children_fn, OPAL_RC_DEBUG_COUNTER_ARRAYS);
+    }
     if (!array) {
         return NULL;
     }
@@ -410,6 +502,14 @@ void *opal_array_alloc(size_t elem_size,
     header->cap = capacity;
 
     return array;
+}
+
+void *opal_array_alloc(size_t elem_size,
+                       size_t elem_align,
+                       size_t len,
+                       size_t cap,
+                       void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
+    return opal_array_alloc_reusing(NULL, elem_size, elem_align, len, cap, drop_children_fn);
 }
 
 size_t opal_array_len(const void *array) {
@@ -442,10 +542,22 @@ const void *opal_array_data_const(const void *array, size_t elem_align) {
     return (const void *)((const unsigned char *)array + opal_array_data_offset(array, elem_align));
 }
 
+static void opal_weak_drop_payload(void *payload, void ***stack, size_t *top, size_t *cap) {
+    (void)stack;
+    (void)top;
+    (void)cap;
+    OpalWeakRef *weak = payload;
+    OpalRcHeader *header = weak->header;
+    if (header && --header->weak_count == 0 && header->refcount == 0 &&
+        !header_to_allocation(header)->destroying) {
+        opal_rc_free_allocation(header);
+    }
+}
+
 OpalWeakRef *opal_weak_alloc(void *strong_obj) {
     if (!strong_obj) return NULL;
 
-    OpalWeakRef *weak = (OpalWeakRef *)malloc(sizeof(OpalWeakRef));
+    OpalWeakRef *weak = opal_rc_alloc(sizeof(*weak), opal_weak_drop_payload);
     if (!weak) return NULL;
 
     OpalRcHeader *header = obj_to_header(strong_obj);
@@ -455,8 +567,16 @@ OpalWeakRef *opal_weak_alloc(void *strong_obj) {
     return weak;
 }
 
+OpalWeakRef *opal_weak_alloc_static_string(const char *literal) {
+    if (!literal) return NULL;
+    OpalWeakRef *weak = opal_rc_alloc(sizeof(*weak), NULL);
+    if (weak) weak->static_string = literal;
+    return weak;
+}
+
 void *opal_weak_upgrade(OpalWeakRef *weak) {
-    if (!weak || !weak->header) return NULL;
+    if (!weak) return NULL;
+    if (!weak->header) return (void *)weak->static_string;
 
     if (weak->header->refcount > 0) {
         return (void *)(weak->header + 1);
@@ -478,6 +598,11 @@ size_t opal_rc_weak_count_for_test(const void *obj) {
 
 void opal_rc_debug_reset_counters_for_test(void) {
     memset(opal_rc_debug_counters, 0, sizeof(opal_rc_debug_counters));
+    opal_test_reuse_count = 0;
+}
+
+size_t opal_rc_reuse_count_for_test(void) {
+    return opal_test_reuse_count;
 }
 
 size_t opal_rc_debug_live_count_for_test(OpalRcDebugCounterKind kind) {
@@ -497,19 +622,5 @@ size_t opal_rc_debug_free_count_for_test(OpalRcDebugCounterKind kind) {
 #endif
 
 void opal_weak_dec(OpalWeakRef *weak) {
-    if (!weak) return;
-
-    OpalRcHeader *header = weak->header;
-    if (header) {
-        if (header->weak_count > 0) {
-            header->weak_count--;
-        }
-        if (header->refcount == 0 && header->weak_count == 0) {
-            opal_rc_debug_note_free(header_counter_kind(header));
-            opal_runtime_account_free(header_tracked_bytes(header));
-            free(header_to_allocation(header));
-        }
-    }
-
-    free(weak);
+    opal_rc_dec(weak);
 }

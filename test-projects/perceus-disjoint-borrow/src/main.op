@@ -1,0 +1,11 @@
+let inspect = f(mutable ref left: int64[], ref right: int64[]): void =>
+    print('{left.length} {right.length}')
+
+##
+    Description: Separately constructed arrays can be borrowed together.
+##
+entry main = f(): void =>
+    let mutable first: int64[] = [1, 2]
+    let second: int64[] = [3]
+    inspect(mutable ref first, ref second)
+    return void

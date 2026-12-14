@@ -16,8 +16,10 @@ use super::helpers::{
     retain_rc_element_if_needed, set_array_payload_length, store_array_binding,
     store_array_binding_with_mode, trap_on_invalid_array_state, validate_array_operation_metadata,
 };
-use crate::ast::{Expr, LiteralValue};
-use crate::codegen::binding_store::StoreMode;
+use crate::ast::Expr;
+use crate::codegen::binding_store::{
+    StoreMode, release_binding_value_if_needed, value_expr_is_borrowed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
@@ -109,7 +111,7 @@ pub(super) fn codegen_array_intrinsic_call<'context>(
     args: &[Expr],
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     match intrinsic_name {
-        "append" => codegen_append_call(codegen_context, env, args),
+        "append" => super::append::lower(codegen_context, env, args, None),
         "array_filled" => codegen_array_filled_call(codegen_context, env, args),
         "reserve" => codegen_array_reserve_call(codegen_context, env, args),
         "clear" => codegen_array_clear_call(codegen_context, env, args),
@@ -148,23 +150,6 @@ pub(super) fn codegen_array_member_call<'context>(
     }
 }
 
-pub(super) fn codegen_append_call<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    args: &[Expr],
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    if args.len() != 2 {
-        return Err(CodegenError::new(format!(
-            "append expects exactly 2 arguments but received {}",
-            args.len()
-        )));
-    }
-
-    let result_ptr =
-        lower_array_append_operation(codegen_context, env, "append", &args[0], &args[1])?;
-    Ok(result_ptr.as_basic_value_enum())
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "array intrinsic lowering keeps loop/control-flow in one place"
@@ -197,7 +182,7 @@ fn codegen_array_filled_call<'context>(
         "array_filled.length",
     )?;
 
-    let element_core_type = infer_array_filled_element_core_type(env, &args[1]);
+    let element_core_type = infer_array_filled_element_core_type(codegen_context, env, &args[1]);
     let filled_value =
         codegen_expression(codegen_context, env, &args[1], Some(&element_core_type))?;
 
@@ -285,6 +270,14 @@ fn codegen_array_filled_call<'context>(
         length_value,
         "array_filled",
     )?;
+    if !value_expr_is_borrowed(env, &args[1]) {
+        release_binding_value_if_needed(
+            codegen_context,
+            &element_core_type,
+            filled_value,
+            "array_filled operand",
+        )?;
+    }
     Ok(result_array.as_basic_value_enum())
 }
 
@@ -678,7 +671,11 @@ fn codegen_array_clear_call<'context>(
     Ok(result_array.as_basic_value_enum())
 }
 
-fn infer_array_filled_element_core_type(env: &CodegenEnv<'_>, value_expr: &Expr) -> CoreType {
+fn infer_array_filled_element_core_type<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
+    value_expr: &Expr,
+) -> CoreType {
     if let Expr::Cast {
         ref target_type, ..
     } = *value_expr
@@ -687,107 +684,7 @@ fn infer_array_filled_element_core_type(env: &CodegenEnv<'_>, value_expr: &Expr)
             return core_type;
         }
     }
-    if let Expr::Literal {
-        value: LiteralValue::Integer(_),
-        ..
-    } = *value_expr
-    {
-        return CoreType::Int64;
-    }
-    infer_expression_core_type(env, value_expr).unwrap_or(CoreType::Int64)
-}
-
-fn lower_array_append_operation<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    operation: &str,
-    array_expr: &Expr,
-    element_expr: &Expr,
-) -> Result<PointerValue<'context>, CodegenError> {
-    let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
-        resolve_array_identifier_binding(codegen_context, env, operation, array_expr)?;
-    let element_core_type = array_binding
-        .core_type
-        .array_element_type()
-        .ok_or_else(|| {
-            CodegenError::new(format!(
-                "{operation} expects an array receiver, found '{}'",
-                array_binding.core_type
-            ))
-        })?
-        .clone();
-
-    let appended_value =
-        codegen_expression(codegen_context, env, element_expr, Some(&element_core_type))?;
-    validate_array_operation_metadata(
-        codegen_context,
-        env,
-        operation,
-        base_ptr,
-        length_value,
-        capacity_value,
-    )?;
-    let array_length = length_value;
-    let next_length = codegen_context.builder.build_int_add(
-        array_length,
-        codegen_context.context.i64_type().const_int(1, false),
-        &env.next_name("append.len"),
-    )?;
-    let next_length_overflowed = codegen_context.builder.build_int_compare(
-        inkwell::IntPredicate::ULE,
-        next_length,
-        array_length,
-        &env.next_name("append.len.overflow"),
-    )?;
-    let next_length_overflow_message = format!("{operation} array length overflow");
-    trap_on_invalid_array_state(
-        codegen_context,
-        env,
-        next_length_overflowed,
-        next_length_overflow_message.as_str(),
-        "append.len.overflow",
-    )?;
-    let next_capacity =
-        compute_next_array_capacity(codegen_context, env, operation, capacity_value, next_length)?;
-    let (result_array, result_ptr) = allocate_array_with_capacity(
-        codegen_context,
-        env,
-        operation,
-        &element_core_type,
-        next_capacity,
-    )?;
-    copy_existing_array_elements(
-        codegen_context,
-        env,
-        &element_core_type,
-        base_ptr,
-        result_ptr,
-        array_length,
-    )?;
-
-    // `append` stays logically pure here: it always allocates/copies and never mutates the receiver in place.
-    // Compile-time last-use/destructive reuse, if we ever need it, is deferred to Task 10.
-    // SAFETY: the copy step allocated `next_length` capacity and `array_length` is the append slot.
-    // SAFETY: `length_value < capacity_value` in this branch (`has_capacity`), so write index is in bounds.
-    let appended_slot = unsafe {
-        codegen_context.builder.build_in_bounds_gep(
-            result_ptr,
-            &[array_length],
-            &env.next_name("append.slot"),
-        )?
-    };
-    retain_rc_element_if_needed(
-        codegen_context,
-        env,
-        &element_core_type,
-        appended_value,
-        "append.value",
-    )?;
-    codegen_context
-        .builder
-        .build_store(appended_slot, appended_value)?;
-    set_array_payload_length(codegen_context, env, result_array, next_length, operation)?;
-    Ok(result_array)
+    crate::codegen::statements::inference::infer_core_type_from_expr(codegen, env, value_expr)
 }
 
 #[expect(
@@ -817,26 +714,21 @@ fn codegen_array_push_call<'context>(
         )));
     };
 
+    let element_core_type = infer_expression_core_type(env, receiver)
+        .and_then(|core_type| core_type.array_element_type().cloned())
+        .ok_or_else(|| CodegenError::new("push expects an array receiver"))?;
+    let appended_value =
+        codegen_expression(codegen_context, env, &args[0], Some(&element_core_type))?;
+    // A mutable receiver denotes a slot. Read its payload only after the
+    // operand has run, because a call in the operand can rebind the slot.
     let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
         resolve_array_identifier_binding(codegen_context, env, "push", receiver)?;
     let array_value = load_array_payload_ptr_from_binding(
         codegen_context,
         env,
         receiver_name.as_str(),
-        array_binding.clone(),
+        array_binding,
     )?;
-    let element_core_type = array_binding
-        .core_type
-        .array_element_type()
-        .ok_or_else(|| {
-            CodegenError::new(format!(
-                "push expects an array receiver, found '{}'",
-                array_binding.core_type
-            ))
-        })?
-        .clone();
-    let appended_value =
-        codegen_expression(codegen_context, env, &args[0], Some(&element_core_type))?;
     validate_array_operation_metadata(
         codegen_context,
         env,
@@ -1068,6 +960,14 @@ fn codegen_array_push_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
+    if !value_expr_is_borrowed(env, &args[0]) {
+        release_binding_value_if_needed(
+            codegen_context,
+            &element_core_type,
+            appended_value,
+            "push operand",
+        )?;
+    }
     Ok(codegen_context
         .context
         .struct_type(&[], false)
@@ -1208,7 +1108,7 @@ fn codegen_array_pop_call<'context>(
     )?;
 
     codegen_context.builder.position_at_end(unique_block);
-    if requires_rc_runtime_hooks(&element_core_type) {
+    if requires_rc_runtime_hooks(codegen_context, &element_core_type) {
         retain_rc_element_if_needed(
             codegen_context,
             env,
@@ -1232,7 +1132,7 @@ fn codegen_array_pop_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(shared_block);
-    if requires_rc_runtime_hooks(&element_core_type) {
+    if requires_rc_runtime_hooks(codegen_context, &element_core_type) {
         retain_rc_element_if_needed(
             codegen_context,
             env,
@@ -1299,7 +1199,7 @@ fn release_array_live_elements_if_needed<'context>(
     live_length: inkwell::values::IntValue<'context>,
     operation: &str,
 ) -> Result<(), CodegenError> {
-    if !requires_rc_runtime_hooks(element_core_type)
+    if !requires_rc_runtime_hooks(codegen_context, element_core_type)
         && !matches!(element_core_type, CoreType::String)
     {
         return Ok(());

@@ -86,6 +86,69 @@ mod tests {
         drop(fs::remove_file(&lib_path));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn active_rc_callback_keeps_a_retired_library_mapped() {
+        let directory = tempfile::tempdir().expect("create isolated callback test directory");
+        let library = directory.path().join("callback.so");
+        let host = directory.path().join("host");
+        run_callback_fixture_command(
+            std::process::Command::new("cc")
+                .args([
+                    "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+                ])
+                .arg("tests/integration_e2e/fixtures/perceus_drop_library.c")
+                .arg("-o")
+                .arg(&library),
+            "compile callback library",
+        );
+        run_callback_fixture_command(
+            std::process::Command::new("cc")
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-I.",
+                    "runtime/opal_rc.c",
+                ])
+                .args([
+                    "tests/integration_e2e/fixtures/perceus_drop_host.c",
+                    "-ldl",
+                    "-o",
+                ])
+                .arg(&host),
+            "compile callback host",
+        );
+        run_callback_fixture_command(
+            std::process::Command::new(&host).arg(&library),
+            "drop object after releasing the host's module handle",
+        );
+    }
+
+    /// Run a bounded command and report any compiler or runtime diagnostics.
+    #[cfg(target_os = "linux")]
+    fn run_callback_fixture_command(command: &mut std::process::Command, description: &str) {
+        use std::process::Stdio;
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start native callback fixture command");
+        let result = opalescent::bounded_proc::wait_for_child_output_with_timeout(
+            child,
+            std::time::Duration::from_secs(30),
+            description,
+        )
+        .expect("callback fixture command completed within deadline");
+        assert!(
+            result.status.success(),
+            "{description}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn hot_reload_fs_loader_returns_error_for_missing_library() {

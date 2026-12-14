@@ -1,0 +1,23 @@
+let pick = f(nested: boolean): int64[] =>
+    let item: int64[] = [11]
+    if nested:
+        let item: int64[] = [22]
+        return item
+    return item
+
+##
+    Description: Shadowed owners are scoped separately even when one is returned.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let nested = pick(true)
+    let outer = pick(false)
+    print('{propagate nested.at(0)} {propagate outer.at(0)}')
+    let original: int64[] = [31]
+    if true:
+        let original: int64[] = [32]
+        print(propagate original.at(0))
+    print(propagate original.at(0))
+    let replacement: int64[] = [41]
+    let replacement: int64[] = [42]
+    print(propagate replacement.at(0))
+    return void

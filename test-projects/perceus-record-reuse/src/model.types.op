@@ -1,0 +1,6 @@
+##
+    Description: A record with a managed field and an inline scalar marker.
+##
+public type Payload:
+    values: int64[]
+    marker: int64

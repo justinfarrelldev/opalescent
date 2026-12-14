@@ -119,6 +119,8 @@ enum FallibleExpressionKind {
     Call,
     /// Registered constructor expression resolved through the fallible constructor registry.
     RegisteredConstructor,
+    /// Upgrade a `Weak<T>` value for a guard.
+    WeakUpgrade,
 }
 
 /// Context controlling which diagnostic family fallible-expression classification should use.

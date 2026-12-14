@@ -4,7 +4,7 @@ use crate::codegen::error::CodegenError;
 use inkwell::AddressSpace;
 use inkwell::builder::Builder;
 use inkwell::module::{Linkage, Module};
-use inkwell::values::{BasicMetadataValueEnum, IntValue, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, IntValue, PointerValue};
 
 /// Emits RC runtime calls for strong and weak reference operations.
 ///
@@ -61,16 +61,7 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         &self,
         ptr_value: PointerValue<'context>,
     ) -> Result<IntValue<'context>, CodegenError> {
-        let function = self.declare_or_get_boolean_predicate("opal_rc_is_unique");
-        let casted = self.cast_to_i8_ptr(ptr_value, "rc.is_unique.cast")?;
-        let args: [BasicMetadataValueEnum<'context>; 1] = [casted.into()];
-        let call_site = self.builder.build_call(function, &args, "rc.is_unique")?;
-        let returned = call_site.try_as_basic_value().basic().ok_or_else(|| {
-            CodegenError::new(alloc::string::String::from(
-                "opal_rc_is_unique returned no value",
-            ))
-        })?;
-        Ok(returned.into_int_value())
+        self.emit_ownership_predicate(ptr_value, "opal_rc_is_unique")
     }
 
     /// Emits a reuse-eligibility predicate call.
@@ -78,18 +69,24 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         &self,
         ptr_value: PointerValue<'context>,
     ) -> Result<IntValue<'context>, CodegenError> {
-        let function = self.declare_or_get_boolean_predicate("opal_rc_is_reuse_eligible");
-        let casted = self.cast_to_i8_ptr(ptr_value, "rc.is_reuse_eligible.cast")?;
-        let args: [BasicMetadataValueEnum<'context>; 1] = [casted.into()];
-        let call_site = self
+        self.emit_ownership_predicate(ptr_value, "opal_rc_is_reuse_eligible")
+    }
+
+    /// Call a single-pointer C ownership predicate, shared by the reuse lowerings.
+    pub(crate) fn emit_ownership_predicate(
+        &self,
+        value: PointerValue<'context>,
+        symbol: &str,
+    ) -> Result<IntValue<'context>, CodegenError> {
+        let function = self.declare_or_get_boolean_predicate(symbol);
+        let value = self.cast_to_i8_ptr(value, "rc.predicate.cast")?;
+        let call = self
             .builder
-            .build_call(function, &args, "rc.is_reuse_eligible")?;
-        let returned = call_site.try_as_basic_value().basic().ok_or_else(|| {
-            CodegenError::new(alloc::string::String::from(
-                "opal_rc_is_reuse_eligible returned no value",
-            ))
-        })?;
-        Ok(returned.into_int_value())
+            .build_call(function, &[value.into()], "rc.predicate")?;
+        call.try_as_basic_value()
+            .basic()
+            .map(BasicValueEnum::into_int_value)
+            .ok_or_else(|| CodegenError::new(alloc::format!("{symbol} returned no value")))
     }
 
     /// Create a weak reference from a strong RC payload pointer.
@@ -97,7 +94,24 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         &self,
         strong_ptr: PointerValue<'context>,
     ) -> Result<PointerValue<'context>, CodegenError> {
-        let function = self.declare_or_get_weak_alloc();
+        self.emit_weak_alloc_call(strong_ptr, "opal_weak_alloc")
+    }
+
+    /// Observe a managed string or a process-lifetime literal.
+    pub fn emit_weak_alloc_string(
+        &self,
+        string_ptr: PointerValue<'context>,
+    ) -> Result<PointerValue<'context>, CodegenError> {
+        self.emit_weak_alloc_call(string_ptr, "opal_weak_alloc_string")
+    }
+
+    /// Both weak allocators return an owned weak handle.
+    fn emit_weak_alloc_call(
+        &self,
+        strong_ptr: PointerValue<'context>,
+        symbol: &str,
+    ) -> Result<PointerValue<'context>, CodegenError> {
+        let function = self.declare_or_get_weak_alloc(symbol);
         let casted = self.cast_to_i8_ptr(strong_ptr, "weak.alloc.cast")?;
         let args: [BasicMetadataValueEnum<'context>; 1] = [casted.into()];
         let call_site = self.builder.build_call(function, &args, "weak.alloc")?;
@@ -144,15 +158,39 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         payload_size: IntValue<'context>,
         drop_fn_ptr: Option<PointerValue<'context>>,
     ) -> Result<PointerValue<'context>, CodegenError> {
-        let function = self.declare_or_get_alloc();
+        self.emit_alloc_reusing(payload_size, drop_fn_ptr, None)
+    }
+
+    /// Replace the dead owner when available, using the ordinary allocation fallback otherwise.
+    pub fn emit_alloc_reusing(
+        &self,
+        payload_size: IntValue<'context>,
+        drop_fn_ptr: Option<PointerValue<'context>>,
+        previous: Option<PointerValue<'context>>,
+    ) -> Result<PointerValue<'context>, CodegenError> {
         let i8_ptr = self
             .module
             .get_context()
             .i8_type()
             .ptr_type(AddressSpace::default());
         let drop_ptr = drop_fn_ptr.unwrap_or_else(|| i8_ptr.const_null());
-        let args: [BasicMetadataValueEnum<'context>; 2] = [payload_size.into(), drop_ptr.into()];
-        let call_site = self.builder.build_call(function, &args, "rc.alloc")?;
+        let call_site = if let Some(old) = previous {
+            let alloc = self.declare_or_get_alloc(true);
+            let previous_payload = self.cast_to_i8_ptr(old, "rc.reuse.cast")?;
+            self.builder.build_call(
+                alloc,
+                &[
+                    previous_payload.into(),
+                    payload_size.into(),
+                    drop_ptr.into(),
+                ],
+                "rc.reuse",
+            )?
+        } else {
+            let alloc = self.declare_or_get_alloc(false);
+            self.builder
+                .build_call(alloc, &[payload_size.into(), drop_ptr.into()], "rc.alloc")?
+        };
         let returned = call_site.try_as_basic_value().basic().ok_or_else(|| {
             CodegenError::new(alloc::string::String::from(
                 "opal_rc_alloc returned no value",
@@ -191,17 +229,26 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
     }
 
     /// Declare or get the `opal_rc_alloc` function.
-    fn declare_or_get_alloc(&self) -> inkwell::values::FunctionValue<'context> {
-        if let Some(existing) = self.module.get_function("opal_rc_alloc") {
+    fn declare_or_get_alloc(&self, reuse: bool) -> inkwell::values::FunctionValue<'context> {
+        let symbol = if reuse {
+            "opal_rc_alloc_reusing"
+        } else {
+            "opal_rc_alloc"
+        };
+        if let Some(existing) = self.module.get_function(symbol) {
             return existing;
         }
 
         let ctx = self.module.get_context();
         let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
         let i64_type = ctx.i64_type();
-        let fn_type = i8_ptr.fn_type(&[i64_type.into(), i8_ptr.into()], false);
+        let fn_type = if reuse {
+            i8_ptr.fn_type(&[i8_ptr.into(), i64_type.into(), i8_ptr.into()], false)
+        } else {
+            i8_ptr.fn_type(&[i64_type.into(), i8_ptr.into()], false)
+        };
         self.module
-            .add_function("opal_rc_alloc", fn_type, Some(Linkage::External))
+            .add_function(symbol, fn_type, Some(Linkage::External))
     }
 
     /// Declare or get an `int`-returning RC predicate function.
@@ -221,8 +268,8 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
     }
 
     /// Declare or get the `opal_weak_alloc` function.
-    fn declare_or_get_weak_alloc(&self) -> inkwell::values::FunctionValue<'context> {
-        if let Some(existing) = self.module.get_function("opal_weak_alloc") {
+    fn declare_or_get_weak_alloc(&self, symbol: &str) -> inkwell::values::FunctionValue<'context> {
+        if let Some(existing) = self.module.get_function(symbol) {
             return existing;
         }
 
@@ -230,7 +277,7 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
         let fn_type = i8_ptr.fn_type(&[i8_ptr.into()], false);
         self.module
-            .add_function("opal_weak_alloc", fn_type, Some(Linkage::External))
+            .add_function(symbol, fn_type, Some(Linkage::External))
     }
 
     /// Declare or get the `opal_weak_upgrade` function.

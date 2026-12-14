@@ -4,7 +4,7 @@
 )]
 extern crate alloc;
 use crate::ast::{
-    Decl, Expr, ImportItem, LabeledValue, LambdaBody, NodeId, Program, Stmt, TypeDef,
+    BorrowKind, Decl, Expr, ImportItem, LabeledValue, LambdaBody, NodeId, Program, Stmt, TypeDef,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::expressions::CodegenEnv;
@@ -20,8 +20,9 @@ use crate::type_system::AdtLayoutManifestKind;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::type_mapping::ast_type_to_core_type;
 use crate::type_system::types::CoreType;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::vec::Vec;
 use inkwell::context::Context;
 use inkwell::module::Module;
 use std::path::Path;
@@ -507,8 +508,8 @@ pub fn collect_module_symbol_signatures(
 pub fn collect_imported_symbol_signatures(
     checker: &TypeChecker,
     program: &Program,
-) -> BTreeMap<String, CoreType> {
-    let mut imported_signatures: BTreeMap<String, CoreType> = BTreeMap::new();
+) -> ImportedSymbolSignatures {
+    let mut imported_signatures = ImportedSymbolSignatures::default();
 
     for declaration in &program.declarations {
         if let &Decl::Import {
@@ -518,6 +519,8 @@ pub fn collect_imported_symbol_signatures(
         } = declaration
         {
             if let Some(interface) = checker.module_interface(import_source.as_str()) {
+                let source_abi =
+                    import_source.starts_with("./") || import_source.starts_with("../");
                 for import_item in items {
                     match import_item {
                         &ImportItem::Named {
@@ -530,15 +533,59 @@ pub fn collect_imported_symbol_signatures(
                             ref alias,
                             ..
                         } => {
+                            let import_name = alias.as_deref().unwrap_or(name).to_owned();
+                            if source_abi {
+                                if let Some(manifest) = interface
+                                    .adt_layout_manifests
+                                    .values()
+                                    .find(|entry| entry.type_id.type_name == *name)
+                                {
+                                    let canonical = manifest.type_id.layout_key();
+                                    if matches!(
+                                        manifest.kind,
+                                        AdtLayoutManifestKind::Product { .. }
+                                    ) {
+                                        imported_signatures
+                                            .product_layouts
+                                            .insert(canonical.clone());
+                                    }
+                                    if matches!(
+                                        manifest.kind,
+                                        AdtLayoutManifestKind::Product { .. }
+                                            | AdtLayoutManifestKind::Sum { .. }
+                                    ) {
+                                        imported_signatures
+                                            .managed_nominals
+                                            .insert(import_name.clone());
+                                        imported_signatures.managed_nominals.insert(canonical);
+                                    }
+                                }
+                            }
                             if let Some(exported_symbol) = interface.exports.get(name) {
-                                let import_name = alias.as_deref().unwrap_or(name).to_owned();
+                                if let Some(modes) =
+                                    interface.function_borrow_kinds(name).filter(|_| source_abi)
+                                {
+                                    imported_signatures
+                                        .borrow_modes
+                                        .insert(import_name.clone(), modes.to_vec());
+                                }
                                 imported_signatures
+                                    .types
                                     .insert(import_name, exported_symbol.core_type.clone());
                             }
                         }
                         &ImportItem::Glob { .. } => {
                             for (export_name, exported_symbol) in &interface.exports {
+                                if let Some(modes) = interface
+                                    .function_borrow_kinds(export_name)
+                                    .filter(|_| source_abi)
+                                {
+                                    imported_signatures
+                                        .borrow_modes
+                                        .insert(export_name.clone(), modes.to_vec());
+                                }
                                 imported_signatures
+                                    .types
                                     .insert(export_name.clone(), exported_symbol.core_type.clone());
                             }
                         }
@@ -551,6 +598,19 @@ pub fn collect_imported_symbol_signatures(
     imported_signatures
 }
 
+/// Types and passing modes captured from imported module interfaces.
+#[derive(Clone, Default)]
+pub struct ImportedSymbolSignatures {
+    /// Core types keyed by the name visible at the call site.
+    pub types: BTreeMap<String, CoreType>,
+    /// Passing modes keyed by the same visible name, including import aliases.
+    pub borrow_modes: BTreeMap<String, Vec<BorrowKind>>,
+    /// Imported source products and sums are RC-managed, unlike standard C handles.
+    pub managed_nominals: BTreeSet<String>,
+    /// Product keys whose canonical name contains dots from the source path.
+    pub product_layouts: BTreeSet<String>,
+}
+
 /// Compiles a type-checked program into an LLVM module.
 #[expect(
     clippy::too_many_arguments,
@@ -561,7 +621,7 @@ pub fn compile_checked_program_to_module<'context>(
     source_path: &Path,
     source: &str,
     program: &Program,
-    imported_signatures: BTreeMap<String, CoreType>,
+    imported_signatures: ImportedSymbolSignatures,
     module_symbol_signatures: &BTreeMap<String, CoreType>,
     adt_field_indices: &BTreeMap<String, BTreeMap<String, u32>>,
     adt_field_layouts: &BTreeMap<String, Vec<(String, CoreType)>>,
@@ -572,7 +632,10 @@ pub fn compile_checked_program_to_module<'context>(
     let codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
     let mut env = CodegenEnv::new(true);
-    env.imported_signatures = imported_signatures;
+    codegen_context.set_managed_nominals(imported_signatures.managed_nominals);
+    env.adt_product_layouts = imported_signatures.product_layouts;
+    env.imported_signatures = imported_signatures.types;
+    env.source_borrow_modes = imported_signatures.borrow_modes;
     env.current_source_path = source_path.display().to_string();
     env.current_source_text = source.replace('\t', "    ");
     env.adt_field_indices = adt_field_indices.clone();

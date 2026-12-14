@@ -1,0 +1,17 @@
+let count = f(ref values: int64[]): int64 =>
+    return values.length
+
+let increment = f(mutable ref number: int64): void =>
+    number = number + 1
+    return void
+
+##
+    Description: Reads a borrowed array and modifies a borrowed scalar.
+##
+entry main = f(): void =>
+    let values: int64[] = [1, 2]
+    let mutable number: int64 = 41
+    increment(mutable ref number)
+    let length = count(ref values)
+    print('{number} {length}')
+    return void

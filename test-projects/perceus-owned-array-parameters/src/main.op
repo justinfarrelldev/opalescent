@@ -1,0 +1,16 @@
+let echo = f(values: int64[]): int64[] =>
+    return values
+
+##
+    Description: Exercises ownership transfer for arrays passed to and returned from a function.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let mutable original: int64[] = [11, 12]
+    let result = echo(original)
+    original = echo(original)
+    let temporary = echo([31])
+    let first = propagate original.at(0)
+    let second = propagate result.at(1)
+    let last = propagate temporary.at(0)
+    print('{first} {second} {last}')
+    return void

@@ -5,6 +5,8 @@
     reason = "internal codegen implementation module"
 )]
 
+#[path = "array/append.rs"]
+pub(in crate::codegen) mod append;
 #[path = "array/editing.rs"]
 mod editing;
 #[path = "array/helpers.rs"]

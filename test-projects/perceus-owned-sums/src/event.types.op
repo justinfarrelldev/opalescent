@@ -1,0 +1,7 @@
+##
+    Description: A message that optionally owns an array.
+##
+public type Event:
+    Data:
+        values: int64[]
+    Empty

@@ -1,0 +1,36 @@
+import weak_ref from standard
+
+let observe = f(target: int64[]): Weak<int64[]> =>
+    return weak_ref(target)
+
+let fallible_observe = f(target: int64[]): Weak<int64[]> errors IndexOutOfBoundsError =>
+    let first = propagate target.at(0)
+    print(first)
+    return weak_ref(target)
+
+##
+    Description: A guard consumes an owned weak call result but keeps its upgraded strong reference.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let target: int64[] = [7, 8]
+    guard observe(target) into strong else err =>
+        print(err)
+        return void
+    print(strong.length)
+    guard fallible_observe(target) into handle else err =>
+        print(err)
+        propagate err
+    guard handle into second else err =>
+        print(err)
+        return void
+    print(second.length)
+    let expression_handle = guard fallible_observe(target) into ready else handle
+    guard expression_handle into third else err =>
+        print(err)
+        return void
+    print(third.length)
+    guard weak_ref([90]) into unavailable else err =>
+        print(err)
+        return void
+    print(unavailable.length)
+    return void

@@ -795,8 +795,7 @@ pub fn compile_project_with_run_policy(
         module_sources.insert(module_path.clone(), module_source);
     }
     let mut discovered_interfaces = BTreeMap::new();
-    let mut imported_signatures_by_module: BTreeMap<PathBuf, BTreeMap<String, CoreType>> =
-        BTreeMap::new();
+    let mut imported_signatures_by_module = BTreeMap::new();
     let mut imported_adt_aliases_by_module: BTreeMap<PathBuf, BTreeMap<String, String>> =
         BTreeMap::new();
     if let Some(first_module_path) = discovered_module_paths.first() {

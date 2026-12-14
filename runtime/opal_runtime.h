@@ -1,6 +1,7 @@
 #ifndef OPAL_RUNTIME_H
 #define OPAL_RUNTIME_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 void opal_runtime_init(void);
@@ -10,11 +11,18 @@ extern uint64_t opal_runtime_string_index_span_len;
 extern const char* opal_runtime_string_index_source_path;
 extern const char* opal_runtime_string_index_source_text;
 
+/* Managed results must be released with opal_string_release, not free. */
 char* opal_string_alloc(uint64_t size);
+/* Consume a previous string reference, reusing exact-sized unique storage. */
+char* opal_string_alloc_reusing(char* old_value, uint64_t size);
+int opal_string_is_reuse_eligible(const char* value);
 char* opal_string_realloc(char* value, uint64_t size);
+/* Consume a raw runtime-owned string and return its managed replacement. */
 char* opal_string_adopt(char* value);
 char* opal_string_retain(char* value);
 void opal_string_release(char* value);
+/* Queue a managed string edge. Static literals are ignored. */
+void opal_string_drop_child(char* value, void*** stack, size_t* top, size_t* cap);
 void opal_string_array_free(char** values);
 
 typedef struct { int8_t value;   const char* error; } ParseResultI8;

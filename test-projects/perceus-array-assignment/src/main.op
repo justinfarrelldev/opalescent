@@ -1,0 +1,13 @@
+##
+    Description: Reconstructs an owned array after reading its last element.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let mutable values: int64[] = [1, 2]
+    let mutable index: int64 = 0
+    while index < 3:
+        values = [propagate values.at(1), index + 10]
+        index = index + 1
+    let first = propagate values.at(0)
+    let last = propagate values.at(1)
+    print('{first} {last}')
+    return void

@@ -21,7 +21,13 @@ pub(super) fn codegen_using_statement<'context>(
     body: &Stmt,
 ) -> Result<(), CodegenError> {
     let _using_scope_depth = env.enter_scope();
-    super::codegen_let_statement(codegen_context, env, binding, Some(acquisition))?;
+    super::codegen_let_statement(
+        codegen_context,
+        env,
+        binding,
+        Some(acquisition),
+        crate::type_system::rc_analysis::ReuseSources::default(),
+    )?;
     register_using_cleanup_obligation(env, binding)?;
     super::codegen_statement(codegen_context, env, body)?;
     if let Some(current_block) = codegen_context.builder.get_insert_block() {

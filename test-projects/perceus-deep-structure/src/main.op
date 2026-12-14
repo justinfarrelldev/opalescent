@@ -1,0 +1,17 @@
+import type Node from ./node.types
+
+##
+    Description: Iteratively drops a deep chain of product/array ownership edges.
+##
+entry main = f(): void =>
+    let mutable root: Node = new Node:
+        descendants: []
+        number: 0
+    let mutable count = 0
+    while count < 32768:
+        count = count + 1
+        root = new Node:
+            descendants: [root]
+            number: count
+    print(root.number)
+    return void

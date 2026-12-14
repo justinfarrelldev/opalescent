@@ -45,9 +45,9 @@ int main(int argc, char** argv) {
     for (long long i = 0; i < result.count; i++) {
         const char* line = result.value[i] ? result.value[i] : "";
         printf("LINE:%lld:%s\n", i, line);
-        free(result.value[i]);
+        opal_string_release(result.value[i]);
     }
-    free(result.value);
+    opal_string_array_free(result.value);
     return 0;
 }
 "#;

@@ -48,7 +48,7 @@ pub(super) fn lower_let_annotation(
 }
 
 /// Infer the lowered core type for an expression when statement lowering must allocate storage.
-pub(super) fn infer_core_type_from_expr<'context>(
+pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &CodegenEnv<'context>,
     expr: &Expr,
@@ -85,6 +85,10 @@ pub(super) fn infer_core_type_from_expr<'context>(
             infer_core_type_from_expr(codegen_context, env, value.as_ref())
         }
         Expr::Refinement { .. } => CoreType::Boolean,
+        Expr::RecordUpdate { ref receiver, .. } => {
+            infer_core_type_from_expr(codegen_context, env, receiver)
+        }
+        Expr::Guard { ref expr, .. } => infer_weak_guard_result(codegen_context, env, expr),
         Expr::Propagate { ref call, .. } => {
             if let Expr::Call { ref callee, .. } = *call.as_ref() {
                 if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
@@ -106,13 +110,14 @@ pub(super) fn infer_core_type_from_expr<'context>(
             .get(name)
             .map(|binding| binding.core_type.clone())
             .or_else(|| {
-                if !crate::codegen::native_callable::active(codegen_context) {
-                    return None;
-                }
                 env.value_accessors
                     .get(name)
                     .map(|binding| binding.core_type.clone())
-                    .or_else(|| env.imported_signatures.get(name).cloned())
+            })
+            .or_else(|| {
+                crate::codegen::native_callable::active(codegen_context)
+                    .then(|| env.imported_signatures.get(name).cloned())
+                    .flatten()
             })
             .unwrap_or(CoreType::Int64),
         Expr::Member {
@@ -137,6 +142,10 @@ pub(super) fn infer_core_type_from_expr<'context>(
                     "second" => type_args[1].clone(),
                     _ => CoreType::Int64,
                 },
+                CoreType::Generic { ref name, .. } => env
+                    .adt_field_layout(name)
+                    .and_then(|layout| layout.iter().find(|field| field.0 == *member))
+                    .map_or(CoreType::Int64, |field| field.1.clone()),
                 _ => CoreType::Int64,
             }
         }
@@ -148,6 +157,7 @@ pub(super) fn infer_core_type_from_expr<'context>(
             if let Expr::Identifier { ref name, .. } = **callee {
                 let owner = env.adt_layout_key(name);
                 if env.adt_product_layouts.contains(owner)
+                    || codegen_context.is_managed_nominal(owner)
                     || env.native_double_descriptors.contains_key(owner)
                 {
                     return CoreType::Generic {
@@ -178,9 +188,9 @@ pub(super) fn infer_core_type_from_expr<'context>(
                 } = **object
                 {
                     let owner = env.adt_layout_key(type_name);
-                    if owner.starts_with("__opal_type::")
+                    if codegen_context.is_managed_nominal(owner)
                         && env
-                            .adt_variant_discriminant(&alloc::format!("{type_name}.{member}"))
+                            .adt_field_layout(&alloc::format!("{type_name}.{member}"))
                             .is_some()
                     {
                         return CoreType::Generic {
@@ -203,8 +213,49 @@ pub(super) fn infer_core_type_from_expr<'context>(
             }
             CoreType::Int64
         }
-        _ => CoreType::Int64,
+        _ => crate::codegen::expressions_array::infer_expression_core_type(env, expr)
+            .unwrap_or(CoreType::Int64),
     }
+}
+
+/// A weak-valued fallible call yields its handle on success; a plain weak
+/// value yields the referent. Do not conflate the two ownership types.
+fn infer_weak_guard_result<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
+    mut subject: &Expr,
+) -> CoreType {
+    while let Expr::Parenthesized { ref expr, .. } = *subject {
+        subject = expr;
+    }
+    let subject_type = infer_core_type_from_expr(codegen, env, subject);
+    let Some(target) = crate::type_system::heap_class::weak_target_type(&subject_type) else {
+        return subject_type;
+    };
+    if let Expr::Call { ref callee, .. } = *subject {
+        if let Expr::Identifier { ref name, .. } = **callee {
+            let signature = env.imported_signatures.get(name);
+            let runtime_name = env
+                .imported_functions
+                .get(name)
+                .map_or(name.as_str(), String::as_str);
+            let has_error_return = matches!(signature, Some(&CoreType::Function { ref error_types, .. }) if !error_types.is_empty())
+                || codegen
+                    .module
+                    .get_function(runtime_name)
+                    .and_then(|function| function.get_type().get_return_type())
+                    .is_some_and(|llvm_type| {
+                        llvm_type.is_struct_type()
+                            && crate::codegen::error_abi::is_error_abi_struct_type(
+                                llvm_type.into_struct_type(),
+                            )
+                    });
+            if has_error_return {
+                return subject_type;
+            }
+        }
+    }
+    target.clone()
 }
 
 #[expect(
@@ -237,6 +288,18 @@ pub(super) fn infer_call_return_types<'context>(
         return None;
     };
 
+    if env
+        .imported_functions
+        .get(name)
+        .is_some_and(|symbol| symbol == "weak_ref")
+    {
+        return args.first().map(|subject| {
+            vec![CoreType::Generic {
+                name: "Weak".to_owned(),
+                type_args: vec![infer_core_type_from_expr(codegen_context, env, subject)],
+            }]
+        });
+    }
     if name == "append" || name == "reserve" || name == "clear" {
         return args.first().and_then(|array_expr| {
             let array_type = infer_core_type_from_expr(codegen_context, env, array_expr);
@@ -369,7 +432,8 @@ fn infer_member_call_return_type(
     match (receiver_type, member) {
         (&CoreType::Array(_), "length") => Some(CoreType::Int64),
         (CoreType::Array(_), "push") => Some(CoreType::Unit),
-        (CoreType::Array(element_type), "pop") => Some(element_type.as_ref().clone()),
+        (CoreType::Array(element_type), "pop" | "at") => Some(element_type.as_ref().clone()),
+        (&CoreType::String, "at") => Some(CoreType::String),
         (CoreType::Array(element_type), "insert" | "filter") => {
             Some(CoreType::Array(Box::new(element_type.as_ref().clone())))
         }

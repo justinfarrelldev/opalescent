@@ -41,6 +41,15 @@ pub(super) fn lower_array_argument<'context>(
             "array argument should lower to pointer value",
         )));
     }
+    let array_type = CoreType::Array(Box::new(element_core_type.clone()));
+    let retain = crate::codegen::binding_store::value_expr_is_borrowed(env, argument);
+    crate::codegen::binding_store::hold_managed_initializer(
+        codegen_context,
+        env,
+        &array_type,
+        argument_value,
+        retain,
+    )?;
     let array_payload = argument_value.into_pointer_value();
     let length_value =
         load_array_length_from_value(codegen_context, env, array_payload, "call.arg")?;

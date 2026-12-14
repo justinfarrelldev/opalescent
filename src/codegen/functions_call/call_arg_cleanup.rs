@@ -1,12 +1,14 @@
 extern crate alloc;
 
 use crate::ast::Expr;
+use crate::codegen::binding_store::{
+    binding_requires_rc_cleanup, initialize_binding_value, value_expr_is_borrowed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::scope_tracker::{
     cleanup_scopes_to_depth_with_malloc_string_release, expr_requires_malloc_string_cleanup,
-    mark_binding_malloc_string_cleanup,
 };
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
@@ -93,6 +95,8 @@ fn register_call_arg_cleanup_binding<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     value: BasicValueEnum<'context>,
+    core_type: &CoreType,
+    retain: bool,
 ) -> Result<String, CodegenError> {
     if !value.is_pointer_value() {
         return Err(CodegenError::new(String::from(
@@ -104,19 +108,25 @@ fn register_call_arg_cleanup_binding<'context>(
     let alloca = codegen_context
         .builder
         .build_alloca(value.get_type(), binding_name.as_str())?;
-    codegen_context.builder.build_store(alloca, value)?;
     env.variables.insert(
         binding_name.clone(),
         VariableBinding {
             alloca,
-            core_type: CoreType::String,
+            core_type: core_type.clone(),
             length: None,
             capacity: None,
             is_mutable: false,
         },
     );
     env.register_scope_binding(binding_name.as_str());
-    mark_binding_malloc_string_cleanup(env, binding_name.as_str());
+    initialize_binding_value(
+        codegen_context,
+        env,
+        &binding_name,
+        value,
+        "call.arg.cleanup",
+        retain,
+    )?;
     Ok(binding_name)
 }
 
@@ -130,10 +140,36 @@ pub(super) fn lower_call_argument<'context>(
     cleanup_records: &mut Vec<CallArgCleanupRecord>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let lowered = codegen_expression(codegen_context, env, argument, expected_type)?;
-    let disposition =
-        call_arg_cleanup_disposition(codegen_context, env, callee, argument, arg_index);
+    let inferred = crate::codegen::statements::inference::infer_core_type_from_expr(
+        codegen_context,
+        env,
+        argument,
+    );
+    let managed_type = expected_type
+        .filter(|core| binding_requires_rc_cleanup(codegen_context, core))
+        .or_else(|| binding_requires_rc_cleanup(codegen_context, &inferred).then_some(&inferred))
+        .filter(|_| lowered.is_pointer_value());
+    // The callee takes its own reference at entry. Keep the evaluated
+    // operand alive across later argument effects and the callee's entry.
+    let (disposition, cleanup_type, retain) = managed_type.map_or_else(
+        || {
+            (
+                call_arg_cleanup_disposition(codegen_context, env, callee, argument, arg_index),
+                &CoreType::String,
+                false,
+            )
+        },
+        |core_type| {
+            (
+                CallArgCleanupDisposition::CleanupByCaller,
+                core_type,
+                value_expr_is_borrowed(env, argument),
+            )
+        },
+    );
     if disposition != CallArgCleanupDisposition::Borrowed {
-        let binding_name = register_call_arg_cleanup_binding(codegen_context, env, lowered)?;
+        let binding_name =
+            register_call_arg_cleanup_binding(codegen_context, env, lowered, cleanup_type, retain)?;
         cleanup_records.push(CallArgCleanupRecord {
             binding_name,
             disposition,

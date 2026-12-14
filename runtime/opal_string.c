@@ -18,114 +18,123 @@ const char* opal_runtime_string_index_source_path = NULL;
 const char* opal_runtime_string_index_source_text = NULL;
 void opal_array_bounds_error(uint64_t index, uint64_t length);
 
+/* String pointers cross the C ABI as plain NUL-terminated text, so static and
+ * external strings also reach the ownership hooks. The registry tells them
+ * which pointers have an RC header; it does not keep its own reference count. */
 typedef struct OpalManagedStringEntry {
     char* value;
-    size_t refcount;
+    size_t size;
     struct OpalManagedStringEntry* next;
 } OpalManagedStringEntry;
 
 static OpalManagedStringEntry* OPAL_MANAGED_STRINGS = NULL;
 
-static OpalManagedStringEntry* opal_string_find_entry(const char* value) {
-    OpalManagedStringEntry* entry = OPAL_MANAGED_STRINGS;
-    while (entry) {
-        if (entry->value == value) {
-            return entry;
-        }
-        entry = entry->next;
+static OpalManagedStringEntry** opal_string_find_slot(const char* value) {
+    OpalManagedStringEntry** slot = &OPAL_MANAGED_STRINGS;
+    while (*slot && (*slot)->value != value) {
+        slot = &(*slot)->next;
     }
-    return NULL;
+    return slot;
 }
 
-static void opal_string_unregister_entry(OpalManagedStringEntry* target, OpalManagedStringEntry* previous) {
-    if (!target) {
-        return;
+static void opal_string_drop_payload(void* value, void*** stack, size_t* top, size_t* cap) {
+    (void)stack;
+    (void)top;
+    (void)cap;
+    OpalManagedStringEntry** slot = opal_string_find_slot(value);
+    OpalManagedStringEntry* entry = *slot;
+    if (entry) {
+        *slot = entry->next;
+        free(entry);
     }
-    if (previous) {
-        previous->next = target->next;
-    } else {
-        OPAL_MANAGED_STRINGS = target->next;
-    }
-    free(target);
 }
 
 char* opal_string_alloc(uint64_t size) {
-    char* value = (char*)malloc((size_t)size);
+    if (size > SIZE_MAX) return NULL;
+    OpalManagedStringEntry* entry = (OpalManagedStringEntry*)malloc(sizeof(*entry));
+    if (!entry) return NULL;
+
+    char* value = (char*)opal_rc_alloc_tracked((size_t)size, opal_string_drop_payload,
+                                             OPAL_RC_DEBUG_COUNTER_STRINGS);
     if (!value) {
-        return NULL;
-    }
-    OpalManagedStringEntry* entry = (OpalManagedStringEntry*)malloc(sizeof(OpalManagedStringEntry));
-    if (!entry) {
-        free(value);
+        free(entry);
         return NULL;
     }
     entry->value = value;
-    entry->refcount = 1u;
+    entry->size = (size_t)size;
     entry->next = OPAL_MANAGED_STRINGS;
     OPAL_MANAGED_STRINGS = entry;
-    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_STRINGS);
     return value;
 }
 
 char* opal_string_realloc(char* value, uint64_t size) {
-    if (!value) {
-        return opal_string_alloc(size);
-    }
-    OpalManagedStringEntry* entry = opal_string_find_entry(value);
-    char* resized = (char*)realloc(value, (size_t)size);
-    if (!resized) {
-        return NULL;
-    }
-    if (entry) {
-        entry->value = resized;
-    }
+    if (size > SIZE_MAX) return NULL;
+    if (!value) return opal_string_alloc(size);
+
+    const OpalManagedStringEntry* entry = *opal_string_find_slot(value);
+    if (!entry) return (char*)realloc(value, (size_t)size);
+
+    /* An allocation and its header must not move under a strong or weak alias. */
+    char* resized = opal_string_alloc(size);
+    if (!resized) return NULL;
+    size_t copy_size = entry->size < (size_t)size ? entry->size : (size_t)size;
+    memcpy(resized, value, copy_size);
+    opal_rc_dec(value);
     return resized;
 }
 
 char* opal_string_adopt(char* value) {
-    if (!value || opal_string_find_entry(value)) {
-        return value;
-    }
-    OpalManagedStringEntry* entry = (OpalManagedStringEntry*)malloc(sizeof(OpalManagedStringEntry));
-    if (!entry) {
+    if (!value || *opal_string_find_slot(value)) return value;
+
+    size_t size = strlen(value) + 1;
+    char* adopted = opal_string_alloc(size);
+    if (!adopted) {
         fprintf(stderr, "Runtime error: out of memory while adopting string\n");
         exit(1);
     }
-    entry->value = value;
-    entry->refcount = 1u;
-    entry->next = OPAL_MANAGED_STRINGS;
-    OPAL_MANAGED_STRINGS = entry;
-    return value;
+    memcpy(adopted, value, size);
+    opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_STRINGS);
+    free(value);
+    return adopted;
 }
 
 char* opal_string_retain(char* value) {
-    OpalManagedStringEntry* entry = opal_string_find_entry(value);
-    if (entry) {
-        entry->refcount++;
-    }
+    if (value && *opal_string_find_slot(value)) opal_rc_inc(value);
     return value;
 }
 
 void opal_string_release(char* value) {
-    if (!value) {
-        return;
+    if (value && *opal_string_find_slot(value)) opal_rc_dec(value);
+}
+
+int opal_string_is_reuse_eligible(const char* value) {
+    return value && *opal_string_find_slot(value) && opal_rc_is_reuse_eligible(value);
+}
+
+char* opal_string_alloc_reusing(char* old_value, uint64_t size) {
+    if (!old_value) return opal_string_alloc(size);
+    OpalManagedStringEntry** slot = opal_string_find_slot(old_value);
+    OpalManagedStringEntry* entry = *slot;
+    if (entry && size <= SIZE_MAX && opal_rc_can_reuse(old_value, (size_t)size)) {
+        /* The string's current drop callback would unlink/free the registry
+         * entry. Keep that entry for the new string as well as its payload. */
+        *slot = entry->next;
+        opal_rc_reuse(old_value, opal_string_drop_payload, (size_t)size);
+        entry->next = OPAL_MANAGED_STRINGS;
+        OPAL_MANAGED_STRINGS = entry;
+        return old_value;
     }
-    OpalManagedStringEntry* previous = NULL;
-    OpalManagedStringEntry* entry = OPAL_MANAGED_STRINGS;
-    while (entry) {
-        if (entry->value == value) {
-            if (entry->refcount > 1u) {
-                entry->refcount--;
-                return;
-            }
-            opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_STRINGS);
-            free(entry->value);
-            opal_string_unregister_entry(entry, previous);
-            return;
-        }
-        previous = entry;
-        entry = entry->next;
-    }
+    if (entry) opal_rc_dec(old_value);
+    return opal_string_alloc(size);
+}
+
+OpalWeakRef* opal_weak_alloc_string(char* value) {
+    if (value && *opal_string_find_slot(value)) return opal_weak_alloc(value);
+    return opal_weak_alloc_static_string(value);
+}
+
+void opal_string_drop_child(char* value, void*** stack, size_t* top, size_t* cap) {
+    if (value && *opal_string_find_slot(value)) opal_rc_drop_child(value, stack, top, cap);
 }
 
 void opal_string_array_free(char** values) {

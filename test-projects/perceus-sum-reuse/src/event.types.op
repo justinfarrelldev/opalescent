@@ -1,0 +1,8 @@
+##
+    Description: Different variants with compatible layouts and different child drops.
+##
+public type Event:
+    Data:
+        values: int64[]
+    Text:
+        message: string

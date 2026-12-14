@@ -101,7 +101,7 @@ pub(crate) fn overwrite_typed_slot<'context>(
     operation: &str,
     store_mode: StoreMode,
 ) -> Result<(), CodegenError> {
-    let old_value = binding_requires_rc_cleanup(core_type)
+    let old_value = binding_requires_rc_cleanup(codegen_context, core_type)
         .then(|| {
             codegen_context
                 .builder
@@ -135,8 +135,98 @@ fn binding_heap_class(core_type: &CoreType) -> HeapClass {
     classify_core_type(core_type)
 }
 
-pub(crate) fn binding_requires_rc_cleanup(core_type: &CoreType) -> bool {
+pub(crate) fn binding_requires_rc_cleanup(
+    codegen: &CodegenContext<'_>,
+    core_type: &CoreType,
+) -> bool {
     matches!(binding_heap_class(core_type), HeapClass::ReferenceCounted)
+        || matches!(*core_type, CoreType::Generic { ref name, ref type_args }
+            if type_args.is_empty() && codegen.is_managed_nominal(name))
+}
+
+/// Decode a second-class parameter without acquiring ownership of the value.
+/// The parameter stores only the raw caller address. Loading through that
+/// address reads or writes the caller's slot, never a shallow local copy.
+pub(crate) fn load_borrowed_address<'context>(
+    codegen: &CodegenContext<'context>,
+    argument: BasicValueEnum<'context>,
+) -> Result<inkwell::values::PointerValue<'context>, CodegenError> {
+    if !argument.is_pointer_value() {
+        return Err(CodegenError::new(
+            "borrowed parameter requires a raw address",
+        ));
+    }
+    let slot = codegen
+        .builder
+        .build_alloca(argument.get_type(), "borrow.address")?;
+    codegen.builder.build_store(slot, argument)?;
+    let address = codegen.builder.build_load(slot, "borrow.address.load")?;
+    Ok(address.into_pointer_value())
+}
+
+/// A slot or field read borrows its storage. A lazy module accessor, despite
+/// being spelled as an identifier, returns a new owned reference.
+pub(crate) fn value_expr_is_borrowed(env: &CodegenEnv<'_>, mut expr: &crate::ast::Expr) -> bool {
+    use crate::ast::Expr;
+    loop {
+        match *expr {
+            Expr::Identifier { ref name, .. } => {
+                return env.variables.contains_key(name) || !env.value_accessors.contains_key(name);
+            }
+            Expr::Member { .. } => return true,
+            Expr::BorrowArgument {
+                target: ref inner, ..
+            }
+            | Expr::Parenthesized {
+                expr: ref inner, ..
+            }
+            | Expr::Constrain {
+                value: ref inner, ..
+            } => expr = inner,
+            _ => return false,
+        }
+    }
+}
+
+/// Hold a managed initializer until the enclosing allocation takes ownership.
+/// On a nonlocal error or return the ordinary scope cleanup releases this reference.
+pub(crate) fn hold_managed_initializer<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    core_type: &CoreType,
+    value: BasicValueEnum<'context>,
+    retain: bool,
+) -> Result<(), CodegenError> {
+    let _owner = hold_managed_value(codegen, env, core_type, value, retain)?;
+    Ok(())
+}
+
+/// Register a provisional reference and return its slot for an explicit transfer.
+pub(crate) fn hold_managed_value<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    core_type: &CoreType,
+    value: BasicValueEnum<'context>,
+    retain: bool,
+) -> Result<Option<inkwell::values::PointerValue<'context>>, CodegenError> {
+    if !binding_requires_rc_cleanup(codegen, core_type) {
+        return Ok(None);
+    }
+    let name = env.next_name("initializer.temporary");
+    let alloca = codegen.builder.build_alloca(value.get_type(), &name)?;
+    env.variables.insert(
+        name.clone(),
+        super::expressions::VariableBinding {
+            alloca,
+            core_type: core_type.clone(),
+            length: None,
+            capacity: None,
+            is_mutable: false,
+        },
+    );
+    env.register_scope_binding(&name);
+    initialize_binding_value(codegen, env, &name, value, "initializer.temporary", retain)?;
+    Ok(Some(alloca))
 }
 
 pub(crate) fn retain_new_binding_value_if_needed<'context>(
@@ -144,7 +234,7 @@ pub(crate) fn retain_new_binding_value_if_needed<'context>(
     core_type: &CoreType,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    if !binding_requires_rc_cleanup(core_type) {
+    if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
     if core_type == &CoreType::String {
@@ -167,7 +257,7 @@ fn prepare_new_binding_value_for_store_mode<'context>(
     store_mode: StoreMode,
     operation: &str,
 ) -> Result<(), CodegenError> {
-    if !binding_requires_rc_cleanup(core_type) {
+    if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
     if !value.is_pointer_value() {
@@ -188,7 +278,7 @@ pub(crate) fn release_binding_value_if_needed<'context>(
     value: BasicValueEnum<'context>,
     operation: impl Into<Cow<'static, str>>,
 ) -> Result<(), CodegenError> {
-    if !binding_requires_rc_cleanup(core_type) {
+    if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
     if core_type == &CoreType::String {

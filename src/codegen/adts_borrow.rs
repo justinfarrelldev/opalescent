@@ -90,7 +90,9 @@ pub fn assign_field<'context>(
         .ok_or_else(|| CodegenError::new("native field assignment has no checked value type"))?;
     let address = field_address(codegen, env, target)?;
     let lowered = codegen_expression(codegen, env, value, Some(&core_type))?;
-    let mode = crate::codegen::statements::store_mode::assignment_store_mode(value, &core_type);
+    let mode = crate::codegen::statements::store_mode::assignment_store_mode(
+        codegen, env, value, &core_type,
+    );
     crate::codegen::binding_store::overwrite_typed_slot(
         codegen,
         &core_type,

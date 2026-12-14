@@ -287,20 +287,16 @@ impl TypeChecker {
             Expr::Parenthesized { expr, .. } | Expr::BorrowArgument { target: expr, .. } => {
                 self.classify_fallible_expression(expr.as_ref(), context)
             }
-            Expr::Call {
-                callee,
-                generic_args,
-                args,
-                span,
-                ..
-            } => self.classify_call_fallible_expression(
-                expr,
-                callee,
-                generic_args.as_deref(),
-                args.as_slice(),
-                *span,
-                context,
-            ),
+            Expr::Call { callee, .. } => {
+                if context == FallibleExpressionContext::Guard {
+                    let signature = self.type_check_expr(callee)?;
+                    if matches!(signature, CoreType::Function { ref error_types, .. } if error_types.is_empty())
+                    {
+                        return self.classify_weak_guard(expr);
+                    }
+                }
+                self.classify_call_fallible_expression(expr, context)
+            }
             Expr::Constructor {
                 callee,
                 fields,
@@ -318,18 +314,32 @@ impl TypeChecker {
                 span,
                 ..
             } => self.classify_constrain_fallible_expression(target_type, value, *span),
+            _ if context == FallibleExpressionContext::Guard => self.classify_weak_guard(expr),
             _ => Err(Self::non_error_expression_type_error(context, expr.span())),
         }
+    }
+
+    /// Treat an ordinary `Weak<T>` value as a fallible upgrade, not a fallible call.
+    fn classify_weak_guard(&mut self, expr: &Expr) -> Result<FallibleExpressionInfo, TypeError> {
+        let weak = self.type_check_expr(expr)?;
+        let target = crate::type_system::heap_class::weak_target_type(&weak).ok_or_else(|| {
+            Self::non_error_expression_type_error(FallibleExpressionContext::Guard, expr.span())
+        })?;
+        Ok(FallibleExpressionInfo {
+            success_type: target.clone(),
+            error_types: vec![CoreType::Generic {
+                name: "WeakReferenceExpiredError".to_owned(),
+                type_args: Vec::new(),
+            }],
+            expression_kind: FallibleExpressionKind::WeakUpgrade,
+            constructor_entry: None,
+        })
     }
 
     /// Classify a fallible function call.
     fn classify_call_fallible_expression(
         &mut self,
         expr: &Expr,
-        _callee: &Expr,
-        _generic_args: Option<&[Type]>,
-        _args: &[Expr],
-        _span: Span,
         context: FallibleExpressionContext,
     ) -> Result<FallibleExpressionInfo, TypeError> {
         let resolved = self.classify_fallible_call_shape(expr, context)?;

@@ -181,32 +181,12 @@ pub(crate) fn retain_string_for_expr_boundary<'context>(
     expr: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    if string_expr_needs_retain_at_ownership_boundary(expr) {
+    if crate::codegen::binding_store::value_expr_is_borrowed(env, expr) {
         emit_string_retain(
             codegen_context,
             value,
             env.next_name("string.boundary.retain").as_str(),
         )?;
-    }
-    Ok(())
-}
-
-/// Retain a returned string unless its local binding is transferred by the return.
-pub(crate) fn retain_string_return_value_if_needed<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    expr: &Expr,
-    value: BasicValueEnum<'context>,
-    transferred_names: &[String],
-) -> Result<(), CodegenError> {
-    let transferred = match expr.clone() {
-        Expr::Identifier { name, .. } => {
-            transferred_names.iter().any(|candidate| candidate == &name)
-        }
-        _ => false,
-    };
-    if !transferred {
-        retain_string_for_expr_boundary(codegen_context, env, expr, value)?;
     }
     Ok(())
 }
@@ -237,11 +217,18 @@ pub(crate) fn adopt_string_call_result_if_needed<'context>(
                 env.next_name("call.string.adopt.value").as_str(),
             )?;
             if success_value.is_pointer_value() {
-                let _adopted_success_value = emit_string_adopt(
+                let adopted = emit_string_adopt(
                     codegen_context,
                     success_value,
                     env.next_name("call.string.adopt").as_str(),
                 )?;
+                let result = codegen_context.builder.build_insert_value(
+                    struct_value,
+                    adopted,
+                    0,
+                    &env.next_name("call.string.adopt.result"),
+                )?;
+                return Ok(result.into_struct_value().into());
             }
         }
     }

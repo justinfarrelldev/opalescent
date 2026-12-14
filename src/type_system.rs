@@ -89,6 +89,7 @@ mod memory;
 /// Import/export resolver and module dependency graph implementation.
 mod module_resolver;
 pub mod propertyless_constructors;
+pub(crate) mod rc_analysis;
 pub(crate) use module_resolver::{AdtLayoutManifestKind, ModuleInterface};
 /// Concrete signatures for compiler-owned typed test interception boundaries.
 pub mod native_double_signature;

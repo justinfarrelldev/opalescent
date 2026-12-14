@@ -32,11 +32,17 @@ static void report_rc_store_counters(void) {
         );
     }
 
+    printf("rc_store_counter:strings alloc=%zu free=%zu live=%zu\n",
+           opal_rc_debug_alloc_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS),
+           opal_rc_debug_free_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS),
+           opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS));
+
     {
         size_t live_heap = opal_runtime_live_heap_bytes();
         size_t peak_heap = opal_runtime_peak_heap_bytes();
         int heap_balanced = (live_heap == 0 && peak_heap > 0) ? 1 : 0;
 
+        printf("rc_store_reuses=%zu\n", opal_rc_reuse_count_for_test());
         printf("rc_store_live_heap_bytes=%zu\n", live_heap);
         printf("rc_store_peak_heap_bytes=%zu\n", peak_heap);
         printf("rc_store_counter_status=%s\n", counters_balanced ? "balanced" : "imbalanced");

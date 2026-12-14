@@ -704,6 +704,26 @@ macro_rules! standard_symbols_core_io_and_bytes_vec {
                 SymbolType::Function,
             ),
             (
+                String::from("weak_ref"),
+                {
+                    let element = crate::type_system::types::TypeVar::new(9_006, "T".to_owned());
+                    CoreType::Function {
+                        generic_params: vec![GenericTypeParameter {
+                            name: "T".to_owned(),
+                            type_var: element.clone(),
+                            constraints: Vec::new(),
+                        }],
+                        parameters: vec![CoreType::Variable(element.clone())],
+                        return_types: vec![CoreType::Generic {
+                            name: "Weak".to_owned(),
+                            type_args: vec![CoreType::Variable(element)],
+                        }],
+                        error_types: Vec::new(),
+                    }
+                },
+                SymbolType::Function,
+            ),
+            (
                 String::from("array_filled"),
                 CoreType::Function {
                     generic_params: vec![GenericTypeParameter {

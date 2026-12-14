@@ -74,6 +74,7 @@ pub mod native_value_callbacks;
 pub mod optimization;
 #[doc = "RC runtime call emission for reference counting operations."]
 pub mod rc_emitter;
+mod reuse;
 pub mod scope_tracker;
 /// Statement lowering for LLVM backend.
 pub mod statements;
@@ -81,6 +82,7 @@ pub mod statements;
 pub mod string_ownership;
 pub mod types;
 pub mod values;
+mod weak_references;
 
 #[cfg(test)]
 mod native_assertion_tests;

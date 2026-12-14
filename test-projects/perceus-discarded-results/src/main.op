@@ -1,0 +1,14 @@
+let make_array = f(): int64[] =>
+    return [11, 12]
+
+let make_string = f(): string =>
+    return 'owned:{19 + 1}'
+
+##
+    Description: Calls that discard results must release the returned owned values.
+##
+entry main = f(): void =>
+    make_array()
+    make_string()
+    print('discarded')
+    return void

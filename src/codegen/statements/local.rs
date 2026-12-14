@@ -1,0 +1,173 @@
+//! Local binding initialization and the ownership of its initializer.
+
+extern crate alloc;
+use super::codegen_let_destructure_statement;
+use super::inference::{infer_core_type_from_expr, lower_let_annotation};
+use crate::ast::{Expr, LetBinding};
+use crate::codegen::adts::product_field_indices_from_constructor;
+use crate::codegen::binding_store::{initialize_binding_value, value_expr_is_borrowed};
+use crate::codegen::context::CodegenContext;
+use crate::codegen::error::CodegenError;
+use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
+use crate::codegen::expressions_array::codegen_array_literal_reusing;
+use crate::codegen::expressions_string::codegen_string_interpolation_reusing;
+use crate::codegen::scope_tracker::{
+    expr_requires_malloc_string_cleanup, mark_binding_malloc_string_cleanup,
+};
+use crate::codegen::types::core_type_to_llvm;
+use crate::type_system::rc_analysis::ReuseSources;
+use crate::type_system::types::CoreType;
+use alloc::collections::BTreeMap;
+use inkwell::values::{BasicValueEnum, PointerValue};
+
+/// Lower a local declaration. The analysis provides dead owners from the same scope.
+pub(super) fn codegen_let_statement<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    binding: &LetBinding,
+    initializer: Option<&Expr>,
+    reuse_sources: ReuseSources<'_, '_>,
+) -> Result<(), CodegenError> {
+    if let Some(expression @ &Expr::Loop { .. }) = initializer {
+        return codegen_let_destructure_statement(
+            codegen,
+            env,
+            core::slice::from_ref(binding),
+            expression,
+        );
+    }
+    let declared_type = match (binding.type_annotation.as_ref(), initializer) {
+        (Some(annotation), _) => lower_let_annotation(env, annotation)?,
+        (None, Some(expr)) => infer_core_type_from_expr(codegen, env, expr),
+        (None, None) => CoreType::Unit,
+    };
+    let lowered = initializer
+        .map(|expr| codegen_initializer(codegen, env, expr, &declared_type, reuse_sources, None))
+        .transpose()?;
+    let llvm_type = lowered.as_ref().map_or_else(
+        || core_type_to_llvm(codegen.context, &declared_type),
+        BasicValueEnum::get_type,
+    );
+    let alloca = codegen
+        .builder
+        .build_alloca(llvm_type, binding.name.as_str())?;
+    let retain = initializer.is_some_and(|expression| value_expr_is_borrowed(env, expression));
+    env.prepare_binding_shadow(&binding.name);
+    env.variables.insert(
+        binding.name.clone(),
+        VariableBinding {
+            alloca,
+            core_type: declared_type.clone(),
+            length: None,
+            capacity: None,
+            is_mutable: binding.is_mutable,
+        },
+    );
+    env.register_scope_binding(binding.name.as_str());
+    if let (Some(expression), Some(value)) = (initializer, lowered) {
+        if declared_type == CoreType::String
+            && expr_requires_malloc_string_cleanup(codegen, env, expression, &BTreeMap::new())
+        {
+            mark_binding_malloc_string_cleanup(env, binding.name.as_str());
+        }
+        initialize_binding_value(
+            codegen,
+            env,
+            binding.name.as_str(),
+            value,
+            "let.init",
+            retain,
+        )?;
+        record_product_field_metadata(env, binding, expression);
+    }
+    Ok(())
+}
+
+/// Lower a root allocation with the dead owners proved by analysis, or with
+/// the old value of a slot that the assignment is about to overwrite.
+pub(in crate::codegen) fn codegen_initializer<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    expr: &Expr,
+    core_type: &CoreType,
+    reuse_sources: ReuseSources<'_, '_>,
+    overwrite: Option<(&str, PointerValue<'context>)>,
+) -> Result<BasicValueEnum<'context>, CodegenError> {
+    use crate::codegen::functions_call::array::append;
+    use crate::codegen::reuse::{allocation_root, local_slot};
+    let root = allocation_root(expr);
+    if let Some(args @ &[Expr::Identifier { ref name, .. }, _]) = append::operands(env, root) {
+        let slot = overwrite
+            .filter(|(target, _)| *target == name.as_str())
+            .map(|(_, slot)| slot)
+            .or_else(|| {
+                if reuse_sources.after.contains(&name.as_str()) {
+                    local_slot(env, core_type, &[name])
+                } else {
+                    None
+                }
+            });
+        if slot.is_some() {
+            return append::lower(codegen, env, args, slot);
+        }
+    }
+    if !crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, core_type) {
+        return codegen_expression(codegen, env, expr, Some(core_type));
+    }
+    // Every reusable constructor finishes all operand reads before consuming
+    // its donor; an owned local can die either just before or in those reads.
+    let slot = overwrite
+        .map(|(_, slot)| slot)
+        .or_else(|| local_slot(env, core_type, reuse_sources.before))
+        .or_else(|| local_slot(env, core_type, reuse_sources.after));
+    match (root, core_type) {
+        (&Expr::Constructor { .. }, _) => crate::codegen::adts::codegen_constructor_expression(
+            codegen,
+            env,
+            root,
+            Some(core_type),
+            slot,
+        ),
+        (&Expr::RecordUpdate { .. }, _) => {
+            crate::codegen::adts::adts_record_update::codegen_record_update_reusing(
+                codegen,
+                env,
+                root,
+                Some(core_type),
+                slot,
+            )
+        }
+        (&Expr::Array { ref elements, .. }, &CoreType::Array(_)) => {
+            codegen_array_literal_reusing(codegen, env, elements, Some(core_type), slot)
+        }
+        (&Expr::StringInterpolation { ref parts, .. }, &CoreType::String) => {
+            codegen_string_interpolation_reusing(codegen, env, parts, slot)
+        }
+        _ => codegen_expression(codegen, env, expr, Some(core_type)),
+    }
+}
+
+/// Record the automatically derived field indices and identifier aliases.
+fn record_product_field_metadata(env: &mut CodegenEnv<'_>, binding: &LetBinding, expr: &Expr) {
+    let &Expr::Constructor { ref fields, .. } = expr else {
+        return;
+    };
+    let Some(indices) = product_field_indices_from_constructor(expr) else {
+        return;
+    };
+    env.variable_field_indices
+        .insert(binding.name.clone(), indices);
+    let aliases: BTreeMap<_, _> = fields
+        .iter()
+        .filter_map(|field| {
+            if let Expr::Identifier { ref name, .. } = field.value {
+                return Some((field.name.clone(), name.clone()));
+            }
+            None
+        })
+        .collect();
+    if !aliases.is_empty() {
+        env.variable_field_aliases
+            .insert(binding.name.clone(), aliases);
+    }
+}

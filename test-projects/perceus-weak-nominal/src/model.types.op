@@ -1,0 +1,6 @@
+##
+    Description: An owned record reachable by a weak observer.
+##
+public type Payload:
+    values: int64[]
+    marker: int64

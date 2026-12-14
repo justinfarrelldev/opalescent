@@ -21,11 +21,10 @@ use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::expressions_array::{
-    declare_or_get_opal_rc_drop_child, load_array_length_from_value,
-    load_array_payload_ptr_from_binding, requires_rc_runtime_hooks,
+    declare_or_get_drop_child, load_array_length_from_value, load_array_payload_ptr_from_binding,
+    requires_rc_runtime_hooks,
 };
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::string_ownership::emit_string_release;
 use crate::codegen::types::{core_type_to_llvm, integer_literal_bits};
 use crate::type_system::fallible_constructors::{
     CanonicalTypeIdentity, FallibleConstructorEntry, lookup_fallible_constructor,
@@ -69,6 +68,7 @@ pub fn codegen_constructor_expression<'context>(
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
     expected_type: Option<&CoreType>,
+    reuse_slot: Option<inkwell::values::PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Expr::Constructor {
         ref callee,
@@ -164,6 +164,7 @@ pub fn codegen_constructor_expression<'context>(
                 effective_expected_type,
                 variant_tag,
                 variant_layout_name.as_deref(),
+                reuse_slot,
             );
         }
         return codegen_product_constructor(
@@ -171,6 +172,7 @@ pub fn codegen_constructor_expression<'context>(
             env,
             fields.as_slice(),
             effective_expected_type,
+            reuse_slot,
         );
     }
     Err(CodegenError::new(String::from(
@@ -742,6 +744,7 @@ pub(crate) fn codegen_product_constructor<'context>(
     env: &mut CodegenEnv<'context>,
     fields: &[crate::ast::ConstructorField],
     expected_type: Option<&CoreType>,
+    reuse_slot: Option<inkwell::values::PointerValue<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(&CoreType::Generic { ref name, .. }) = expected_type {
         if let Some(field_layout) = env.adt_field_layout(name.as_str()).cloned() {
@@ -776,7 +779,8 @@ pub(crate) fn codegen_product_constructor<'context>(
             let nominal_core_type =
                 expected_type.expect("nominal constructor expected type should exist");
             let drop_children_fn = if field_layout.iter().any(|&(_, ref field_type)| {
-                requires_rc_runtime_hooks(field_type) || field_type == &CoreType::String
+                requires_rc_runtime_hooks(codegen_context, field_type)
+                    || field_type == &CoreType::String
             }) {
                 let callback = declare_or_get_nominal_drop_children_fn(
                     codegen_context,
@@ -797,7 +801,10 @@ pub(crate) fn codegen_product_constructor<'context>(
                 None
             };
             let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-            let payload_ptr = emitter.emit_alloc(payload_size, drop_children_fn)?;
+            let old = reuse_slot
+                .map(|slot| crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false))
+                .transpose()?;
+            let payload_ptr = emitter.emit_alloc_reusing(payload_size, drop_children_fn, old)?;
             let typed_ptr = codegen_context.builder.build_pointer_cast(
                 payload_ptr,
                 struct_type.ptr_type(AddressSpace::default()),
@@ -949,9 +956,10 @@ pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
         struct_type.ptr_type(AddressSpace::default()),
         "nominal.drop.payload.cast",
     )?;
-    let drop_child_fn = declare_or_get_opal_rc_drop_child(codegen_context);
     for (index, &(_, ref field_type)) in field_layout.iter().enumerate() {
-        if !requires_rc_runtime_hooks(field_type) && field_type != &CoreType::String {
+        if !requires_rc_runtime_hooks(codegen_context, field_type)
+            && field_type != &CoreType::String
+        {
             continue;
         }
         let converted_index = u64::try_from(index)
@@ -971,14 +979,8 @@ pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
             .builder
             .build_load(field_ptr, "nominal.drop.field.load")?
             .into_pointer_value();
-        if field_type == &CoreType::String {
-            emit_string_release(
-                codegen_context,
-                field_value.as_basic_value_enum(),
-                "nominal.drop.string.release",
-            )?;
-            continue;
-        }
+        let drop_child_fn =
+            declare_or_get_drop_child(codegen_context, field_type == &CoreType::String);
         let child_ptr = codegen_context.builder.build_pointer_cast(
             field_value,
             i8_ptr_type,

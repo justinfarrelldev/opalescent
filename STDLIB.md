@@ -388,6 +388,26 @@ Implemented/tested fixture areas include `array-map`, `array-filter`, `array-red
 let value = propagate values.at(0)
 ```
 
+## Weak references
+
+```opal
+import weak_ref from standard
+```
+
+`weak_ref(value: T): Weak<T>` observes a reference-counted value without keeping it alive. Copies of a weak handle still observe the same referent. A weak handle to a string literal can always be upgraded because the literal has static lifetime.
+
+Use `guard` to obtain an owned strong value. The `else` branch handles expiration:
+
+```opal
+let observer = weak_ref(values)
+guard observer into live_values else expired =>
+    print(expired)
+    return void
+print(live_values.length)
+```
+
+A guard expression can supply a fallback value of the same type, for example `let live_values = guard observer into upgraded else []`.
+
 ## Bytes
 
 ```opal

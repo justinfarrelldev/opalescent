@@ -2446,6 +2446,7 @@ fn test_codegen_if_statement_and_if_expression_lower_control_flow() {
             span: test_span(),
             id: test_node_id(634),
         }),
+        &[],
     );
     assert!(
         if_stmt_result.is_ok(),
@@ -3009,6 +3010,55 @@ fn test_codegen_nested_nominal_field_access_infers_intermediate_receiver_type() 
     assert!(
         field_result.is_ok(),
         "nested nominal field access should infer the intermediate receiver type"
+    );
+}
+
+#[test]
+fn source_product_array_elements_need_iterative_drop_hooks() {
+    let context = Context::create();
+    let codegen = CodegenContext::new(&context, "nominal_array_drop");
+    codegen.set_managed_nominals(core::iter::once(String::from("Boxed")).collect());
+    let _host = create_codegen_function(&codegen, "host");
+    let mut env = CodegenEnv::new(false);
+    let element = CoreType::Generic {
+        name: String::from("Boxed"),
+        type_args: vec![],
+    };
+    let array = CoreType::Array(Box::new(element));
+    let result = crate::codegen::expressions_array::codegen_array_literal(
+        &codegen,
+        &mut env,
+        &[],
+        Some(&array),
+    );
+    assert!(
+        result.is_ok(),
+        "array of nominal owners should lower: {result:?}"
+    );
+    let ir = codegen.module.print_to_string().to_string();
+    assert!(
+        ir.contains("@opal_array_drop_children") && ir.contains("call void @opal_rc_drop_child"),
+        "the array must enqueue its nominal child owners: {ir}"
+    );
+}
+
+#[test]
+fn managed_string_array_drop_queues_elements_on_the_iterative_worklist() {
+    let context = Context::create();
+    let codegen_context = CodegenContext::new(&context, "string_children_drop");
+    let result =
+        crate::codegen::expressions_array_string::declare_or_get_string_array_drop_children_fn(
+            &codegen_context,
+        );
+    assert!(
+        result.is_ok(),
+        "string array drop callback should lower: {result:?}"
+    );
+    let ir = codegen_context.module.print_to_string().to_string();
+    assert!(
+        ir.contains("call void @opal_string_drop_child")
+            && !ir.contains("call void @opal_string_release"),
+        "a drop callback should queue string children, not decrement them itself: {ir}"
     );
 }
 
@@ -4606,19 +4656,18 @@ entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError => {
 }
 
 #[test]
-fn test_array_remove_string_duplicate_allocation_failure_is_checked() {
+fn test_array_remove_string_retains_only_after_result_allocation() {
     let source = "
 import print from standard
 
 ##
-    Description: Entry function validates array remove_at string duplication checks allocation errors.
+    Description: An owned string result does not require an additional allocation.
 ##
-entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError => {
+entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError =>
     let values: string[] = ['alpha', 'beta']
     let updated, removed = propagate values.remove_at(0 as int64)
     print('{updated.length}:{removed}')
     return void
-}
 ";
 
     let context = Context::create();
@@ -4632,12 +4681,18 @@ entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError => {
     };
     let ir = module.print_to_string().to_string();
     assert!(
-        ir.contains("array.remove_at.duplicate.error"),
-        "array remove_at string lowering should inspect the string_insert_at error field: {ir}"
+        !ir.contains("array.remove_at.duplicate")
+            && ir.contains("array.remove_at.removed.string.retain"),
+        "the removed string should transfer an independent reference without being duplicated: {ir}"
     );
+    let allocation_error_block = ir
+        .split("\narray.remove_at.alloc.error.")
+        .nth(1)
+        .and_then(|block| block.split("\n\n").next());
     assert!(
-        ir.contains("AllocationFailureError"),
-        "array remove_at should materialize AllocationFailureError for array or removed string allocation failures: {ir}"
+        allocation_error_block.is_some_and(|block| !block.contains("opal_string_retain"))
+            && ir.contains("AllocationFailureError"),
+        "a failed result allocation must not take ownership of the removed string: {ir}"
     );
     assert!(
         !ir.contains("remove_at array allocation failed"),

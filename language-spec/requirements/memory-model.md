@@ -122,12 +122,15 @@ A `Weak<T>` reference allows observing an object without owning it or preventing
 - `opal_weak_upgrade(weak)`: Checks `refcount`. If `> 0`, returns payload pointer. Else returns `NULL`.
 - `opal_weak_dec(weak)`: Decrements `weak_count` and frees header if necessary.
 
-In Opalescent, the `guard` statement is the primary way to safely upgrade and use weak references:
+In Opalescent, `weak_ref(value)` creates a weak handle. A weak handle to a static string literal can always be upgraded; the literal has no RC header and is never released. For other referents, `guard` promotes a successful upgrade to an owned strong reference:
+
 ```opalescent
-guard weak_ref into strong_ref else {
-    # handle dead reference
-    return
-}
+import weak_ref from standard
+
+let observer = weak_ref(value)
+guard observer into strong_ref else expired =>
+    print(expired)
+    return void
 # strong_ref is now a valid owned reference
 ```
 
@@ -160,7 +163,7 @@ The 24-byte RC header is considered a permanent part of the Opalescent ABI. This
 ### 7.2 Module Boundaries
 When objects cross module boundaries:
 - The `drop_children_fn` pointer must remain valid.
-- Module hot-swapping must ensure that pending drop operations in the work-list don't call into unloaded code (handled by the host-orchestrated swap).
+- A module can be retired by the host before its objects die. Each installed callback keeps its originating dynamic library mapped through the last invocation, including when its object is queued. Reuse acquires the replacement callback's lifetime before retiring the old callback. This does not change the 24-byte object header.
 
 ## 8. Invariants and Safety Guarantees
 

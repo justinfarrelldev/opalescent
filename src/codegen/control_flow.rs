@@ -13,8 +13,8 @@ use crate::ast::{Expr, LabeledValue, Stmt};
 use crate::codegen::binding_store::initialize_binding_value;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::control_flow_return::{
-    collect_transferred_return_identifier_names, current_error_return_type,
-    extract_error_variant_name, extract_guard_wrapper_error_variant,
+    current_error_return_type, extract_error_variant_name, extract_guard_wrapper_error_variant,
+    lower_return_operands,
 };
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::{
@@ -26,8 +26,10 @@ use crate::codegen::scope_tracker::{
     cleanup_return_scopes_preserving_codegen_env,
     cleanup_scopes_to_depth_with_malloc_string_release,
 };
-use crate::codegen::statements::{codegen_statement, unwind_scope_without_cleanup};
-use crate::codegen::string_ownership::retain_string_return_value_if_needed;
+use crate::codegen::statements::{
+    codegen_statement, codegen_statement_on_edge, unwind_scope_without_cleanup,
+};
+use crate::type_system::rc_analysis::ReuseSources;
 use crate::type_system::types::CoreType;
 use alloc::boxed::Box;
 use alloc::format;
@@ -127,6 +129,7 @@ pub fn codegen_if_statement<'context>(
     condition: &Expr,
     then_branch: &Stmt,
     else_branch: Option<&Stmt>,
+    branch_donors: &[&str],
 ) -> Result<(), CodegenError> {
     let condition_value =
         codegen_expression(codegen_context, env, condition, Some(&CoreType::Boolean))?;
@@ -151,7 +154,7 @@ pub fn codegen_if_statement<'context>(
     let _then_scope_depth = env.enter_scope();
     let applied_refinement =
         apply_variant_refinement(codegen_context, env, refinement_request.as_ref())?;
-    codegen_statement(codegen_context, env, then_branch)?;
+    codegen_statement_on_edge(codegen_context, env, then_branch, branch_donors)?;
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {
             cleanup_scopes_to_depth_with_malloc_string_release(
@@ -174,7 +177,7 @@ pub fn codegen_if_statement<'context>(
     codegen_context.builder.position_at_end(else_block);
     let _else_scope_depth = env.enter_scope();
     if let Some(stmt) = else_branch {
-        codegen_statement(codegen_context, env, stmt)?;
+        codegen_statement_on_edge(codegen_context, env, stmt, branch_donors)?;
     }
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {
@@ -357,137 +360,41 @@ pub fn codegen_loop_statement<'context>(
             ref body,
             ..
         } => {
-            let (iterable_ptr, iterable_length, element_core_type) = match *iterable {
-                Expr::Identifier { ref name, .. } => {
-                    let (array_value, element_core_type) = if let Some(binding) =
-                        env.variables.get(name).cloned()
-                    {
-                        match binding.core_type.clone() {
-                            CoreType::Array(element_core_type) => (crate::codegen::expressions_array::load_array_payload_ptr_from_binding(codegen_context, env, name, binding)?, element_core_type),
-                            _ => return Err(CodegenError::new(format!("for loop iterable '{name}' is not an array"))),
-                        }
-                    } else if let Some(accessor_binding) = env.value_accessors.get(name).cloned() {
-                        let CoreType::Array(element_core_type) = accessor_binding.core_type else {
-                            return Err(CodegenError::new(format!(
-                                "for loop iterable '{name}' is not an array"
-                            )));
-                        };
-                        let array_result = super::expressions::codegen_identifier(
-                            codegen_context,
-                            env,
-                            name,
-                            None,
-                        )?;
-                        (
-                            crate::codegen::expressions_array::cast_array_payload_to_i8_ptr(
-                                codegen_context,
-                                env,
-                                array_result.into_pointer_value(),
-                                name,
-                            )?,
-                            element_core_type,
-                        )
-                    } else {
-                        return Err(CodegenError::new(format!(
-                            "unknown array variable '{name}' in for loop"
-                        )));
-                    };
-                    let array_ptr =
-                        crate::codegen::expressions_array::load_array_data_ptr_for_element_type(
-                            codegen_context,
-                            env,
-                            array_value,
-                            &element_core_type,
-                            "for.iterable",
-                        )?;
-                    let array_length =
-                        crate::codegen::expressions_array::load_array_length_from_value(
-                            codegen_context,
-                            env,
-                            array_value,
-                            "for.iterable",
-                        )?;
-                    (array_ptr, array_length, element_core_type)
-                }
-                Expr::Array { ref elements, .. } => {
-                    let element_core_type = Box::new(elements.first().map_or(
-                        CoreType::Int64,
-                        |first| match *first {
-                            Expr::Literal {
-                                value: crate::ast::LiteralValue::Float(_),
-                                ..
-                            } => CoreType::Float64,
-                            Expr::Literal {
-                                value: crate::ast::LiteralValue::String(_),
-                                ..
-                            } => CoreType::String,
-                            Expr::Literal {
-                                value: crate::ast::LiteralValue::Boolean(_),
-                                ..
-                            } => CoreType::Boolean,
-                            _ => CoreType::Int64,
-                        },
-                    ));
-                    let iterable_value = codegen_expression(
-                        codegen_context,
-                        env,
-                        iterable,
-                        Some(&CoreType::Array(element_core_type.clone())),
-                    )?;
-                    (
-                        iterable_value.into_pointer_value(),
-                        codegen_context.context.i64_type().const_int(
-                            u64::try_from(elements.len()).map_err(|conversion_error| {
-                                CodegenError::new(format!(
-                                    "for loop iterable length conversion failed: {conversion_error}"
-                                ))
-                            })?,
-                            false,
-                        ),
-                        element_core_type,
-                    )
-                }
-                _ => {
-                    let Some(CoreType::Array(element_core_type)) =
-                        crate::codegen::expressions_array::infer_expression_core_type(
-                            env, iterable,
-                        )
-                    else {
-                        return Err(CodegenError::new(String::from(
-                            "for loop iterable must lower to an array expression",
-                        )));
-                    };
-                    let iterable_value = codegen_expression(
-                        codegen_context,
-                        env,
-                        iterable,
-                        Some(&CoreType::Array(element_core_type.clone())),
-                    )?;
-                    let array_value =
-                        crate::codegen::expressions_array::cast_array_payload_to_i8_ptr(
-                            codegen_context,
-                            env,
-                            iterable_value.into_pointer_value(),
-                            "for.iterable.expr",
-                        )?;
-                    let array_length =
-                        crate::codegen::expressions_array::load_array_length_from_value(
-                            codegen_context,
-                            env,
-                            array_value,
-                            "for.iterable.expr",
-                        )?;
-                    let array_ptr =
-                        crate::codegen::expressions_array::load_array_data_ptr_for_element_type(
-                            codegen_context,
-                            env,
-                            array_value,
-                            element_core_type.as_ref(),
-                            "for.iterable.expr",
-                        )?;
-                    (array_ptr, array_length, element_core_type)
-                }
+            use crate::codegen::expressions_array::{
+                load_array_data_ptr_for_element_type, load_array_length_from_value,
             };
+            let iterable_type = crate::codegen::statements::inference::infer_core_type_from_expr(
+                codegen_context,
+                env,
+                iterable,
+            );
+            let CoreType::Array(ref element_core_type) = iterable_type else {
+                return Err(CodegenError::new(
+                    "for loop iterable must lower to an array expression",
+                ));
+            };
+            let _iterable_scope = env.enter_scope();
+            let value = codegen_expression(codegen_context, env, iterable, Some(&iterable_type))?;
+            let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, iterable);
+            // Read a snapshot: mutating the source slot in the body cannot
+            // invalidate the captured payload, length, or element storage.
+            crate::codegen::binding_store::hold_managed_initializer(
+                codegen_context,
+                env,
+                &iterable_type,
+                value,
+                borrowed,
+            )?;
+            let payload = value.into_pointer_value();
+            let iterable_ptr = load_array_data_ptr_for_element_type(
+                codegen_context,
+                env,
+                payload,
+                element_core_type,
+                "for.iterable",
+            )?;
+            let iterable_length =
+                load_array_length_from_value(codegen_context, env, payload, "for.iterable")?;
 
             let index_alloca = codegen_context.builder.build_alloca(
                 codegen_context.context.i64_type(),
@@ -548,7 +455,8 @@ pub fn codegen_loop_statement<'context>(
                 .builder
                 .build_alloca(element_value.get_type(), variable.as_str())?;
 
-            let previous_binding = env.variables.insert(
+            env.prepare_binding_shadow(variable);
+            env.variables.insert(
                 variable.clone(),
                 VariableBinding {
                     alloca: iteration_alloca,
@@ -559,7 +467,10 @@ pub fn codegen_loop_statement<'context>(
                 },
             );
             let iteration_binding_requires_cleanup =
-                crate::codegen::expressions_array::requires_rc_runtime_hooks(&element_core_type);
+                crate::codegen::binding_store::binding_requires_rc_cleanup(
+                    codegen_context,
+                    element_core_type,
+                );
             env.register_scope_binding(variable.as_str());
             initialize_binding_value(
                 codegen_context,
@@ -576,34 +487,24 @@ pub fn codegen_loop_statement<'context>(
                 body.as_ref(),
                 increment,
                 exit,
-                env.current_scope_depth(),
-                &[],
-                &[],
-            )?;
-
-            let iteration_cleanup_skips = if iteration_binding_requires_cleanup {
-                Vec::new()
-            } else {
-                vec![variable.clone()]
-            };
-            cleanup_scopes_to_depth_with_malloc_string_release(
-                codegen_context,
-                env,
                 loop_scope_depth,
-                iteration_cleanup_skips.as_slice(),
+                &[],
+                &[],
             )?;
-            if let Some(previous) = previous_binding {
-                env.variables.insert(variable.clone(), previous);
-            } else {
-                let _removed = env.variables.remove(variable);
-            }
 
-            if let Some(current_block) = codegen_context.builder.get_insert_block() {
-                if current_block.get_terminator().is_none() {
-                    let _to_increment = codegen_context
-                        .builder
-                        .build_unconditional_branch(increment)?;
-                }
+            if codegen_context
+                .builder
+                .get_insert_block()
+                .is_some_and(|block| block.get_terminator().is_none())
+            {
+                env.exit_scope_cleanup(codegen_context, &[])?;
+                let _to_increment = codegen_context
+                    .builder
+                    .build_unconditional_branch(increment)?;
+            } else {
+                // Break, continue, and return clean this iteration on their
+                // own edge; only restore the compiler's lexical environment.
+                unwind_scope_without_cleanup(env);
             }
 
             codegen_context.builder.position_at_end(increment);
@@ -622,7 +523,7 @@ pub fn codegen_loop_statement<'context>(
             let _back_to_header = codegen_context.builder.build_unconditional_branch(header)?;
 
             codegen_context.builder.position_at_end(exit);
-            Ok(())
+            env.exit_scope_cleanup(codegen_context, &[])
         }
         _ => Err(CodegenError::new(String::from("expected loop statement"))),
     }
@@ -691,15 +592,25 @@ pub fn codegen_return_statement<'context>(
     env: &mut CodegenEnv<'context>,
     values: &[LabeledValue],
 ) -> Result<(), CodegenError> {
+    codegen_return_statement_reusing(codegen_context, env, values, ReuseSources::default())
+}
+
+/// Emit a return with the dead owners available to its allocation operands.
+pub(super) fn codegen_return_statement_reusing<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    values: &[LabeledValue],
+    reuse: ReuseSources<'_, '_>,
+) -> Result<(), CodegenError> {
     if let Some(error_return_type) = current_error_return_type(codegen_context)? {
         return codegen_error_aware_return_statement(
             codegen_context,
             env,
             values,
             error_return_type,
+            reuse,
         );
     }
-    let transferred_names = collect_transferred_return_identifier_names(values);
     if values.is_empty() {
         cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
         let _ret = codegen_context.emit_application_return(None)?;
@@ -711,26 +622,13 @@ pub fn codegen_return_statement<'context>(
     } else {
         current_return_core_types(codegen_context, current_function(codegen_context)?)
     };
-    if values.len() == 1 {
-        let value = codegen_expression(
-            codegen_context,
-            env,
-            &values[0].value,
-            expected_return_types.first(),
-        )?;
+    let (lowered, transferred_names) =
+        lower_return_operands(codegen_context, env, values, &expected_return_types, reuse)?;
+    if let &[value] = lowered.as_slice() {
         if value.is_struct_value() && value.into_struct_value().get_type().count_fields() == 0 {
             cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
             let _ret = codegen_context.emit_application_return(None)?;
             return Ok(());
-        }
-        if expected_return_types.first() == Some(&CoreType::String) {
-            retain_string_return_value_if_needed(
-                codegen_context,
-                env,
-                &values[0].value,
-                value,
-                &transferred_names,
-            )?;
         }
         cleanup_return_scopes_preserving_codegen_env(
             codegen_context,
@@ -739,29 +637,6 @@ pub fn codegen_return_statement<'context>(
         )?;
         let _ret = codegen_context.emit_application_return(Some(value))?;
         return Ok(());
-    }
-    let lowered = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            codegen_expression(
-                codegen_context,
-                env,
-                &value.value,
-                expected_return_types.get(index),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    for (index, value) in lowered.iter().enumerate() {
-        if expected_return_types.get(index) == Some(&CoreType::String) {
-            retain_string_return_value_if_needed(
-                codegen_context,
-                env,
-                &values[index].value,
-                *value,
-                &transferred_names,
-            )?;
-        }
     }
     let aggregate_type = codegen_context.context.struct_type(
         lowered
@@ -798,6 +673,7 @@ fn codegen_error_aware_return_statement<'context>(
     env: &mut CodegenEnv<'context>,
     values: &[LabeledValue],
     error_return_type: StructType<'context>,
+    reuse: ReuseSources<'_, '_>,
 ) -> Result<(), CodegenError> {
     if values.is_empty() {
         let aggregate = build_void_success_aggregate(codegen_context)?;
@@ -861,32 +737,13 @@ fn codegen_error_aware_return_statement<'context>(
         }
     }
 
-    let transferred_names = collect_transferred_return_identifier_names(values);
-    let expected_success_types = current_error_success_core_types(error_return_type);
-    let lowered = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            codegen_expression(
-                codegen_context,
-                env,
-                &value.value,
-                expected_success_types.get(index),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    for (index, value) in lowered.iter().enumerate() {
-        if expected_success_types.get(index) == Some(&CoreType::String) {
-            retain_string_return_value_if_needed(
-                codegen_context,
-                env,
-                &values[index].value,
-                *value,
-                &transferred_names,
-            )?;
-        }
-    }
+    let expected_success_types = env
+        .current_function_return_types
+        .last()
+        .cloned()
+        .unwrap_or_else(|| current_error_success_core_types(error_return_type));
+    let (lowered, transferred_names) =
+        lower_return_operands(codegen_context, env, values, &expected_success_types, reuse)?;
 
     let success_value = if lowered.len() == 1 {
         let value = lowered[0];

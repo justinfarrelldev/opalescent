@@ -10,6 +10,62 @@ use inkwell::IntPredicate;
 use inkwell::context::Context;
 
 #[test]
+fn native_callee_retains_owned_nominals_and_weak_handles_but_only_loads_borrows() {
+    let llvm = Context::create();
+    let codegen = CodegenContext::new(&llvm, "native_managed_parameters");
+    codegen.set_managed_nominals(core::iter::once("Payload".to_owned()).collect());
+    let (parameters, body) = function(
+        "let inspect = f(payload: Payload, handle: Weak<Payload>, ref values: int64[]): int64 =>\n    return values.length\n",
+    );
+    let nominal = CoreType::Generic {
+        name: "Payload".to_owned(),
+        type_args: Vec::new(),
+    };
+    let signature = CoreType::Function {
+        generic_params: Vec::new(),
+        parameters: vec![
+            nominal.clone(),
+            CoreType::Generic {
+                name: "Weak".to_owned(),
+                type_args: vec![nominal],
+            },
+            CoreType::Array(Box::new(CoreType::Int64)),
+        ],
+        return_types: vec![CoreType::Int64],
+        error_types: Vec::new(),
+    };
+    let mut env = CodegenEnv::new(false);
+    super::native_declarations::emit_source_function(
+        &codegen,
+        &mut env,
+        "inspect",
+        &parameters,
+        &signature,
+        &body,
+    )
+    .expect("native managed parameter ABI");
+    codegen
+        .module
+        .verify()
+        .expect("verify borrowed address and RC ownership IR");
+    let ir = codegen.module.print_to_string().to_string();
+    assert_eq!(
+        ir.matches("call void @opal_rc_inc").count(),
+        2,
+        "retain only the two owned parameters: {ir}"
+    );
+    assert_eq!(
+        ir.matches("call void @opal_rc_dec").count(),
+        2,
+        "release the same two parameters: {ir}"
+    );
+    assert!(
+        ir.contains("borrow.address.load") && ir.contains("i8** %borrow.address.load"),
+        "load the borrowed address and then the caller's value: {ir}"
+    );
+}
+
+#[test]
 fn compiled_native_reference_parameters_update_the_callers_original_binding() {
     exercise(
         "let caller = f(): int64 =>\n    let mutable original: int64 = 41\n    increment(mutable ref original)\n    return original\n",

@@ -3,19 +3,17 @@
 extern crate alloc;
 
 use crate::ast::{ConstructorField, Expr};
-use crate::codegen::binding_store::initialize_binding_value;
+use crate::codegen::binding_store::value_expr_is_borrowed;
+use crate::codegen::binding_store::{binding_requires_rc_cleanup, initialize_binding_value};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::statements::unwind_scope_without_cleanup;
-use crate::codegen::string_ownership::{
-    retain_string_for_expr_boundary, string_expr_needs_retain_at_ownership_boundary,
-};
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
 use inkwell::values::BasicValueEnum;
 
-/// Evaluate fields in layout order. Hold array references in a provisional
+/// Evaluate fields in layout order. Hold managed references in a provisional
 /// scope until all initializers succeed, then transfer them to the product.
 /// A return or native-abort edge in a later initializer cleans up that scope.
 pub(super) fn lower_product_fields<'context>(
@@ -30,7 +28,7 @@ pub(super) fn lower_product_fields<'context>(
         .map(|field| (field.name.as_str(), &field.value))
         .collect::<BTreeMap<_, _>>();
     let mut values = Vec::with_capacity(layout.len());
-    env.scope_stack.push(Vec::new());
+    let _provisional_scope = env.enter_scope();
     for field in layout {
         let (field_name, field_type) = (&field.0, &field.1);
         let expr = field_map.get(field_name.as_str()).copied().ok_or_else(|| {
@@ -39,10 +37,8 @@ pub(super) fn lower_product_fields<'context>(
             ))
         })?;
         let value = codegen_expression(context, env, expr, Some(field_type))?;
-        match *field_type {
-            CoreType::String => retain_string_for_expr_boundary(context, env, expr, value)?,
-            CoreType::Array(_) => own_array_field(context, env, field_type, expr, value)?,
-            _ => {}
+        if binding_requires_rc_cleanup(context, field_type) {
+            own_managed_field(context, env, field_type, expr, value)?;
         }
         values.push(value);
     }
@@ -50,16 +46,29 @@ pub(super) fn lower_product_fields<'context>(
     Ok(values)
 }
 
-/// Retain a borrowed array once; take over an owned expression's reference.
+/// Retain a borrowed value once; take over an owned expression's reference.
 /// Register either form for release if construction does not complete.
-pub(super) fn own_array_field<'context>(
+pub(super) fn own_managed_field<'context>(
     context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     field_type: &CoreType,
     expr: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    let name = env.next_name("adt.array.field");
+    let retain = value_expr_is_borrowed(env, expr);
+    let _owner = hold_managed_field(context, env, field_type, value, retain)?;
+    Ok(())
+}
+
+/// Keep an initialized field (or a temporary receiver) alive until construction finishes.
+pub(super) fn hold_managed_field<'context>(
+    context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    field_type: &CoreType,
+    value: BasicValueEnum<'context>,
+    retain: bool,
+) -> Result<String, CodegenError> {
+    let name = env.next_name("adt.managed.field");
     let alloca = context.builder.build_alloca(value.get_type(), &name)?;
     env.variables.insert(
         name.clone(),
@@ -72,14 +81,6 @@ pub(super) fn own_array_field<'context>(
         },
     );
     env.register_scope_binding(&name);
-    // The same syntactic boundary classifies borrowed arrays and strings for
-    // these initializers: identifiers and projections are not fresh owners.
-    initialize_binding_value(
-        context,
-        env,
-        &name,
-        value,
-        "adt.array.field.init",
-        string_expr_needs_retain_at_ownership_boundary(expr),
-    )
+    initialize_binding_value(context, env, &name, value, "adt.managed.field.init", retain)?;
+    Ok(name)
 }

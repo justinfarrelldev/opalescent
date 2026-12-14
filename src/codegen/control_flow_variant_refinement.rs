@@ -3,6 +3,9 @@
 extern crate alloc;
 
 use crate::ast::{BinaryOp, Expr};
+use crate::codegen::binding_store::{
+    binding_requires_rc_cleanup, retain_new_binding_value_if_needed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
@@ -21,7 +24,6 @@ pub(super) struct VariantRefinementRequest {
 
 pub(super) struct AppliedVariantRefinement<'context> {
     narrowed_identifier: Option<(String, VariableBinding<'context>)>,
-    payload_binding: Option<(String, Option<VariableBinding<'context>>)>,
 }
 
 fn variant_type_expression_name(env: &CodegenEnv<'_>, expr: &Expr) -> Option<String> {
@@ -103,7 +105,6 @@ pub(super) fn apply_variant_refinement<'context>(
 
     let mut applied = AppliedVariantRefinement {
         narrowed_identifier: None,
-        payload_binding: None,
     };
 
     if let Some(identifier) = &request.narrowed_identifier {
@@ -116,7 +117,6 @@ pub(super) fn apply_variant_refinement<'context>(
     }
 
     if let Some(payload_binding) = &request.payload_binding {
-        let previous_payload = env.variables.get(payload_binding.as_str()).cloned();
         let payload_alloca = if let Some(identifier) = &request.narrowed_identifier {
             env.variables
                 .get(identifier.as_str())
@@ -124,8 +124,20 @@ pub(super) fn apply_variant_refinement<'context>(
         } else {
             None
         };
-        let payload_alloca = if let Some(alloca) = payload_alloca {
-            alloca
+        let payload_alloca = if let Some(slot) = payload_alloca {
+            if binding_requires_rc_cleanup(codegen_context, &variant_core_type) {
+                let value = codegen_context
+                    .builder
+                    .build_load(slot, "refinement.owner.load")?;
+                retain_new_binding_value_if_needed(codegen_context, &variant_core_type, value)?;
+                let alloca = codegen_context
+                    .builder
+                    .build_alloca(value.get_type(), "refinement.owner")?;
+                codegen_context.builder.build_store(alloca, value)?;
+                alloca
+            } else {
+                slot
+            }
         } else {
             let llvm_type = core_type_to_llvm(codegen_context.context, &variant_core_type);
             let alloca = codegen_context
@@ -135,6 +147,7 @@ pub(super) fn apply_variant_refinement<'context>(
             let _store = codegen_context.builder.build_store(alloca, value)?;
             alloca
         };
+        env.prepare_binding_shadow(payload_binding);
         env.variables.insert(
             payload_binding.clone(),
             VariableBinding {
@@ -146,7 +159,6 @@ pub(super) fn apply_variant_refinement<'context>(
             },
         );
         env.register_scope_binding(payload_binding.as_str());
-        applied.payload_binding = Some((payload_binding.clone(), previous_payload));
     }
 
     Ok(Some(applied))
@@ -159,13 +171,6 @@ pub(super) fn restore_variant_refinement<'context>(
     let Some(applied) = applied else {
         return;
     };
-    if let Some((payload_name, previous_payload)) = applied.payload_binding {
-        if let Some(previous) = previous_payload {
-            env.variables.insert(payload_name, previous);
-        } else {
-            env.variables.remove(payload_name.as_str());
-        }
-    }
     if let Some((name, previous)) = applied.narrowed_identifier {
         env.variables.insert(name, previous);
     }
