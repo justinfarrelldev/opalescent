@@ -276,6 +276,8 @@ fn build_process_control_helper(temp_dir: &Path) -> Result<PathBuf, String> {
         .arg("-std=gnu11")
         .arg("-I.")
         .arg("runtime/opal_error.c")
+        .arg("runtime/opal_string.c")
+        .arg("runtime/opal_rc.c")
         .arg("runtime/opal_system.c")
         .arg(&helper_c)
         .arg("-o")

@@ -1,0 +1,19 @@
+let size = f(values: int64[]): int64 =>
+    return values.length
+
+let borrowed_size = f(ref values: int64[]): int64 =>
+    return values.length
+
+##
+  Description: Check that only literal arguments allocate, not borrowed buffers.
+##
+entry main = f(args: string[]): void =>
+    let values: int64[] = [1]
+    let mutable total: int64 = 0
+    let mutable i: int64 = 0
+    while i < 1000:
+        total = total + size([1]) + borrowed_size(ref values)
+        i = i + 1
+        if (i % 250) is 0:
+            print(total)
+    return void

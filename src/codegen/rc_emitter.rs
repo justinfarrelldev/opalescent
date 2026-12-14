@@ -196,7 +196,21 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
                 "opal_rc_alloc returned no value",
             ))
         })?;
-        Ok(returned.into_pointer_value())
+        let payload = returned.into_pointer_value();
+        self.require_allocation(payload)?;
+        Ok(payload)
+    }
+
+    /// Infallible language operations must not observe a null allocation.
+    pub(crate) fn require_allocation(
+        &self,
+        ptr: PointerValue<'context>,
+    ) -> Result<(), CodegenError> {
+        let guard = self.declare_or_get("opal_require_allocation");
+        let _call = self
+            .builder
+            .build_call(guard, &[ptr.into()], "allocation.checked")?;
+        Ok(())
     }
 
     /// Cast a pointer value to `i8*` for C ABI compatibility.

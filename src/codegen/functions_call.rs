@@ -17,8 +17,7 @@ use crate::codegen::expressions_array::{
     materialize_owned_runtime_array_from_raw_elements,
 };
 use crate::codegen::monomorphization::ensure_monomorphized_function_declaration;
-use crate::codegen::scope_tracker::runtime_returns_owned_string;
-use crate::codegen::string_ownership::adopt_string_call_result_if_needed;
+use crate::codegen::string_ownership::adopt_runtime_result;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
 use alloc::format;
@@ -484,7 +483,7 @@ pub fn codegen_call_expression<'context>(
 
         let call_args = lowered_args;
 
-        let mut call_result = if codegen_context.native_function_outcome(function).is_some() {
+        let call_result = if codegen_context.native_function_outcome(function).is_some() {
             native::lower_native_call(
                 codegen_context,
                 env,
@@ -513,12 +512,6 @@ pub fn codegen_call_expression<'context>(
                 .get(name.as_str())
                 .cloned()
                 .unwrap_or_else(|| name.clone());
-            call_result = adopt_string_call_result_if_needed(
-                codegen_context,
-                env,
-                call_result,
-                runtime_returns_owned_string(runtime_name.as_str()),
-            )?;
             let direct_runtime_boolean = matches!(
                 runtime_name.as_str(),
                 "environment_variable_exists"
@@ -544,6 +537,9 @@ pub fn codegen_call_expression<'context>(
         Ok(call_result)
     })();
 
+    // Direct, aggregate and sret dispatch all cross the same C boundary.
+    let call_result =
+        call_result.and_then(|value| adopt_runtime_result(codegen_context, env, value, function));
     let cleanup_result = cleanup_call_argument_temporaries(
         codegen_context,
         env,
@@ -887,6 +883,11 @@ pub fn codegen_guard_expression<'context>(
                         transfer_variant.as_str(),
                     )?;
                 }
+                super::string_ownership::emit_string_release_pointer(
+                    codegen_context,
+                    error_ptr,
+                    "guard.error.drop",
+                )?;
                 let raw_else_value = codegen_expression(codegen_context, env, expr, expected_type)?;
                 let else_value = normalize_guard_success_value_for_core_type(
                     codegen_context,
@@ -956,8 +957,6 @@ pub fn codegen_guard_expression<'context>(
 #[doc = "Resolve the called function value for identifier or lambda callees."]
 #[expect(
     clippy::too_many_lines,
-    clippy::arithmetic_side_effects,
-    clippy::uninlined_format_args,
     clippy::pattern_type_mismatch,
     reason = "Lambda body codegen requires complex parameter/capture binding and body generation"
 )]
@@ -1083,50 +1082,38 @@ fn resolve_callee_function<'context>(
                 .append_basic_block(function, "entry");
             codegen_context.builder.position_at_end(entry);
 
-            // Bind parameters to allocas
-            let args: Vec<_> = function.get_params().into_iter().collect();
-            let mut shadowed_bindings: Vec<(String, Option<VariableBinding<'context>>)> =
-                Vec::new();
-            for (i, param) in params.iter().enumerate() {
-                let param_value = args[i];
+            // Captures follow explicit parameters in the callback ABI. Both
+            // are borrowed for this invocation and restore any hidden slot.
+            let names = params
+                .iter()
+                .map(|param| &param.name)
+                .chain(captured_variables);
+            let mut shadowed_bindings = Vec::new();
+            for ((name, core_type), value) in names.zip(parameter_types).zip(function.get_params())
+            {
                 let alloca = codegen_context
                     .builder
-                    .build_alloca(param_value.get_type(), &param.name)?;
-                codegen_context.builder.build_store(alloca, param_value)?;
-                let previous_binding = env.variables.insert(
-                    param.name.clone(),
+                    .build_alloca(value.get_type(), name)?;
+                codegen_context.builder.build_store(alloca, value)?;
+                let previous = env.variables.insert(
+                    name.clone(),
                     VariableBinding {
                         alloca,
-                        core_type: parameter_types[i].clone(),
+                        core_type,
                         length: None,
                         capacity: None,
                         is_mutable: false,
                     },
                 );
-                shadowed_bindings.push((param.name.clone(), previous_binding));
+                shadowed_bindings.push((name.clone(), previous));
             }
 
-            // Bind captured variables to allocas
-            for (i, capture) in captured_variables.iter().enumerate() {
-                let capture_value = args[params.len() + i];
-                let alloca = codegen_context
-                    .builder
-                    .build_alloca(capture_value.get_type(), &format!("capture_{}", capture))?;
-                codegen_context.builder.build_store(alloca, capture_value)?;
-                let previous_binding = env.variables.insert(
-                    capture.clone(),
-                    VariableBinding {
-                        alloca,
-                        core_type: parameter_types[params.len() + i].clone(),
-                        length: None,
-                        capacity: None,
-                        is_mutable: false,
-                    },
-                );
-                shadowed_bindings.push((capture.clone(), previous_binding));
-            }
-
-            // Codegen lambda body with isolated loop stack so nested lambdas never inherit outer loop targets.
+            // A callback receives borrowed arguments, but returns an owned
+            // result. Never let a block return unwind the caller's frames.
+            let outer_frames = core::mem::take(&mut env.scope_stack);
+            let _depth = env.enter_scope();
+            env.current_function_return_types
+                .push(return_core_types.clone());
             let codegen_result: Result<(), CodegenError> =
                 env.with_loop_isolated(|env| match body {
                     crate::ast::LambdaBody::Expression(expr) => {
@@ -1134,8 +1121,19 @@ fn resolve_callee_function<'context>(
                             codegen_context,
                             env,
                             expr,
-                            None,
+                            return_core_types.first(),
                         )?;
+                        if let Some(ty) = return_core_types.first() {
+                            use super::binding_store::{
+                                Ownership, result_ownership, retain_new_binding_value_if_needed,
+                            };
+                            if result_ownership(codegen_context, env, expr, ty)
+                                == Ownership::Borrowed
+                            {
+                                retain_new_binding_value_if_needed(codegen_context, ty, result)?;
+                            }
+                        }
+                        env.exit_scope_cleanup(codegen_context, &[])?;
                         codegen_context.emit_application_return(Some(result))?;
                         Ok(())
                     }
@@ -1155,6 +1153,8 @@ fn resolve_callee_function<'context>(
                     }
                 });
 
+            env.scope_stack = outer_frames;
+            env.current_function_return_types.pop();
             for (binding_name, previous_binding) in shadowed_bindings.into_iter().rev() {
                 if let Some(binding) = previous_binding {
                     env.variables.insert(binding_name, binding);

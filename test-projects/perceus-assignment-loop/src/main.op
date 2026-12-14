@@ -1,0 +1,18 @@
+import string_trim_whitespace from standard
+
+##
+  Description: Replace owned text through interpolation and propagation in the same scope.
+##
+entry main = f(args: string[]): void errors AllocationFailureError =>
+    let mutable text = 'start'
+    let mutable trimmed = 'start'
+    let mutable i: int64 = 0
+    while i < 1000:
+        text = 'index={i}'
+        trimmed = propagate string_trim_whitespace(' hello ')
+        i = i + 1
+        if (i % 250) is 0:
+            print(i)
+    print(text)
+    print(trimmed)
+    return void

@@ -181,6 +181,11 @@ pub(super) fn codegen_array_zip_call<'context>(
             &env.next_name("zip.pair.second"),
         )?
         .into_struct_value();
+    crate::codegen::binding_store::retain_new_binding_value_if_needed(
+        codegen_context,
+        &pair_core_type,
+        pair_value.into(),
+    )?;
     // SAFETY: the destination buffer is allocated with `zipped_length` slots, and the loop guard keeps the write index in bounds.
     let destination_slot = unsafe {
         codegen_context.builder.build_in_bounds_gep(

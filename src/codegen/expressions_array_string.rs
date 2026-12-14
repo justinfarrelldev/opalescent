@@ -3,12 +3,16 @@
 //! Arrays store raw element payloads, so string arrays need dedicated drop hooks
 //! that release each managed string value before the array payload is reclaimed.
 
+use crate::codegen::binding_store::{inline_fields, visit_fields};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::CodegenEnv;
 use crate::codegen::expressions_array::declare_or_get_drop_child;
+use crate::type_system::types::CoreType;
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
+use inkwell::types::BasicType;
+use inkwell::values::BasicValueEnum;
 use inkwell::values::{FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
@@ -41,21 +45,33 @@ pub(crate) fn free_owned_raw_string_array<'context>(
 pub(crate) fn declare_or_get_string_array_drop_children_fn<'context>(
     codegen_context: &CodegenContext<'context>,
 ) -> Result<FunctionValue<'context>, CodegenError> {
-    declare_array_drop_callback(codegen_context, "opal_array_drop_strings", true)
+    declare_array_drop_callback(
+        codegen_context,
+        "opal_array_drop_strings",
+        &CoreType::String,
+    )
 }
 
 /// Declare the array callback that queues ordinary RC children.
 pub(crate) fn declare_or_get_array_drop_children_fn<'context>(
     codegen_context: &CodegenContext<'context>,
+    ty: &CoreType,
 ) -> Result<FunctionValue<'context>, CodegenError> {
-    declare_array_drop_callback(codegen_context, "opal_array_drop_children", false)
+    if inline_fields(ty).is_some() {
+        return declare_array_drop_callback(
+            codegen_context,
+            &format!("opal_array_drop_inline.{ty}"),
+            ty,
+        );
+    }
+    declare_array_drop_callback(codegen_context, "opal_array_drop_children", ty)
 }
 
 /// The loop and work-list ABI are the same for strings and all other RC children.
 fn declare_array_drop_callback<'context>(
     codegen_context: &CodegenContext<'context>,
     symbol: &str,
-    string_elements: bool,
+    element: &CoreType,
 ) -> Result<FunctionValue<'context>, CodegenError> {
     let module = &codegen_context.module;
     if let Some(existing_function) = module.get_function(symbol) {
@@ -74,8 +90,13 @@ fn declare_array_drop_callback<'context>(
     let stack_top = get_pointer_param(drop_function, 2, symbol)?;
     let stack_cap = get_pointer_param(drop_function, 3, symbol)?;
     let (length_value, typed_data_ptr) =
-        load_drop_array_state(codegen_context, array_payload, "array.drop")?;
-    let drop_child_fn = declare_or_get_drop_child(codegen_context, string_elements);
+        load_drop_array_state(codegen_context, array_payload, element, "array.drop")?;
+    let element_ty = super::types::core_type_to_llvm(codegen_context.context, element);
+    let typed_data_ptr = codegen_context.builder.build_pointer_cast(
+        typed_data_ptr,
+        element_ty.ptr_type(AddressSpace::default()),
+        "drop.elements",
+    )?;
     let (index_alloca, loop_block, body_block, exit_block) =
         create_drop_loop_blocks(codegen_context, drop_function, "array.drop")?;
     let index_value = emit_drop_loop_condition(
@@ -93,7 +114,7 @@ fn declare_array_drop_callback<'context>(
         codegen_context,
         typed_data_ptr,
         index_value,
-        drop_child_fn,
+        element,
         stack,
         stack_top,
         stack_cap,
@@ -149,6 +170,7 @@ fn get_pointer_param<'context>(
 fn load_drop_array_state<'context>(
     codegen_context: &CodegenContext<'context>,
     array_payload: PointerValue<'context>,
+    element: &CoreType,
     name_prefix: &str,
 ) -> Result<(IntValue<'context>, PointerValue<'context>), CodegenError> {
     let context = codegen_context.context;
@@ -165,14 +187,12 @@ fn load_drop_array_state<'context>(
         .basic()
         .expect("opal_array_len should return value")
         .into_int_value();
+    let (_, alignment) = super::expressions_array::array_element_layout(codegen_context, element)?;
     let data_ptr = codegen_context
         .builder
         .build_call(
             data_fn,
-            &[
-                array_payload.into(),
-                context.i64_type().const_int(8, false).into(),
-            ],
+            &[array_payload.into(), alignment.into()],
             &format!("{name_prefix}.data"),
         )?
         .try_as_basic_value()
@@ -253,7 +273,7 @@ fn emit_rc_child_drop_body<'context>(
     codegen_context: &CodegenContext<'context>,
     typed_data_ptr: PointerValue<'context>,
     index_value: IntValue<'context>,
-    drop_child_fn: FunctionValue<'context>,
+    element: &CoreType,
     stack: PointerValue<'context>,
     stack_top: PointerValue<'context>,
     stack_cap: PointerValue<'context>,
@@ -269,10 +289,36 @@ fn emit_rc_child_drop_body<'context>(
     };
     let child_value = codegen_context
         .builder
-        .build_load(element_slot, "array.drop.child")?
-        .into_pointer_value();
+        .build_load(element_slot, "array.drop.child")?;
+    enqueue_child(
+        codegen_context,
+        element,
+        child_value,
+        stack,
+        stack_top,
+        stack_cap,
+    )
+}
+
+/// Inline records have no header: queue each owned leaf on the same worklist.
+pub(crate) fn enqueue_child<'ctx>(
+    codegen_context: &CodegenContext<'ctx>,
+    ty: &CoreType,
+    child_value: BasicValueEnum<'ctx>,
+    stack: PointerValue<'ctx>,
+    stack_top: PointerValue<'ctx>,
+    stack_cap: PointerValue<'ctx>,
+) -> Result<(), CodegenError> {
+    if let Some(fields) = inline_fields(ty) {
+        return visit_fields(codegen_context, fields, child_value, |child, value| {
+            enqueue_child(codegen_context, child, value, stack, stack_top, stack_cap)
+        });
+    }
     let _: inkwell::values::CallSiteValue = codegen_context.builder.build_call(
-        drop_child_fn,
+        declare_or_get_drop_child(
+            codegen_context,
+            super::binding_store::uses_string_registry(ty),
+        ),
         &[
             child_value.into(),
             stack.into(),

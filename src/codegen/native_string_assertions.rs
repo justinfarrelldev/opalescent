@@ -230,9 +230,7 @@ fn capture<'context>(
         &name,
         value,
         "capture assertion string",
-        crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary(
-            expression,
-        ),
+        crate::codegen::binding_store::value_expr_is_borrowed(env, expression),
     )?;
     Ok(value.into_pointer_value())
 }

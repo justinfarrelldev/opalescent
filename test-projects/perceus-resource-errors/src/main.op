@@ -1,0 +1,41 @@
+import error_cause, path_from, read_contents_sync, read_metadata_sync, list_directory_sync from standard
+import type FilesystemRawReadErrors, FilesystemMetadataErrors, FilesystemListErrors from standard.errors
+
+##
+  Description: Propagate a failed read through the generated error ABI.
+##
+public let missing_read = f(): int64 errors FilesystemRawReadErrors =>
+    guard read_contents_sync(path_from('missing')) into _data else failure =>
+        let _context = 'read failed: {failure}'
+        propagate failure
+    return 0
+
+##
+  Description: Propagate a failed metadata query.
+##
+public let missing_metadata = f(): int64 errors FilesystemMetadataErrors =>
+    let _metadata = propagate read_metadata_sync(path_from('missing'))
+    return 0
+
+##
+  Description: Propagate an error from a call with an array result.
+##
+public let missing_directory = f(): int64 errors FilesystemListErrors =>
+    guard list_directory_sync(path_from('missing')) into _entries else failure =>
+        let _context = 'list failed: {failure}'
+        propagate failure
+    return 0
+
+##
+  Description: Inspect an attached error after its original owner is dropped.
+##
+public let inspect = f(failure: Error): int64 errors ErrorAttachmentAbsentError =>
+    let attached = propagate error_cause(failure)
+    let _message = 'attached: {attached}'
+    return 1
+
+##
+  Description: The C host calls the exported functions and consumes their errors.
+##
+entry main = f(): void =>
+    return void

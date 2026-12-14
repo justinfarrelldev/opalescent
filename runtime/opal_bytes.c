@@ -27,6 +27,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(OPAL_ENABLE_INTERNAL_TESTING)
+#include "opal_test_alloc.h"
+#endif
 
 extern char* opal_string_alloc(uint64_t size);
 
@@ -48,25 +51,26 @@ void opal_runtime_error(const char *message);
  * ------------------------------------------------------------------------ */
 
 static OpalBytes *opal_bytes_allocate(size_t length) {
-  OpalBytes *header = (OpalBytes *)malloc(sizeof(OpalBytes));
+  OpalBytes *header = length > SIZE_MAX - sizeof(OpalBytes) ? NULL :
+      opal_rc_alloc_tracked(sizeof(OpalBytes) + length, NULL, OPAL_RC_DEBUG_COUNTER_BYTES);
   if (header == NULL) {
     opal_runtime_error("out of memory: failed to allocate Bytes header");
     return NULL;
   }
   header->length = length;
-  opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_BYTES);
-  if (length == 0) {
-    header->data = NULL;
-    return header;
-  }
-  header->data = (uint8_t *)malloc(length);
-  if (header->data == NULL) {
-    opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_BYTES);
-    free(header);
-    opal_runtime_error("out of memory: failed to allocate Bytes buffer");
-    return NULL;
-  }
+  header->data = length ? (uint8_t *)(header + 1) : NULL;
   return header;
+}
+
+/* The standalone filesystem C interface transfers a malloc-owned pair. */
+OpalBytes *opal_adopt_file_bytes(OpalBytes *raw) {
+  if (!raw) return NULL;
+  OpalBytes *value = opal_bytes_allocate(raw->length);
+  if (raw->length) memcpy(value->data, raw->data, raw->length);
+  free(raw->data);
+  free(raw);
+  opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_BYTES);
+  return value;
 }
 
 static int opal_bytes_hex_char_to_nibble(char c, uint8_t *out_nibble) {
@@ -219,18 +223,14 @@ BytesResult bytes_from_hex(const char *hex) {
     uint8_t high_nibble = 0;
     uint8_t low_nibble = 0;
     if (!opal_bytes_hex_char_to_nibble(hex[pair_index * 2], &high_nibble)) {
-      free(decoded->data);
-      opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_BYTES);
-      free(decoded);
+      opal_rc_dec(decoded);
       result.error =
           "bytes_from_hex encountered an invalid hexadecimal character";
       return result;
     }
     if (!opal_bytes_hex_char_to_nibble(hex[(pair_index * 2) + 1],
                                        &low_nibble)) {
-      free(decoded->data);
-      opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_BYTES);
-      free(decoded);
+      opal_rc_dec(decoded);
       result.error =
           "bytes_from_hex encountered an invalid hexadecimal character";
       return result;

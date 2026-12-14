@@ -98,6 +98,7 @@ pub(super) fn emit<'ctx>(
     let initialized = outcome
         .completed_application_value(ctx, result)?
         .ok_or_else(|| CodegenError::new("initializer omitted its module value"))?;
+    crate::codegen::binding_store::register_module_root(ctx, core(value)?, initialized)?;
     ctx.builder
         .build_store(cache.as_pointer_value(), initialized)?;
     ctx.builder

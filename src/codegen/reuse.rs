@@ -36,6 +36,41 @@ pub(super) fn local_slot<'context>(
     })
 }
 
+/// Only local slots from this exact frame can be retired. Edge donors from
+/// ancestors remain the responsibility of the enclosing merge. Reuse and
+/// ordinary cleanup both leave a null tombstone after consuming an owner.
+pub(super) fn release_dead_locals<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    names: &[&str],
+) -> Result<(), CodegenError> {
+    use super::binding_store::{binding_requires_rc_cleanup, release_binding_value_if_needed};
+    for &name in names {
+        if !env
+            .scope_stack
+            .last()
+            .is_some_and(|frame| frame.contains(name))
+        {
+            continue;
+        }
+        let Some(binding) = env.variables.get(name) else {
+            continue;
+        };
+        if super::binding_store::inline_fields(&binding.core_type).is_some()
+            || !binding_requires_rc_cleanup(codegen, &binding.core_type)
+        {
+            continue;
+        }
+        let dead = take_eligible_slot(
+            codegen,
+            binding.alloca,
+            super::binding_store::uses_string_registry(&binding.core_type),
+        )?;
+        release_binding_value_if_needed(codegen, &binding.core_type, dead.into(), "last use")?;
+    }
+    Ok(())
+}
+
 /// Leave shared or weak-observed storage owned by its original slot. The
 /// fallback must not shorten a lifetime that later user code can observe.
 pub(super) fn take_eligible_slot<'context>(

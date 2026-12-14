@@ -1,0 +1,9 @@
+##
+    Description: Each loop result owns its own share of the original value.
+##
+entry main = f(): void =>
+    let outer: int64[] = [1, 2]
+    let first, second = loop =>
+        break first: outer, second: (outer)
+    print('{outer.length} {first.length} {second.length}')
+    return void

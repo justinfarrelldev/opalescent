@@ -290,6 +290,12 @@ Generate Markdown docs from a source file:
 ./target/release/opalescent doc test-projects/hello-world/src/main.op
 ```
 
+## Memory management
+
+Opalescent uses single-threaded, non-atomic reference counting. Ordinary values own their data; `ref` and `mutable ref` borrow caller storage without copying it. The compiler can move a last use or recycle compatible, unobserved storage. It releases nested values iteratively and does not collect strong cycles: use `weak_ref` for back edges. See the [memory model](language-spec/requirements/memory-model.md) for lifetime, FFI and hot-reload rules.
+
+On Linux, `bash scripts/array_memory_sanitizer.sh` runs generated programs with allocation checks and unsuppressed leak detection. It requires LLVM, a GNU-compatible linker and Clang with sanitizer support or Valgrind.
+
 ## String ownership and access
 
 Ordinary `string` values are compiler-owned values. Returning a string literal, returning a string parameter, storing a string in a product field or variant payload, reading a string field, and storing strings in arrays are safe without a defensive copy helper. The compiler/runtime retain, transfer, or release managed string storage as needed; static string literals are not freed as heap allocations.

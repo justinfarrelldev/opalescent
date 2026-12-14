@@ -1,0 +1,13 @@
+import clear from standard
+
+##
+    Description: A mutable clear result and shared pop own independent shares.
+##
+entry main = f(): void =>
+    let mutable items: string[] = ['before {1}']
+    let empty = clear(items)
+    items.push('after {2}')
+    let alias = items
+    let popped: string = items.pop()
+    print('{empty.length} {items.length} {alias.length} {popped}')
+    return void

@@ -24,6 +24,46 @@ pub(crate) enum StoreMode {
     TakeOwned,
 }
 
+/// Publish the cache's share only on successful initialization. The root
+/// list owns this share until terminal teardown, separate from accessor reads.
+pub(crate) fn register_module_root<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    ty: &CoreType,
+    value: BasicValueEnum<'ctx>,
+) -> Result<(), CodegenError> {
+    if !binding_requires_rc_cleanup(codegen, ty) {
+        return Ok(());
+    }
+    if let Some(fields) = inline_fields(ty) {
+        return visit_fields(codegen, fields, value, |child, field| {
+            register_module_root(codegen, child, field)
+        });
+    }
+    let symbol = if uses_string_registry(ty) {
+        "opal_string_register_module_root"
+    } else {
+        "opal_rc_register_module_root"
+    };
+    let function = codegen.module.get_function(symbol).unwrap_or_else(|| {
+        let pointer = codegen
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        codegen.module.add_function(
+            symbol,
+            codegen
+                .context
+                .void_type()
+                .fn_type(&[pointer.into()], false),
+            None,
+        )
+    });
+    let _call = codegen
+        .builder
+        .build_call(function, &[value.into()], "module.owner")?;
+    Ok(())
+}
+
 pub(crate) fn initialize_binding_value<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
@@ -135,11 +175,53 @@ fn binding_heap_class(core_type: &CoreType) -> HeapClass {
     classify_core_type(core_type)
 }
 
+pub(crate) fn inline_fields(ty: &CoreType) -> Option<&[CoreType]> {
+    match *ty {
+        CoreType::Generic {
+            ref name,
+            ref type_args,
+        } if name == "Pair" && type_args.len() == 2 => Some(type_args),
+        _ => None,
+    }
+}
+
+/// Walk the actual lowered inline layout, never an assumed pointer stride.
+pub(crate) fn visit_fields<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    fields: &[CoreType],
+    value: BasicValueEnum<'ctx>,
+    mut visit: impl FnMut(&CoreType, BasicValueEnum<'ctx>) -> Result<(), CodegenError>,
+) -> Result<(), CodegenError> {
+    for (index, ty) in (0_u32..).zip(fields) {
+        if binding_requires_rc_cleanup(codegen, ty) {
+            let child = codegen.builder.build_extract_value(
+                value.into_struct_value(),
+                index,
+                "owner.field",
+            )?;
+            visit(ty, child)?;
+        }
+    }
+    Ok(())
+}
+
+/// Error inspector results have string identity, including static sentinels.
+/// Never subtract an RC header from an unregistered string address.
+pub(crate) fn uses_string_registry(ty: &CoreType) -> bool {
+    *ty == CoreType::String
+        || matches!(*ty, CoreType::Generic { ref name, ref type_args } if name == "Error" && type_args.is_empty())
+}
+
 pub(crate) fn binding_requires_rc_cleanup(
     codegen: &CodegenContext<'_>,
     core_type: &CoreType,
 ) -> bool {
-    matches!(binding_heap_class(core_type), HeapClass::ReferenceCounted)
+    inline_fields(core_type).is_some_and(|fields| {
+        fields
+            .iter()
+            .any(|field| binding_requires_rc_cleanup(codegen, field))
+    }) || uses_string_registry(core_type)
+        || matches!(binding_heap_class(core_type), HeapClass::ReferenceCounted)
         || matches!(*core_type, CoreType::Generic { ref name, ref type_args }
             if type_args.is_empty() && codegen.is_managed_nominal(name))
 }
@@ -164,17 +246,39 @@ pub(crate) fn load_borrowed_address<'context>(
     Ok(address.into_pointer_value())
 }
 
-/// A slot or field read borrows its storage. A lazy module accessor, despite
-/// being spelled as an identifier, returns a new owned reference.
-pub(crate) fn value_expr_is_borrowed(env: &CodegenEnv<'_>, mut expr: &crate::ast::Expr) -> bool {
+/// Ownership at the expression boundary. Owned includes aliases for which
+/// the producer acquired a separate strong reference, not just allocations.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Ownership {
+    Trivial,
+    Static,
+    Borrowed,
+    Owned,
+}
+
+pub(crate) fn value_expr_is_borrowed(env: &CodegenEnv<'_>, expr: &crate::ast::Expr) -> bool {
+    managed_provenance(env, expr) == Ownership::Borrowed
+}
+
+fn managed_provenance(env: &CodegenEnv<'_>, mut expr: &crate::ast::Expr) -> Ownership {
     use crate::ast::Expr;
     loop {
         match *expr {
             Expr::Identifier { ref name, .. } => {
-                return env.variables.contains_key(name) || !env.value_accessors.contains_key(name);
+                return if env.variables.contains_key(name)
+                    || !env.value_accessors.contains_key(name)
+                {
+                    Ownership::Borrowed
+                } else {
+                    Ownership::Owned
+                };
             }
-            Expr::Member { .. } => return true,
-            Expr::BorrowArgument {
+            Expr::Literal { .. } => return Ownership::Static,
+            // A temporary receiver promotes its projected child before drop.
+            Expr::Member {
+                object: ref inner, ..
+            }
+            | Expr::BorrowArgument {
                 target: ref inner, ..
             }
             | Expr::Parenthesized {
@@ -183,9 +287,40 @@ pub(crate) fn value_expr_is_borrowed(env: &CodegenEnv<'_>, mut expr: &crate::ast
             | Expr::Constrain {
                 value: ref inner, ..
             } => expr = inner,
-            _ => return false,
+            _ => return Ownership::Owned,
         }
     }
+}
+
+pub(crate) fn result_ownership(
+    codegen: &CodegenContext<'_>,
+    env: &CodegenEnv<'_>,
+    expr: &crate::ast::Expr,
+    core: &CoreType,
+) -> Ownership {
+    if binding_requires_rc_cleanup(codegen, core) {
+        managed_provenance(env, expr)
+    } else {
+        Ownership::Trivial
+    }
+}
+
+/// Materialize a value whose lifetime spans the surrounding operand scope.
+pub(crate) fn lower_held_operand<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    expr: &crate::ast::Expr,
+    expected: Option<&CoreType>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let value = super::expressions::codegen_expression(codegen, env, expr, expected)?;
+    if value.is_pointer_value() || value.is_struct_value() {
+        let core = super::statements::inference::infer_core_type_from_expr(codegen, env, expr);
+        let ownership = result_ownership(codegen, env, expr, &core);
+        if matches!(ownership, Ownership::Borrowed | Ownership::Owned) {
+            hold_managed_initializer(codegen, env, &core, value, ownership == Ownership::Borrowed)?;
+        }
+    }
+    Ok(value)
 }
 
 /// Hold a managed initializer until the enclosing allocation takes ownership.
@@ -237,7 +372,12 @@ pub(crate) fn retain_new_binding_value_if_needed<'context>(
     if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
-    if core_type == &CoreType::String {
+    if let Some(fields) = inline_fields(core_type) {
+        return visit_fields(codegen_context, fields, value, |ty, field| {
+            retain_new_binding_value_if_needed(codegen_context, ty, field)
+        });
+    }
+    if uses_string_registry(core_type) {
         return emit_string_retain(codegen_context, value, "string.binding.retain");
     }
     if !value.is_pointer_value() {
@@ -260,7 +400,7 @@ fn prepare_new_binding_value_for_store_mode<'context>(
     if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
-    if !value.is_pointer_value() {
+    if !value.is_pointer_value() && inline_fields(core_type).is_none() {
         return Err(CodegenError::new(format!(
             "RC-bearing binding type '{core_type}' expected pointer value during {operation}"
         )));
@@ -281,7 +421,12 @@ pub(crate) fn release_binding_value_if_needed<'context>(
     if !binding_requires_rc_cleanup(codegen_context, core_type) {
         return Ok(());
     }
-    if core_type == &CoreType::String {
+    if let Some(fields) = inline_fields(core_type) {
+        return visit_fields(codegen_context, fields, value, |ty, field| {
+            release_binding_value_if_needed(codegen_context, ty, field, "inline field")
+        });
+    }
+    if uses_string_registry(core_type) {
         return emit_string_release(codegen_context, value, "string.binding.release");
     }
     if !value.is_pointer_value() {

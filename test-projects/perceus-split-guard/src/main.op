@@ -1,0 +1,15 @@
+import string_split_lines from standard
+
+##
+    Description: Split results use the same representation through all guards.
+##
+entry main = f(): void errors AllocationFailureError =>
+    guard string_split_lines('one\ntwo') into lines else failure =>
+        print('split: {failure}')
+        propagate failure
+    guard string_split_lines('discard') else failure =>
+        print('discard: {failure}')
+        propagate failure
+    let empty: string[] = guard string_split_lines('') into result: string[] else ['fallback']
+    print('{lines.length} {empty.length}')
+    return void

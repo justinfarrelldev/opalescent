@@ -29,6 +29,14 @@ pub fn capture_binding<'context>(
     let value = codegen_expression(ctx, env, expression, Some(core))?;
     if super::native_path_values::is_path(core) {
         let copy = super::native_path_values::copy(ctx, value)?;
+        if !super::binding_store::value_expr_is_borrowed(env, expression) {
+            super::binding_store::release_binding_value_if_needed(
+                ctx,
+                core,
+                value,
+                "path snapshot source",
+            )?;
+        }
         let function = ctx
             .builder
             .get_insert_block()
@@ -52,7 +60,8 @@ pub fn capture_binding<'context>(
         ctx.builder.position_at_end(ready);
         return hold_binding(ctx, env, copy.into(), &CoreType::String, false);
     }
-    hold_binding(ctx, env, value, core, borrowed(expression, core))
+    let retain = super::binding_store::value_expr_is_borrowed(env, expression);
+    hold_binding(ctx, env, value, core, retain)
 }
 
 /// Hold one already-evaluated value under the existing lexical cleanup machinery.
@@ -96,24 +105,6 @@ fn hold_binding<'context>(
         retain,
     )?;
     Ok((name, value))
-}
-
-/// String indexing produces fresh values; array projections are ordinarily borrowed.
-fn borrowed(expression: &Expr, core: &CoreType) -> bool {
-    if *core == CoreType::String {
-        return super::string_ownership::string_expr_needs_retain_at_ownership_boundary(expression);
-    }
-    match *expression {
-        Expr::Identifier { .. } | Expr::Member { .. } | Expr::Index { .. } => true,
-        Expr::Parenthesized { ref expr, .. }
-        | Expr::BorrowArgument {
-            target: ref expr, ..
-        }
-        | Expr::Constrain {
-            value: ref expr, ..
-        } => borrowed(expr, core),
-        _ => false,
-    }
 }
 
 /// Retain exactly the existing RC-bearing success values; void has no value to retain.

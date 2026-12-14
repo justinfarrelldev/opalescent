@@ -48,6 +48,11 @@ struct ShadowedSlot<'context> {
 }
 
 impl OwnershipFrame<'_> {
+    /// Includes compiler temporaries and conservatively retained shadow slots.
+    pub fn cleanup_count(&self) -> usize {
+        self.bindings.len()
+    }
+
     /// Test whether this frame owns the visible binding name.
     pub fn contains(&self, name: &str) -> bool {
         self.bindings.iter().any(|binding| binding == name)
@@ -510,13 +515,6 @@ pub(crate) fn cleanup_return_scopes_preserving_codegen_env<'context>(
     let original_scope_stack = env.scope_stack.clone();
     let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
 
-    let args_binding_is_unregistered = env.variables.contains_key("args")
-        && !env.scope_stack.iter().any(|scope| scope.contains("args"));
-    if args_binding_is_unregistered {
-        let _args_scope = env.enter_scope();
-        env.register_scope_binding("args");
-    }
-
     let cleanup_result = cleanup_scopes_to_depth_with_malloc_string_release(
         codegen_context,
         env,
@@ -552,13 +550,6 @@ pub(crate) fn cleanup_return_scopes_preserving_codegen_env_with_error<'context>(
     let original_field_aliases = env.variable_field_aliases.clone();
     let original_scope_stack = env.scope_stack.clone();
     let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
-
-    let args_binding_is_unregistered = env.variables.contains_key("args")
-        && !env.scope_stack.iter().any(|scope| scope.contains("args"));
-    if args_binding_is_unregistered {
-        let _args_scope = env.enter_scope();
-        env.register_scope_binding("args");
-    }
 
     let cleanup_result = cleanup_scopes_to_depth_with_error_slot(
         codegen_context,

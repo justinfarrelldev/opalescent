@@ -4,7 +4,7 @@ use super::adts_fields::own_managed_field;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
-use crate::codegen::expressions_array::{declare_or_get_drop_child, requires_rc_runtime_hooks};
+use crate::codegen::expressions_array::requires_rc_runtime_hooks;
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::statements::unwind_scope_without_cleanup;
 use crate::codegen::string_ownership::retain_string_for_expr_boundary;
@@ -332,24 +332,14 @@ fn declare_or_get_sum_variant_drop_children_fn<'context>(
         };
         let field_value = codegen_context
             .builder
-            .build_load(field_ptr, "sum.drop.field.load")?
-            .into_pointer_value();
-        let drop_child_fn =
-            declare_or_get_drop_child(codegen_context, field_type == &CoreType::String);
-        let child_ptr = codegen_context.builder.build_pointer_cast(
+            .build_load(field_ptr, "sum.drop.field.load")?;
+        crate::codegen::expressions_array_string::enqueue_child(
+            codegen_context,
+            field_type,
             field_value,
-            i8_ptr_type,
-            "sum.drop.child.cast",
-        )?;
-        let _: inkwell::values::CallSiteValue = codegen_context.builder.build_call(
-            drop_child_fn,
-            &[
-                child_ptr.into(),
-                stack.into(),
-                stack_top.into(),
-                stack_cap.into(),
-            ],
-            "sum.drop.child.call",
+            stack,
+            stack_top,
+            stack_cap,
         )?;
     }
     let _: inkwell::values::InstructionValue = codegen_context.builder.build_return(None)?;

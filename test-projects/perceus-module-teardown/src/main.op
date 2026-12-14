@@ -1,0 +1,15 @@
+let greeting: string = 'cached {42}'
+let messages: string[] = [greeting]
+
+##
+    Description: Repeated cache reads use one graph until generated module teardown.
+##
+entry main = f(): void =>
+    let mutable i: int64 = 0
+    while i < 1000:
+        let copy = messages
+        i = i + copy.length
+        if (i % 250) is 0:
+            print(i)
+    print(greeting)
+    return void

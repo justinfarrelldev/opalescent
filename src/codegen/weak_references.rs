@@ -8,9 +8,7 @@ use crate::codegen::binding_store::{
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::build_error_return_type;
-use crate::codegen::expressions::{
-    CodegenEnv, codegen_expression, current_function, emit_trap_call,
-};
+use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::statements::inference::infer_core_type_from_expr;
 use crate::type_system::heap_class::weak_target_type;
@@ -45,21 +43,7 @@ pub(super) fn create<'context>(
     if !value_expr_is_borrowed(env, subject) {
         release_binding_value_if_needed(codegen, &subject_type, value, "weak reference temporary")?;
     }
-    let parent = current_function(codegen)?;
-    let fail = codegen
-        .context
-        .append_basic_block(parent, "weak.alloc.failed");
-    let ready = codegen
-        .context
-        .append_basic_block(parent, "weak.alloc.ready");
-    let is_null = codegen.builder.build_is_null(weak, "weak.alloc.is_null")?;
-    codegen
-        .builder
-        .build_conditional_branch(is_null, fail, ready)?;
-    codegen.builder.position_at_end(fail);
-    emit_trap_call(codegen)?;
-    codegen.builder.build_unreachable()?;
-    codegen.builder.position_at_end(ready);
+    emitter.require_allocation(weak)?;
     Ok(weak.as_basic_value_enum())
 }
 

@@ -55,7 +55,11 @@ static inline char* opal_fs_format_err(const char* prefix, const char* detail) {
     size_t total_len = prefix_len + 2 + detail_len + 1; /* ": " + null terminator */
     
     char* result = (char*)malloc(total_len);
-    if (!result) return NULL;
+    if (!result) {
+        /* A null error denotes success; never publish it on allocation failure. */
+        fputs("Runtime error: out of memory formatting filesystem error\n", stderr);
+        exit(EXIT_FAILURE);
+    }
     opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_ERROR_PAYLOADS);
     
     snprintf(result, total_len, "%s: %s", prefix, detail);

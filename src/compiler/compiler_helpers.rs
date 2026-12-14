@@ -632,7 +632,24 @@ pub fn compile_checked_program_to_module<'context>(
     let codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
     let mut env = CodegenEnv::new(true);
-    codegen_context.set_managed_nominals(imported_signatures.managed_nominals);
+    // A source callable may expose a record without an explicit type import
+    // in its caller. Resolve transitive aliases against the same manifests.
+    let mut managed = imported_signatures.managed_nominals;
+    for (alias, canonical) in adt_layout_aliases {
+        if canonical.contains("::")
+            && !canonical.starts_with("standard")
+            && (adt_field_layouts.contains_key(canonical)
+                || adt_variant_discriminants.keys().any(|variant| {
+                    variant
+                        .rsplit_once('.')
+                        .is_some_and(|(family, _)| family == canonical)
+                }))
+        {
+            managed.insert(alias.clone());
+            managed.insert(canonical.clone());
+        }
+    }
+    codegen_context.set_managed_nominals(managed);
     env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;
     env.source_borrow_modes = imported_signatures.borrow_modes;

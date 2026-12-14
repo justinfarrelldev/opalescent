@@ -1,0 +1,5 @@
+##
+    Description: Retain zipped managed fields in an enclosing product.
+##
+public type Holder:
+    pair: Pair<string, string>

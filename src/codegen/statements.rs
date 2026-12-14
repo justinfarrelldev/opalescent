@@ -25,9 +25,7 @@ use crate::codegen::control_flow::{
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::build_error_aggregate;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
-use crate::codegen::expressions_array::{
-    codegen_identifier_indexed_array_assignment, materialize_owned_runtime_array_from_raw_elements,
-};
+use crate::codegen::expressions_array::codegen_identifier_indexed_array_assignment;
 use crate::codegen::scope_tracker::{
     cleanup_return_scopes_preserving_codegen_env, cleanup_scopes_to_depth_preserving_codegen_env,
     infer_loop_break_binding_requires_malloc_string_cleanup, mark_binding_malloc_string_cleanup,
@@ -123,7 +121,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
             condition,
             then_branch.as_ref(),
             else_branch.as_deref(),
-            inherited,
+            [inherited, inherited],
         ),
         Stmt::Guard {
             ref expression,
@@ -142,6 +140,11 @@ pub(super) fn codegen_statement_on_edge<'context>(
             else_body.as_ref(),
         ),
         Stmt::For { .. } | Stmt::While { .. } | Stmt::Loop { .. } => {
+            if !inherited.is_empty() {
+                return Err(CodegenError::new(
+                    "loop backedge cannot consume inherited owners",
+                ));
+            }
             codegen_loop_statement(codegen_context, env, stmt)
         }
         Stmt::PropagateGuardError {
@@ -161,9 +164,21 @@ pub(super) fn codegen_statement_on_edge<'context>(
         Stmt::Block { ref statements, .. } => {
             let _block_scope_depth = env.enter_scope();
             let analysis =
-                crate::type_system::rc_analysis::RcAnalysis::analyze_block(statements, inherited);
+                crate::type_system::rc_analysis::RcAnalysis::analyze_block(statements, inherited)
+                    .map_err(CodegenError::new)?;
             for (index, statement) in statements.iter().enumerate() {
-                let candidates = analysis.reuse_sources(index);
+                let step = analysis.step(index, statement);
+                if env
+                    .scope_stack
+                    .last()
+                    .is_none_or(|frame| frame.cleanup_count() < step.unwind)
+                {
+                    return Err(CodegenError::new(
+                        "missing cleanup registration on exceptional edge",
+                    ));
+                }
+                let candidates = step.sources;
+                super::reuse::release_dead_locals(codegen_context, env, step.entry)?;
                 if let &Stmt::Let {
                     ref binding,
                     ref initializer,
@@ -177,6 +192,13 @@ pub(super) fn codegen_statement_on_edge<'context>(
                         initializer.as_ref(),
                         candidates,
                     )?;
+                    if !env
+                        .scope_stack
+                        .last()
+                        .is_some_and(|frame| frame.contains(&binding.name))
+                    {
+                        return Err(CodegenError::new("unregistered local cleanup slot"));
+                    }
                 } else if let &Stmt::Return { ref values, .. } = statement {
                     codegen_return_statement_reusing(
                         codegen_context,
@@ -184,16 +206,36 @@ pub(super) fn codegen_statement_on_edge<'context>(
                         values.as_slice(),
                         candidates,
                     )?;
-                } else if matches!(*statement, Stmt::Block { .. } | Stmt::If { .. }) {
-                    let edge_donors: Vec<_> = candidates
-                        .before
-                        .iter()
-                        .chain(candidates.after)
-                        .copied()
-                        .collect();
-                    codegen_statement_on_edge(codegen_context, env, statement, &edge_donors)?;
+                } else if let &Stmt::If {
+                    ref condition,
+                    ref then_branch,
+                    ref else_branch,
+                    ..
+                } = statement
+                {
+                    codegen_if_statement(
+                        codegen_context,
+                        env,
+                        condition,
+                        then_branch,
+                        else_branch.as_deref(),
+                        [&step.edges.taken, &step.edges.alternate],
+                    )?;
+                } else if matches!(
+                    *statement,
+                    Stmt::Block { .. } | Stmt::For { .. } | Stmt::While { .. } | Stmt::Loop { .. }
+                ) {
+                    codegen_statement_on_edge(codegen_context, env, statement, &step.edges.taken)?;
                 } else {
                     codegen_statement(codegen_context, env, statement)?;
+                }
+                if !step.merge.is_empty()
+                    && codegen_context
+                        .builder
+                        .get_insert_block()
+                        .is_some_and(|block| block.get_terminator().is_none())
+                {
+                    super::reuse::release_dead_locals(codegen_context, env, step.merge)?;
                 }
             }
             if let Some(current_block) = codegen_context.builder.get_insert_block() {
@@ -444,12 +486,11 @@ fn codegen_break_statement<'context>(
         loop_context.break_slots.as_slice(),
         loop_context.break_labels.as_slice(),
     )?;
-    let transferred_names = collect_transferred_identifier_names(values);
     cleanup_scopes_to_depth_preserving_codegen_env(
         codegen_context,
         env,
         loop_context.scope_depth,
-        transferred_names.as_slice(),
+        &[],
     )?;
     let _branch = codegen_context
         .builder
@@ -505,29 +546,30 @@ fn store_break_values_into_slots<'context>(
         return Ok(());
     }
 
+    // Each result needs an independent share. Keep previous results rooted
+    // until every operand completed; propagation unwinds this frame too.
+    let _depth = env.enter_scope();
+    let mut results = Vec::with_capacity(break_slots.len());
     for (index, slot) in break_slots.iter().copied().enumerate() {
         let matching_value = break_labels
             .get(index)
             .and_then(|label| values.iter().find(|value| value.label == *label))
             .or_else(|| values.get(index));
-        let Some(value) = matching_value else {
-            continue;
-        };
-        let lowered_value = codegen_expression(codegen_context, env, &value.value, None)?;
-        let _store = codegen_context.builder.build_store(slot, lowered_value)?;
+        let value = matching_value.ok_or_else(|| CodegenError::new("missing loop break result"))?;
+        let ty = inference::infer_core_type_from_expr(codegen_context, env, &value.value);
+        let result = super::binding_store::lower_held_operand(
+            codegen_context,
+            env,
+            &value.value,
+            Some(&ty),
+        )?;
+        results.push((slot, result));
     }
-
+    for (slot, result) in results {
+        let _store = codegen_context.builder.build_store(slot, result)?;
+    }
+    env.discard_scope();
     Ok(())
-}
-
-pub(crate) fn collect_transferred_identifier_names(values: &[LabeledValue]) -> Vec<String> {
-    values
-        .iter()
-        .filter_map(|value| match &value.value {
-            &Expr::Identifier { ref name, .. } => Some(name.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
 }
 
 fn infer_loop_break_binding_type<'context>(
@@ -918,40 +960,22 @@ fn codegen_guard_statement<'context>(
                 }
 
                 let success_binding_name = success_binding.unwrap_or("");
-                let success_alloca = if !uses_multi_bindings && success_binding.is_some() {
+                let success_alloca = if !uses_multi_bindings && error_field_index > 0 {
                     let success_value = codegen_context.builder.build_extract_value(
                         struct_value,
                         0,
                         env.next_name("guard.ok").as_str(),
                     )?;
                     let success_core_type = upgraded_type.unwrap_or_else(|| {
-                        infer_guard_success_core_type(env, expression, success_value.get_type())
+                        infer_guard_success_core_type(
+                            codegen_context,
+                            env,
+                            expression,
+                            success_value.get_type(),
+                        )
                     });
-                    let normalized_success_value = if error_field_index == 2 {
-                        if let CoreType::Array(ref element_core_type) = success_core_type {
-                            if success_value.is_pointer_value() {
-                                let length_value = codegen_context.builder.build_extract_value(
-                                    struct_value,
-                                    1,
-                                    env.next_name("guard.len").as_str(),
-                                )?;
-                                let runtime_array =
-                                    materialize_owned_runtime_array_from_raw_elements(
-                                        codegen_context,
-                                        env,
-                                        success_value.into_pointer_value(),
-                                        length_value.into_int_value(),
-                                        element_core_type.as_ref(),
-                                        "guard.array",
-                                    )?;
-                                runtime_array.as_basic_value_enum()
-                            } else {
-                                success_value
-                            }
-                        } else {
-                            success_value
-                        }
-                    } else if matches!(success_core_type, CoreType::Boolean) {
+                    let normalized_success_value = if matches!(success_core_type, CoreType::Boolean)
+                    {
                         let success_int = success_value.into_int_value();
                         codegen_context
                             .builder
@@ -1007,10 +1031,21 @@ fn codegen_guard_statement<'context>(
                             .builder
                             .build_store(*success_slot, success_value)?;
                     }
-                } else if let Some((success_slot, normalized_success_value, _)) = success_alloca {
-                    let _store_ok = codegen_context
-                        .builder
-                        .build_store(success_slot, normalized_success_value)?;
+                } else if let Some((success_slot, normalized_success_value, ref ty)) =
+                    success_alloca
+                {
+                    if success_binding.is_some() {
+                        let _store_ok = codegen_context
+                            .builder
+                            .build_store(success_slot, normalized_success_value)?;
+                    } else if normalized_success_value.is_pointer_value() {
+                        super::binding_store::release_binding_value_if_needed(
+                            codegen_context,
+                            ty,
+                            normalized_success_value,
+                            "discarded guard success",
+                        )?;
+                    }
                 }
                 if let Some(block) = codegen_context.builder.get_insert_block() {
                     if block.get_terminator().is_none() {
@@ -1190,6 +1225,11 @@ fn codegen_guard_error_propagation_statement<'context>(
         codegen_context,
         success_type,
         loaded_error.into_pointer_value(),
+    )?;
+    // The caller takes this error owner, not a pointer into a retired scope.
+    let _transfer = codegen_context.builder.build_store(
+        error_slot,
+        loaded_error.into_pointer_value().get_type().const_null(),
     )?;
     cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
     let _ret = codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;

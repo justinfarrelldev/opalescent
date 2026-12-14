@@ -1665,6 +1665,7 @@ fn compile_and_run_error_attachment_c_test(test_name: &str, source: &str) {
             source_path.to_str().expect("utf-8 source path"),
             "runtime/opal_rc.c",
             "runtime/opal_error.c",
+            "runtime/opal_string.c",
             "-Iruntime",
             "-o",
             binary_path.to_str().expect("utf-8 binary path"),
@@ -2678,6 +2679,7 @@ fn string_builder_push_overflow_returns_allocation_failure_error() {
         "string_builder_push_overflow_returns_allocation_failure_error",
         r#"
 #include "opal_runtime.h"
+#include "opal_rc.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -2693,6 +2695,7 @@ int main(void) {
 
     opal_string_builder_set_length_for_test(builder, SIZE_MAX - 1u);
     StringBuilderVoidResult result = string_builder_push(builder, "x");
+    opal_rc_dec(builder);
     if (result.value != NULL || result.error == NULL || strcmp(result.error, "AllocationFailureError") != 0) {
         fprintf(stderr, "overflow should return AllocationFailureError\n");
         return 2;
@@ -3185,15 +3188,12 @@ static void drop_growth_children(void *root, void ***stack, size_t *stack_top, s
     }
 }
 
-static void trigger_initial_stack_oom(void) {
+static int leaf_release_needs_no_stack_allocation(void) {
     void *root = opal_rc_alloc(sizeof(int), NULL);
-    if (root == NULL) {
-        _exit(10);
-    }
-
+    if (!root) return 0;
     opal_test_fail_next_allocation_for_test();
     opal_rc_dec(root);
-    _exit(0);
+    return opal_rc_alloc(sizeof(int), NULL) == NULL && opal_runtime_live_heap_bytes() == 0;
 }
 
 static void trigger_growth_stack_oom(void) {
@@ -3240,7 +3240,7 @@ static int expect_nonzero_child_exit(void (*trigger)(void), const char *label) {
 }
 
 int main(void) {
-    if (expect_nonzero_child_exit(trigger_initial_stack_oom, "initial stack allocation") != 0) {
+    if (!leaf_release_needs_no_stack_allocation()) {
         return 1;
     }
     if (expect_nonzero_child_exit(trigger_growth_stack_oom, "stack growth allocation") != 0) {

@@ -578,6 +578,14 @@ pub fn emit_c_main_wrapper<'context>(
         .emit_dec(args)?;
     }
     emit_entry_error_trap_if_needed(codegen_context, c_main, entry_call)?;
+    let teardown = codegen_context.module.add_function(
+        "opal_rc_release_module_roots",
+        codegen_context.context.void_type().fn_type(&[], false),
+        None,
+    );
+    let _teardown = codegen_context
+        .builder
+        .build_call(teardown, &[], "module.teardown")?;
 
     let _ret = codegen_context.builder.build_return(Some(
         &codegen_context.context.i32_type().const_int(0, false),

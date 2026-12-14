@@ -41,7 +41,8 @@ The type checker enforces the following rules to prevent dangling references (se
 Reference counting is used for heap-allocated types:
 - `string`: UTF-8 encoded, heap-allocated strings.
 - `T[]` (Arrays): Dynamic heap-allocated arrays.
-- User-defined heap types (e.g., `class` instances).
+- Concrete heap products and tagged variants, including generic instantiations. Their layout determines which fields own children.
+- `Weak<T>` handles, `Bytes`, filesystem metadata, string builders, frame clocks and stdout handles. Paths use the string representation. The current raw metadata layout has no separate permissions allocation.
 
 Primitives (e.g., `int32`, `float64`, `boolean`) are stored inline and are **not** RC-managed.
 
@@ -70,11 +71,13 @@ The runtime provides the following C-compatible API (see `runtime/opal_rc.h`):
 - `void opal_rc_drop_iterative(void *obj)`: Deallocates the object using a work-list to avoid recursion.
 
 ### 3.4 RC Insertion Points
-The compiler's `RcAnalysis` pass (see `src/type_system/rc_analysis.rs`) plans where to insert operations:
-- **Function Entry**: `opal_rc_inc` is called for each owned RC parameter.
-- **Return/Exit**: `opal_rc_dec` is called for each owned local or parameter that is still alive.
-- **Assignment**: `opal_rc_inc` on the new value, followed by `opal_rc_dec` on the old value of the target.
-- **Perceus Optimization**: If a value's last use is an assignment, the `dec` may be optimized into a `reuse`.
+A produced value is trivial, static, borrowed or owned. Stores retain borrowed managed values before releasing overwritten contents; owned results transfer once. A local alias owns a share even when initialized from a borrow. Returning a projection requires an independent owner. Earlier operands remain rooted while later operands evaluate, including on failure. A propagated error transfers to its caller.
+
+`RcAnalysis` (`src/type_system/rc_analysis.rs`) plans last uses at statement boundaries. Conditional edges may inherit dead slots, but loop-carried slots survive backedges. A slot transferred or recycled is cleared so all exit cleanups can use the same frame. Ambiguous shadows and escaping captures conservatively keep lexical cleanup. A weak observation takes precedence over early retirement.
+
+The C string ABI uses `char *`, not a tagged pointer. An address hash table distinguishes managed strings in expected constant time without inspecting memory preceding a literal. Only an explicitly caller-owned raw result may be adopted: adoption can relocate it and consumes the original. The generated filesystem adapters also import raw errors, byte buffers and metadata. C callers using the raw filesystem ABI remain responsible for its results. A non-null error sentinel makes the success fields undefined: test the sentinel before reading, copying or adopting a payload.
+
+Generated errors use string identity. `opal_error_new`, `opal_error_attach_cause` and successful cause/suppressed lookups return an owned share, even when an attachment returns the same pointer. Inputs are borrowed. Release results with `opal_string_release`. Metadata belongs to the error identity and retains each child until iterative destruction; no global attachment graph survives the last owner. Truncation snapshots use ordinary RC payload ownership.
 
 ## 4. Iterative Drop Algorithm
 
@@ -89,15 +92,20 @@ function drop_iterative(obj):
         current = stack.pop()
         header = current - HEADER_SIZE
         
-        # Decrement and check
-        if header.refcount > 0: continue
+        # Root arrives at zero; each queued child represents one owning edge.
+        if current != obj:
+            header.refcount -= 1
+            if header.refcount > 0: continue
         
         # Enqueue children if any
         if header.drop_children_fn != NULL:
             header.drop_children_fn(current, &stack)
             
-        free(header)
+        retire_callback_pin(current)
+        if header.weak_count == 0: free_backing_allocation(current)
 ```
+
+Leaf release allocates nothing. The worklist starts with 64 inline entries and doubles on spill. A failed spill is fatal: losing an edge is not recoverable. APIs with allocation-error variants report them, including builder growth and finish, leaving the builder retryable. Other allocation failures are fatal with a diagnostic, not fabricated success or an unrelated domain error.
 
 ### 4.3 drop_children_fn Contract
 Each RC-managed type generates a `drop_children_fn` which:
@@ -114,12 +122,12 @@ A `Weak<T>` reference allows observing an object without owning it or preventing
 - Does **not** prevent the payload from being dropped when `refcount` hits 0.
 
 ### 5.2 Lifecycle
-1. When `refcount == 0`: Payload is dropped/freed. Header remains if `weak_count > 0`.
-2. When `refcount == 0` AND `weak_count == 0`: Header memory is finally freed.
+1. At zero strong references, destroy children and release external resources. The payload is inaccessible, but the entire backing allocation, including private accounting data preceding the ABI header, stays reserved while observed.
+2. The final weak handle releases this storage after destruction. Copies share the handle, not independent strong references to the target.
 
 ### 5.3 Operations
 - `opal_weak_alloc(obj)`: Creates a weak reference, increments `weak_count`.
-- `opal_weak_upgrade(weak)`: Checks `refcount`. If `> 0`, returns payload pointer. Else returns `NULL`.
+- `opal_weak_upgrade(weak)`: Returns a borrowed live pointer or `NULL` (static literals always succeed). Generated code retains the live value before releasing the handle.
 - `opal_weak_dec(weak)`: Decrements `weak_count` and frees header if necessary.
 
 In Opalescent, `weak_ref(value)` creates a weak handle. A weak handle to a static string literal can always be upgraded; the literal has no RC header and is never released. For other referents, `guard` promotes a successful upgrade to an owned strong reference:
@@ -146,7 +154,7 @@ Reuse is safe and performed when:
 4. **Ownership**: The source is an owned variable (not a `ref` parameter).
 
 ### 6.2 Analysis Pass
-The `ReuseAnalysis` pass (see `src/type_system/rc_analysis.rs`) identifies these patterns and replaces `dec` + `alloc` sequences with a single `opal_rc_reuse` call.
+`RcAnalysis` supplies candidate slots. The generated code evaluates operands first and checks uniqueness and absence of weak observers; the runtime verifies layout or available capacity. Functional append may discount its own temporary snapshot. Shared, borrowed, observed or incompatible storage is not repurposed. Reuse drains the old child edges before installing the new layout.
 
 ### 6.3 Runtime Operation
 `opal_rc_reuse(obj, new_drop_fn, size)`:
@@ -170,8 +178,8 @@ When objects cross module boundaries:
 The Opalescent memory model maintains the following invariants:
 - **Reference Integrity**: `refcount >= 1` for any object accessible via a strong reference.
 - **Memory Safety**: No use-after-free or dangling references due to strict second-class reference escape rules.
-- **Leak Prevention**: RC ensures memory is reclaimed; `Weak<T>` provides tools to break cycles manually.
+- **Cycles**: Strong cycles are not collected. Use `Weak<T>` for back edges. Module values can own a cached graph until module teardown; ordinary locals do not use process-exit reclamation.
 - **Stack Safety**: Iterative drop prevents deep recursion during deallocation.
-- **Concurrency Ready**: RC operations are designed to be atomic (though the current implementation is single-threaded).
+- **Single-threaded execution**: Counts and runtime registries are non-atomic. Hosts must serialize access, including weak upgrade and module retirement. Sharing managed pointers between concurrent threads is unsupported.
 - **String Ownership Contract**: Ordinary string returns, parameters, fields, variant payloads, field reads, and string arrays must not dangle and must not require user-written defensive copies; static literals are release-safe no-ops.
 - **String Indexing Contract**: Out-of-bounds string indexing currently surfaces `IndexOutOfBoundsError` on stderr, so callers should keep the index within `0 <= index < string.length` or handle the error explicitly.

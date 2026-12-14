@@ -1,4 +1,14 @@
 #include "opal_portability.h"
+#include "opal_rc.h"
+
+/* Keep the embedded amalgamation independent of the standalone ABI typedefs. */
+char *opal_string_alloc(uint64_t size);
+char *opal_string_retain(char *value);
+void opal_string_release(char *value);
+void opal_string_drop_child(char*, void***, size_t*, size_t*);
+void opal_string_set_metadata(char*, void*, void (*)(void*, void***, size_t*, size_t*));
+void *opal_string_metadata(const char*);
+void opal_runtime_error(const char*);
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,35 +41,33 @@ typedef struct OpalErrorTruncation {
 #endif
 
 typedef struct OpalErrorMeta {
-    const char* identity;
     const char* cause;
     const char* suppressed[OPAL_ERROR_MAX_SUPPRESSED];
     int64_t suppressed_count;
     OpalErrorTruncation truncation;
-    struct OpalErrorMeta* next;
 } OpalErrorMeta;
 
-static OpalErrorMeta* opal_error_meta_head = NULL;
 static OpalErrorTruncation opal_error_empty_truncation = {0, 0, 0};
 
 static char* opal_error_duplicate_text(const char* text) {
     const char* source = text != NULL ? text : "UnknownError";
     size_t length = strlen(source);
-    char* copy = (char*)malloc(length + 1u);
-    if (copy == NULL) {
-        return (char*)source;
-    }
+    char* copy = opal_string_alloc(length + 1u);
+    if (!copy) return NULL;
     memcpy(copy, source, length + 1u);
     return copy;
 }
 
 static OpalErrorMeta* opal_error_find_meta(const char* identity) {
-    for (OpalErrorMeta* meta = opal_error_meta_head; meta != NULL; meta = meta->next) {
-        if (meta->identity == identity) {
-            return meta;
-        }
-    }
-    return NULL;
+    return opal_string_metadata(identity);
+}
+
+static void drop_error_metadata(void *data, void ***stack, size_t *top, size_t *cap) {
+    OpalErrorMeta *meta = data;
+    opal_string_drop_child((char*)meta->cause, stack, top, cap);
+    for (int64_t i = 0; i < meta->suppressed_count; ++i)
+        opal_string_drop_child((char*)meta->suppressed[i], stack, top, cap);
+    free(meta);
 }
 
 static OpalErrorMeta* opal_error_alloc_meta(const char* identity) {
@@ -67,9 +75,7 @@ static OpalErrorMeta* opal_error_alloc_meta(const char* identity) {
     if (meta == NULL) {
         return NULL;
     }
-    meta->identity = identity;
-    meta->next = opal_error_meta_head;
-    opal_error_meta_head = meta;
+    opal_string_set_metadata((char*)identity, meta, drop_error_metadata);
     return meta;
 }
 
@@ -81,10 +87,10 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
     if (source == NULL) {
         return meta;
     }
-    meta->cause = source->cause;
+    meta->cause = opal_string_retain((char*)source->cause);
     meta->suppressed_count = source->suppressed_count;
     for (int64_t index = 0; index < source->suppressed_count; ++index) {
-        meta->suppressed[index] = source->suppressed[index];
+        meta->suppressed[index] = opal_string_retain((char*)source->suppressed[index]);
     }
     meta->truncation = source->truncation;
     return meta;
@@ -92,20 +98,22 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
 
 static char* opal_error_clone_identity(const char* identity, OpalErrorMeta** out_meta) {
     char* clone = opal_error_duplicate_text(identity);
-    if (clone == identity && identity != NULL) {
+    if (!clone) {
         *out_meta = NULL;
-        return clone;
+        return NULL;
     }
     *out_meta = opal_error_clone_meta(clone, opal_error_find_meta(identity));
     if (*out_meta == NULL) {
-        free(clone);
-        return (char*)identity;
+        opal_string_release(clone);
+        return NULL;
     }
     return clone;
 }
 
 char* opal_error_new(const char* variant_name) {
-    return opal_error_duplicate_text(variant_name);
+    char *identity = opal_error_duplicate_text(variant_name);
+    if (!identity) opal_runtime_error("out of memory creating error identity");
+    return identity;
 }
 
 static int opal_error_graph_contains_depth(
@@ -178,7 +186,8 @@ static char* opal_error_clone_with_marker(
     OpalErrorMeta* meta = NULL;
     char* clone = opal_error_clone_identity(primary, &meta);
     if (meta == NULL) {
-        return clone;
+        opal_runtime_error("out of memory recording error truncation");
+        return NULL;
     }
     meta->truncation.cause_depth = (int8_t)(meta->truncation.cause_depth || cause_depth);
     meta->truncation.suppressed_count = (int8_t)(
@@ -193,14 +202,14 @@ char* opal_error_attach_cause(const char* primary, const char* cause) {
         return NULL;
     }
     if (cause == NULL) {
-        return (char*)primary;
+        return opal_string_retain((char*)primary);
     }
 
     OpalErrorMeta* primary_meta = opal_error_find_meta(primary);
     const char* immediate_cause = primary_meta != NULL ? primary_meta->cause : NULL;
 
     if (immediate_cause == cause || opal_error_graph_contains(primary, cause)) {
-        return (char*)primary;
+        return opal_string_retain((char*)primary);
     }
 
     if (primary == cause || opal_error_graph_contains(cause, primary)) {
@@ -224,7 +233,7 @@ char* opal_error_attach_cause(const char* primary, const char* cause) {
         if (derived_meta == NULL) {
             return opal_error_clone_with_marker(primary, 0, 0, 1);
         }
-        derived_meta->cause = cause;
+        derived_meta->cause = opal_string_retain((char*)cause);
         return derived;
     }
 
@@ -241,7 +250,7 @@ char* opal_error_attach_cause(const char* primary, const char* cause) {
     if (derived_meta == NULL) {
         return opal_error_clone_with_marker(primary, 0, 0, 1);
     }
-    derived_meta->suppressed[derived_meta->suppressed_count] = cause;
+    derived_meta->suppressed[derived_meta->suppressed_count] = opal_string_retain((char*)cause);
     derived_meta->suppressed_count += 1;
     return derived;
 }
@@ -252,7 +261,7 @@ FsStringResult error_cause(const char* error_value) {
     result.error = NULL;
     OpalErrorMeta* meta = opal_error_find_meta(error_value);
     if (meta != NULL && meta->cause != NULL) {
-        result.value = (char*)meta->cause;
+        result.value = opal_string_retain((char*)meta->cause);
         return result;
     }
     result.error = opal_error_new("ErrorAttachmentAbsentError");
@@ -270,7 +279,7 @@ FsStringResult error_suppressed_at(const char* error_value, int64_t index) {
     result.error = NULL;
     OpalErrorMeta* meta = opal_error_find_meta(error_value);
     if (meta != NULL && index >= 0 && index < meta->suppressed_count) {
-        result.value = (char*)meta->suppressed[index];
+        result.value = opal_string_retain((char*)meta->suppressed[index]);
         return result;
     }
     result.error = opal_error_new("IndexOutOfBoundsError");
@@ -278,10 +287,8 @@ FsStringResult error_suppressed_at(const char* error_value, int64_t index) {
 }
 
 OpalErrorTruncation* error_attachment_truncation(const char* error_value) {
-    OpalErrorTruncation* truncation = (OpalErrorTruncation*)malloc(sizeof(OpalErrorTruncation));
-    if (truncation == NULL) {
-        return &opal_error_empty_truncation;
-    }
+    OpalErrorTruncation* truncation = opal_rc_alloc(sizeof(OpalErrorTruncation), NULL);
+    if (!truncation) opal_runtime_error("out of memory reading error truncation");
     OpalErrorMeta* meta = opal_error_find_meta(error_value);
     *truncation = meta != NULL ? meta->truncation : opal_error_empty_truncation;
     return truncation;

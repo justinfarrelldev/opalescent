@@ -35,6 +35,8 @@ pub(super) struct SourceLayouts {
     fields: BTreeMap<String, Vec<(String, CoreType)>>,
     /// Explicit products are never inferred to be variants from path punctuation.
     products: BTreeSet<String>,
+    /// Source allocations only; synthetic World state is host-owned.
+    managed: BTreeSet<String>,
     /// Original named field positions.
     indices: BTreeMap<String, BTreeMap<String, u32>>,
     /// Genuine sum variants only.
@@ -145,6 +147,9 @@ impl SourceLayouts {
                 let CoreType::Generic { name: owner, .. } = owner else {
                     continue;
                 };
+                if matches!(*type_def, TypeDef::Product { .. } | TypeDef::Sum { .. }) {
+                    result.managed.insert(owner.clone());
+                }
                 match *type_def {
                     TypeDef::Product { ref fields, .. } => {
                         result.add(&module.checker, &owner, fields)?;
@@ -244,6 +249,7 @@ impl SourceLayouts {
         let mut env = CodegenEnv::new(true);
         env.current_source_path.clone_from(&loaded.identity);
         env.current_source_text.clone_from(&loaded.source);
+        codegen.set_managed_nominals(self.managed.clone());
         self.install(&mut env, &checked_module.checker);
         for entry in checked_module
             .checker

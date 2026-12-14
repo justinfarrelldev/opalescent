@@ -3,11 +3,24 @@
 use super::context::CodegenContext;
 use super::expressions::CodegenEnv;
 use super::native_function_tests::body;
-use super::native_outcome_call_tests::execute_module;
+use super::native_outcome_call_tests::execute_module_with_sources;
 use crate::type_system::types::CoreType;
 use inkwell::IntPredicate;
 use inkwell::context::Context;
 use inkwell::values::{BasicValue, FunctionValue};
+
+/// Guard fallback releases the discarded application error through the runtime.
+fn execute_module(codegen: &CodegenContext<'_>) {
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    execute_module_with_sources(
+        codegen,
+        &[
+            runtime.join("opal_string.c"),
+            runtime.join("opal_rc.c"),
+            runtime.join("opal_error.c"),
+        ],
+    );
+}
 
 #[test]
 fn compiled_source_guard_cannot_catch_a_native_test_abort() {

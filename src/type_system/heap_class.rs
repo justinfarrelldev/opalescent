@@ -33,14 +33,19 @@ impl HeapClass {
 #[must_use]
 pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
     match type_name {
-        "Bytes"
+        "ErrorAttachmentTruncation"
+        | "Bytes"
         | "FilesystemPath"
         | "FileMetadata"
         | "FilePermissions"
-        | "TemporaryDirectory"
-        | "TerminalProcess"
-        | "ApplicationExecutable" => Some(HeapClass::CallerOwned),
-        "StringBuilder" | "FrameClock" => Some(HeapClass::RuntimeManaged),
+        | "StringBuilder"
+        | "FrameClock"
+        | "StdoutWriter"
+        | "StdoutTerminal" => Some(HeapClass::ReferenceCounted),
+        "TemporaryDirectory" | "TerminalProcess" | "ApplicationExecutable" => {
+            Some(HeapClass::CallerOwned)
+        }
+        "TerminalSession" => Some(HeapClass::RuntimeManaged),
         _ => None,
     }
 }
@@ -122,7 +127,11 @@ mod tests {
 
     #[test]
     fn classifies_caller_owned_nominal_surfaces() {
-        for type_name in ["Bytes", "FilesystemPath", "FileMetadata", "FilePermissions"] {
+        for type_name in [
+            "TemporaryDirectory",
+            "TerminalProcess",
+            "ApplicationExecutable",
+        ] {
             assert_eq!(
                 classify_nominal_type(type_name),
                 Some(HeapClass::CallerOwned)
@@ -135,15 +144,24 @@ mod tests {
     }
 
     #[test]
-    fn classifies_runtime_managed_nominal_surfaces() {
-        for type_name in ["StringBuilder", "FrameClock"] {
+    fn classifies_owned_runtime_values() {
+        for type_name in [
+            "StringBuilder",
+            "FrameClock",
+            "StdoutTerminal",
+            "StdoutWriter",
+            "Bytes",
+            "FilesystemPath",
+            "FileMetadata",
+            "FilePermissions",
+        ] {
             assert_eq!(
                 classify_nominal_type(type_name),
-                Some(HeapClass::RuntimeManaged)
+                Some(HeapClass::ReferenceCounted)
             );
             assert_eq!(
                 classify_core_type(&nominal(type_name)),
-                HeapClass::RuntimeManaged
+                HeapClass::ReferenceCounted
             );
         }
     }

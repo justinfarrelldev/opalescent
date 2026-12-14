@@ -447,13 +447,23 @@ fn codegen_binary<'context>(
         BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => Some(CoreType::Boolean),
         _ => expected_type.cloned(),
     };
-    let lhs = codegen_expression(codegen_context, env, left, operand_expected_type.as_ref())?;
-    let rhs = codegen_expression(codegen_context, env, right, operand_expected_type.as_ref())?;
+    // Pin the first operand before evaluating the second (which may replace
+    // its owner or propagate an error). A comparison never consumes its inputs.
+    let _depth = env.enter_scope();
+    let expected = operand_expected_type.as_ref();
+    let lhs = super::binding_store::lower_held_operand(codegen_context, env, left, expected)?;
+    let rhs = super::binding_store::lower_held_operand(codegen_context, env, right, expected)?;
 
-    match *operator {
-        BinaryOp::Add => codegen_add(codegen_context, env, lhs, rhs, expected_type),
-        BinaryOp::Subtract => codegen_sub(codegen_context, env, lhs, rhs, expected_type),
-        BinaryOp::Multiply => codegen_mul(codegen_context, env, lhs, rhs, expected_type),
+    let result = match *operator {
+        BinaryOp::Add => {
+            codegen_numeric_binop(codegen_context, env, lhs, rhs, expected_type, "add")
+        }
+        BinaryOp::Subtract => {
+            codegen_numeric_binop(codegen_context, env, lhs, rhs, expected_type, "sub")
+        }
+        BinaryOp::Multiply => {
+            codegen_numeric_binop(codegen_context, env, lhs, rhs, expected_type, "mul")
+        }
         BinaryOp::Divide => codegen_div(codegen_context, env, lhs, rhs, expected_type),
         BinaryOp::Modulo => codegen_rem(codegen_context, env, lhs, rhs, expected_type),
         BinaryOp::Equal | BinaryOp::NotEqual | BinaryOp::Is | BinaryOp::IsNot => {
@@ -484,7 +494,9 @@ fn codegen_binary<'context>(
         BinaryOp::Assign => Err(CodegenError::new(String::from(
             "assignment is not a binary expression",
         ))),
-    }
+    }?;
+    env.exit_scope_cleanup(codegen_context, &[])?;
+    Ok(result)
 }
 
 fn codegen_unary<'context>(
@@ -793,36 +805,6 @@ fn codegen_cast<'context>(
     Err(CodegenError::new(format!(
         "unsupported cast to type {target_type}"
     )))
-}
-
-fn codegen_add<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    lhs: BasicValueEnum<'context>,
-    rhs: BasicValueEnum<'context>,
-    expected_type: Option<&CoreType>,
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    codegen_numeric_binop(codegen_context, env, lhs, rhs, expected_type, "add")
-}
-
-fn codegen_sub<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    lhs: BasicValueEnum<'context>,
-    rhs: BasicValueEnum<'context>,
-    expected_type: Option<&CoreType>,
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    codegen_numeric_binop(codegen_context, env, lhs, rhs, expected_type, "sub")
-}
-
-fn codegen_mul<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    lhs: BasicValueEnum<'context>,
-    rhs: BasicValueEnum<'context>,
-    expected_type: Option<&CoreType>,
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    codegen_numeric_binop(codegen_context, env, lhs, rhs, expected_type, "mul")
 }
 
 fn normalize_boolean_operand<'context>(

@@ -1,0 +1,16 @@
+let select = f(rows: int64[][]): int64[] errors IndexOutOfBoundsError =>
+    return propagate rows.at(0)
+
+##
+    Description: Guard success owns a typed array share for calls and member access.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let rows: int64[][] = [[42]]
+    guard select(rows) into first else failure =>
+        let _message = 'select: {failure}'
+        propagate failure
+    guard rows.at(0) into second else failure =>
+        let _message = 'access: {failure}'
+        propagate failure
+    print('{first.length} {second.length}')
+    return void

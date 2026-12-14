@@ -1,0 +1,15 @@
+import empty_holder from ./holder
+import type ArrayHolder from ./minimal.types
+
+##
+  Description: Measure repeated creation of short lived holders.
+##
+entry main = f(args: string[]): void =>
+    let mutable i: int64 = 0
+    while i < 1000:
+        let holder: ArrayHolder = empty_holder()
+        let projected: int64[] = empty_holder().items
+        i = i + 1 + holder.items.length + projected.length
+        if (i % 250) is 0:
+            print(i)
+    return void

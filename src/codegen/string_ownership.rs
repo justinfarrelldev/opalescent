@@ -158,22 +158,6 @@ pub(crate) fn emit_string_release_pointer<'context>(
     Ok(())
 }
 
-/// Return true when evaluating `expr` yields a borrowed string pointer that
-/// needs a retain before it is stored or returned as an independently-owned
-/// string value.
-#[must_use]
-pub(crate) fn string_expr_needs_retain_at_ownership_boundary(expr: &Expr) -> bool {
-    match expr.clone() {
-        Expr::Identifier { .. } | Expr::Member { .. } => true,
-        Expr::BorrowArgument { target, .. }
-        | Expr::Parenthesized { expr: target, .. }
-        | Expr::Constrain { value: target, .. } => {
-            string_expr_needs_retain_at_ownership_boundary(target.as_ref())
-        }
-        _ => false,
-    }
-}
-
 /// Retain a string result when crossing an ownership boundary if the expression is borrowed.
 pub(crate) fn retain_string_for_expr_boundary<'context>(
     codegen_context: &CodegenContext<'context>,
@@ -191,46 +175,214 @@ pub(crate) fn retain_string_for_expr_boundary<'context>(
     Ok(())
 }
 
-/// Adopt a direct or fallible call result when the callee returns a fresh string.
-pub(crate) fn adopt_string_call_result_if_needed<'context>(
+/// The Fs*Result ABI owns a raw error in its final field. Other C results
+/// can contain literal errors and must not be passed to this adapter.
+fn adopt_filesystem_error<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    name: &str,
+    value: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    if !matches!(
+        name,
+        "absolute_path_sync"
+            | "current_working_directory_sync"
+            | "current_executable_path_sync"
+            | "current_executable_directory_sync"
+            | "set_current_working_directory_sync"
+            | "get_environment_variable"
+            | "get_environment_variable_or"
+            | "environment_variable_exists"
+            | "read_contents_sync"
+            | "read_text_sync"
+            | "read_first_line_sync"
+            | "read_lines_sync"
+            | "read_bytes_at_offset_sync"
+            | "write_contents_sync"
+            | "write_text_sync"
+            | "write_contents_atomic_sync"
+            | "write_text_atomic_sync"
+            | "append_contents_sync"
+            | "append_text_sync"
+            | "write_bytes_at_offset_sync"
+            | "create_file_sync"
+            | "delete_file_sync"
+            | "copy_file_sync"
+            | "move_path_sync"
+            | "path_exists_sync"
+            | "read_metadata_sync"
+            | "read_metadata_nofollow_sync"
+            | "create_directory_sync"
+            | "create_directory_recursive_sync"
+            | "delete_directory_sync"
+            | "delete_directory_recursive_sync"
+            | "list_directory_sync"
+            | "is_file_sync"
+            | "is_file_nofollow_sync"
+            | "is_directory_sync"
+            | "is_directory_nofollow_sync"
+    ) || !value.is_struct_value()
+    {
+        return Ok(value);
+    }
+    let result = value.into_struct_value();
+    let index = super::error_abi::error_field_index(result.get_type().count_fields());
+    let raw = codegen
+        .builder
+        .build_extract_value(result, index, "fs.error.raw")?;
+    let adapter = codegen
+        .module
+        .get_function("opal_adopt_fs_error")
+        .unwrap_or_else(|| {
+            let ptr = codegen.context.i8_type().ptr_type(AddressSpace::default());
+            codegen.module.add_function(
+                "opal_adopt_fs_error",
+                ptr.fn_type(&[ptr.into()], false),
+                None,
+            )
+        });
+    let error = codegen
+        .builder
+        .build_call(adapter, &[raw.into()], "fs.error")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing adopted filesystem error"))?;
+    Ok(codegen
+        .builder
+        .build_insert_value(result, error, index, "fs.result")?
+        .into_struct_value()
+        .into())
+}
+
+/// Normalize C ownership before any guard or propagation. The raw payload
+/// and count are undefined on failure, so only inspect them on success.
+pub(crate) fn adopt_runtime_result<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     call_result: BasicValueEnum<'context>,
-    should_adopt: bool,
+    callee: FunctionValue<'context>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    if !should_adopt {
+    if callee.count_basic_blocks() != 0 || codegen_context.native_function_outcome(callee).is_some()
+    {
         return Ok(call_result);
     }
+    let name = callee.get_name().to_str().unwrap_or_default();
+    let call_result = adopt_filesystem_error(codegen_context, name, call_result)?;
+    let symbol = match name {
+        "read_lines_sync" | "list_directory_sync" | "string_split_lines" => "array",
+        "read_contents_sync" | "read_bytes_at_offset_sync" => "opal_adopt_file_bytes",
+        "read_metadata_sync" | "read_metadata_nofollow_sync" => "opal_adopt_file_metadata",
+        "path_from"
+        | "join_path_components"
+        | "path_parent_directory"
+        | "normalize_path"
+        | "absolute_path_sync"
+        | "current_working_directory_sync"
+        | "current_executable_path_sync"
+        | "current_executable_directory_sync" => "opal_string_adopt",
+        name if crate::codegen::scope_tracker::runtime_returns_owned_string(name) => {
+            "opal_string_adopt"
+        }
+        _ => return Ok(call_result),
+    };
+    normalize_result(codegen_context, env, call_result, name, symbol)
+}
+
+/// Convert a raw pointer or the success arm of a fallible result.
+fn normalize_result<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    call_result: BasicValueEnum<'context>,
+    name: &str,
+    symbol: &str,
+) -> Result<BasicValueEnum<'context>, CodegenError> {
+    let adopt = |value: BasicValueEnum<'context>| {
+        let module = &codegen_context.module;
+        let function = module.get_function(symbol).unwrap_or_else(|| {
+            let pointer = codegen_context
+                .context
+                .i8_type()
+                .ptr_type(AddressSpace::default());
+            module.add_function(symbol, pointer.fn_type(&[pointer.into()], false), None)
+        });
+        codegen_context
+            .builder
+            .build_call(function, &[value.into()], "call.adopt")?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("missing adopted result"))
+    };
     if call_result.is_pointer_value() {
-        return emit_string_adopt(
-            codegen_context,
-            call_result,
-            env.next_name("call.string.adopt").as_str(),
-        );
+        return adopt(call_result);
     }
     if call_result.is_struct_value() {
         let struct_value = call_result.into_struct_value();
-        if struct_value.get_type().count_fields() >= 1 {
-            let success_value = codegen_context.builder.build_extract_value(
-                struct_value,
-                0,
-                env.next_name("call.string.adopt.value").as_str(),
-            )?;
-            if success_value.is_pointer_value() {
-                let adopted = emit_string_adopt(
-                    codegen_context,
-                    success_value,
-                    env.next_name("call.string.adopt").as_str(),
-                )?;
-                let result = codegen_context.builder.build_insert_value(
-                    struct_value,
-                    adopted,
-                    0,
-                    &env.next_name("call.string.adopt.result"),
-                )?;
-                return Ok(result.into_struct_value().into());
-            }
-        }
+        let builder = &codegen_context.builder;
+        let parent = super::expressions::current_function(codegen_context)?;
+        let success = codegen_context
+            .context
+            .append_basic_block(parent, "adopt.success");
+        let failed = codegen_context
+            .context
+            .append_basic_block(parent, "adopt.error");
+        let done = codegen_context
+            .context
+            .append_basic_block(parent, "adopt.done");
+        let index = super::error_abi::error_field_index(struct_value.get_type().count_fields());
+        let error = builder
+            .build_extract_value(struct_value, index, "adopt.sentinel")?
+            .into_pointer_value();
+        let ok = builder.build_is_null(error, "adopt.ok")?;
+        builder.build_conditional_branch(ok, success, failed)?;
+        builder.position_at_end(success);
+        let raw = builder.build_extract_value(struct_value, 0, "adopt.raw")?;
+        let managed = if symbol == "array" {
+            let count = builder
+                .build_extract_value(struct_value, 1, "adopt.len")?
+                .into_int_value();
+            let element = if name == "list_directory_sync" {
+                crate::type_system::types::CoreType::Generic {
+                    name: String::from("FilesystemPath"),
+                    type_args: alloc::vec::Vec::new(),
+                }
+            } else {
+                crate::type_system::types::CoreType::String
+            };
+            super::expressions_array::materialize_owned_runtime_array_from_raw_elements(
+                codegen_context,
+                env,
+                raw.into_pointer_value(),
+                count,
+                &element,
+                "adopt.array",
+            )?
+            .into()
+        } else {
+            adopt(raw)?
+        };
+        // Only raw lists collapse (data, length) into one managed value.
+        // Other APIs may have additional results, e.g. the terminal cell count.
+        let ready = if symbol == "array" {
+            super::error_abi::build_success_aggregate(codegen_context, managed)?
+        } else {
+            builder
+                .build_insert_value(struct_value, managed, 0, "adopt.payload")?
+                .into_struct_value()
+        };
+        let success_end = builder
+            .get_insert_block()
+            .ok_or_else(|| CodegenError::new("missing adoption block"))?;
+        builder.build_unconditional_branch(done)?;
+        builder.position_at_end(failed);
+        let failure = if symbol == "array" {
+            super::error_abi::build_error_aggregate(codegen_context, managed.get_type(), error)?
+        } else {
+            struct_value
+        };
+        builder.build_unconditional_branch(done)?;
+        builder.position_at_end(done);
+        let result = builder.build_phi(ready.get_type(), "adopt.result")?;
+        result.add_incoming(&[(&ready, success_end), (&failure, failed)]);
+        return Ok(result.as_basic_value());
     }
     Ok(call_result)
 }

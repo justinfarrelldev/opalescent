@@ -6,6 +6,10 @@
 
 typedef void (*DropCallback)(void *, void ***, size_t *, size_t *);
 
+static void enqueue_child(void *parent, void ***stack, size_t *top, size_t *cap) {
+    opal_rc_drop_child(*(void **)parent, stack, top, cap);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -29,7 +33,11 @@ int main(int argc, char **argv) {
     opal_rc_reuse(owned, replacement, sizeof(*owned));
     if (*owned || drops != 1) return 8;
     *owned = &drops;
-    opal_rc_dec(owned);
+    /* The queue owns the final reference while disposing of the parent. */
+    void **parent = opal_rc_alloc(sizeof(*parent), enqueue_child);
+    if (!parent) return 10;
+    *parent = owned;
+    opal_rc_dec(parent);
     if (drops != 3 || opal_runtime_live_heap_bytes() != 0) return 8;
     library = dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD);
     if (library) {

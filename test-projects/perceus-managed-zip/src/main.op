@@ -1,0 +1,23 @@
+import clear from standard
+import type Holder from ./model.types
+
+##
+    Description: Both fields of inline pairs survive their source arrays.
+##
+entry main = f(): void =>
+    let left: string[] = ['left {1}']
+    let right: string[] = ['right {2}']
+    let mutable pairs = left.zip(right)
+    print(pairs.length)
+    for pair in pairs:
+        let holder = new Holder:
+            pair: pair
+        let copy = holder.pair
+        print('{copy.first} {copy.second}')
+    let last: string[] = ['third {3}']
+    let nested = pairs.zip(last)
+    let empty = clear(pairs)
+    for item in nested:
+        print(item.second)
+    print(empty.length)
+    return void

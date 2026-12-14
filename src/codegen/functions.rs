@@ -303,6 +303,7 @@ pub fn codegen_top_level_value_declaration<'context>(
         Some(core_type),
     )?;
     retain_new_binding_value_if_needed(codegen_context, core_type, initialized_value)?;
+    super::binding_store::register_module_root(codegen_context, core_type, initialized_value)?;
     codegen_context
         .builder
         .build_store(cache_global.as_pointer_value(), initialized_value)?;

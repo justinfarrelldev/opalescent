@@ -18,16 +18,16 @@ use super::helpers::{
 };
 use crate::ast::Expr;
 use crate::codegen::binding_store::{
-    StoreMode, release_binding_value_if_needed, value_expr_is_borrowed,
+    StoreMode, binding_requires_rc_cleanup, hold_managed_initializer, hold_managed_value,
+    release_binding_value_if_needed, value_expr_is_borrowed,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use crate::codegen::expressions_array::{
-    infer_expression_core_type, load_array_payload_ptr_from_binding, requires_rc_runtime_hooks,
+    infer_expression_core_type, load_array_payload_ptr_from_binding,
 };
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::string_ownership::emit_string_release;
 use crate::type_system::types::CoreType;
 use alloc::format;
 use alloc::string::String;
@@ -297,6 +297,10 @@ fn codegen_array_reserve_call<'context>(
         )));
     }
 
+    // Reserve operates on the caller's slot. Capacity evaluation may replace it.
+    let requested_capacity =
+        codegen_expression(codegen_context, env, &args[1], Some(&CoreType::Int64))?
+            .into_int_value();
     let (array_name, array_binding, base_ptr, length_value, capacity_value) =
         resolve_array_identifier_binding(codegen_context, env, "reserve", &args[0])?;
     let array_value = load_array_payload_ptr_from_binding(
@@ -305,9 +309,6 @@ fn codegen_array_reserve_call<'context>(
         array_name.as_str(),
         array_binding.clone(),
     )?;
-    let requested_capacity =
-        codegen_expression(codegen_context, env, &args[1], Some(&CoreType::Int64))?
-            .into_int_value();
     let requested_negative = codegen_context.builder.build_int_compare(
         inkwell::IntPredicate::SLT,
         requested_capacity,
@@ -616,7 +617,9 @@ fn codegen_array_clear_call<'context>(
                 codegen_context.context.i64_type().const_zero(),
                 "clear",
             )?;
-            store_array_binding(codegen_context, env, name.as_str(), array_value, "clear")?;
+            // The slot still owns the original allocation. Acquire the returned alias.
+            RcEmitter::new(&codegen_context.builder, &codegen_context.module)
+                .emit_inc(array_value)?;
             codegen_context
                 .builder
                 .build_store(result_alloca, array_value)?;
@@ -1108,17 +1111,7 @@ fn codegen_array_pop_call<'context>(
     )?;
 
     codegen_context.builder.position_at_end(unique_block);
-    if requires_rc_runtime_hooks(codegen_context, &element_core_type) {
-        retain_rc_element_if_needed(
-            codegen_context,
-            env,
-            &element_core_type,
-            popped_value,
-            "pop.return",
-        )?;
-        let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-        emitter.emit_dec(popped_value.into_pointer_value())?;
-    }
+    // Shortening a unique payload transfers the removed element's existing share.
     set_array_payload_length(codegen_context, env, array_value, next_length, "pop")?;
     store_array_binding(
         codegen_context,
@@ -1132,15 +1125,13 @@ fn codegen_array_pop_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(shared_block);
-    if requires_rc_runtime_hooks(codegen_context, &element_core_type) {
-        retain_rc_element_if_needed(
-            codegen_context,
-            env,
-            &element_core_type,
-            popped_value,
-            "pop.return.shared",
-        )?;
-    }
+    retain_rc_element_if_needed(
+        codegen_context,
+        env,
+        &element_core_type,
+        popped_value,
+        "pop.return.shared",
+    )?;
     let (result_array, result_ptr) = allocate_array_with_capacity(
         codegen_context,
         env,
@@ -1157,12 +1148,13 @@ fn codegen_array_pop_call<'context>(
         next_length,
     )?;
     set_array_payload_length(codegen_context, env, result_array, next_length, "pop")?;
-    store_array_binding(
+    store_array_binding_with_mode(
         codegen_context,
         env,
         receiver_name.as_str(),
         result_array,
         "pop",
+        StoreMode::TakeOwned,
     )?;
     codegen_context
         .builder
@@ -1199,9 +1191,7 @@ fn release_array_live_elements_if_needed<'context>(
     live_length: inkwell::values::IntValue<'context>,
     operation: &str,
 ) -> Result<(), CodegenError> {
-    if !requires_rc_runtime_hooks(codegen_context, element_core_type)
-        && !matches!(element_core_type, CoreType::String)
-    {
+    if !binding_requires_rc_cleanup(codegen_context, element_core_type) {
         return Ok(());
     }
 
@@ -1261,17 +1251,12 @@ fn release_array_live_elements_if_needed<'context>(
         slot_ptr,
         &env.next_name(format!("{operation}.slot.load").as_str()),
     )?;
-    if matches!(element_core_type, CoreType::String) {
-        emit_string_release(
-            codegen_context,
-            slot_value,
-            env.next_name(format!("{operation}.string.release").as_str())
-                .as_str(),
-        )?;
-    } else {
-        let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-        emitter.emit_dec(slot_value.into_pointer_value())?;
-    }
+    release_binding_value_if_needed(
+        codegen_context,
+        element_core_type,
+        slot_value,
+        "array clear",
+    )?;
     let next_index = codegen_context.builder.build_int_add(
         index_value,
         codegen_context.context.i64_type().const_int(1, false),
@@ -1676,15 +1661,13 @@ fn codegen_array_filter_call<'context>(
             &env.next_name("filter.dst"),
         )?
     };
-    if protected {
-        retain_rc_element_if_needed(
-            codegen_context,
-            env,
-            &input_element_core_type,
-            source_value,
-            "filter.partial",
-        )?;
-    }
+    retain_rc_element_if_needed(
+        codegen_context,
+        env,
+        &input_element_core_type,
+        source_value,
+        "filter.kept",
+    )?;
     codegen_context
         .builder
         .build_store(destination_slot, source_value)?;
@@ -1751,8 +1734,24 @@ fn codegen_array_reduce_call<'context>(
         )));
     }
 
-    let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
+    let (array_name, array_binding, base_ptr, length_value, capacity_value) =
         resolve_array_identifier_binding(codegen_context, env, "reduce", receiver)?;
+    let _receiver_scope = env.enter_scope();
+    if array_binding.is_mutable {
+        let snapshot = load_array_payload_ptr_from_binding(
+            codegen_context,
+            env,
+            &array_name,
+            array_binding.clone(),
+        )?;
+        hold_managed_initializer(
+            codegen_context,
+            env,
+            &array_binding.core_type,
+            snapshot.into(),
+            true,
+        )?;
+    }
     validate_array_operation_metadata(
         codegen_context,
         env,
@@ -1797,12 +1796,25 @@ fn codegen_array_reduce_call<'context>(
 
     let initial_value =
         codegen_expression(codegen_context, env, &args[0], Some(&accumulator_core_type))?;
-    let accumulator_alloca = codegen_context
-        .builder
-        .build_alloca(initial_value.get_type(), &env.next_name("reduce.acc"))?;
-    codegen_context
-        .builder
-        .build_store(accumulator_alloca, initial_value)?;
+    // The accumulator owns its current value, including on callback abort.
+    // Only the normal exit below transfers it to the caller.
+    let _acc_scope = env.enter_scope();
+    let borrowed = value_expr_is_borrowed(env, &args[0]);
+    let accumulator_alloca = if let Some(slot) = hold_managed_value(
+        codegen_context,
+        env,
+        &accumulator_core_type,
+        initial_value,
+        borrowed,
+    )? {
+        slot
+    } else {
+        let slot = codegen_context
+            .builder
+            .build_alloca(initial_value.get_type(), &env.next_name("reduce.acc"))?;
+        codegen_context.builder.build_store(slot, initial_value)?;
+        slot
+    };
     let index_alloca = codegen_context.builder.build_alloca(
         codegen_context.context.i64_type(),
         &env.next_name("reduce.index"),
@@ -1869,6 +1881,12 @@ fn codegen_array_reduce_call<'context>(
     codegen_context
         .builder
         .build_store(accumulator_alloca, next_accumulator)?;
+    release_binding_value_if_needed(
+        codegen_context,
+        &accumulator_core_type,
+        accumulator_value,
+        "reduce previous",
+    )?;
     let next_index = codegen_context.builder.build_int_add(
         index_value,
         codegen_context.context.i64_type().const_int(1, false),
@@ -1882,8 +1900,10 @@ fn codegen_array_reduce_call<'context>(
         .build_unconditional_branch(loop_block)?;
 
     codegen_context.builder.position_at_end(exit_block);
-    codegen_context
+    let result = codegen_context
         .builder
-        .build_load(accumulator_alloca, &env.next_name("reduce.result"))
-        .map_err(Into::into)
+        .build_load(accumulator_alloca, &env.next_name("reduce.result"))?;
+    env.discard_scope();
+    env.exit_scope_cleanup(codegen_context, &[])?;
+    Ok(result)
 }

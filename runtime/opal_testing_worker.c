@@ -1,5 +1,6 @@
 /* One reusable native artifact, one fresh process per selected case attempt. */
 #include "opal_testing_worker.h"
+#include "opal_rc.h"
 #include "opal_testing_doubles.h"
 #include "opal_testing_attachments.h"
 #include <errno.h>
@@ -140,6 +141,7 @@ int main(int argc, char **argv) {
     opal_test_attachments_end();
     opal_test_doubles_end();
     opal_test_attempt_end();
+    opal_rc_release_module_roots();
     if (fclose(stream)) return 2;
     return status;
 }

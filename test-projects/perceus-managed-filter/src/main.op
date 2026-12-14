@@ -1,0 +1,11 @@
+let kept = f(): string[] =>
+    let words: string[] = ['kept {42}']
+    return words.filter(f(word: string): boolean => word.length > 0)
+
+##
+    Description: Filtering owns each selected dynamic string after the input dies.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let result = kept()
+    print(propagate result.at(0))
+    return void

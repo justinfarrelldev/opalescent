@@ -155,6 +155,12 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
             ..
         } => {
             if let Expr::Identifier { ref name, .. } = **callee {
+                use crate::type_system::fallible_constructors::{
+                    CanonicalTypeIdentity, lookup_fallible_constructor,
+                };
+                if let Some(entry) = lookup_fallible_constructor(CanonicalTypeIdentity::new(name)) {
+                    return entry.success_type;
+                }
                 let owner = env.adt_layout_key(name);
                 if env.adt_product_layouts.contains(owner)
                     || codegen_context.is_managed_nominal(owner)

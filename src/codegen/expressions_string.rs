@@ -4,8 +4,6 @@ use crate::ast::{Expr, StringPart};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
-use crate::codegen::expressions_array::infer_expression_core_type;
-use crate::codegen::scope_tracker::runtime_returns_owned_string;
 use crate::codegen::string_ownership::declare_or_get_opal_string_alloc;
 use crate::type_system::types::CoreType;
 use alloc::string::String;
@@ -188,6 +186,8 @@ fn allocate_interpolation_buffer<'context>(
         .basic()
         .ok_or_else(|| CodegenError::new("opal_string_alloc returned void".to_owned()))?
         .into_pointer_value();
+    super::rc_emitter::RcEmitter::new(&codegen_context.builder, &codegen_context.module)
+        .require_allocation(buffer_ptr)?;
     Ok((buffer_ptr, buffer_size))
 }
 
@@ -228,7 +228,7 @@ fn lower_interpolation_argument<'context>(
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if value.is_pointer_value() {
         format_text.push_str("%s");
-        let borrowed = !should_release_interpolation_pointer_argument(env, expr);
+        let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, expr);
         crate::codegen::binding_store::hold_managed_initializer(
             codegen_context,
             env,
@@ -292,68 +292,6 @@ fn lower_interpolation_argument<'context>(
     Err(CodegenError::new(String::from(
         "unsupported interpolation expression value type",
     )))
-}
-
-/// Returns whether a pointer interpolation argument is a temporary owned string
-/// that should be released immediately after `snprintf` use.
-fn should_release_interpolation_pointer_argument(env: &CodegenEnv<'_>, expr: &Expr) -> bool {
-    match *expr {
-        Expr::StringInterpolation { .. } => true,
-        Expr::Call { .. } if expression_is_string(env, expr) => true,
-        Expr::Call { ref callee, .. } => match *callee.as_ref() {
-            Expr::Identifier { ref name, .. } => {
-                let runtime_name = env
-                    .imported_functions
-                    .get(name.as_str())
-                    .map_or(name.as_str(), String::as_str);
-                name.ends_with("_to_string")
-                    || runtime_returns_owned_string(runtime_name)
-                    || env
-                        .owned_string_functions
-                        .get(name)
-                        .copied()
-                        .unwrap_or(false)
-            }
-            Expr::Member {
-                ref object,
-                ref member,
-                ..
-            } if member == "at" || member == "pop" => {
-                expression_yields_owned_string_value(env, object.as_ref())
-            }
-            _ => false,
-        },
-        Expr::Index { ref object, .. } => {
-            expression_yields_owned_string_value(env, object.as_ref())
-        }
-        Expr::Propagate { ref call, .. } => {
-            should_release_interpolation_pointer_argument(env, call.as_ref())
-        }
-        Expr::Parenthesized { ref expr, .. } => {
-            should_release_interpolation_pointer_argument(env, expr.as_ref())
-        }
-        Expr::Constrain { ref value, .. } => {
-            should_release_interpolation_pointer_argument(env, value.as_ref())
-        }
-        _ => false,
-    }
-}
-
-/// Determine whether an interpolation argument has string type.
-fn expression_is_string(env: &CodegenEnv<'_>, expr: &Expr) -> bool {
-    matches!(
-        infer_expression_core_type(env, expr),
-        Some(CoreType::String)
-    )
-}
-
-/// Determine whether an expression produces an owned string or string container.
-fn expression_yields_owned_string_value(env: &CodegenEnv<'_>, expr: &Expr) -> bool {
-    match infer_expression_core_type(env, expr) {
-        Some(CoreType::String) => true,
-        Some(CoreType::Array(element_type)) => element_type.as_ref() == &CoreType::String,
-        _ => false,
-    }
 }
 
 /// Declares or retrieves the snprintf external function declaration from the LLVM module.

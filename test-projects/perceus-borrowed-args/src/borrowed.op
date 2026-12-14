@@ -1,0 +1,5 @@
+##
+    Description: An imported borrowed array is not an entry argument.
+##
+public let first = f(ref args: int64[]): int64 errors IndexOutOfBoundsError =>
+    return propagate args.at(0)

@@ -38,6 +38,83 @@ use inkwell::types::AnyType;
 use inkwell::values::AnyValue;
 use std::path::Path;
 
+#[test]
+fn perceus_ir_moves_last_reads_and_drops_before_unrelated_work() {
+    let context = Context::create();
+    let source = "
+let measure = f(ref a: int64[]): int64 =>
+    return a.length
+
+let indexed = f(ref args: int64[]): int64 errors IndexOutOfBoundsError =>
+    return propagate args.at(0)
+
+##
+  Description: Inspect ownership operations before LLVM optimization.
+##
+entry main = f(): void =>
+    let first: int64[] = [1, 2]
+    let last = first
+    print(measure(ref last))
+    print(123)
+    print(456)
+    return void
+";
+    let module = compile_to_module(&context, Path::new("ownership.op"), source)
+        .expect("lower ownership fixture");
+    for name in ["measure", "indexed"] {
+        let borrowed = module
+            .get_function(name)
+            .expect("borrowed function")
+            .print_to_string()
+            .to_string();
+        assert!(
+            !borrowed.contains("@opal_rc_") && !borrowed.contains("@opal_array_alloc"),
+            "{borrowed}"
+        );
+    }
+    let ir = module
+        .get_function("__opalescent_entry_main")
+        .expect("entry")
+        .print_to_string()
+        .to_string();
+    assert!(
+        !ir.contains("call void @opal_rc_inc"),
+        "dead slot must move: {ir}"
+    );
+    let (before_last_print, _) = ir.split_once("i64 123").expect("unrelated work");
+    let (_, after_use) = before_last_print
+        .split_once("call i64 @measure")
+        .expect("borrowed call");
+    assert!(
+        after_use.contains("call void @opal_rc_dec"),
+        "expected a last-use release: {ir}"
+    );
+}
+
+#[test]
+fn perceus_ir_passes_dead_array_storage_to_allocator() {
+    let context = Context::create();
+    let source = "
+##
+  Description: Exercise storage donation before optimization.
+##
+entry main = f(): void =>
+    let first: int64[] = [1, 2]
+    print(first.length)
+    let second: int64[] = [3, 4]
+    print(second.length)
+    return void
+";
+    let module =
+        compile_to_module(&context, Path::new("reuse.op"), source).expect("lower reuse fixture");
+    let ir = module
+        .get_function("__opalescent_entry_main")
+        .expect("entry")
+        .print_to_string()
+        .to_string();
+    assert!(ir.lines().any(|line| line.contains("@opal_array_alloc_reusing(") && line.contains("reuse.donor")), "{ir}");
+}
+
 const TEST_LINE: usize = 1;
 const TEST_COLUMN: usize = 1;
 
@@ -2446,7 +2523,7 @@ fn test_codegen_if_statement_and_if_expression_lower_control_flow() {
             span: test_span(),
             id: test_node_id(634),
         }),
-        &[],
+        [&[], &[]],
     );
     assert!(
         if_stmt_result.is_ok(),

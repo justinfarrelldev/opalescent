@@ -1,4 +1,5 @@
 #include "opal_portability.h"
+#include "opal_rc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,16 +55,6 @@ typedef struct OpalStdoutTerminal {
   uint64_t lease_epoch;
 } OpalStdoutTerminal;
 
-typedef struct OpalStdoutWriterNode {
-  OpalStdoutWriter *writer;
-  struct OpalStdoutWriterNode *next;
-} OpalStdoutWriterNode;
-
-typedef struct OpalStdoutTerminalNode {
-  OpalStdoutTerminal *terminal;
-  struct OpalStdoutTerminalNode *next;
-} OpalStdoutTerminalNode;
-
 typedef struct OpalFrameClock {
   int32_t frame_duration_ms;
   int64_t next_deadline_ms;
@@ -77,14 +68,6 @@ typedef struct {
 #define OPAL_FRAME_CLOCK_RESULT_TYPE_DEFINED 1
 #endif
 
-typedef struct OpalFrameClockNode {
-  OpalFrameClock *clock;
-  struct OpalFrameClockNode *next;
-} OpalFrameClockNode;
-
-static OpalFrameClockNode *OPAL_FRAME_CLOCKS = NULL;
-static int OPAL_FRAME_CLOCKS_CLEANUP_REGISTERED = 0;
-
 enum {
   OPAL_TERMINAL_FREE = 0,
   OPAL_TERMINAL_OPENING = 1,
@@ -97,9 +80,6 @@ enum {
 
 static int OPAL_TERMINAL_STATE = OPAL_TERMINAL_FREE;
 static uint64_t OPAL_TERMINAL_LEASE_EPOCH = 0;
-static OpalStdoutWriterNode *OPAL_STDOUT_WRITERS = NULL;
-static OpalStdoutTerminalNode *OPAL_STDOUT_TERMINALS = NULL;
-static int OPAL_STDOUT_HANDLES_CLEANUP_REGISTERED = 0;
 static const char *OPAL_STDOUT_WRITE_FAILURE_ERROR = "WriteFailureError";
 static const char *OPAL_STDOUT_FLUSH_FAILURE_ERROR = "FlushFailureError";
 static const char *OPAL_STDOUT_SINK_CLOSED_ERROR = "SinkClosedError";
@@ -300,39 +280,6 @@ static FsFrameClockResult frame_clock_result_error(const char *error) {
   return result;
 }
 
-static void opal_frame_clock_cleanup_all(void) {
-  OpalFrameClockNode *node = OPAL_FRAME_CLOCKS;
-  while (node) {
-    OpalFrameClockNode *next = node->next;
-    free(node->clock);
-    free(node);
-    node = next;
-  }
-  OPAL_FRAME_CLOCKS = NULL;
-}
-
-static void opal_frame_clock_register_for_cleanup(OpalFrameClock *clock) {
-  OpalFrameClockNode *node =
-      (OpalFrameClockNode *)malloc(sizeof(OpalFrameClockNode));
-  if (!node) {
-    free(clock);
-    fprintf(stderr, "Runtime error: out of memory\n");
-    exit(1);
-  }
-  node->clock = clock;
-  node->next = OPAL_FRAME_CLOCKS;
-  OPAL_FRAME_CLOCKS = node;
-  if (!OPAL_FRAME_CLOCKS_CLEANUP_REGISTERED) {
-    if (atexit(opal_frame_clock_cleanup_all) != 0) {
-      free(clock);
-      fprintf(stderr,
-              "Runtime error: failed to register frame clock cleanup\n");
-      exit(1);
-    }
-    OPAL_FRAME_CLOCKS_CLEANUP_REGISTERED = 1;
-  }
-}
-
 static const char *stdout_error_from_errno(const char *default_error) {
   if (errno == EPIPE) {
     return OPAL_STDOUT_SINK_CLOSED_ERROR;
@@ -342,74 +289,20 @@ static const char *stdout_error_from_errno(const char *default_error) {
 
 static FILE *stdout_stream(void) { return stdout; }
 
-static void opal_stdout_handles_cleanup_all(void) {
-  OpalStdoutWriterNode *writer_node = OPAL_STDOUT_WRITERS;
-  OpalStdoutTerminalNode *terminal_node = OPAL_STDOUT_TERMINALS;
-  while (writer_node != NULL) {
-    OpalStdoutWriterNode *next = writer_node->next;
-    free(writer_node->writer);
-    free(writer_node);
-    writer_node = next;
-  }
-  while (terminal_node != NULL) {
-    OpalStdoutTerminalNode *next = terminal_node->next;
-    free(terminal_node->terminal);
-    free(terminal_node);
-    terminal_node = next;
-  }
-  OPAL_STDOUT_WRITERS = NULL;
-  OPAL_STDOUT_TERMINALS = NULL;
-}
-
-static int opal_stdout_handles_register_cleanup(void) {
-  if (!OPAL_STDOUT_HANDLES_CLEANUP_REGISTERED) {
-    if (atexit(opal_stdout_handles_cleanup_all) != 0) {
-      return 0;
-    }
-    OPAL_STDOUT_HANDLES_CLEANUP_REGISTERED = 1;
-  }
-  return 1;
-}
-
+/* A lease owns only its epoch snapshot, never the process stdout stream. */
 static OpalStdoutWriter *opal_stdout_writer_new(void) {
-  OpalStdoutWriterNode *node = NULL;
-  OpalStdoutWriter *writer = NULL;
-  if (!opal_stdout_handles_register_cleanup()) {
-    return NULL;
-  }
-  writer = (OpalStdoutWriter *)malloc(sizeof(*writer));
-  node = (OpalStdoutWriterNode *)malloc(sizeof(*node));
-  if (writer == NULL || node == NULL) {
-    free(writer);
-    free(node);
-    return NULL;
-  }
+  OpalStdoutWriter *writer = opal_rc_alloc_tracked(sizeof(*writer), NULL, OPAL_RC_DEBUG_COUNTER_STDOUT_HANDLES);
+  if (!writer) return NULL;
   writer->stream = stdout_stream();
   writer->lease_epoch = OPAL_TERMINAL_LEASE_EPOCH;
-  node->writer = writer;
-  node->next = OPAL_STDOUT_WRITERS;
-  OPAL_STDOUT_WRITERS = node;
   return writer;
 }
 
 static OpalStdoutTerminal *opal_stdout_terminal_new(void) {
-  OpalStdoutTerminalNode *node = NULL;
-  OpalStdoutTerminal *terminal = NULL;
-  if (!opal_stdout_handles_register_cleanup()) {
-    return NULL;
-  }
-  terminal = (OpalStdoutTerminal *)malloc(sizeof(*terminal));
-  node = (OpalStdoutTerminalNode *)malloc(sizeof(*node));
-  if (terminal == NULL || node == NULL) {
-    free(terminal);
-    free(node);
-    return NULL;
-  }
+  OpalStdoutTerminal *terminal = opal_rc_alloc_tracked(sizeof(*terminal), NULL, OPAL_RC_DEBUG_COUNTER_STDOUT_HANDLES);
+  if (!terminal) return NULL;
   terminal->stream = stdout_stream();
   terminal->lease_epoch = OPAL_TERMINAL_LEASE_EPOCH;
-  node->terminal = terminal;
-  node->next = OPAL_STDOUT_TERMINALS;
-  OPAL_STDOUT_TERMINALS = node;
   return terminal;
 }
 
@@ -827,9 +720,10 @@ FsFrameClockResult frame_clock_new(int32_t frames_per_second) {
     return frame_clock_result_error(OPAL_INVALID_FRAME_RATE_ERROR);
   }
 
-  clock = (OpalFrameClock *)malloc(sizeof(*clock));
+  clock = opal_rc_alloc_tracked(sizeof(*clock), NULL, OPAL_RC_DEBUG_COUNTER_FRAME_CLOCKS);
   if (!clock) {
-    return frame_clock_result_error(OPAL_INVALID_FRAME_RATE_ERROR);
+    fputs("Runtime error: out of memory allocating frame clock\n", stderr);
+    exit(EXIT_FAILURE);
   }
 
   clock->frame_duration_ms = 1000 / frames_per_second;
@@ -837,7 +731,6 @@ FsFrameClockResult frame_clock_new(int32_t frames_per_second) {
     clock->frame_duration_ms = 1;
   }
   clock->next_deadline_ms = now_ms + clock->frame_duration_ms;
-  opal_frame_clock_register_for_cleanup(clock);
   return frame_clock_result_success(clock);
 }
 

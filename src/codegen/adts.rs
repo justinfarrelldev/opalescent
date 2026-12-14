@@ -16,13 +16,16 @@ pub(crate) mod adts_record_update;
 #[path = "adts_sum.rs"]
 mod adts_sum;
 
+use super::binding_store::{
+    Ownership, release_binding_value_if_needed, result_ownership,
+    retain_new_binding_value_if_needed,
+};
 use crate::codegen::affine_aggregates::maybe_codegen_transactional_aggregate_constructor;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::expressions_array::{
-    declare_or_get_drop_child, load_array_length_from_value, load_array_payload_ptr_from_binding,
-    requires_rc_runtime_hooks,
+    load_array_length_from_value, load_array_payload_ptr_from_binding, requires_rc_runtime_hooks,
 };
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::types::{core_type_to_llvm, integer_literal_bits};
@@ -203,16 +206,14 @@ pub fn codegen_field_access_expression<'context>(
             "expected member expression",
         )));
     };
-    if let Ok((receiver_name, member_name)) = member_parts(expr) {
-        let mut effective_receiver_name = receiver_name.clone();
-        let effective_member_name = member_name.as_str();
-        if let Some((root, field)) = receiver_name.split_once('.') {
-            if let Some(alias_map) = env.variable_field_aliases.get(root) {
-                if let Some(target_binding) = alias_map.get(field) {
-                    effective_receiver_name.clone_from(target_binding);
-                }
-            }
-        }
+    // Nested projections must read the stored field, not its initializer's
+    // slot: that slot may have been moved, overwritten or retired.
+    if let Expr::Identifier {
+        name: ref effective_receiver_name,
+        ..
+    } = **object
+    {
+        let effective_member_name = member.as_str();
         if let Some(binding) = env.variables.get(effective_receiver_name.as_str()).cloned() {
             if let Some(lowered) = codegen_intrinsic_member_access(
                 codegen_context,
@@ -255,11 +256,11 @@ pub fn codegen_field_access_expression<'context>(
             }
         }
     }
-    let object_core_type = infer_product_core_type(env, object.as_ref()).ok_or_else(|| {
-        CodegenError::new(String::from(
-            "receiver expression is not a known product type",
-        ))
-    })?;
+    let object_core_type = infer_product_core_type(env, object.as_ref()).unwrap_or_else(|| {
+        super::statements::inference::infer_core_type_from_expr(codegen_context, env, object)
+    });
+    let owned =
+        result_ownership(codegen_context, env, object, &object_core_type) == Ownership::Owned;
     if matches!(object_core_type, CoreType::Array(_)) && member.as_str() == "length" {
         let array_value = codegen_expression(
             codegen_context,
@@ -270,6 +271,14 @@ pub fn codegen_field_access_expression<'context>(
         .into_pointer_value();
         let length_value =
             load_array_length_from_value(codegen_context, env, array_value, "array.length.expr")?;
+        if owned {
+            release_binding_value_if_needed(
+                codegen_context,
+                &object_core_type,
+                array_value.into(),
+                "temporary length receiver",
+            )?;
+        }
         return Ok(length_value.as_basic_value_enum());
     }
     let object_value = codegen_expression(codegen_context, env, object.as_ref(), None)?;
@@ -318,10 +327,23 @@ pub fn codegen_field_access_expression<'context>(
                 &env.next_name("field.ptr.gep"),
             )?
         };
-        return codegen_context
+        let field = codegen_context
             .builder
-            .build_load(field_ptr, &env.next_name("field.ptr.load"))
-            .map_err(CodegenError::from);
+            .build_load(field_ptr, &env.next_name("field.ptr.load"))?;
+        if owned {
+            let &(_, ref field_type) = env
+                .adt_field_layout(name)
+                .and_then(|fields| fields.iter().find(|&&(ref label, _)| label == member))
+                .ok_or_else(|| CodegenError::new("missing projected field type"))?;
+            retain_new_binding_value_if_needed(codegen_context, field_type, field)?;
+            release_binding_value_if_needed(
+                codegen_context,
+                &object_core_type,
+                object_value,
+                "temporary projection receiver",
+            )?;
+        }
+        return Ok(field);
     }
     let struct_value = object_value.into_struct_value();
     codegen_context
@@ -659,36 +681,6 @@ fn infer_product_core_type(env: &CodegenEnv<'_>, expr: &Expr) -> Option<CoreType
     }
 }
 
-#[doc = "Extract receiver/member string slices from member access expression."]
-fn member_parts(expr: &Expr) -> Result<(String, String), CodegenError> {
-    if let Expr::Member {
-        ref object,
-        ref member,
-        ..
-    } = *expr
-    {
-        if let Expr::Identifier { ref name, .. } = *object.as_ref() {
-            return Ok((name.clone(), member.clone()));
-        }
-        if let Expr::Member {
-            ref object,
-            member: ref inner_member,
-            ..
-        } = *object.as_ref()
-        {
-            if let Expr::Identifier { ref name, .. } = **object {
-                return Ok((format!("{name}.{inner_member}"), member.clone()));
-            }
-        }
-        return Err(CodegenError::new(String::from(
-            "field access requires identifier receiver in task 25",
-        )));
-    }
-    Err(CodegenError::new(String::from(
-        "expected member expression",
-    )))
-}
-
 #[doc = "Lower registered fallible constructors through runtime symbols and error ABI."]
 fn codegen_registered_fallible_constructor<'context>(
     codegen_context: &CodegenContext<'context>,
@@ -879,10 +871,6 @@ pub(crate) fn codegen_product_constructor<'context>(
 }
 
 #[doc = "Build or fetch the nominal product child-drop callback used by the RC runtime."]
-#[expect(
-    clippy::too_many_lines,
-    reason = "nominal child-drop callback setup is centralized here"
-)]
 pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
     codegen_context: &CodegenContext<'context>,
     nominal_core_type: &CoreType,
@@ -977,24 +965,14 @@ pub(crate) fn declare_or_get_nominal_drop_children_fn<'context>(
         };
         let field_value = codegen_context
             .builder
-            .build_load(field_ptr, "nominal.drop.field.load")?
-            .into_pointer_value();
-        let drop_child_fn =
-            declare_or_get_drop_child(codegen_context, field_type == &CoreType::String);
-        let child_ptr = codegen_context.builder.build_pointer_cast(
+            .build_load(field_ptr, "nominal.drop.field.load")?;
+        crate::codegen::expressions_array_string::enqueue_child(
+            codegen_context,
+            field_type,
             field_value,
-            i8_ptr_type,
-            "nominal.drop.child.cast",
-        )?;
-        let _: inkwell::values::CallSiteValue = codegen_context.builder.build_call(
-            drop_child_fn,
-            &[
-                child_ptr.into(),
-                stack.into(),
-                stack_top.into(),
-                stack_cap.into(),
-            ],
-            "nominal.drop.child.call",
+            stack,
+            stack_top,
+            stack_cap,
         )?;
     }
     let _: inkwell::values::InstructionValue = codegen_context.builder.build_return(None)?;

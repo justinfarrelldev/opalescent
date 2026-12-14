@@ -120,6 +120,13 @@ pub(super) fn retain_rc_element_if_needed<'context>(
     value: inkwell::values::BasicValueEnum<'context>,
     name_prefix: &str,
 ) -> Result<(), CodegenError> {
+    if value.is_struct_value() {
+        return crate::codegen::binding_store::retain_new_binding_value_if_needed(
+            codegen_context,
+            element_core_type,
+            value,
+        );
+    }
     if matches!(element_core_type, CoreType::String) {
         return emit_string_retain(
             codegen_context,

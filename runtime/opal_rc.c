@@ -4,7 +4,7 @@
  * See opal_rc.h for the full memory layout and API documentation.
  *
  * Implementation notes:
- * - All RC objects are allocated as: malloc(sizeof(OpalRcHeader) + payload_size)
+ * - Private tracking storage precedes the ABI header and payload.
  *   The user-visible pointer is (header + 1), i.e., the payload starts
  *   immediately after the header.
  * - opal_rc_drop_iterative uses a dynamically-growing stack (initial capacity
@@ -126,6 +126,7 @@ static int opal_rc_debug_counter_kind_valid(OpalRcDebugCounterKind kind) {
 }
 
 static void opal_runtime_account_alloc(size_t tracked_bytes) {
+    if (tracked_bytes > SIZE_MAX - opal_runtime_live_bytes) abort();
     opal_runtime_live_bytes += tracked_bytes;
     if (opal_runtime_live_bytes > opal_runtime_peak_bytes) {
         opal_runtime_peak_bytes = opal_runtime_live_bytes;
@@ -133,10 +134,7 @@ static void opal_runtime_account_alloc(size_t tracked_bytes) {
 }
 
 static void opal_runtime_account_free(size_t tracked_bytes) {
-    if (tracked_bytes >= opal_runtime_live_bytes) {
-        opal_runtime_live_bytes = 0;
-        return;
-    }
+    if (tracked_bytes > opal_runtime_live_bytes) abort();
     opal_runtime_live_bytes -= tracked_bytes;
 }
 
@@ -212,7 +210,14 @@ static void opal_rc_grow_drop_stack(void ***stack, size_t *stack_cap) {
     }
     new_cap = *stack_cap * 2;
 
-    new_stack = (void **)realloc(*stack, new_cap * sizeof(void *));
+    /* The first segment belongs to the caller's stack frame. Only spill
+     * segments are heap allocations. Callbacks enqueue via opal_rc_drop_child. */
+    if (*stack_cap == OPAL_DROP_STACK_INIT) {
+        new_stack = (void **)malloc(new_cap * sizeof(void *));
+        if (new_stack) memcpy(new_stack, *stack, *stack_cap * sizeof(void *));
+    } else {
+        new_stack = (void **)realloc(*stack, new_cap * sizeof(void *));
+    }
     if (!new_stack) {
         opal_rc_fatal_drop_stack_oom();
     }
@@ -233,9 +238,18 @@ static const OpalArrayPayloadHeader *opal_array_header_const(const void *array) 
  * Public API
  * ---------------------------------------------------------------------- */
 
+/* Generated infallible allocation sites share this guard. Fallible runtime
+ * routines keep the nullable allocator ABI for recovery and retry. */
+void opal_require_allocation(const void *value) {
+    if (!value) {
+        fputs("Runtime error: out of memory creating managed value\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
+
 void *opal_rc_alloc(size_t payload_size,
                     void (*drop_children_fn)(void *, void ***, size_t *, size_t *)) {
-    return opal_rc_alloc_tracked(payload_size, drop_children_fn, OPAL_RC_DEBUG_COUNTER_NONE);
+    return opal_rc_alloc_tracked(payload_size, drop_children_fn, OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS);
 }
 
 void *opal_rc_alloc_tracked(size_t payload_size,
@@ -275,6 +289,20 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     return payload;
 }
 
+void *opal_adopt_file_metadata(void *raw) {
+    if (!raw) return NULL;
+    OpalRawFileMetadata *value = opal_rc_alloc_tracked(sizeof(*value), NULL,
+        OPAL_RC_DEBUG_COUNTER_METADATA_PERMISSIONS);
+    if (!value) {
+        fputs("Runtime error: out of memory adopting metadata\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    memcpy(value, raw, sizeof(*value));
+    free(raw);
+    opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_METADATA_PERMISSIONS);
+    return value;
+}
+
 int opal_rc_is_unique(const void *obj) {
     if (!obj) return 0;
 
@@ -282,10 +310,17 @@ int opal_rc_is_unique(const void *obj) {
     return header->refcount == 1 ? 1 : 0;
 }
 
+/* A weak handle may observe a descendant, not just the candidate itself.
+ * Without tracing children, conservatively leave callback-bearing owners in
+ * their lexical slots while any dynamic observer exists. Static observers do
+ * not participate. This is a single-threaded runtime, like the RC fields. */
+static size_t dynamic_observers;
+
 static int opal_rc_has_unobserved_owners(const void *obj, size_t owners) {
     if (!obj) return 0;
     const OpalRcHeader *header = obj_to_header_const(obj);
-    return header->refcount == owners && header->weak_count == 0;
+    return header->refcount == owners && header->weak_count == 0 &&
+           (!header->drop_children_fn || !dynamic_observers);
 }
 
 int opal_rc_is_reuse_eligible(const void *obj) {
@@ -304,13 +339,14 @@ int opal_rc_can_reuse(const void *obj, size_t payload_size) {
 void opal_rc_inc(void *obj) {
     if (!obj) return;
     OpalRcHeader *header = obj_to_header(obj);
+    if (!header->refcount || header->refcount == SIZE_MAX) abort();
     header->refcount++;
 }
 
 void opal_rc_dec(void *obj) {
     if (!obj) return;
     OpalRcHeader *header = obj_to_header(obj);
-    if (header->refcount == 0) return; /* already dropped */
+    if (header->refcount == 0) abort();
     header->refcount--;
     if (header->refcount == 0) {
         opal_rc_drop_iterative(obj);
@@ -331,8 +367,8 @@ void opal_rc_drop_child(void *obj,
 }
 
 void opal_runtime_reset_heap_accounting(void) {
-    opal_runtime_live_bytes = 0;
-    opal_runtime_peak_bytes = 0;
+    /* Never erase the obligations of allocations still outstanding. */
+    opal_runtime_peak_bytes = opal_runtime_live_bytes;
 }
 
 size_t opal_runtime_live_heap_bytes(void) {
@@ -357,18 +393,17 @@ void opal_rc_debug_note_free(OpalRcDebugCounterKind kind) {
         return;
     }
 
-    opal_rc_debug_counters[kind].free_count++;
-    if (opal_rc_debug_counters[kind].live_count > 0) {
-        opal_rc_debug_counters[kind].live_count--;
+    OpalRcDebugCounterEntry *entry = &opal_rc_debug_counters[kind];
+    if (!entry->live_count) {
+#if defined(OPAL_ENABLE_INTERNAL_TESTING)
+        fprintf(stderr, "invalid free history for allocation kind %d\n", (int)kind);
+        abort();
+#else
+        return;
+#endif
     }
-}
-
-static void **opal_rc_create_drop_stack(void) {
-    void **stack = (void **)malloc(OPAL_DROP_STACK_INIT * sizeof(void *));
-    if (!stack) {
-        opal_rc_fatal_drop_stack_oom();
-    }
-    return stack;
+    entry->free_count++;
+    entry->live_count--;
 }
 
 static void opal_rc_free_allocation(OpalRcHeader *header) {
@@ -398,19 +433,25 @@ static void opal_rc_drain_drop_stack(void **stack, size_t stack_top, size_t stac
     while (stack_top > 0) {
         void *obj = stack[--stack_top];
         OpalRcHeader *header = obj_to_header(obj);
+        if (!header->refcount) abort();
         if (--header->refcount == 0) {
             opal_rc_destroy_payload(obj, &stack, &stack_top, &stack_cap);
         }
     }
-    free(stack);
+    if (stack_cap > OPAL_DROP_STACK_INIT) free(stack);
 }
 
 void opal_rc_drop_iterative(void *root_obj) {
     if (!root_obj || obj_to_header(root_obj)->refcount != 0) return;
 
+    if (!obj_to_header(root_obj)->drop_children_fn) {
+        if (!obj_to_header(root_obj)->weak_count) opal_rc_free_allocation(obj_to_header(root_obj));
+        return;
+    }
     size_t stack_cap = OPAL_DROP_STACK_INIT;
     size_t stack_top = 0;
-    void **stack = opal_rc_create_drop_stack();
+    void *local[OPAL_DROP_STACK_INIT];
+    void **stack = local;
     opal_rc_destroy_payload(root_obj, &stack, &stack_top, &stack_cap);
     opal_rc_drain_drop_stack(stack, stack_top, stack_cap);
 }
@@ -432,7 +473,8 @@ void opal_rc_reuse(void *obj,
     if (header->drop_children_fn) {
         size_t stack_cap = OPAL_DROP_STACK_INIT;
         size_t stack_top = 0;
-        void **stack = opal_rc_create_drop_stack();
+        void *local[OPAL_DROP_STACK_INIT];
+        void **stack = local;
         header->drop_children_fn(obj, &stack, &stack_top, &stack_cap);
         opal_rc_drain_drop_stack(stack, stack_top, stack_cap);
     }
@@ -542,13 +584,43 @@ const void *opal_array_data_const(const void *array, size_t elem_align) {
     return (const void *)((const unsigned char *)array + opal_array_data_offset(array, elem_align));
 }
 
+/* Track shares, not addresses of globals in potentially retired modules. */
+typedef struct OpalModuleRoot {
+    void *value;
+    struct OpalModuleRoot *previous;
+} OpalModuleRoot;
+static OpalModuleRoot *module_roots;
+
+void opal_rc_register_module_root(void *obj) {
+    if (!obj) return;
+    OpalModuleRoot *root = malloc(sizeof(*root));
+    if (!root) {
+        fputs("Runtime error: out of memory recording module owner\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    root->value = obj;
+    root->previous = module_roots;
+    module_roots = root;
+}
+
+void opal_rc_release_module_roots(void) {
+    while (module_roots) {
+        OpalModuleRoot *root = module_roots;
+        module_roots = root->previous;
+        opal_rc_dec(root->value);
+        free(root);
+    }
+}
+
 static void opal_weak_drop_payload(void *payload, void ***stack, size_t *top, size_t *cap) {
     (void)stack;
     (void)top;
     (void)cap;
     OpalWeakRef *weak = payload;
     OpalRcHeader *header = weak->header;
-    if (header && --header->weak_count == 0 && header->refcount == 0 &&
+    if (!header || !header->weak_count || !dynamic_observers) abort();
+    dynamic_observers--;
+    if (--header->weak_count == 0 && header->refcount == 0 &&
         !header_to_allocation(header)->destroying) {
         opal_rc_free_allocation(header);
     }
@@ -557,10 +629,12 @@ static void opal_weak_drop_payload(void *payload, void ***stack, size_t *top, si
 OpalWeakRef *opal_weak_alloc(void *strong_obj) {
     if (!strong_obj) return NULL;
 
-    OpalWeakRef *weak = opal_rc_alloc(sizeof(*weak), opal_weak_drop_payload);
+    OpalWeakRef *weak = opal_rc_alloc_tracked(sizeof(*weak), opal_weak_drop_payload, OPAL_RC_DEBUG_COUNTER_WEAK_HANDLES);
     if (!weak) return NULL;
 
     OpalRcHeader *header = obj_to_header(strong_obj);
+    if (!header->refcount || dynamic_observers == SIZE_MAX) abort();
+    dynamic_observers++;
     header->weak_count++;
     weak->header = header;
 
@@ -569,7 +643,7 @@ OpalWeakRef *opal_weak_alloc(void *strong_obj) {
 
 OpalWeakRef *opal_weak_alloc_static_string(const char *literal) {
     if (!literal) return NULL;
-    OpalWeakRef *weak = opal_rc_alloc(sizeof(*weak), NULL);
+    OpalWeakRef *weak = opal_rc_alloc_tracked(sizeof(*weak), NULL, OPAL_RC_DEBUG_COUNTER_WEAK_HANDLES);
     if (weak) weak->static_string = literal;
     return weak;
 }
@@ -597,6 +671,9 @@ size_t opal_rc_weak_count_for_test(const void *obj) {
 }
 
 void opal_rc_debug_reset_counters_for_test(void) {
+    for (size_t i = 0; i < OPAL_RC_DEBUG_COUNTER_KIND_COUNT; ++i) {
+        if (opal_rc_debug_counters[i].live_count) abort();
+    }
     memset(opal_rc_debug_counters, 0, sizeof(opal_rc_debug_counters));
     opal_test_reuse_count = 0;
 }

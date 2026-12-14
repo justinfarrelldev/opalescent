@@ -3,7 +3,7 @@ extern crate alloc;
 use crate::ast::Expr;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
-use crate::codegen::expressions::{CodegenEnv, codegen_expression};
+use crate::codegen::expressions::CodegenEnv;
 use crate::codegen::expressions_array::{
     load_array_data_ptr_for_element_type, load_array_length_from_value,
     materialize_runtime_array_from_raw_elements,
@@ -107,22 +107,7 @@ pub(super) fn maybe_lower_specialized_string_array_call<'context>(
         .unwrap_or_else(|| name.clone());
 
     match runtime_name.as_str() {
-        "terminal_draw_rows_sync" if args.len() >= 2 => {
-            let rows_argument = codegen_expression(
-                codegen_context,
-                env,
-                &args[1],
-                Some(&CoreType::Array(Box::new(CoreType::String))),
-            )?;
-            let (rows_ptr, rows_count) =
-                lower_string_array_argument(codegen_context, env, rows_argument)?;
-            lowered_args.clear();
-            lowered_args.push(codegen_expression(codegen_context, env, &args[0], None)?.into());
-            lowered_args.push(rows_ptr.into());
-            lowered_args.push(rows_count.into());
-            Ok(true)
-        }
-        "join_path_components" if args.len() >= 2 => {
+        "terminal_draw_rows_sync" | "join_path_components" if args.len() >= 2 => {
             let base_argument = lower_call_argument(
                 codegen_context,
                 env,
@@ -132,11 +117,14 @@ pub(super) fn maybe_lower_specialized_string_array_call<'context>(
                 None,
                 cleanup_records,
             )?;
-            let components_argument = codegen_expression(
+            let components_argument = lower_call_argument(
                 codegen_context,
                 env,
+                callee,
+                1,
                 &args[1],
                 Some(&CoreType::Array(Box::new(CoreType::String))),
+                cleanup_records,
             )?;
             let (components_ptr, components_count) =
                 lower_string_array_argument(codegen_context, env, components_argument)?;
@@ -147,11 +135,14 @@ pub(super) fn maybe_lower_specialized_string_array_call<'context>(
             Ok(true)
         }
         "string_join" if args.len() >= 2 => {
-            let array_argument = codegen_expression(
+            let array_argument = lower_call_argument(
                 codegen_context,
                 env,
+                callee,
+                0,
                 &args[0],
                 Some(&CoreType::Array(Box::new(CoreType::String))),
+                cleanup_records,
             )?;
             let separator_argument = lower_call_argument(
                 codegen_context,

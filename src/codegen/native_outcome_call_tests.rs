@@ -169,10 +169,22 @@ pub(super) fn execute_module_with_sources(
         .expect("native target")
         .write_to_file(&codegen.module, FileType::Object, &object)
         .expect("native object");
+    let mut units = sources.to_vec();
+    if units.iter().any(|path| path.ends_with("opal_error.c")) {
+        for name in ["opal_string.c", "opal_rc.c"] {
+            if !units.iter().any(|path| path.ends_with(name)) {
+                units.push(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("runtime")
+                        .join(name),
+                );
+            }
+        }
+    }
     let linked = std::process::Command::new("cc")
         .arg("-no-pie")
         .arg(&object)
-        .args(sources)
+        .args(units)
         .arg("-I")
         .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime"))
         .arg("-o")

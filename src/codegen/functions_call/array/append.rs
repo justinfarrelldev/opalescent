@@ -6,6 +6,7 @@ use super::helpers::{
     validate_array_operation_metadata,
 };
 use crate::ast::Expr;
+use crate::codegen::binding_store::value_expr_is_borrowed;
 use crate::codegen::binding_store::{hold_managed_value, retain_new_binding_value_if_needed};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -15,7 +16,6 @@ use crate::codegen::expressions_array::{
 };
 use crate::codegen::rc_emitter::RcEmitter;
 use crate::codegen::reuse::take_slot;
-use crate::codegen::string_ownership::string_expr_needs_retain_at_ownership_boundary;
 use crate::type_system::types::CoreType;
 use inkwell::IntPredicate;
 use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
@@ -100,7 +100,7 @@ pub(in crate::codegen) fn lower<'context>(
             .builder
             .build_in_bounds_gep(result_data, &[length], "append.slot")?
     };
-    if string_expr_needs_retain_at_ownership_boundary(element) {
+    if value_expr_is_borrowed(env, element) {
         retain_new_binding_value_if_needed(codegen, element_type, value)?;
     }
     codegen.builder.build_store(destination, value)?;

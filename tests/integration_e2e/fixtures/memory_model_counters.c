@@ -175,12 +175,12 @@ static int run_positive_scenario(const char* workspace_root) {
     hex_text = bytes_to_hex(hex_bytes);
     if (!hex_text || strcmp(hex_text, "414243") != 0) {
         fprintf(stderr, "bytes_to_hex should roundtrip 414243, got %s\n", hex_text ? hex_text : "<null>");
-        free_owned_bytes(hex_bytes);
+        opal_rc_dec(hex_bytes);
         opal_string_release(hex_text);
         return 23;
     }
     opal_string_release(hex_text);
-    free_owned_bytes(hex_bytes);
+    opal_rc_dec(hex_bytes);
 
     builder = string_builder_new();
     push_result = string_builder_push(builder, "builder-payload");
@@ -189,6 +189,7 @@ static int run_positive_scenario(const char* workspace_root) {
         return 24;
     }
     finish_result = string_builder_finish(builder);
+    opal_rc_dec(builder);
     if (finish_result.error != NULL || finish_result.value == NULL) {
         fprintf(stderr, "string_builder_finish should succeed, error=%s\n", finish_result.error ? finish_result.error : "<null>");
         return 25;

@@ -30,9 +30,9 @@
 
 #ifndef OPAL_RC_H
 #define OPAL_RC_H
-
-#include <stddef.h>
 #include "opal_portability.h"
+#include <stddef.h>
+#include <stdint.h>
 
 /* RC object header — precedes every heap-allocated RC object in memory */
 typedef struct OpalRcHeader {
@@ -63,6 +63,14 @@ typedef struct OpalWeakRef {
     const char *static_string;
 } OpalWeakRef;
 
+/* Shared raw filesystem layout for generated-code adoption. */
+typedef struct {
+    int64_t size_bytes;
+    int8_t is_directory;
+    int8_t is_symlink;
+    int64_t modified_unix_seconds;
+} OpalRawFileMetadata;
+
 typedef enum OpalRcDebugCounterKind {
     OPAL_RC_DEBUG_COUNTER_NONE = 0,
     OPAL_RC_DEBUG_COUNTER_STRINGS,
@@ -73,6 +81,10 @@ typedef enum OpalRcDebugCounterKind {
     OPAL_RC_DEBUG_COUNTER_METADATA_PERMISSIONS,
     OPAL_RC_DEBUG_COUNTER_ERROR_PAYLOADS,
     OPAL_RC_DEBUG_COUNTER_RC_CHILD_ARRAYS,
+    OPAL_RC_DEBUG_COUNTER_STDOUT_HANDLES,
+    OPAL_RC_DEBUG_COUNTER_FRAME_CLOCKS,
+    OPAL_RC_DEBUG_COUNTER_WEAK_HANDLES,
+    OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS,
     OPAL_RC_DEBUG_COUNTER_KIND_COUNT
 } OpalRcDebugCounterKind;
 
@@ -180,6 +192,11 @@ void opal_rc_inc(void *obj);
  * @param obj  payload pointer
  */
 void opal_rc_dec(void *obj);
+
+/* Each lazy initializer transfers its cache share once. Terminal teardown
+ * runs after the last application or native-test callback, never on a read. */
+void opal_rc_register_module_root(void *obj);
+void opal_rc_release_module_roots(void);
 
 /**
  * opal_rc_drop_iterative — iteratively drop an RC object and all its children.

@@ -25,9 +25,7 @@ use crate::codegen::expressions_array_string::{
     free_owned_raw_string_array,
 };
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::string_ownership::{
-    emit_string_adopt, emit_string_release, emit_string_retain,
-};
+use crate::codegen::string_ownership::emit_string_adopt;
 use crate::codegen::types::core_type_to_llvm;
 use crate::token::Span;
 use crate::type_system::heap_class::{HeapClass, classify_core_type};
@@ -87,6 +85,7 @@ pub fn codegen_array_access<'context>(
         .build_load(element_ptr, &env.next_name("array.load"))?;
     retain_rc_value_if_needed(codegen_context, &element_core_type, loaded)?;
 
+    env.exit_scope_cleanup(codegen_context, &[])?;
     let _: Option<&CoreType> = expected_type;
     Ok(loaded)
 }
@@ -124,6 +123,7 @@ pub fn codegen_string_access<'context>(
         "string.index.call",
     )?;
 
+    env.exit_scope_cleanup(codegen_context, &[])?;
     let _: Option<&CoreType> = expected_type;
     Ok(indexed_value)
 }
@@ -223,6 +223,7 @@ pub fn codegen_array_at_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
+    env.exit_scope_cleanup(codegen_context, &[])?;
     codegen_context
         .builder
         .build_load(result_alloca, &env.next_name("array.at.result.load"))
@@ -310,6 +311,7 @@ pub fn codegen_string_at_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
+    env.exit_scope_cleanup(codegen_context, &[])?;
     codegen_context
         .builder
         .build_load(result_alloca, &env.next_name("string.at.result.load"))
@@ -395,6 +397,21 @@ pub fn codegen_identifier_indexed_array_assignment<'context>(
     env.exit_scope_cleanup(codegen_context, &[])
 }
 
+fn lower_read_receiver<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    object: &Expr,
+    expected: Option<&CoreType>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    // An immutable local (including a ref parameter) cannot be rebound by
+    // an index expression. Module accessors and temporaries still produce owners.
+    if matches!(*object, Expr::Identifier { ref name, .. } if env.variables.get(name).is_some_and(|slot| !slot.is_mutable))
+    {
+        return codegen_expression(codegen, env, object, expected);
+    }
+    super::binding_store::lower_held_operand(codegen, env, object, expected)
+}
+
 fn lower_string_receiver_index_and_length<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
@@ -420,7 +437,8 @@ fn lower_string_receiver_index_and_length<'context>(
         )));
     }
 
-    let string_value = codegen_expression(codegen_context, env, object, Some(&CoreType::String))?
+    let _scope = env.enter_scope();
+    let string_value = lower_read_receiver(codegen_context, env, object, Some(&CoreType::String))?
         .into_pointer_value();
     let index_value =
         codegen_expression(codegen_context, env, index, Some(&CoreType::Int64))?.into_int_value();
@@ -1081,10 +1099,12 @@ fn materialize_runtime_array_from_raw_elements_with_mode<'context>(
     )?;
     let destination_slot =
         build_array_element_ptr(codegen_context, env, runtime_data_ptr, index_value)?;
+    let owned_text = *element_core_type == CoreType::String
+        || crate::codegen::native_path_values::is_path(element_core_type);
     let stored_value = if retain_elements {
         retain_rc_value_if_needed(codegen_context, element_core_type, source_value)?;
         source_value
-    } else if matches!(element_core_type, CoreType::String) {
+    } else if owned_text {
         emit_string_adopt(
             codegen_context,
             source_value,
@@ -1110,7 +1130,7 @@ fn materialize_runtime_array_from_raw_elements_with_mode<'context>(
         .build_unconditional_branch(loop_block)?;
 
     codegen_context.builder.position_at_end(done_block);
-    if !retain_elements && matches!(element_core_type, CoreType::String) {
+    if !retain_elements && owned_text {
         free_owned_raw_string_array(codegen_context, env, raw_elements_ptr, name_prefix)?;
     }
     Ok(runtime_array_payload)
@@ -1310,7 +1330,7 @@ fn array_drop_children_fn_ptr<'context>(
         return Ok(i8_ptr_type.const_null());
     }
 
-    let callback = declare_or_get_array_drop_children_fn(codegen_context)?;
+    let callback = declare_or_get_array_drop_children_fn(codegen_context, element_core_type)?;
     Ok(callback
         .as_global_value()
         .as_pointer_value()
@@ -1349,7 +1369,7 @@ pub(crate) fn declare_or_get_drop_child<'context>(
     module.add_function(symbol, function_type, None)
 }
 
-fn array_element_layout<'context>(
+pub(crate) fn array_element_layout<'context>(
     codegen_context: &CodegenContext<'context>,
     element_core_type: &CoreType,
 ) -> Result<(IntValue<'context>, IntValue<'context>), CodegenError> {
@@ -1366,7 +1386,14 @@ fn array_element_layout<'context>(
             "array.elem_size.i64",
         )?
     };
-    Ok((element_size_i64, element_size_i64))
+    // A struct's stride can exceed its ABI alignment (e.g. three pointers).
+    let align = element_type.get_alignment();
+    let align = codegen_context.builder.build_int_z_extend_or_bit_cast(
+        align,
+        codegen_context.context.i64_type(),
+        "array.elem_align.i64",
+    )?;
+    Ok((element_size_i64, align))
 }
 
 pub(crate) fn cast_array_payload_to_i8_ptr<'context>(
@@ -1421,42 +1448,12 @@ fn resolve_array_access_base_and_length<'context>(
     object: &Expr,
     element_core_type: &CoreType,
 ) -> Result<(PointerValue<'context>, IntValue<'context>), CodegenError> {
-    let array_value = if let Expr::Identifier { ref name, .. } = *object {
-        if let Some(binding) = env.variables.get(name).cloned() {
-            load_array_payload_ptr_from_binding(codegen_context, env, name, binding)?
-        } else if env.value_accessors.contains_key(name) {
-            let array_result =
-                super::expressions::codegen_identifier(codegen_context, env, name, None)?;
-            cast_array_payload_to_i8_ptr(
-                codegen_context,
-                env,
-                array_result.into_pointer_value(),
-                name,
-            )?
-        } else {
-            return Err(CodegenError::new(format!(
-                "unknown array variable '{name}'"
-            )));
-        }
-    } else {
-        let object_value = codegen_expression(
-            codegen_context,
-            env,
-            object,
-            Some(&CoreType::Array(Box::new(element_core_type.clone()))),
-        )?;
-        if !object_value.is_pointer_value() {
-            return Err(CodegenError::new(String::from(
-                "array expression did not lower to a payload pointer",
-            )));
-        }
-        cast_array_payload_to_i8_ptr(
-            codegen_context,
-            env,
-            object_value.into_pointer_value(),
-            "array.access.expr",
-        )?
-    };
+    // Pin the payload (not the interior data pointer) until the selected
+    // element has its own share. Index evaluation may rebind the receiver.
+    let _scope = env.enter_scope();
+    let ty = CoreType::Array(Box::new(element_core_type.clone()));
+    let array_value =
+        lower_read_receiver(codegen_context, env, object, Some(&ty))?.into_pointer_value();
     let array_length =
         load_array_length_from_value(codegen_context, env, array_value, "array.access")?;
     let base_ptr = load_array_data_ptr_for_element_type(
@@ -1602,19 +1599,11 @@ fn retain_rc_value_if_needed<'context>(
     element_core_type: &CoreType,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    if matches!(element_core_type, CoreType::String) {
-        return emit_string_retain(codegen_context, value, "array.string.retain");
-    }
-    if !requires_rc_runtime_hooks(codegen_context, element_core_type) {
-        return Ok(());
-    }
-    if !value.is_pointer_value() {
-        return Err(CodegenError::new(format!(
-            "RC-bearing array element type '{element_core_type}' expected pointer value during indexed assignment"
-        )));
-    }
-    let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-    emitter.emit_inc(value.into_pointer_value())
+    super::binding_store::retain_new_binding_value_if_needed(
+        codegen_context,
+        element_core_type,
+        value,
+    )
 }
 
 fn release_rc_value_if_needed<'context>(
@@ -1622,19 +1611,12 @@ fn release_rc_value_if_needed<'context>(
     element_core_type: &CoreType,
     value: BasicValueEnum<'context>,
 ) -> Result<(), CodegenError> {
-    if matches!(element_core_type, CoreType::String) {
-        return emit_string_release(codegen_context, value, "array.string.release");
-    }
-    if !requires_rc_runtime_hooks(codegen_context, element_core_type) {
-        return Ok(());
-    }
-    if !value.is_pointer_value() {
-        return Err(CodegenError::new(format!(
-            "RC-bearing array element type '{element_core_type}' expected pointer value during indexed assignment"
-        )));
-    }
-    let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
-    emitter.emit_dec(value.into_pointer_value())
+    super::binding_store::release_binding_value_if_needed(
+        codegen_context,
+        element_core_type,
+        value,
+        "array element",
+    )
 }
 
 fn array_element_heap_class(element_core_type: &CoreType) -> HeapClass {
@@ -1647,13 +1629,7 @@ fn array_element_heap_class(element_core_type: &CoreType) -> HeapClass {
 }
 
 pub(crate) fn is_rc_bearing_element_type(element_core_type: &CoreType) -> bool {
-    match array_element_heap_class(element_core_type) {
-        HeapClass::ReferenceCounted => {
-            matches!(element_core_type, CoreType::String | CoreType::Array(_))
-        }
-        HeapClass::CallerOwned | HeapClass::RuntimeManaged => true,
-        HeapClass::InlineValue => false,
-    }
+    array_element_heap_class(element_core_type).is_heap_allocated()
 }
 
 /// Whether the ordinary payload hooks can operate on this value.

@@ -4,6 +4,8 @@ This is the user-facing reference for functions imported from `standard` plus th
 
 ## Compatibility notes
 
+- `Bytes`, paths, directory listings, metadata, string builders, frame clocks and stdout handles have compiler-managed lifetimes, including when stored in containers. Releasing a stdout handle does not close process stdout. Finishing a builder returns an independent string; unfinished builders also release their buffers. If push or finish reports `AllocationFailureError`, retrying is safe. An unrelated error set (for example, malformed hex) does not make allocation failure recoverable.
+- Runtime ownership is single-threaded. Break strong cycles explicitly with `weak_ref`. Expired observers cannot resurrect children; the backing allocation remains reserved until the final observer is gone. See the [ABI and ownership contract](language-spec/requirements/memory-model.md) before exchanging values with C.
 - Ordinary `string` values are compiler-owned: returning, storing, reading fields, and using string arrays should not require defensive copy helpers for ownership safety.
 - Public string indexing and range-style string helpers use zero-based Unicode scalar positions, not byte offsets.
 - `string_is_blank` and `string_trim_whitespace` use the Unicode `White_Space` property for the Unicode version bundled with this Opalescent release.

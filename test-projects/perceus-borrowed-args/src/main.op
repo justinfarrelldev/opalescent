@@ -1,0 +1,19 @@
+import first from ./borrowed
+
+let size = f(ref args: int64[]): int64 =>
+    return args.length
+
+let change = f(mutable ref args: int64[]): void =>
+    args = [42]
+    return void
+
+##
+    Description: Borrowed args never transfer the caller's owner.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let mutable values: int64[] = [3, 4]
+    let count = size(ref values)
+    change(mutable ref values)
+    let item = propagate first(ref values)
+    print('{count} {item} {values.length}')
+    return void

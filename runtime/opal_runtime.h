@@ -20,6 +20,10 @@ char* opal_string_realloc(char* value, uint64_t size);
 /* Consume a raw runtime-owned string and return its managed replacement. */
 char* opal_string_adopt(char* value);
 char* opal_string_retain(char* value);
+/* Immutable error identities attach one graph node to a managed string. */
+typedef void (*OpalStringDropMetadata)(void*, void***, size_t*, size_t*);
+void opal_string_set_metadata(char* value, void* metadata, OpalStringDropMetadata drop);
+void* opal_string_metadata(const char* value);
 void opal_string_release(char* value);
 /* Queue a managed string edge. Static literals are ignored. */
 void opal_string_drop_child(char* value, void*** stack, size_t* top, size_t* cap);

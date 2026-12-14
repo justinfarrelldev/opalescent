@@ -16,13 +16,28 @@ use inkwell::types::BasicTypeEnum;
 
 /// Infer semantic success type for values bound by `guard ... into`.
 pub(super) fn infer_guard_success_core_type<'context>(
+    codegen: &crate::codegen::context::CodegenContext<'context>,
     env: &CodegenEnv<'context>,
     expression: &Expr,
     success_value_type: BasicTypeEnum<'context>,
 ) -> CoreType {
-    let Expr::Call { ref callee, .. } = *expression else {
+    let Expr::Call {
+        ref callee,
+        ref args,
+        ..
+    } = *expression
+    else {
         return llvm_return_type_to_core_type(Some(success_value_type)).unwrap_or(CoreType::Int64);
     };
+    if let Some(ty) = super::inference::infer_call_return_types(codegen, env, callee, args)
+        .and_then(|types| types.into_iter().next())
+    {
+        if crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, &ty)
+            && ty != CoreType::String
+        {
+            return ty;
+        }
+    }
     let Expr::Identifier { ref name, .. } = *callee.as_ref() else {
         return llvm_return_type_to_core_type(Some(success_value_type)).unwrap_or(CoreType::Int64);
     };
@@ -67,7 +82,12 @@ pub(super) fn known_runtime_return_type(name: &str) -> Option<CoreType> {
     }
 
     match name {
+        "string_builder_new" => Some(CoreType::Generic {
+            name: String::from("StringBuilder"),
+            type_args: Vec::new(),
+        }),
         "take_input"
+        | "path_to_string"
         | "bytes_to_hex"
         | "path_file_name"
         | "path_file_extension"

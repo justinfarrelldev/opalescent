@@ -82,13 +82,8 @@ typedef struct { int32_t    value; const char* error; } FsInt32Result;
 typedef struct { int64_t    value; const char* error; } FsInt64Result;
 typedef struct { char*      value; const char* error; } FsPathResult;
 typedef struct { char**     value; int64_t count; const char* error; } FsPathArrayResult;
-typedef struct {
-    int64_t size_bytes;
-    int8_t is_directory;
-    int8_t is_symlink;
-    int64_t modified_unix_seconds;
-} OpalFileMetadata;
 
+typedef OpalRawFileMetadata OpalFileMetadata;
 typedef struct { void*      value; const char* error; } FsMetadataResult;
 typedef struct { void*      value; const char* error; } FsPermissionsResult;
 
@@ -260,7 +255,7 @@ static char* opal_strdup_slice(const char* start, size_t length) {
     if (!copy) {
         return NULL;
     }
-    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_FILESYSTEM_OBJECTS);
+    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_STRINGS);
     if (length > 0) {
         memcpy(copy, start, length);
     }
@@ -529,6 +524,7 @@ static int process_finish_utf8_path_result(FsPathResult* out, char* path_buffer)
         return -1;
     }
 
+    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_STRINGS);
     out->value = path_buffer;
     return 0;
 }
@@ -823,6 +819,7 @@ static char* lex_normalize_path(const char* path) {
 
         if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
             if (segment_count > 0 && strcmp(segments[segment_count - 1], "..") != 0) {
+                opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_FILESYSTEM_OBJECTS);
                 free(segments[segment_count - 1]);
                 segment_count--;
                 continue;
@@ -831,12 +828,13 @@ static char* lex_normalize_path(const char* path) {
                 escaped_root = 1;
                 break;
             }
-            segments[segment_count++] = safe_strdup("..");
+            segments[segment_count++] = opal_strdup("..");
             if (!segments[segment_count - 1]) {
                 free_path_segments(segments, segment_count - 1);
                 free(segments);
                 opal_fs_fatal_path_oom();
             }
+            opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_FILESYSTEM_OBJECTS);
             continue;
         }
 
@@ -846,6 +844,7 @@ static char* lex_normalize_path(const char* path) {
             free(segments);
             opal_fs_fatal_path_oom();
         }
+        opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_FILESYSTEM_OBJECTS);
         memcpy(segment, path + start, length);
         segment[length] = '\0';
         segments[segment_count++] = segment;
@@ -890,6 +889,7 @@ static char* lex_normalize_path(const char* path) {
         opal_fs_fatal_path_oom();
     }
 
+    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_STRINGS);
     size_t position = opal_append_normalized_root(output, path, &root);
 
     for (int64_t index = 0; index < segment_count; index++) {
@@ -943,7 +943,8 @@ char* join_path_components(const char* base, const char** components, int64_t co
         return opal_fs_path_strdup_or_fatal(seed);
     }
 
-    char* accumulator = opal_fs_path_strdup_or_fatal(seed);
+    char* accumulator = opal_strdup(seed);
+    if (!accumulator) opal_fs_fatal_path_oom();
 
     char sep = opal_path_separator();
     for (int64_t i = 0; i < count; i++) {
@@ -954,7 +955,8 @@ char* join_path_components(const char* base, const char** components, int64_t co
 
         if (opal_parse_path_root(component).kind != OPAL_PATH_ROOT_NONE) {
             free(accumulator);
-            accumulator = opal_fs_path_strdup_or_fatal(component);
+            accumulator = opal_strdup(component);
+            if (!accumulator) opal_fs_fatal_path_oom();
             continue;
         }
 
@@ -1059,6 +1061,7 @@ char* path_file_extension(const char* path) {
         return safe_strdup("");
     }
 
+    opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_STRINGS);
     const char* dot = strrchr(name, '.');
     if (!dot || dot == name) {
         free(name);
@@ -1100,6 +1103,7 @@ FsPathResult absolute_path_sync(const char* path) {
         return r;
     }
 
+    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_STRINGS);
     r.value = resolved;
     return r;
 }
@@ -1274,6 +1278,7 @@ FsPathResult current_executable_directory_sync(void) {
     FsPathResult r;
     r.value = path_parent_directory(executable_path_result.value);
     r.error = NULL;
+    opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_STRINGS);
     free(executable_path_result.value);
 
     if (!r.value) {
@@ -1424,6 +1429,7 @@ FsStringResult get_environment_variable_or(const char* name, const char* default
         return r;
     }
 
+    opal_rc_debug_note_free(OPAL_RC_DEBUG_COUNTER_ERROR_PAYLOADS);
     free((void*)r.error);
     r.error = NULL;
     r.value = safe_strdup(default_value ? default_value : "");

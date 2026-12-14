@@ -45,6 +45,12 @@ pub(super) fn propagate_error_value_return<'context>(
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let primary_error =
         lower_error_pointer_expression(codegen_context, env, error_expr, "propagate primary")?;
+    // Unlike a fallible call, the error expression reads an existing owner.
+    crate::codegen::string_ownership::emit_string_retain_pointer(
+        codegen_context,
+        primary_error,
+        "error.forward",
+    )?;
     let forwarded_error =
         attach_requested_error_cause(codegen_context, env, primary_error, requested_cause)?;
     emit_cleanup_aware_error_return(
@@ -69,6 +75,12 @@ pub(super) fn attach_requested_error_cause<'context>(
     cause: Option<PointerValue<'context>>,
 ) -> Result<PointerValue<'context>, CodegenError> {
     cause.map_or(Ok(primary), |cause_value| {
-        attach_error_cause(codegen_context, env, primary, cause_value)
+        let attached = attach_error_cause(codegen_context, env, primary, cause_value)?;
+        crate::codegen::string_ownership::emit_string_release_pointer(
+            codegen_context,
+            primary,
+            "error.original",
+        )?;
+        Ok(attached)
     })
 }

@@ -51,7 +51,30 @@ pub(super) fn codegen_let_statement<'context>(
     let alloca = codegen
         .builder
         .build_alloca(llvm_type, binding.name.as_str())?;
-    let retain = initializer.is_some_and(|expression| value_expr_is_borrowed(env, expression));
+    let mut retain = initializer.is_some_and(|expression| value_expr_is_borrowed(env, expression));
+    // An immutable alias in the same frame lives at least as long as the
+    // source. Transfer its owner rather than retaining and releasing a pair.
+    if let Some(&Expr::Identifier { ref name, .. }) =
+        initializer.map(crate::codegen::reuse::allocation_root)
+    {
+        if retain
+            && llvm_type.is_pointer_type()
+            && !binding.is_mutable
+            && reuse_sources.after.contains(&name.as_str())
+            && env
+                .scope_stack
+                .last()
+                .is_some_and(|frame| frame.contains(name))
+            && crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, &declared_type)
+        {
+            if let Some(slot) = crate::codegen::reuse::local_slot(env, &declared_type, &[name]) {
+                let _store = codegen
+                    .builder
+                    .build_store(slot, llvm_type.into_pointer_type().const_null())?;
+                retain = false;
+            }
+        }
+    }
     env.prepare_binding_shadow(&binding.name);
     env.variables.insert(
         binding.name.clone(),

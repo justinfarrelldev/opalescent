@@ -1,0 +1,33 @@
+import string_builder_new, string_builder_push, string_builder_finish, stdout_writer, stdout_terminal, bytes_from_hex, path_from, read_metadata_sync, read_contents_sync, list_directory_sync from standard
+import type FilesystemMetadataErrors, FilesystemListErrors, StringBuilderErrors from standard.errors
+
+let exercise = f(): int64 errors FilesystemMetadataErrors, FilesystemListErrors, IsADirectoryError, StringBuilderErrors, InvalidFrameRateError, StandardOutputHandleError, HexDecodeError =>
+    let builder = string_builder_new()
+    let abandoned = string_builder_new()
+    propagate string_builder_push(builder, 'abc')
+    propagate string_builder_push(abandoned, 'pending')
+    let text = propagate string_builder_finish(builder)
+    let _writer = propagate stdout_writer()
+    let _terminal = propagate stdout_terminal()
+    let _clock = propagate new FrameClock:
+        frames_per_second: 10
+    let path = path_from('opal.toml')
+    let _metadata = propagate read_metadata_sync(path)
+    let contents = propagate read_contents_sync(path)
+    let entries = propagate list_directory_sync(path_from('src'))
+    let buffer = propagate bytes_from_hex('ff')
+    let buffers: Bytes[] = [buffer, contents]
+    return text.length + buffers.length + entries.length
+
+##
+  Description: Repeat a fixed runtime resource workload so a harness can compare completed scopes.
+##
+entry main = f(args: string[]): void errors FilesystemMetadataErrors, FilesystemListErrors, IsADirectoryError, StringBuilderErrors, InvalidFrameRateError, StandardOutputHandleError, HexDecodeError =>
+    let mutable i: int64 = 0
+    let mutable total: int64 = 0
+    while i < 1000:
+        total = total + propagate exercise()
+        i = i + 1
+        if (i % 250) is 0:
+            print(total)
+    return void

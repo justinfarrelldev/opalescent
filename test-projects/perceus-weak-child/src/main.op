@@ -1,0 +1,14 @@
+import weak_ref from standard
+
+##
+    Description: A weak reference can observe the lexical lifetime of a parent through its child.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let parent: string[] = ['child {42}']
+    let observer = weak_ref(propagate parent.at(0))
+    print(1)
+    guard observer into value else expired =>
+        print(expired)
+        return void
+    print(value)
+    return void

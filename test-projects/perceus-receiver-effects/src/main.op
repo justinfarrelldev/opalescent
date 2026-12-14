@@ -1,0 +1,21 @@
+let replace = f(mutable ref values: int64[]): int64 =>
+    values = [99]
+    values = [101]
+    return 0
+
+let replace_text = f(mutable ref text: string): int64 =>
+    text = 'second'
+    return 0
+
+let cached: int64[] = [77]
+
+##
+    Description: Keep the original receiver alive across index evaluation.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let mutable values: int64[] = [11]
+    let snapshot = propagate values.at(replace(mutable ref values))
+    let mutable text = 'original {42}'
+    let letter = propagate text.at(replace_text(mutable ref text))
+    print('{snapshot} {letter} {propagate cached.at(0)}')
+    return void
