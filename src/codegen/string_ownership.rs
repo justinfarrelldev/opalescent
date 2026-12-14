@@ -268,7 +268,7 @@ pub(crate) fn adopt_runtime_result<'context>(
     let name = callee.get_name().to_str().unwrap_or_default();
     let call_result = adopt_filesystem_error(codegen_context, name, call_result)?;
     let symbol = match name {
-        "read_lines_sync" | "list_directory_sync" | "string_split_lines" => "array",
+        "read_lines_sync" | "list_directory_sync" => "array",
         "read_contents_sync" | "read_bytes_at_offset_sync" => "opal_adopt_file_bytes",
         "read_metadata_sync" | "read_metadata_nofollow_sync" => "opal_adopt_file_metadata",
         "path_from"

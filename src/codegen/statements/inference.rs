@@ -20,7 +20,9 @@ use inkwell::types::BasicTypeEnum;
 
 /// Map a let-binding annotation into the lowered core type used during code generation.
 pub(super) fn ast_type_to_core_type_for_let(ast_type: &Type) -> Result<CoreType, CodegenError> {
-    if matches!(*ast_type, Type::Function { .. } | Type::Generic { .. }) {
+    if matches!(*ast_type, Type::Function { .. })
+        || matches!(*ast_type, Type::Generic { ref name, .. } if name != "Pair")
+    {
         return Err(CodegenError::new(String::from(
             "unsupported type annotation in let binding",
         )));

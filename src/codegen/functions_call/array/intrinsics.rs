@@ -1736,8 +1736,8 @@ fn codegen_array_reduce_call<'context>(
 
     let (array_name, array_binding, base_ptr, length_value, capacity_value) =
         resolve_array_identifier_binding(codegen_context, env, "reduce", receiver)?;
-    let _receiver_scope = env.enter_scope();
-    if array_binding.is_mutable {
+    env.enter_operand_scope();
+    if !env.is_readonly_parameter(array_binding.alloca) {
         let snapshot = load_array_payload_ptr_from_binding(
             codegen_context,
             env,
@@ -1798,7 +1798,7 @@ fn codegen_array_reduce_call<'context>(
         codegen_expression(codegen_context, env, &args[0], Some(&accumulator_core_type))?;
     // The accumulator owns its current value, including on callback abort.
     // Only the normal exit below transfers it to the caller.
-    let _acc_scope = env.enter_scope();
+    env.enter_operand_scope();
     let borrowed = value_expr_is_borrowed(env, &args[0]);
     let accumulator_alloca = if let Some(slot) = hold_managed_value(
         codegen_context,

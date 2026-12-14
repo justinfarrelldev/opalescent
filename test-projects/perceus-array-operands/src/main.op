@@ -4,6 +4,7 @@ import array_filled from standard
     Description: Nested temporaries become owned by array operations rather than escaping as leaked originals.
 ##
 entry main = f(): void errors IndexOutOfBoundsError, AllocationFailureError =>
+    let _errors: Error[] = []
     let mutable rows: int64[][] = [[1]]
     rows.push([2])
     rows[0] = [3]

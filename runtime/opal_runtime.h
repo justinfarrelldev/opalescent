@@ -379,6 +379,9 @@ FsStringResult read_text_sync(const char* path);
 FsStringResult read_first_line_sync(const char* path);
 FsStringArrayResult read_lines_sync(const char* path);
 FsStringArrayResult string_split_lines(const char* value);
+/* Managed adapter: release a successful array with opal_rc_dec. */
+typedef struct { void *value; const char *error; } OpalSplitResult;
+OpalSplitResult opal_string_split_lines_managed(const char *text);
 int8_t string_is_blank(const char* value);
 FsStringResult string_trim_whitespace(const char* value);
 FsStringResult string_take_prefix(const char* value, int64_t count);

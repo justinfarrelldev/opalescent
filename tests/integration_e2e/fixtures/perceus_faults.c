@@ -18,6 +18,14 @@ static int inject(const char *mode) {
     opal_test_fail_next_allocation_for_test();
     return 1;
 }
+#ifdef CHECK_SPLIT
+void *__real_opal_array_alloc(size_t, size_t, size_t, size_t, Drop);
+void *__wrap_opal_array_alloc(size_t size, size_t align, size_t len, size_t cap, Drop drop) {
+    static int failed;
+    if (!failed && inject("split")) failed = 1;
+    return __real_opal_array_alloc(size, align, len, cap, drop);
+}
+#endif
 void *__wrap_opal_rc_alloc(size_t n, Drop drop) {
     inject("nominal");
     return __real_opal_rc_alloc(n, drop);

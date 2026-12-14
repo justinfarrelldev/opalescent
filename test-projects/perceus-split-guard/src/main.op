@@ -4,6 +4,8 @@ import string_split_lines from standard
     Description: Split results use the same representation through all guards.
 ##
 entry main = f(): void errors AllocationFailureError =>
+    let probe: string[] = guard string_split_lines('a\nb') into parts: string[] else ['recovered']
+    print('probe {probe.length}')
     guard string_split_lines('one\ntwo') into lines else failure =>
         print('split: {failure}')
         propagate failure

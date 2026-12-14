@@ -1,0 +1,28 @@
+let identity = f(item: Pair<string, string>): Pair<string, string> =>
+    let result: Pair<string, string> = item
+    return result
+
+let show = f(item: Pair<string, string>): void =>
+    print(item.second)
+    return void
+
+##
+    Description: Inline aggregate guards, projections, discards and calls.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let left: string[] = ['first {1}', 'first {2}', 'first {3}']
+    let right: string[] = ['second {1}', 'second {2}', 'second {3}']
+    let mutable pairs = left.zip(right)
+    guard (pairs.at(0)) else failure =>
+        print('lookup: {failure}')
+        propagate failure
+    guard pairs.at(1) into selected else failure =>
+        print('lookup: {failure}')
+        propagate failure
+    let fallback: Pair<string, string> = guard pairs.at(4) into item: Pair<string, string> else selected
+    print(fallback.first)
+    print((guard pairs.at(1) into another: Pair<string, string> else selected).second)
+    pairs.pop()
+    print(pairs.pop().first)
+    show(identity(pairs.pop()))
+    return void

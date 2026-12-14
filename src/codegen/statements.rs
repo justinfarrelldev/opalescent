@@ -52,9 +52,8 @@ mod using_cleanup;
 use self::inference::{
     ast_type_to_core_type_for_let, infer_call_return_types, infer_core_type_from_expr,
 };
-use self::runtime_type_info::{
-    infer_guard_success_core_type, known_guard_success_type, known_runtime_return_type,
-};
+pub(super) use self::runtime_type_info::infer_guard_success_core_type;
+use self::runtime_type_info::{known_guard_success_type, known_runtime_return_type};
 use self::using_cleanup::{codegen_using_statement, mark_success, mark_transfer, prepare_flag};
 
 /// Lower one typed statement into LLVM IR side effects.
@@ -280,7 +279,8 @@ fn codegen_discarded_expression<'context>(
     expr: &Expr,
 ) -> Result<(), CodegenError> {
     let value = codegen_expression(codegen, env, expr, None)?;
-    if value.is_pointer_value() && !crate::codegen::binding_store::value_expr_is_borrowed(env, expr)
+    if (value.is_pointer_value() || value.is_struct_value())
+        && !crate::codegen::binding_store::value_expr_is_borrowed(env, expr)
     {
         let core_type = infer_core_type_from_expr(codegen, env, expr);
         crate::codegen::binding_store::release_binding_value_if_needed(
@@ -548,7 +548,7 @@ fn store_break_values_into_slots<'context>(
 
     // Each result needs an independent share. Keep previous results rooted
     // until every operand completed; propagation unwinds this frame too.
-    let _depth = env.enter_scope();
+    env.enter_operand_scope();
     let mut results = Vec::with_capacity(break_slots.len());
     for (index, slot) in break_slots.iter().copied().enumerate() {
         let matching_value = break_labels
@@ -568,8 +568,7 @@ fn store_break_values_into_slots<'context>(
     for (slot, result) in results {
         let _store = codegen_context.builder.build_store(slot, result)?;
     }
-    env.discard_scope();
-    Ok(())
+    env.finish_construction(codegen_context)
 }
 
 fn infer_loop_break_binding_type<'context>(
@@ -974,21 +973,19 @@ fn codegen_guard_statement<'context>(
                             success_value.get_type(),
                         )
                     });
-                    let normalized_success_value = if matches!(success_core_type, CoreType::Boolean)
-                    {
-                        let success_int = success_value.into_int_value();
-                        codegen_context
-                            .builder
-                            .build_int_compare(
-                                inkwell::IntPredicate::NE,
-                                success_int,
-                                success_int.get_type().const_zero(),
-                                env.next_name("guard.bool").as_str(),
-                            )?
-                            .as_basic_value_enum()
-                    } else {
-                        success_value
-                    };
+                    let success_value = super::error_abi::single_success(
+                        codegen_context,
+                        struct_value,
+                        success_value,
+                        &success_core_type,
+                    )?;
+                    let normalized_success_value =
+                        super::functions_call::normalize_guard_success_value_for_core_type(
+                            codegen_context,
+                            env,
+                            success_value,
+                            &success_core_type,
+                        )?;
                     let alloca = codegen_context
                         .builder
                         .build_alloca(normalized_success_value.get_type(), success_binding_name)?;
@@ -1038,7 +1035,7 @@ fn codegen_guard_statement<'context>(
                         let _store_ok = codegen_context
                             .builder
                             .build_store(success_slot, normalized_success_value)?;
-                    } else if normalized_success_value.is_pointer_value() {
+                    } else {
                         super::binding_store::release_binding_value_if_needed(
                             codegen_context,
                             ty,

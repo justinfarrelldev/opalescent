@@ -15,7 +15,9 @@ let cached: int64[] = [77]
 entry main = f(): void errors IndexOutOfBoundsError =>
     let mutable values: int64[] = [11]
     let snapshot = propagate values.at(replace(mutable ref values))
+    let local: int64[] = [12]
+    let before = propagate local.at(replace(mutable ref local))
     let mutable text = 'original {42}'
     let letter = propagate text.at(replace_text(mutable ref text))
-    print('{snapshot} {letter} {propagate cached.at(0)}')
+    print('{snapshot} {before} {letter} {propagate cached.at(0)}')
     return void

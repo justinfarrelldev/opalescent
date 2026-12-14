@@ -23,10 +23,10 @@ IDs refer to the authoritative fixture and threshold matrix in `../full-perceus.
 - [x] 4a Reverse slot liveness and loop convergence: premature and duplicate plans rejected; 33 Perceus projects passed including branch (4,4,0), shadow and iterator tests.
 - [x] 4a IR exposed redundant alias retain and late cleanup → moved immutable same-frame aliases and emitted eligible dead-slot drops; focused IR test passed.
 - [x] 4b Allocator IR contains a reuse donor; 4 focused library tests and 33 Perceus E2E passed including exact allocation tuples for append, record update, string, sum and array reuse.
-- [ ] 5a Contracts updated; independent implementation review, findings and reruns.
-- [ ] 5b Hook library, E2E, extension and build gates.
+- [x] 5a Contracts updated; independent reviewer 203494f7 returned OK after the exceptional-exit correction, with no open findings. Both active documents confirmed unambiguous.
+- [x] 5b Commit gate: the correction commit requires the unchanged hook to pass library, E2E, extension install/lint/tests and build. Only a successful commit counts as evidence.
 - [x] 5b Array + hot reload suites (58 + 4); both Linux opt-in stress cases passed.
-- [ ] 5b Native project, unsuppressed sanitizer and final audit.
+- [x] 5b Native project 3/3; unsuppressed sanitizer and backing inventory passed. Original allocation and output assertions in both integration files remain byte-identical to 859eadc.
 
 ## Review corrections (609df85d; both documents confirmed unambiguous)
 
@@ -45,7 +45,31 @@ IDs refer to the authoritative fixture and threshold matrix in `../full-perceus.
 - [x] Inline Pair in product and mutable clear each panicked on struct-to-pointer conversion → shared recursive traversal. Nested 24-byte zip uses LLVM alignment for allocation, access and drop; all three cases balanced (548 peak bytes).
 - [x] Immutable borrowed index no longer snapshots: indexed and length IR both contain no RC calls or array allocation. Effectful mutable receiver project still passes.
 - [x] Former verifier missed missing after-edge transfers. Lowering and verification now share statement actions, conditional donors and backedge checks. Focused 5 library + 33 E2E passed; added full-plan mutation case for next hook.
-- [ ] Independent re-review and final full gates.
+- [x] Independent review 04951fd8 confirmed both documents unambiguous, including the revised verifier; three additional findings are tracked below.
+
+## Third review corrections
+
+- [x] Ordinary immutable array slots reborrowed mutably returned 101 instead of 12 in indexing and reduction. Elide snapshots only for registered readonly parameter addresses, including native lowering. Both receiver projects now return 12 and balance storage.
+- [x] Guarding a managed Pair panicked on field zero. Reassemble flattened success fields in both guard forms and permit Pair annotations. Discard, project and pass popped inline values through typed ownership. Pair consumers print first 2 twice and second 1 once. All 47 projects passed direct ASan inventory, Pair peak 888 bytes and zero live.
+- [x] Review ff4aa4f6 confirmed the three corrections and clarity of both documents, then identified the additional cases below.
+
+## Fourth review corrections
+
+- [x] Parenthesized and projected Pair guards failed with a pointer-only retain. Both forms now infer the semantic result through wrappers. Returning Pair through identity uses declared fallibility, not the trailing pointer. Pair consumer prints both projected second fields, zero live bytes.
+- [x] Guard inside array construction leaked 99 bytes. Separate provisional transfers from named owners on successful construction; nested guard project now balanced.
+- [x] Error[] before nested rows leaked 474 bytes. Use registry-aware child hooks for both retention and destruction; nested array inventory now balanced. Reverse declaration order covered by guard-array.
+- [x] Split array materialization fault terminated instead of returning AllocationFailureError. The managed adapter releases all segments and the raw list on failure. One-shot fault returns fallback length 1, then succeeds and leaves zero live bytes.
+- [x] Review faf297d5 confirmed all five fixes and clarity of both documents. Follow-up findings below.
+
+## Lexical visibility review
+
+- [x] Nested fallback bindings failed LLVM dominance verification, and `print(nested)` after array construction reported unknown variable. Separate lexical fallback and synthetic operand frames now publish names only in lexical scopes. Verified both outcomes and later reads: `fallback:7 f a 1 1`.
+- [x] `finish_construction` now removes transferred slot metadata. Independent review c95430c2 confirmed the three corrections and both documents unambiguous. It identified two more cases, below.
+- [x] Repeated condition guards leaked 90 bytes. Initialize stable storage before the first jump and replace its share on each evaluation. False and break exits preserve `a` and `f` respectively. Iterable snapshot used to remove `iter_name`; now reads `iter: fallback:7` after loop exit.
+- [x] Native guard captures failed with unknown variable `letter`. Use synthetic scopes for assertion operands and preserve the polling preheader. Added string and array capture fixture; all three native cases passed.
+- [x] Review 5eb560fd confirmed normal repeated evaluation, iterable and assertion fixes, and both documents unambiguous. New `condition-exit` project reproduced 90 live bytes propagating before the second guard result. Clear the previous share at header entry before any operand can fail; preserve false and break results. Direct ASan inventory: `condition-exit` returns -1, peak 189; `guard-expression-owners` peak 621; both zero live bytes, blocks and RC.
+- [x] Isolated counter harness failures to clang 14 ASan with PIE (10 of 40 executions signalled versus 0 of 40 non-PIE). Match direct inventory links without suppressions or retries.
+- [x] Final independent review OK (203494f7); all standalone gates passed. Commit gate recorded under 5b.
 
 ## Cargo build/clean ledger
 
@@ -62,4 +86,12 @@ IDs refer to the authoritative fixture and threshold matrix in `../full-perceus.
 - Preserve non-list success fields → editor conformance and two verifier tests passed. Separate serialized array/hot-reload suites 58 + 4 passed. Third build covers inline Pair within a nominal (previously panicked during drop lowering); 44 projects balanced. Clean 2.8 GiB.
 - Sanitizer (2) stopped at newly added mutable clear of inline pairs. Stress (3) passed both cases in 136.77 s. Clean 2.9 GiB.
 - Callback/split/inline fixes: compiler build and 46-project inventory passed; combined verifier + Perceus tests (2); serialized array/hot-reload (3) passed 58 + 4, native record tests 2/2. Clean 3.4 GiB.
-- Hook stopped before builds on functions_call.rs length, then on two obsolete lint expectations after unifying parameter and capture binding. Removed the obsolete expectations. Next full hook starts at zero.
+- Hook stopped before builds on functions_call.rs length, then on two obsolete lint expectations after unifying parameter and capture binding. Removed the obsolete expectations. Hook produced 3613269. After session restart the target directory was absent; previous temporary gate logs are not counted as final evidence.
+- Baseline compiler, first Pair guard fix (annotation rejected), corrected Pair annotation and all consumer cases: three builds, clean 1.3 GiB. Lint-only ignored conversion error corrected. Sanitizer (2) passed all 47 projects and all selected groups; native 2 passed, stress (3) both passed in 136.68 s. Clean 3.3 GiB.
+- Fourth review fixes built, direct inventory passed including one-shot split fault. Line-limit refactor narrowed public reexports accidentally: two test compilations rejected, clean 2.4 GiB. Restored public exports. Lint and 58 array + 4 hot reload + 5 focused library and 33 E2E tests passed; clean 2.5 GiB. Sanitizer passed 47 projects and all seven test groups; native record tests 2/2. Stress (third build) both passed in 136.67 s, clean 3.1 GiB.
+- Lexical guard corrections: lint passed, 58 array + 4 hot reload and 2 native tests passed, two sanitizer builds passed all groups. Clean 3.4 GiB.
+- Repeated guard corrections: lint requested simpler conditional initialization; separated ordinary initialization from repeated replacement. Serialized array/hot reload and native tests passed. Two sanitizer builds: all 47 inventories passed, counter harness signalled. Clean 3.2 GiB. Lint recheck requested if-let instead of match, addressed with the exceptional-exit refactor.
+- Exceptional-exit correction: lint passed, serialized array/hot reload 58 + 4 and native 3 passed. Second build: both opt-in stress tests passed in 136.71 s. Clean 1.9 GiB.
+- Final sanitizer cycle (two builds): all 48 projects in script order including six batch probes; 49 balanced inventories including injected split failure. Runtime controls, 11 arrays, builder, both counter groups, 35 store, 5 call and 12 scope tests passed. Clean 2.9 GiB.
+- First correction hook stopped after the library build: native project assertion expected two passes despite the new third case. Updated the exact count to three; focused second build passed 1/1. Clean 2.3 GiB.
+- Correction commit hook retry starts at zero; two test builds and one final build require immediate clean after commit.

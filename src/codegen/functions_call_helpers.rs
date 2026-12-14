@@ -17,7 +17,6 @@ use crate::type_system::types::CoreType;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 use inkwell::IntPredicate;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, PointerValue};
@@ -268,7 +267,7 @@ pub(super) fn llvm_metadata_type_to_core_type(
 }
 
 #[doc = "Normalize guard expression success values to the semantic binding type."]
-pub(super) fn normalize_guard_success_value_for_core_type<'context>(
+pub(in crate::codegen) fn normalize_guard_success_value_for_core_type<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     value: BasicValueEnum<'context>,
@@ -289,75 +288,4 @@ pub(super) fn normalize_guard_success_value_for_core_type<'context>(
         }
     }
     Ok(value)
-}
-
-#[doc = "Infer semantic core type for guard success binding from callee signature when possible."]
-pub(super) fn infer_guard_binding_core_type(
-    env: &CodegenEnv<'_>,
-    guarded_expr: &Expr,
-    success_value_type: inkwell::types::BasicTypeEnum<'_>,
-) -> CoreType {
-    if let Expr::Call { ref callee, .. } = *guarded_expr {
-        if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
-            if let Some(first_return) =
-                env.imported_signatures
-                    .get(name.as_str())
-                    .and_then(|signature| match signature {
-                        &CoreType::Function {
-                            ref return_types, ..
-                        } => return_types.first(),
-                        _ => None,
-                    })
-            {
-                return first_return.clone();
-            }
-
-            if name == "bytes_from_hex" || name == "bytes_slice" {
-                return CoreType::Generic {
-                    name: String::from("Bytes"),
-                    type_args: Vec::new(),
-                };
-            }
-            if name == "frame_clock_new" {
-                return CoreType::Generic {
-                    name: String::from("FrameClock"),
-                    type_args: Vec::new(),
-                };
-            }
-            if name == "take_input" {
-                return CoreType::String;
-            }
-            if name == "stdout_writer" {
-                return CoreType::Generic {
-                    name: String::from("StdoutWriter"),
-                    type_args: Vec::new(),
-                };
-            }
-            if name == "stdout_terminal" {
-                return CoreType::Generic {
-                    name: String::from("StdoutTerminal"),
-                    type_args: Vec::new(),
-                };
-            }
-            if name == "terminal_supports_ansi" {
-                return CoreType::Boolean;
-            }
-            if name == "print_text_sync"
-                || name == "flush_standard_output_sync"
-                || name == "writer_write_sync"
-                || name == "writer_flush_sync"
-                || name == "sleep_ms_sync"
-                || name == "frame_clock_wait_next_sync"
-                || name == "terminal_clear_screen_on_sync"
-                || name == "terminal_move_cursor_on_sync"
-                || name == "terminal_draw_rows_sync"
-                || name == "terminal_clear_screen_sync"
-                || name == "terminal_move_cursor_sync"
-            {
-                return CoreType::Unit;
-            }
-        }
-    }
-
-    llvm_basic_type_to_core_type(success_value_type)
 }

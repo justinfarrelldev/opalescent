@@ -6,6 +6,7 @@
 )]
 
 extern crate alloc;
+mod operands;
 
 use crate::ast::{Expr, LetBinding, Stmt};
 use crate::codegen::binding_store::{binding_requires_rc_cleanup, release_binding_value_if_needed};
@@ -30,6 +31,17 @@ pub(crate) const MALLOC_STRING_CLEANUP_VALUE: &str = "malloc_string";
 pub struct OwnershipFrame<'context> {
     /// Owned binding names in creation order.
     bindings: Vec<String>,
+    /// Synthetic frames protect temporaries but never introduce lexical names.
+    operand_frame: bool,
+    /// Initial jump into a repeated expression, before its first evaluation.
+    repetition: Option<operands::Repetition<'context>>,
+    /// Temporary slots whose owners transfer on successful construction only.
+    transfers: Vec<String>,
+    /// Declared result ABI of the nearest source function, when available.
+    fallible: Option<bool>,
+    /// Caller slots protected by a readonly parameter contract. Match by
+    /// address, not by name: a local may shadow a readonly parameter.
+    readonly: Vec<inkwell::values::PointerValue<'context>>,
     /// Hidden outer bindings, restored when this frame is left.
     shadows: BTreeMap<String, ShadowedSlot<'context>>,
 }
@@ -69,6 +81,32 @@ impl<'context> CodegenEnv<'context> {
     #[must_use]
     pub fn current_scope_depth(&self) -> usize {
         self.scope_stack.len()
+    }
+
+    pub fn enter_function_frame(&mut self, fallible: bool) {
+        self.scope_stack.push(OwnershipFrame {
+            fallible: Some(fallible),
+            ..OwnershipFrame::default()
+        });
+    }
+
+    pub fn declared_fallibility(&self) -> Option<bool> {
+        self.scope_stack
+            .iter()
+            .rev()
+            .find_map(|frame| frame.fallible)
+    }
+
+    pub fn register_readonly_parameter(&mut self, slot: inkwell::values::PointerValue<'context>) {
+        if let Some(frame) = self.scope_stack.last_mut() {
+            frame.readonly.push(slot);
+        }
+    }
+
+    pub fn is_readonly_parameter(&self, slot: inkwell::values::PointerValue<'context>) -> bool {
+        self.scope_stack
+            .iter()
+            .any(|frame| frame.readonly.contains(&slot))
     }
 
     pub fn register_scope_binding(&mut self, name: &str) {
@@ -509,24 +547,7 @@ pub(crate) fn cleanup_return_scopes_preserving_codegen_env<'context>(
     env: &mut CodegenEnv<'context>,
     transferred_names: &[String],
 ) -> Result<(), CodegenError> {
-    let original_variables = env.variables.clone();
-    let original_field_indices = env.variable_field_indices.clone();
-    let original_field_aliases = env.variable_field_aliases.clone();
-    let original_scope_stack = env.scope_stack.clone();
-    let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
-
-    let cleanup_result = cleanup_scopes_to_depth_with_malloc_string_release(
-        codegen_context,
-        env,
-        0,
-        transferred_names,
-    );
-    env.variables = original_variables;
-    env.variable_field_indices = original_field_indices;
-    env.variable_field_aliases = original_field_aliases;
-    env.scope_stack = original_scope_stack;
-    env.using_cleanup_obligations = original_using_cleanup_obligations;
-    cleanup_result
+    cleanup_scopes_to_depth_preserving_codegen_env(codegen_context, env, 0, transferred_names)
 }
 
 pub(crate) fn cleanup_return_scopes_preserving_codegen_env_with_error<'context>(

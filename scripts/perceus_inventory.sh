@@ -50,8 +50,11 @@ project() {
     if [[ $name == perceus-resource-errors ]]; then
         extra=(-DCHECK_FS_ERRORS -Wl,--wrap=read_contents_sync,--wrap=read_metadata_sync,--wrap=list_directory_sync)
     fi
+    if [[ $name == perceus-split-guard ]]; then
+        extra=(-DCHECK_SPLIT -Wl,--wrap=opal_array_alloc)
+    fi
     case $name in
-        perceus-resource-errors|perceus-record-reuse|perceus-string-assignment|perceus-weak-upgrade)
+        perceus-split-guard|perceus-resource-errors|perceus-record-reuse|perceus-string-assignment|perceus-weak-upgrade)
             extra+=("$fixtures/perceus_faults.c" -Wl,--wrap=opal_rc_alloc,--wrap=opal_rc_alloc_reusing,--wrap=opal_string_alloc,--wrap=opal_weak_alloc) ;;
     esac
     link "${extra[@]}" "$dir"/target/module*.o "$fixtures/perceus_inventory.c" \
@@ -65,6 +68,12 @@ project() {
     }
     grep -Fxq -- "$expected" "$tmp/out" || { head "$tmp/out"; exit 1; }
     grep '^inventory:' "$tmp/report"
+    if [[ $name == perceus-split-guard ]]; then
+        grep -Fxq 'probe 2' "$tmp/out"
+        OPAL_FAIL=split "${runner[@]}" "$tmp/probe" >"$tmp/recovered"
+        grep -Fxq 'probe 1' "$tmp/recovered"
+        grep -Fxq '2 0' "$tmp/recovered"
+    fi
     local fault
     for fault in "${@:3}"; do
         OPAL_FAIL=$fault expect_failure "$fault" 'Runtime error: out of memory creating managed value'
@@ -81,13 +90,16 @@ project() {
 project perceus-borrowed-args '2 42 1'
 project perceus-break-shares '2 2 2'
 project perceus-managed-filter 'kept 42'
-project perceus-callbacks '11 word 42 seed 1 seed 1234'
+project perceus-pair-consumers 'second 1'
+grep -Fxq 'second 2' "$tmp/out"
+[[ $(grep -Fxc 'first 2' "$tmp/out") == 2 ]]
+project perceus-callbacks '11 12 word 42 seed 1 seed 1234'
 project perceus-split-guard '2 0'
 project perceus-managed-zip 'left 1 right 2'
 grep -Fxq 'third 3' "$tmp/out"
 grep -Fxq '0' "$tmp/out"
 project perceus-clear-pop '0 0 1 after 2'
-project perceus-receiver-effects '11 o 77'
+project perceus-receiver-effects '11 12 o 77'
 OPAL_CHECK_BATCHES=1 project perceus-module-teardown 'cached 42'
 grep -Fxq 'kind=2 allocations=1' "$tmp/report"
 project perceus-weak-child 'child 42'
@@ -114,7 +126,9 @@ project perceus-deep-structure 32768
 project perceus-discarded-results discarded
 project perceus-functional-append '4 5 5'
 project perceus-guard-array '1 1'
+project perceus-condition-exit -1
 project perceus-guard-expression-owners 'replace:8'
+for expected in 'fallback:7 f a 1 1' 'a' 'f' 'iter: fallback:7'; do grep -Fxq "$expected" "$tmp/out"; done
 project perceus-iterator-owners 'stop:6'
 project perceus-large-variant '1 10 52'
 project perceus-observable-fallback 'string: old:7 new:8'

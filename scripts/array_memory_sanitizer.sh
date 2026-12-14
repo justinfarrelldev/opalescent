@@ -33,9 +33,10 @@ run_tests() {
 }
 
 # The compiler links its embedded runtime using cc. Limit this wrapper to
-# generated binaries; Rust compilation and the runtime-only harness are separate.
+# generated binaries and C harnesses. Match the inventory's non-PIE links:
+# Linux clang 14 ASan can fault at startup with randomized PIE addresses.
 if command -v clang >/dev/null; then
-    printf '%s\n' '#!/usr/bin/env bash' 'exec clang -fsanitize=address,leak -fno-omit-frame-pointer "$@"' >"$tmp/cc"
+    printf '%s\n' '#!/usr/bin/env bash' 'exec clang -no-pie -fsanitize=address,leak -fno-omit-frame-pointer "$@"' >"$tmp/cc"
     chmod +x "$tmp/cc"
     export PATH="$tmp:$PATH"
     run_tests array_integration array_memory_churn_sanitizer_fixture \

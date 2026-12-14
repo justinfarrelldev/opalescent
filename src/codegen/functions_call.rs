@@ -53,10 +53,10 @@ use self::error_propagation::{
     attach_requested_error_cause, is_direct_error_value_expression, lower_error_pointer_expression,
     propagate_error_value_return,
 };
+pub(super) use self::functions_call_helpers::normalize_guard_success_value_for_core_type;
 use self::functions_call_helpers::{
     caller_returns_error_aggregate, current_function, expected_argument_core_type,
-    infer_guard_binding_core_type, lower_array_argument,
-    normalize_guard_success_value_for_core_type, uses_aggregate_result_dispatch,
+    lower_array_argument, uses_aggregate_result_dispatch,
 };
 use self::string_array_calls::maybe_lower_specialized_string_array_call;
 pub(crate) use self::tail::declare_external_imported_function;
@@ -67,22 +67,11 @@ use self::using_cleanup::{
     using_cleanup_close_transfer,
 };
 
-pub fn build_function_type<'context>(
-    codegen_context: &CodegenContext<'context>,
-    parameters: &[BasicMetadataTypeEnum<'context>],
-    returns: &[CoreType],
-    error_types: &[CoreType],
-) -> Result<inkwell::types::FunctionType<'context>, CodegenError> {
-    tail::build_function_type(codegen_context, parameters, returns, error_types)
-}
-
-pub fn emit_default_return<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &mut CodegenEnv<'context>,
-    returns: &[CoreType],
-) -> Result<(), CodegenError> {
-    tail::emit_default_return(codegen_context, env, returns)
-}
+#[expect(
+    clippy::pub_use,
+    reason = "Preserve the public function lowering API without forwarding wrappers"
+)]
+pub use self::tail::{build_function_type, emit_default_return};
 
 pub fn ast_type_to_core_type_for_signature(ast_type: &Type) -> Result<CoreType, CodegenError> {
     tail::ast_type_to_core_type_for_signature(ast_type)
@@ -193,7 +182,7 @@ pub fn codegen_call_expression<'context>(
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
     let call_temp_scope_depth = env.current_scope_depth();
-    let _call_temp_scope = env.enter_scope();
+    env.enter_operand_scope();
     let mut cleanup_records = Vec::new();
 
     let call_result = (|| -> Result<BasicValueEnum<'context>, CodegenError> {
@@ -810,8 +799,19 @@ pub fn codegen_guard_expression<'context>(
                 let binding_core_type = upgraded_type
                     .or_else(|| expected_type.cloned())
                     .unwrap_or_else(|| {
-                        infer_guard_binding_core_type(env, guarded_expr, success_value.get_type())
+                        super::statements::infer_guard_success_core_type(
+                            codegen_context,
+                            env,
+                            guarded_expr,
+                            success_value.get_type(),
+                        )
                     });
+                let success_value = super::error_abi::single_success(
+                    codegen_context,
+                    struct_value,
+                    success_value,
+                    &binding_core_type,
+                )?;
                 let normalized_success_value = normalize_guard_success_value_for_core_type(
                     codegen_context,
                     env,
@@ -888,6 +888,8 @@ pub fn codegen_guard_expression<'context>(
                     error_ptr,
                     "guard.error.drop",
                 )?;
+                // Nested fallback declarations exist only on this edge.
+                let _fallback = env.enter_scope();
                 let raw_else_value = codegen_expression(codegen_context, env, expr, expected_type)?;
                 let else_value = normalize_guard_success_value_for_core_type(
                     codegen_context,
@@ -902,6 +904,7 @@ pub fn codegen_guard_expression<'context>(
                         else_value,
                     )?;
                 }
+                env.exit_scope_cleanup(codegen_context, &[])?;
                 let else_end = codegen_context.builder.get_insert_block().ok_or_else(|| {
                     CodegenError::new(String::from("guard expression else block missing"))
                 })?;
@@ -923,28 +926,11 @@ pub fn codegen_guard_expression<'context>(
                     // The name is visible after the expression, so it owns
                     // the selected value on both the success and fallback
                     // edges. Do not hide a prior name before evaluating else.
-                    let alloca = codegen_context
-                        .builder
-                        .build_alloca(result.get_type(), "guard.bind")?;
-                    env.prepare_binding_shadow(binding_name);
-                    env.variables.insert(
-                        binding_name.to_owned(),
-                        VariableBinding {
-                            alloca,
-                            core_type: binding_core_type,
-                            length: None,
-                            capacity: None,
-                            is_mutable: false,
-                        },
-                    );
-                    env.register_scope_binding(binding_name);
-                    super::binding_store::initialize_binding_value(
+                    env.publish_guard_binding(
                         codegen_context,
-                        env,
                         binding_name,
+                        binding_core_type,
                         result,
-                        "guard.bind",
-                        true,
                     )?;
                 }
                 return Ok(result);
@@ -1108,10 +1094,9 @@ fn resolve_callee_function<'context>(
                 shadowed_bindings.push((name.clone(), previous));
             }
 
-            // A callback receives borrowed arguments, but returns an owned
-            // result. Never let a block return unwind the caller's frames.
+            // A block return must not unwind the caller's frames.
             let outer_frames = core::mem::take(&mut env.scope_stack);
-            let _depth = env.enter_scope();
+            env.enter_function_frame(!error_types.is_empty());
             env.current_function_return_types
                 .push(return_core_types.clone());
             let codegen_result: Result<(), CodegenError> =

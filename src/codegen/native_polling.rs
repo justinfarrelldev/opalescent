@@ -41,7 +41,7 @@ pub fn lower<'context>(
         super::native_assertions::operand_core_type(env, &expectation.actual).ok_or_else(|| {
             CodegenError::new("polling observation has no authoritative checked type")
         })?;
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let mut lowered = expectation.clone();
     lowered.eventually_seconds = None;
     capture_expected(codegen, env, &mut lowered.matcher, &core)?;
@@ -54,8 +54,9 @@ pub fn lower<'context>(
     let head = codegen
         .context
         .append_basic_block(function, "expect.poll.observation");
-    codegen.builder.build_unconditional_branch(head)?;
+    let jump = codegen.builder.build_unconditional_branch(head)?;
     codegen.builder.position_at_end(head);
+    env.enter_repeated_operand_scope(jump, head);
     env.native_polling.push(NativePollingContext {
         head,
         deadline,
@@ -68,6 +69,7 @@ pub fn lower<'context>(
     );
     env.native_polling.pop();
     result?;
+    env.exit_scope_cleanup(codegen, &[])?;
     env.exit_scope_cleanup(codegen, &[])
 }
 

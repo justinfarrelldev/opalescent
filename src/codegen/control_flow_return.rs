@@ -53,7 +53,7 @@ pub(super) fn lower_return_operands<'context>(
             collect_transferred_return_identifier_names(values),
         ));
     }
-    let _operand_scope = env.enter_scope();
+    env.enter_operand_scope();
     let mut results = Vec::with_capacity(values.len());
     for (index, value) in values.iter().enumerate() {
         let expr = &value.value;
@@ -76,7 +76,7 @@ pub(super) fn lower_return_operands<'context>(
         hold_managed_initializer(codegen, env, &ty, result, retain)?;
         results.push(result);
     }
-    crate::codegen::statements::unwind_scope_without_cleanup(env);
+    env.finish_construction(codegen)?;
     Ok((results, Vec::new()))
 }
 
@@ -121,7 +121,12 @@ fn retain_borrowed_return<'context>(
 /// Return the active function's error ABI return type when it has one.
 pub(crate) fn current_error_return_type<'context>(
     codegen_context: &CodegenContext<'context>,
+    env: &CodegenEnv<'context>,
 ) -> Result<Option<StructType<'context>>, CodegenError> {
+    // An ordinary Pair ending in a pointer has the same shape as an error ABI.
+    if env.declared_fallibility() == Some(false) {
+        return Ok(None);
+    }
     let function = current_function(codegen_context)?;
     let Some(return_type) = codegen_context.application_return_type(function) else {
         return Ok(None);

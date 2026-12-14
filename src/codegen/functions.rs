@@ -136,7 +136,7 @@ pub fn codegen_function_declaration<'context>(
         .append_basic_block(function, "entry");
     codegen_context.builder.position_at_end(entry);
 
-    let _function_scope_depth = env.enter_scope();
+    env.enter_function_frame(!error_core_types.is_empty());
     let mut shadowed_parameters = Vec::new();
     for (index, (parameter, core_type)) in parameters.iter().zip(&parameter_core_types).enumerate()
     {
@@ -164,6 +164,9 @@ pub fn codegen_function_declaration<'context>(
             },
         );
         shadowed_parameters.push((&parameter.name, shadowed));
+        if parameter.borrow_kind == BorrowKind::Ref {
+            env.register_readonly_parameter(alloca);
+        }
         if !borrowed {
             env.register_scope_binding(parameter.name.as_str());
             initialize_binding_value(

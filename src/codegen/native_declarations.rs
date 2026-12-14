@@ -79,6 +79,7 @@ pub fn emit_source_function<'context>(
     let &CoreType::Function {
         parameters: ref parameter_types,
         ref return_types,
+        ref error_types,
         ..
     } = signature
     else {
@@ -96,7 +97,7 @@ pub fn emit_source_function<'context>(
         .position_at_end(codegen.context.append_basic_block(function, "entry"));
     env.imported_signatures
         .insert(name.to_owned(), signature.clone());
-    let _parameter_scope = env.enter_scope();
+    env.enter_function_frame(!error_types.is_empty());
     let previous = bind_parameters(codegen, env, function, parameters, parameter_types)?;
     env.current_function_return_types.push(return_types.clone());
     let result =
@@ -159,6 +160,9 @@ fn bind_parameters<'context>(
                 },
             ),
         ));
+        if parameter.borrow_kind == BorrowKind::Ref {
+            env.register_readonly_parameter(slot);
+        }
         if !borrowed {
             env.register_scope_binding(&parameter.name);
             initialize_binding_value(

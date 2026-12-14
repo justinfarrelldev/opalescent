@@ -85,7 +85,7 @@ pub(super) fn codegen_array_insert_call<'context>(
     }
 
     let operation = "insert";
-    let _operand_scope = env.enter_scope();
+    env.enter_operand_scope();
     let EditSnapshot {
         element_core_type,
         base_ptr,
@@ -283,7 +283,7 @@ pub(super) fn codegen_array_remove_at_call<'context>(
     }
 
     let operation = "remove_at";
-    let _operand_scope = env.enter_scope();
+    env.enter_operand_scope();
     let EditSnapshot {
         element_core_type,
         base_ptr,

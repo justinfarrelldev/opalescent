@@ -320,6 +320,7 @@ typedef struct { char* value; const char* error; } FsStringResult;
 #endif
 #ifndef OPAL_FS_STRING_ARRAY_RESULT_DEFINED
 typedef struct { char** value; int64_t count; const char* error; } FsStringArrayResult;
+typedef struct { void *value; const char *error; } OpalSplitResult;
 #define OPAL_FS_STRING_ARRAY_RESULT_DEFINED 1
 #endif
 #ifndef OPAL_FS_STRING_RESULT_TYPES_DEFINED
@@ -568,6 +569,13 @@ ParseResultI64 string_find_last_index_of_text(const char* value, const char* sea
     return result;
 }
 
+static void drop_split_lines(void *array, void ***stack, size_t *top, size_t *capacity) {
+    char **lines = opal_array_data(array, _Alignof(char *));
+    const size_t count = opal_array_len(array);
+    for (size_t i = 0; i < count; ++i)
+        opal_string_drop_child(lines[i], stack, top, capacity);
+}
+
 FsStringArrayResult string_split_lines(const char* value) {
     FsStringArrayResult r;
     r.value = NULL;
@@ -665,6 +673,23 @@ FsStringArrayResult string_split_lines(const char* value) {
     r.value = lines;
     r.count = (int64_t)out;
     return r;
+}
+
+/* Generated callers need an owning array. Keep the raw C ABI intact, and
+ * include the final allocation in the fallible operation's transaction. */
+OpalSplitResult opal_string_split_lines_managed(const char *text) {
+    FsStringArrayResult raw = string_split_lines(text);
+    if (raw.error) return (OpalSplitResult){NULL, raw.error};
+    const size_t count = (size_t)raw.count;
+    void *array = opal_array_alloc(sizeof(char *), _Alignof(char *), count, count, drop_split_lines);
+    if (!array) {
+        for (size_t i = 0; i < count; ++i) opal_string_release(raw.value[i]);
+        opal_string_array_free(raw.value);
+        return (OpalSplitResult){NULL, "AllocationFailureError"};
+    }
+    if (count) memcpy(opal_array_data(array, _Alignof(char *)), raw.value, count * sizeof(char *));
+    opal_string_array_free(raw.value);
+    return (OpalSplitResult){array, NULL};
 }
 
 int8_t string_is_blank(const char* value) {

@@ -13,6 +13,8 @@ let words = f(): string[] =>
 entry main = f(): void errors IndexOutOfBoundsError =>
     let mutable values: int64[] = [11]
     let sum = values.reduce(replace(mutable ref values), f(acc: int64, x: int64): int64 => acc + x)
+    let local: int64[] = [12]
+    let local_sum = local.reduce(replace(mutable ref local), f(acc: int64, x: int64): int64 => acc + x)
     let mapped = words()
     let word = propagate mapped.at(0)
     let empty: int64[] = []
@@ -20,5 +22,5 @@ entry main = f(): void errors IndexOutOfBoundsError =>
     let original = empty.reduce(seed, f(acc: string, x: int64): string => acc)
     let digits: int64[] = [2, 3, 4]
     let result = digits.reduce(seed, f(acc: string, x: int64): string => '{acc}{x}')
-    print('{sum} {word} {original} {result}')
+    print('{sum} {local_sum} {word} {original} {result}')
     return void

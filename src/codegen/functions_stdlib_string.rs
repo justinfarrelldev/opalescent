@@ -46,14 +46,6 @@ pub(super) fn declare_string_stdlib_function<'context>(
     let pointer_error_result_type = ctx.struct_type(&[i8_ptr.into(), i8_ptr.into()], false);
     let void_error_result_type = ctx.struct_type(&[i8_ptr.into(), i8_ptr.into()], false);
     let fs_string_result_type = ctx.struct_type(&[i8_ptr.into(), i8_ptr.into()], false);
-    let fs_string_array_result_type = ctx.struct_type(
-        &[
-            i8_ptr.ptr_type(AddressSpace::default()).into(),
-            i64_type.into(),
-            i8_ptr.into(),
-        ],
-        false,
-    );
     let fs_string_i64_result_type =
         ctx.struct_type(&[i8_ptr.into(), i64_type.into(), i8_ptr.into()], false);
 
@@ -76,14 +68,16 @@ pub(super) fn declare_string_stdlib_function<'context>(
                 let ft = parse_result_i64_type.fn_type(&[i8_ptr.into(), i8_ptr.into()], false);
                 Some(module.add_function("string_find_last_index_of_text", ft, None))
             }),
-        "string_split_lines" => module.get_function("string_split_lines").or_else(|| {
-            Some(declare_fs_result_function(
-                codegen_context,
-                "string_split_lines",
-                fs_string_array_result_type,
-                &[i8_ptr.into()],
-            ))
-        }),
+        "string_split_lines" => module
+            .get_function("opal_string_split_lines_managed")
+            .or_else(|| {
+                Some(declare_fs_result_function(
+                    codegen_context,
+                    "opal_string_split_lines_managed",
+                    pointer_error_result_type,
+                    &[i8_ptr.into()],
+                ))
+            }),
         "string_is_blank" => module.get_function("string_is_blank").or_else(|| {
             let ft = i8_type.fn_type(&[i8_ptr.into()], false);
             Some(module.add_function("string_is_blank", ft, None))

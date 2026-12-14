@@ -250,7 +250,7 @@ fn compiled_returned_record_owns_its_array_field() {
     .expect("native record array ownership");
     assert_eq!(output.exit_code, 0_i32, "{}", output.text);
     let report: serde_json::Value = serde_json::from_str(&output.text).expect("JSON results");
-    assert_eq!(report["totals"]["passed"], 2_u64);
+    assert_eq!(report["totals"]["passed"], 3_u64);
 }
 
 #[test]

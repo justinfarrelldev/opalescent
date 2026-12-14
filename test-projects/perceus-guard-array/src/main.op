@@ -6,6 +6,7 @@ let select = f(rows: int64[][]): int64[] errors IndexOutOfBoundsError =>
 ##
 entry main = f(): void errors IndexOutOfBoundsError =>
     let rows: int64[][] = [[42]]
+    let _errors: Error[] = []
     guard select(rows) into first else failure =>
         let _message = 'select: {failure}'
         propagate failure

@@ -1,0 +1,10 @@
+scenario named guards in assertion operands:
+    it should preserve lexical names after releasing captures:
+        f(): void =>
+            let text = 'word {1}'
+            expect (guard text.at(0) into letter else '') to be 'w'
+            expect letter to be 'w'
+            let rows: int64[][] = [[42]]
+            expect (guard rows.at(0) into row: int64[] else [0]) to be [42]
+            expect row to be [42]
+            return void

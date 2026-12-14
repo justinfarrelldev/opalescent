@@ -15,12 +15,13 @@ use alloc::vec::Vec;
 use inkwell::types::BasicTypeEnum;
 
 /// Infer semantic success type for values bound by `guard ... into`.
-pub(super) fn infer_guard_success_core_type<'context>(
+pub(in crate::codegen) fn infer_guard_success_core_type<'context>(
     codegen: &crate::codegen::context::CodegenContext<'context>,
     env: &CodegenEnv<'context>,
     expression: &Expr,
     success_value_type: BasicTypeEnum<'context>,
 ) -> CoreType {
+    let expression = crate::codegen::reuse::allocation_root(expression);
     let Expr::Call {
         ref callee,
         ref args,
@@ -32,8 +33,9 @@ pub(super) fn infer_guard_success_core_type<'context>(
     if let Some(ty) = super::inference::infer_call_return_types(codegen, env, callee, args)
         .and_then(|types| types.into_iter().next())
     {
-        if crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, &ty)
-            && ty != CoreType::String
+        if crate::codegen::binding_store::inline_fields(&ty).is_some()
+            || (crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, &ty)
+                && ty != CoreType::String)
         {
             return ty;
         }

@@ -6,7 +6,6 @@ use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use crate::codegen::expressions_array::requires_rc_runtime_hooks;
 use crate::codegen::rc_emitter::RcEmitter;
-use crate::codegen::statements::unwind_scope_without_cleanup;
 use crate::codegen::string_ownership::retain_string_for_expr_boundary;
 use crate::codegen::types::core_type_to_llvm;
 use crate::type_system::types::CoreType;
@@ -137,7 +136,7 @@ pub fn codegen_sum_variant_constructor<'context>(
         )?;
         // Keep provisional array owners live until all payload initializers succeed.
         if owns_payload {
-            let _provisional_scope = env.enter_scope();
+            env.enter_operand_scope();
         }
         for (field_index, &(ref field_name, ref field_type)) in field_layout.iter().enumerate() {
             let Some(constructor_field) = fields.iter().find(|field| field.name == *field_name)
@@ -193,7 +192,7 @@ pub fn codegen_sum_variant_constructor<'context>(
                 .build_store(field_ptr, lowered_value)?;
         }
         if owns_payload {
-            unwind_scope_without_cleanup(env);
+            env.finish_construction(codegen_context)?;
         }
     } else {
         for field in fields {

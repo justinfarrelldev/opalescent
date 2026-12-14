@@ -449,7 +449,7 @@ fn codegen_binary<'context>(
     };
     // Pin the first operand before evaluating the second (which may replace
     // its owner or propagate an error). A comparison never consumes its inputs.
-    let _depth = env.enter_scope();
+    env.enter_operand_scope();
     let expected = operand_expected_type.as_ref();
     let lhs = super::binding_store::lower_held_operand(codegen_context, env, left, expected)?;
     let rhs = super::binding_store::lower_held_operand(codegen_context, env, right, expected)?;

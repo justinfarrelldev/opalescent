@@ -346,10 +346,26 @@ pub fn codegen_field_access_expression<'context>(
         return Ok(field);
     }
     let struct_value = object_value.into_struct_value();
-    codegen_context
-        .builder
-        .build_extract_value(struct_value, field_index, &env.next_name("field.extract"))
-        .map_err(CodegenError::from)
+    let field = codegen_context.builder.build_extract_value(
+        struct_value,
+        field_index,
+        &env.next_name("field.extract"),
+    )?;
+    if owned {
+        let index = usize::try_from(field_index)
+            .map_err(|error| CodegenError::new(format!("invalid inline field index: {error}")))?;
+        let ty = super::binding_store::inline_fields(&object_core_type)
+            .and_then(|fields| fields.get(index))
+            .ok_or_else(|| CodegenError::new("missing inline field type"))?;
+        retain_new_binding_value_if_needed(codegen_context, ty, field)?;
+        release_binding_value_if_needed(
+            codegen_context,
+            &object_core_type,
+            object_value,
+            "temporary inline receiver",
+        )?;
+    }
+    Ok(field)
 }
 
 #[doc = "Lower intrinsic member access forms that are backed by runtime functions."]

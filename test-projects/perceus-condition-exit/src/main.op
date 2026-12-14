@@ -1,0 +1,15 @@
+let probe = f(): int64 errors IndexOutOfBoundsError =>
+    let indices: int64[] = [0]
+    let text = 'foo'
+    let mutable i: int64 = 0
+    while 'f' is (guard text.at(propagate indices.at(i)) into ch else ''):
+        i = i + 1
+    return 0
+
+##
+    Description: Propagation during a second condition evaluation releases the first result.
+##
+entry main = f(): void =>
+    let recovered: int64 = guard probe() into result: int64 else -1
+    print(recovered)
+    return void

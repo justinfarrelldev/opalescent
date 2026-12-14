@@ -98,12 +98,6 @@ fn register_call_arg_cleanup_binding<'context>(
     core_type: &CoreType,
     retain: bool,
 ) -> Result<String, CodegenError> {
-    if !value.is_pointer_value() {
-        return Err(CodegenError::new(String::from(
-            "call-argument cleanup requires pointer value",
-        )));
-    }
-
     let binding_name = env.next_name("call.arg.cleanup");
     let alloca = codegen_context
         .builder
@@ -148,7 +142,11 @@ pub(super) fn lower_call_argument<'context>(
     let managed_type = expected_type
         .filter(|core| binding_requires_rc_cleanup(codegen_context, core))
         .or_else(|| binding_requires_rc_cleanup(codegen_context, &inferred).then_some(&inferred))
-        .filter(|_| lowered.is_pointer_value());
+        .filter(|ty| {
+            lowered.is_pointer_value()
+                || (lowered.is_struct_value()
+                    && crate::codegen::binding_store::inline_fields(ty).is_some())
+        });
     // The callee takes its own reference at entry. Keep the evaluated
     // operand alive across later argument effects and the callee's entry.
     let (disposition, cleanup_type, retain) = managed_type.map_or_else(

@@ -8,7 +8,6 @@ use crate::codegen::binding_store::{binding_requires_rc_cleanup, initialize_bind
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
-use crate::codegen::statements::unwind_scope_without_cleanup;
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
 use inkwell::values::BasicValueEnum;
@@ -28,7 +27,7 @@ pub(super) fn lower_product_fields<'context>(
         .map(|field| (field.name.as_str(), &field.value))
         .collect::<BTreeMap<_, _>>();
     let mut values = Vec::with_capacity(layout.len());
-    let _provisional_scope = env.enter_scope();
+    env.enter_operand_scope();
     for field in layout {
         let (field_name, field_type) = (&field.0, &field.1);
         let expr = field_map.get(field_name.as_str()).copied().ok_or_else(|| {
@@ -42,7 +41,7 @@ pub(super) fn lower_product_fields<'context>(
         }
         values.push(value);
     }
-    unwind_scope_without_cleanup(env);
+    env.finish_construction(context)?;
     Ok(values)
 }
 
@@ -80,7 +79,7 @@ pub(super) fn hold_managed_field<'context>(
             is_mutable: false,
         },
     );
-    env.register_scope_binding(&name);
+    env.register_provisional_owner(&name);
     initialize_binding_value(context, env, &name, value, "adt.managed.field.init", retain)?;
     Ok(name)
 }

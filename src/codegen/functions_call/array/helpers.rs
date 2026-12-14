@@ -127,7 +127,7 @@ pub(super) fn retain_rc_element_if_needed<'context>(
             value,
         );
     }
-    if matches!(element_core_type, CoreType::String) {
+    if crate::codegen::binding_store::uses_string_registry(element_core_type) {
         return emit_string_retain(
             codegen_context,
             value,

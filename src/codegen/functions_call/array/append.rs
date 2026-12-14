@@ -68,7 +68,7 @@ pub(in crate::codegen) fn lower<'context>(
         capacity,
     };
     validate_array_operation_metadata(codegen, env, "append", data, length, capacity)?;
-    let _operands_scope = env.enter_scope();
+    env.enter_operand_scope();
     let owner = hold_managed_value(
         codegen,
         env,

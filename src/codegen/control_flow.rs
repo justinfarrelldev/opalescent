@@ -316,10 +316,12 @@ pub fn codegen_loop_statement<'context>(
             let exit = codegen_context
                 .context
                 .append_basic_block(function, env.next_name("while.exit").as_str());
-            let _jump_header = codegen_context.builder.build_unconditional_branch(header)?;
+            let jump = codegen_context.builder.build_unconditional_branch(header)?;
             codegen_context.builder.position_at_end(header);
+            env.enter_repeated_operand_scope(jump, header);
             let condition_value =
                 codegen_expression(codegen_context, env, condition, Some(&CoreType::Boolean))?;
+            env.exit_scope_cleanup(codegen_context, &[])?;
             let condition_int = coerce_condition_to_i1(codegen_context, env, condition_value)?;
             let _cond =
                 codegen_context
@@ -373,7 +375,7 @@ pub fn codegen_loop_statement<'context>(
                     "for loop iterable must lower to an array expression",
                 ));
             };
-            let _iterable_scope = env.enter_scope();
+            env.enter_operand_scope();
             let value = codegen_expression(codegen_context, env, iterable, Some(&iterable_type))?;
             let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, iterable);
             // Read a snapshot: mutating the source slot in the body cannot
@@ -602,7 +604,7 @@ pub(super) fn codegen_return_statement_reusing<'context>(
     values: &[LabeledValue],
     reuse: ReuseSources<'_, '_>,
 ) -> Result<(), CodegenError> {
-    if let Some(error_return_type) = current_error_return_type(codegen_context)? {
+    if let Some(error_return_type) = current_error_return_type(codegen_context, env)? {
         return codegen_error_aware_return_statement(
             codegen_context,
             env,

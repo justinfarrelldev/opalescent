@@ -343,7 +343,7 @@ pub fn codegen_identifier_indexed_array_assignment<'context>(
                 "index assignment expects array receiver, found '{other}'"
             ))),
         })?;
-    let _operand_scope = env.enter_scope();
+    env.enter_operand_scope();
     let replacement_value =
         codegen_expression(codegen_context, env, value, Some(&element_core_type))?;
     let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, value);
@@ -403,9 +403,8 @@ fn lower_read_receiver<'ctx>(
     object: &Expr,
     expected: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    // An immutable local (including a ref parameter) cannot be rebound by
-    // an index expression. Module accessors and temporaries still produce owners.
-    if matches!(*object, Expr::Identifier { ref name, .. } if env.variables.get(name).is_some_and(|slot| !slot.is_mutable))
+    // Only a readonly parameter is guaranteed stable across a mutable borrow.
+    if matches!(*object, Expr::Identifier { ref name, .. } if env.variables.get(name).is_some_and(|slot| env.is_readonly_parameter(slot.alloca)))
     {
         return codegen_expression(codegen, env, object, expected);
     }
@@ -437,7 +436,7 @@ fn lower_string_receiver_index_and_length<'context>(
         )));
     }
 
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let string_value = lower_read_receiver(codegen_context, env, object, Some(&CoreType::String))?
         .into_pointer_value();
     let index_value =
@@ -840,7 +839,7 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
     })?;
     // Finish the fallible part while the old slot is unchanged. If an element
     // exits, prior element references are cleaned up like ordinary locals.
-    let _provisional_scope = env.enter_scope();
+    env.enter_operand_scope();
     let mut values = Vec::with_capacity(elements.len());
     for element in elements {
         let value = codegen_expression(codegen_context, env, element, Some(element_core))?;
@@ -882,7 +881,7 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
         let ptr = build_array_element_ptr(codegen_context, env, data_ptr, index_value)?;
         let _store_instruction = codegen_context.builder.build_store(ptr, value)?;
     }
-    crate::codegen::statements::unwind_scope_without_cleanup(env);
+    env.finish_construction(codegen_context)?;
     Ok(array_value.as_basic_value_enum())
 }
 
@@ -1319,7 +1318,7 @@ fn array_drop_children_fn_ptr<'context>(
         .context
         .i8_type()
         .ptr_type(AddressSpace::default());
-    if matches!(element_core_type, CoreType::String) {
+    if super::binding_store::uses_string_registry(element_core_type) {
         let callback = declare_or_get_string_array_drop_children_fn(codegen_context)?;
         return Ok(callback
             .as_global_value()
@@ -1450,7 +1449,7 @@ fn resolve_array_access_base_and_length<'context>(
 ) -> Result<(PointerValue<'context>, IntValue<'context>), CodegenError> {
     // Pin the payload (not the interior data pointer) until the selected
     // element has its own share. Index evaluation may rebind the receiver.
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let ty = CoreType::Array(Box::new(element_core_type.clone()));
     let array_value =
         lower_read_receiver(codegen_context, env, object, Some(&ty))?.into_pointer_value();

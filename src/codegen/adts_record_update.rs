@@ -104,7 +104,7 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
     )?;
     // The RHS may call into user code or propagate. Keep every initialized
     // value owned until the result can take over all fields at once.
-    let _provisional_scope = env.enter_scope();
+    env.enter_operand_scope();
     let receiver_is_borrowed = value_expr_is_borrowed(env, receiver);
     let receiver_owner = binding_requires_rc_cleanup(codegen_context, &receiver_core_type)
         .then(|| {
@@ -254,7 +254,7 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
         };
         let _store = codegen_context.builder.build_store(field_ptr, *value)?;
     }
-    crate::codegen::statements::unwind_scope_without_cleanup(env);
+    env.finish_construction(codegen_context)?;
     Ok(payload_ptr.as_basic_value_enum())
 }
 

@@ -70,7 +70,7 @@ pub(super) fn lower<'context>(
         ),
         _ => return Err(CodegenError::new("unsupported typed string matcher")),
     };
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let actual = capture(codegen, env, &expectation.actual)?;
     let expected = expected
         .map(|expression| capture(codegen, env, expression))

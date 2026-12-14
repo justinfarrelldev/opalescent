@@ -14,4 +14,19 @@ entry main = f(): void =>
     result = 'replace:{2 + 6}'
     print(selected)
     print(result)
+    let entries: string[] = [guard expired() into nested else selected]
+    print(entries.length)
+    let direct: string[] = [guard selected.at(0) into outer else (guard selected.at(1) into inner else selected)]
+    let alternate: string[] = [guard selected.at(90) into other else (guard selected.at(1) into inner else selected)]
+    print('{nested} {outer} {other} {direct.length} {alternate.length}')
+    let mutable i: int64 = 0
+    while 'f' is (guard selected.at(i) into ch else ''):
+        i = i + 1
+    print(ch)
+    while 'f' is (guard selected.at(0) into last else ''):
+        break
+    print(last)
+    for value in [guard expired() into iter_name else selected]:
+        print(value)
+    print('iter: {iter_name}')
     return void

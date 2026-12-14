@@ -31,7 +31,7 @@ pub(super) fn lower<'context>(
         Matcher::Variant { .. } => (None, false),
         _ => return Err(CodegenError::new("unsupported typed array matcher")),
     };
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let actual = capture(codegen, env, &expectation.actual, core)?;
     let expected_value = expected
         .map(|expected| capture(codegen, env, expected, core))

@@ -359,7 +359,7 @@ pub(crate) fn hold_managed_value<'context>(
             is_mutable: false,
         },
     );
-    env.register_scope_binding(&name);
+    env.register_provisional_owner(&name);
     initialize_binding_value(codegen, env, &name, value, "initializer.temporary", retain)?;
     Ok(Some(alloca))
 }

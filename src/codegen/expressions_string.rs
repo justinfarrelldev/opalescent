@@ -41,7 +41,7 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
 
     // Pointer operands are read during both formatting passes. Hold them across
     // later operand effects and across the decision to recycle the old slot.
-    let _operands_scope = env.enter_scope();
+    env.enter_operand_scope();
     let mut format_text = String::new();
     let mut format_args: Vec<BasicMetadataValueEnum<'context>> = Vec::new();
 

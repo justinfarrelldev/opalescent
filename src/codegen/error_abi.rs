@@ -89,6 +89,36 @@ fn flatten_success_value<'context>(
     }
 }
 
+/// Invert `flatten_success_value` for a single semantic inline result.
+/// Multiple named results are unpacked separately by their consumer.
+pub(crate) fn single_success<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    aggregate: StructValue<'ctx>,
+    first: BasicValueEnum<'ctx>,
+    ty: &crate::type_system::types::CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    if super::binding_store::inline_fields(ty).is_none() {
+        return Ok(first);
+    }
+    let layout = super::types::core_type_to_llvm(codegen.context, ty).into_struct_type();
+    if layout.count_fields() != error_field_index(aggregate.get_type().count_fields()) {
+        return Err(CodegenError::new(
+            "inline success layout does not match result ABI",
+        ));
+    }
+    let mut value = layout.get_undef();
+    for index in 0..layout.count_fields() {
+        let field = codegen
+            .builder
+            .build_extract_value(aggregate, index, "success.field")?;
+        value = codegen
+            .builder
+            .build_insert_value(value, field, index, "success.inline")?
+            .into_struct_value();
+    }
+    Ok(value.into())
+}
+
 fn insert_aggregate_fields<'context>(
     codegen_context: &CodegenContext<'context>,
     aggregate_type: StructType<'context>,

@@ -79,7 +79,7 @@ pub(super) fn invoke<'ctx>(
     let function = CallableValue::try_from(typed)
         .map_err(|()| CodegenError::new("invalid native source callback ABI"))?;
     let depth = env.current_scope_depth();
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let mut cleanup = Vec::new();
     let mut lowered = Vec::new();
     for (index, (arg, ty)) in args.iter().zip(parameters).enumerate() {
