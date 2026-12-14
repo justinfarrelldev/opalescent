@@ -24,7 +24,7 @@ IDs refer to the authoritative fixture and threshold matrix in `../full-perceus.
 - [x] 4a IR exposed redundant alias retain and late cleanup → moved immutable same-frame aliases and emitted eligible dead-slot drops; focused IR test passed.
 - [x] 4b Allocator IR contains a reuse donor; 4 focused library tests and 33 Perceus E2E passed including exact allocation tuples for append, record update, string, sum and array reuse.
 - [x] 5a Contracts updated; independent reviewer 203494f7 returned OK after the exceptional-exit correction, with no open findings. Both active documents confirmed unambiguous.
-- [x] 5b Commit gate: the correction commit requires the unchanged hook to pass library, E2E, extension install/lint/tests and build. Only a successful commit counts as evidence.
+- [x] 5b Commit gate: c985d88 passed the unchanged hook (1,856 library and 293 E2E tests passed, zero failures; extension frozen install, lint, tests and compiler build passed).
 - [x] 5b Array + hot reload suites (58 + 4); both Linux opt-in stress cases passed.
 - [x] 5b Native project 3/3; unsuppressed sanitizer and backing inventory passed. Original allocation and output assertions in both integration files remain byte-identical to 859eadc.
 
@@ -94,4 +94,4 @@ IDs refer to the authoritative fixture and threshold matrix in `../full-perceus.
 - Exceptional-exit correction: lint passed, serialized array/hot reload 58 + 4 and native 3 passed. Second build: both opt-in stress tests passed in 136.71 s. Clean 1.9 GiB.
 - Final sanitizer cycle (two builds): all 48 projects in script order including six batch probes; 49 balanced inventories including injected split failure. Runtime controls, 11 arrays, builder, both counter groups, 35 store, 5 call and 12 scope tests passed. Clean 2.9 GiB.
 - First correction hook stopped after the library build: native project assertion expected two passes despite the new third case. Updated the exact count to three; focused second build passed 1/1. Clean 2.3 GiB.
-- Correction commit hook retry starts at zero; two test builds and one final build require immediate clean after commit.
+- Correction commit c985d88: hook retry passed from zero; two test builds and one final build followed by immediate clean (4.0 GiB). Reviewer d923e4a0 confirmed the test-only correction, both documents unambiguous and no remaining implementation blockers. The status note is resolved by the successful commit and cleanup above.
