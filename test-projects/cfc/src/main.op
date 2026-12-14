@@ -1,10 +1,14 @@
+import type FilesystemTextReadErrors, FilesystemListErrors from standard.errors
 import check_project from ./check
 import exit_process from process
 
 ##
   Description: Check the working directory, independent of the binary location.
 ##
-entry main = f(args: string[]): void errors FilesystemErrors, StringRangeErrors, AllocationFailureError, IndexOutOfBoundsError =>
+entry main = f(args: string[]): void errors
+    FilesystemTextReadErrors, FilesystemListErrors, StringNegativeCountError,
+    StringRangeOutOfBoundsError, AllocationFailureError, IndexOutOfBoundsError, SliceRangeError
+=>
     guard check_project('.') into status else err =>
         print('cfc: {err}')
         exit_process(2)

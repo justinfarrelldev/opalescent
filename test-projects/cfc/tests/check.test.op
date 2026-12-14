@@ -1,6 +1,9 @@
 import check_project from ../src/check
 import temporary_directory_create, temporary_directory_file, temporary_directory_remove from standard.testing
-import type TemporaryDirectory from standard.testing
+import type TemporaryDirectory, TerminalProcess from standard.testing
+import application_executable, terminal_process_launch, terminal_process_stop from standard.testing
+import terminal_process_exited, terminal_process_exit_code, terminal_process_transcript from standard.testing
+import bytes_from_hex, write_contents_sync, path_parent_directory, path_to_string from standard
 import path_from, write_text_sync, create_directory_sync from standard
 
 world Project:
@@ -42,6 +45,8 @@ scenario checking a project:
             expect propagate check_project(root) to be 0
             propagate write_text_sync(file, 'a\nb\nc\n')
             expect propagate check_project(root) to be 1
+            propagate write_text_sync(file, 'one\rtwo\nthree\n')
+            expect propagate check_project(root) to be 0
             propagate write_text_sync(file, '')
             propagate write_text_sync(path_from('{root}/my file.rs'), 'a\nb\n')
             expect propagate check_project(root) to be 1
@@ -66,12 +71,67 @@ scenario checking a project:
             expect propagate check_project(root) to be 1
             return void
 
+    it should reject oversized policy files before parsing:
+        f(ref project: Project): void errors inferred =>
+            let config = temporary_directory_file(ref project.state, 'cfc.limits')
+            let root = path_to_string(path_parent_directory(path_from(config)))
+            let mutable padding = 'x'
+            while padding.length < 32768:
+                padding = '{padding}{padding}'
+            propagate write_text_sync(path_from(config), '#{padding}')
+            expect propagate check_project(root) to be 2
+            return void
+
+    it should reject a NUL hidden inside the policy:
+        f(ref project: Project): void errors inferred =>
+            let config = temporary_directory_file(ref project.state, 'cfc.limits')
+            let data = propagate bytes_from_hex('64656661756c743d310078')
+            propagate write_contents_sync(path_from(config), data)
+            let root = path_to_string(path_parent_directory(path_from(config)))
+            expect propagate check_project(root) to be 2
+            return void
+
+    it should allow an exact override for the shortest matching name:
+        f(ref project: Project): void errors inferred =>
+            let config = temporary_directory_file(ref project.state, 'cfc.limits')
+            let root = path_to_string(path_parent_directory(path_from(config)))
+            propagate write_text_sync(path_from(config), '.rs=0')
+            propagate write_text_sync(path_from('{root}/.rs'), 'a\n')
+            expect propagate check_project(root) to be 1
+            return void
+
     it should reject invalid configuration even without any Rust files:
         f(ref project: Project): void errors inferred =>
             let root = temporary_directory_file(ref project.state, 'repo')
             propagate create_directory_sync(path_from(root))
-            let invalid = ['bad', 'default=-1', 'default=oops', '=3', 'default=9223372036854775808']
+            let invalid = ['bad', 'default=-1', 'default=oops', '=3', 'default=9223372036854775808', 'default=1\ndefault=2', 'src/../a.rs=4', 'src//a.rs=4', './a.rs=4']
             for line in invalid:
                 propagate write_text_sync(path_from('{root}/cfc.limits'), line)
                 expect propagate check_project(root) to be 2
+            return void
+
+world Checker:
+    worlds: Project
+    setup: f(ref project: Project): TerminalProcess errors inferred =>
+        let config = temporary_directory_file(ref project.state, 'cfc.limits')
+        let root = path_to_string(path_parent_directory(path_from(config)))
+        propagate write_text_sync(path_from(config), 'default=1')
+        let source = propagate bytes_from_hex('78000a0a')
+        propagate write_contents_sync(path_from('{root}/lib.rs'), source)
+        return propagate terminal_process_launch(application_executable(), '', root, 100, 24)
+    cleanup:
+        f(mutable ref child: TerminalProcess): void errors inferred =>
+            propagate terminal_process_stop(mutable ref child)
+            return void
+
+scenario running cfc from a project directory:
+    kind: end_to_end
+    worlds: Checker
+
+    it should count newlines after NUL and report the failing path and exit status:
+        f(ref checker: Checker): void =>
+            expect eventually terminal_process_exited(ref checker.state) to be true within 3 seconds
+            expect terminal_process_exit_code(ref checker.state) to be 1
+            expect terminal_process_transcript(ref checker.state) to contain 'Summary: Checked 1 Rust source files'
+            expect terminal_process_transcript(ref checker.state) to contain './lib.rs:2'
             return void

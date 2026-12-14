@@ -1,33 +1,10 @@
-import type FilesystemErrors, StringRangeErrors from standard.errors
-import path_from, path_exists_sync, read_lines_sync, read_text_sync from standard
+import type FilesystemTextReadErrors, FilesystemListErrors from standard.errors
+import path_from, read_lines_sync, read_contents_sync, bytes_to_hex, bytes_slice from standard
 import is_file_sync, is_directory_nofollow_sync, list_directory_sync, path_to_string from standard
-import string_trim_whitespace, string_find_index_or, string_take_suffix, string_take_prefix, string_to_int64 from standard
+import string_find_index_or, string_take_suffix from standard
+import load_limits, limit_for from ./limits
 
-let parse_limit = f(line: string): key: string, maximum: int64 errors StringNegativeCountError, StringRangeOutOfBoundsError, AllocationFailureError =>
-    let separator = string_find_index_or(line, '=', -1 as int64)
-    if separator < 1:
-        return key: '', maximum: -1
-    let key = propagate string_take_prefix(line, separator)
-    let name = propagate string_trim_whitespace(key)
-    let value = propagate string_take_suffix(line, line.length - separator - 1)
-    let maximum: int64 = guard string_to_int64(value) into parsed else -1
-    if name is not 'default':
-        if name.length < 4:
-            return key: '', maximum: -1
-        let suffix = propagate string_take_suffix(name, 3)
-        if suffix is not '.rs' or string_find_index_or(name, '/', -1 as int64) is 0:
-            return key: '', maximum: -1
-    return key: name, maximum: maximum
-
-let index_of = f(names: string[], filename: string): int64 =>
-    let mutable index: int64 = 0
-    for name in names:
-        if name is filename:
-            return index
-        index = index + 1
-    return -1
-
-let included = f(name: string): boolean errors StringRangeErrors, AllocationFailureError =>
+let included = f(name: string): boolean errors StringNegativeCountError, StringRangeOutOfBoundsError, AllocationFailureError =>
     if name.length < 3 or name is 'tests.rs':
         return false
     if string_find_index_or(name, 'test_', -1 as int64) is 0:
@@ -39,84 +16,23 @@ let included = f(name: string): boolean errors StringRangeErrors, AllocationFail
     let suffix = propagate string_take_suffix(name, 3)
     return suffix is '.rs'
 
-let count_lines = f(path: FilesystemPath): int64 errors FilesystemErrors, StringRangeErrors, AllocationFailureError =>
-    let lines = propagate read_lines_sync(path)
-    if lines.length is 0:
+# read_lines_sync splits on LF even after NUL. Check the last byte, not the
+# last string character, to exclude an unterminated final line like wc -l.
+let count_lines = f(path: FilesystemPath): int64 errors FilesystemTextReadErrors, SliceRangeError =>
+    let data = propagate read_contents_sync(path)
+    if data.length is 0:
         return 0
-    # Like wc -l, exclude an unterminated last line.
-    let text = propagate read_text_sync(path)
-    let last = propagate string_take_suffix(text, 1)
-    if last is '\n':
+    let last = propagate bytes_slice(data, data.length - 1, data.length)
+    let lines = propagate read_lines_sync(path)
+    if bytes_to_hex(last) is '0a':
         return lines.length
     return lines.length - 1
 
-##
-  Description: Check Rust files beneath root, returning the CLI status.
-##
-public let check_project = f(root: string): int64 errors FilesystemErrors, StringRangeErrors, AllocationFailureError, IndexOutOfBoundsError =>
-    let mutable names: string[] = []
-    let mutable limits: int64[] = []
-    let mutable fallback: int64 = 1000
-    let config = path_from('{root}/cfc.limits')
-    let configured = propagate path_exists_sync(config)
-    if configured:
-        let rows = propagate read_lines_sync(config)
-        let mutable number: int64 = 0
-        for row in rows:
-            number = number + 1
-            let line = propagate string_trim_whitespace(row)
-            if line is '' or string_find_index_or(line, '#', -1 as int64) is 0:
-                continue
-            let key, maximum = propagate parse_limit(line)
-            if maximum < 0:
-                print('cfc.limits:{number}: expected default or relative .rs path = nonnegative integer')
-                return 2
-            if index_of(names, key) >= 0:
-                print('cfc.limits:{number}: duplicate key {key}')
-                return 2
-            if key is 'default':
-                fallback = maximum
-            names.push(key)
-            limits.push(maximum)
-
-    print('Checking Rust source files for line count limit...')
-    print('(Excluding test files: tests.rs, test_*.rs, *_test.rs)')
-    let mutable pending: string[] = ['']
-    let mutable violations: string[] = []
-    let mutable total: int64 = 0
-    while pending.length > 0:
-        let prefix = pending.pop()
-        let entries = propagate list_directory_sync(path_from('{root}/{prefix}'))
-        for item in entries:
-            let name = path_to_string(item)
-            let filename = '{prefix}{name}'
-            if filename is 'target' or filename is '.git':
-                continue
-            let path = path_from('{root}/{filename}')
-            let directory = propagate is_directory_nofollow_sync(path)
-            if directory:
-                pending.push('{filename}/')
-                continue
-            let candidate = propagate included(name)
-            if not candidate:
-                continue
-            let regular = propagate is_file_sync(path)
-            if not regular:
-                continue
-            let count = propagate count_lines(path)
-            let index = index_of(names, filename)
-            let mutable maximum = fallback
-            if index >= 0:
-                maximum = propagate limits.at(index)
-            total = total + 1
-            if count > maximum:
-                violations.push('./{filename}:{count}')
-                print('❌ ./{filename} has {count} lines (exceeds {maximum} limit)')
-            else:
-                print('✅ ./{filename} has {count} lines')
+let summary = f(total: int64, violations: string[]): int64 =>
     if total is 0:
         print('✅ No Rust source files found.')
         return 0
+    print('')
     print('Summary: Checked {total} Rust source files')
     if violations.length is 0:
         print('✅ All files are within the line limit.')
@@ -124,5 +40,70 @@ public let check_project = f(root: string): int64 errors FilesystemErrors, Strin
     print('❌ {violations.length} file(s) exceed the line limit:')
     for violation in violations:
         print('  - {violation}')
+    print('')
     print('Please refactor large files into smaller modules.')
     return 1
+
+# Give each entry a short-lived frame, including its path and line buffers.
+let visit = f(root: string, prefix: string, name: string, names: string[], limits: int64[], fallback: int64, mutable ref pending: string[]): added: int64, violation: string errors
+    FilesystemTextReadErrors, StringNegativeCountError, StringRangeOutOfBoundsError,
+    AllocationFailureError, IndexOutOfBoundsError, SliceRangeError
+=>
+    let filename = '{prefix}{name}'
+    if filename is 'target' or filename is '.git':
+        return added: 0, violation: ''
+    let path = path_from('{root}/{filename}')
+    let directory = propagate is_directory_nofollow_sync(path)
+    if directory:
+        pending.push('{filename}/')
+        return added: 0, violation: ''
+    let candidate = propagate included(name)
+    if not candidate:
+        return added: 0, violation: ''
+    let regular = propagate is_file_sync(path)
+    if not regular:
+        return added: 0, violation: ''
+    let count = propagate count_lines(path)
+    let maximum = propagate limit_for(filename, names, limits, fallback)
+    if count > maximum:
+        print('❌ ./{filename} has {count} lines (exceeds {maximum} limit)')
+        return added: 1, violation: './{filename}:{count}'
+    print('✅ ./{filename} has {count} lines')
+    return added: 1, violation: ''
+
+let scan_directory = f(root: string, names: string[], limits: int64[], fallback: int64, mutable ref pending: string[]): checked: int64, failures: string[] errors
+    FilesystemTextReadErrors, FilesystemListErrors, StringNegativeCountError,
+    StringRangeOutOfBoundsError, AllocationFailureError, IndexOutOfBoundsError, SliceRangeError
+=>
+    let prefix = pending.pop()
+    let entries = propagate list_directory_sync(path_from('{root}/{prefix}'))
+    let mutable failures: string[] = []
+    let mutable checked: int64 = 0
+    for item in entries:
+        let added, violation = propagate visit(root, prefix, path_to_string(item), names, limits, fallback, mutable ref pending)
+        if violation.length > 0:
+            failures.push(violation)
+        checked = checked + added
+    return checked: checked, failures: failures
+
+##
+  Description: Check Rust files beneath root, returning the CLI status.
+##
+public let check_project = f(root: string): int64 errors
+    FilesystemTextReadErrors, FilesystemListErrors, StringNegativeCountError,
+    StringRangeOutOfBoundsError, AllocationFailureError, IndexOutOfBoundsError, SliceRangeError
+=>
+    let names, limits, fallback = propagate load_limits(root)
+    if fallback < 0:
+        return 2
+    print('Checking Rust source files for line count limit...')
+    print('(Excluding test files: tests.rs, test_*.rs, *_test.rs)')
+    let mutable pending: string[] = ['']
+    let mutable violations: string[] = []
+    let mutable total: int64 = 0
+    while pending.length > 0:
+        let checked, failures = propagate scan_directory(root, names, limits, fallback, mutable ref pending)
+        total = total + checked
+        for failure in failures:
+            violations.push(failure)
+    return summary(total, violations)

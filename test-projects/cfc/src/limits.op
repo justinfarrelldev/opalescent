@@ -1,0 +1,103 @@
+import type FilesystemTextReadErrors from standard.errors
+import path_from, path_exists_sync, read_lines_sync, is_file_sync from standard
+import read_contents_sync, bytes_slice, bytes_to_hex from standard
+import string_trim_whitespace, string_find_index_or, string_take_suffix, string_take_prefix, string_to_int64 from standard
+
+# Prefixing the separator also covers a leading slash, ./ or ../.
+let canonical_key = f(name: string): boolean =>
+    let rooted = '/{name}'
+    let forbidden = ['//', '/./', '/../']
+    for segment in forbidden:
+        if string_find_index_or(rooted, segment, -1 as int64) >= 0:
+            return false
+    return true
+
+let parse_limit = f(line: string): key: string, maximum: int64 errors
+    StringNegativeCountError, StringRangeOutOfBoundsError, AllocationFailureError
+=>
+    let separator = string_find_index_or(line, '=', -1 as int64)
+    if separator < 1:
+        return key: '', maximum: -1
+    let key = propagate string_take_prefix(line, separator)
+    let name = propagate string_trim_whitespace(key)
+    let value = propagate string_take_suffix(line, line.length - separator - 1)
+    let maximum: int64 = guard string_to_int64(value) into parsed else -1
+    if name is not 'default':
+        if name.length < 3:
+            return key: '', maximum: -1
+        let suffix = propagate string_take_suffix(name, 3)
+        if suffix is not '.rs' or not canonical_key(name):
+            return key: '', maximum: -1
+    return key: name, maximum: maximum
+
+let index_of = f(names: string[], filename: string): int64 =>
+    let mutable index: int64 = 0
+    for name in names:
+        if name is filename:
+            return index
+        index = index + 1
+    return -1
+
+# The text ABI terminates at NUL. Reject a policy that would be truncated.
+let contains_nul = f(data: Bytes): boolean errors SliceRangeError =>
+    let mutable offset: int32 = 0
+    while offset < data.length:
+        let octet = propagate bytes_slice(data, offset, offset + 1)
+        if bytes_to_hex(octet) is '00':
+            return true
+        offset = offset + 1
+    return false
+
+##
+  Description: Parse the project policy once. A negative default signals invalid input.
+##
+public let load_limits = f(root: string): names: string[], limits: int64[], fallback: int64 errors
+    FilesystemTextReadErrors, StringNegativeCountError, StringRangeOutOfBoundsError, AllocationFailureError, SliceRangeError
+=>
+    let mutable names: string[] = []
+    let mutable limits: int64[] = []
+    let mutable fallback: int64 = 1000
+    let config = path_from('{root}/cfc.limits')
+    let configured = propagate path_exists_sync(config)
+    if not configured:
+        return names: names, limits: limits, fallback: fallback
+    let regular = propagate is_file_sync(config)
+    if not regular:
+        print('cfc.limits: expected a regular file')
+        return names: names, limits: limits, fallback: -1
+    let data = propagate read_contents_sync(config)
+    if data.length > 32768:
+        print('cfc.limits: maximum policy size is 32 KiB')
+        return names: names, limits: limits, fallback: -1
+    let truncated = propagate contains_nul(data)
+    if truncated:
+        print('cfc.limits: unexpected NUL byte')
+        return names: names, limits: limits, fallback: -1
+    let rows = propagate read_lines_sync(config)
+    let mutable number: int64 = 0
+    for row in rows:
+        number = number + 1
+        let line = propagate string_trim_whitespace(row)
+        if line is '' or string_find_index_or(line, '#', -1 as int64) is 0:
+            continue
+        let key, maximum = propagate parse_limit(line)
+        if maximum < 0:
+            print('cfc.limits:{number}: expected default or relative .rs path = nonnegative integer')
+            return names: names, limits: limits, fallback: -1
+        if index_of(names, key) >= 0:
+            print('cfc.limits:{number}: duplicate key {key}')
+            return names: names, limits: limits, fallback: -1
+        if key is 'default':
+            fallback = maximum
+        names.push(key)
+        limits.push(maximum)
+    return names: names, limits: limits, fallback: fallback
+
+##
+  Description: Exact file overrides take precedence over the project default.
+##
+public let limit_for = f(filename: string, names: string[], limits: int64[], fallback: int64): int64 errors IndexOutOfBoundsError =>
+    let index = index_of(names, filename)
+    if index < 0:
+        return fallback
+    return propagate limits.at(index)
