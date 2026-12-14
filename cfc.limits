@@ -1,0 +1,17 @@
+# Project policy from scripts/check-line-count.sh
+default = 1000
+src/app.rs = 1200
+tests/array_integration.rs = 1400
+tests/integration_e2e/project_execution.rs = 1050
+src/ast.rs = 1050
+src/formatter/printer.rs = 1050
+src/type_system/errors.rs = 1050
+src/type_system/checker.rs = 1050
+src/codegen/expressions_array.rs = 2000
+src/codegen/functions_stdlib.rs = 1050
+src/codegen/control_flow.rs = 1200
+src/codegen/adts.rs = 1050
+src/codegen/statements.rs = 1250
+src/codegen/functions_call.rs = 1180
+src/codegen/functions_call/array/intrinsics.rs = 2000
+src/compiler.rs = 1050
