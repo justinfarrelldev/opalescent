@@ -95,6 +95,7 @@ pub(crate) use module_resolver::{AdtLayoutManifestKind, ModuleInterface};
 pub mod native_double_signature;
 #[cfg(test)]
 mod native_snapshot_policy_tests;
+pub(crate) mod standard_helpers;
 pub(crate) mod substitution;
 mod symbol_table;
 pub(crate) use native_double_signature::NativeDoubleSignature;

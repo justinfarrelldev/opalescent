@@ -84,6 +84,7 @@ mod rc_store_leak_regressions;
 mod record_array_ownership;
 mod record_update_syntax;
 mod scope_leak_counters;
+mod standard_helpers;
 mod stdout_text_stdlib;
 mod stdout_writer_stdlib;
 mod string_builder_stdlib;

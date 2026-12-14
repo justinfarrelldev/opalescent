@@ -921,6 +921,7 @@ macro_rules! standard_symbols_core_io_and_bytes_vec {
 pub(super) fn standard_symbols_core_io_and_bytes() -> Vec<(String, CoreType, SymbolType)> {
     let mut symbols = standard_symbols_core_io_and_bytes_vec!();
     symbols.extend(standard_symbols_string_helpers());
+    symbols.extend(crate::standard_helpers::symbols());
     symbols.extend(standard_symbols_bytes_and_foundational_filesystem());
     symbols
 }

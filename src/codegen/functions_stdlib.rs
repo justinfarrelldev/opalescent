@@ -56,6 +56,9 @@ pub fn declare_stdlib_function<'context>(
     codegen_context: &CodegenContext<'context>,
     name: &str,
 ) -> Option<FunctionValue<'context>> {
+    if let Some(helper) = crate::standard_helpers::lookup(name) {
+        return Some(string::declare_helper(codegen_context, helper));
+    }
     if let Some(function) = testing::declare(codegen_context, name) {
         return Some(function);
     }
@@ -911,6 +914,7 @@ pub fn is_stdlib_runtime_name(name: &str) -> bool {
         || testing::is_name(name)
         || is_numeric_conversion_runtime_name(name)
         || STRING_STDLIB_NAMES.contains(&name)
+        || crate::standard_helpers::lookup(name).is_some()
         || ERROR_ATTACHMENT_STDLIB_NAMES.contains(&name)
         || is_terminal_core_prerequisite_runtime_name(name)
         || is_terminal_session_runtime_name(name)

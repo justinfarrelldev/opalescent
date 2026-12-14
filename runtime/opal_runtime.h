@@ -383,6 +383,16 @@ FsStringArrayResult string_split_lines(const char* value);
 /* Managed adapter: release a successful array with opal_rc_dec. */
 typedef struct { void *value; const char *error; } OpalSplitResult;
 OpalSplitResult opal_string_split_lines_managed(const char *text);
+_Bool opal_std_string_starts_with(const char *text, const char *prefix);
+_Bool opal_std_string_ends_with(const char *text, const char *suffix);
+_Bool opal_std_string_contains(const char *text, const char *needle);
+int64_t opal_std_string_count(const char *text, const char *needle);
+int64_t opal_std_string_find_last_index_or(const char *text, const char *needle, int64_t fallback);
+_Bool opal_std_string_is_ascii(const char *text);
+_Bool opal_std_string_is_ascii_letter(const char *text);
+_Bool opal_std_string_is_ascii_digit(const char *text);
+_Bool opal_std_string_is_ascii_digits(const char *text);
+_Bool opal_std_string_equals_ignoring_ascii_case(const char *left, const char *right);
 int8_t string_is_blank(const char* value);
 FsStringResult string_trim_whitespace(const char* value);
 FsStringResult string_take_prefix(const char* value, int64_t count);

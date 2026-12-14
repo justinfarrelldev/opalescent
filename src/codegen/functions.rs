@@ -375,9 +375,10 @@ pub fn codegen_import_declaration<'context>(
                     source.as_str(),
                     "standard" | "standard.terminal" | "standard.system"
                 ) {
+                    // Project signatures are keyed by the binding, not its original export.
                     let terminal_signature = env
                         .imported_signatures
-                        .get(name.as_str())
+                        .get(local_name.as_str())
                         .cloned()
                         .or_else(|| {
                             crate::type_system::terminal_proposal_function_signature(

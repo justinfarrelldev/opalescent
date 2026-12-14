@@ -127,6 +127,8 @@ A canonical version 1 snapshot is UTF-8, with LF separators and a final LF. The 
 
 ## Development and tests
 
+[The lexer](src/lexer.op) checks identifier characters with `string_is_ascii_letter` and `string_is_ascii_digit`. [Snapshot parsing](src/persistence.op) uses `string_starts_with` for record prefixes but still requires the exact supported header.
+
 The project is also a substantial Opalescent language and native testing fixture. It started at compiler revision `9e7ee13822d0d3de1afcb5398f9fb10f2d1af37a`. See the [implementation observations](../../database-implementation-observations.md) for the language evaluation, ownership regressions, and workload measurements.
 
 From the repository root:

@@ -1,0 +1,24 @@
+import string_is_ascii as string_count, string_count as hits, string_is_ascii_letter from standard
+
+##
+  Description: This local name must not inherit standard boolean semantics.
+##
+public let string_is_ascii = f(text: string): int8 =>
+    let value: int8 = 7
+    return value
+
+##
+  Description: Exercise callbacks, crossed aliases and a local public symbol.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let words: string[] = ['a', '猫', '12']
+    let letters = words.filter(string_is_ascii_letter)
+    let flags = words.map(string_count)
+    let counts = [hits('aaaa', 'aa')]
+    let count = propagate counts.at(0)
+    let flag = propagate flags.at(1)
+    print(string_is_ascii('local'))
+    print(letters.length)
+    print(flag)
+    print(count)
+    return void

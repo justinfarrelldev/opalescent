@@ -44,12 +44,10 @@ fn register_standard_module(resolver: &mut ModuleResolver) {
     standard_symbols.extend(standard_symbols_filesystem_types_and_errors());
 
     for (name, core_type, symbol_type) in standard_symbols {
-        let register_result = interface.register_symbol(ModuleResolver::module_symbol(
-            name,
-            symbol_type,
-            core_type,
-            Visibility::Public,
-        ));
+        let mut symbol =
+            ModuleResolver::module_symbol(name, symbol_type, core_type, Visibility::Public);
+        symbol.is_pure = crate::standard_helpers::lookup(&symbol.name).is_some();
+        let register_result = interface.register_symbol(symbol);
         if register_result.is_err() {
             return;
         }

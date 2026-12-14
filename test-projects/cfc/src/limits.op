@@ -1,6 +1,7 @@
 import type FilesystemTextReadErrors from standard.errors
 import path_from, path_exists_sync, read_lines_sync, is_file_sync from standard
 import read_contents_sync, bytes_count from standard
+import string_contains, string_starts_with, string_ends_with from standard
 import string_trim_whitespace, string_find_index_or, string_take_suffix, string_take_prefix, string_to_int64 from standard
 
 # Prefixing the separator also covers a leading slash, ./ or ../.
@@ -8,7 +9,7 @@ let canonical_key = f(name: string): boolean =>
     let rooted = '/{name}'
     let forbidden = ['//', '/./', '/../']
     for segment in forbidden:
-        if string_find_index_or(rooted, segment, -1 as int64) >= 0:
+        if string_contains(rooted, segment):
             return false
     return true
 
@@ -23,10 +24,7 @@ let parse_limit = f(line: string): key: string, maximum: int64 errors
     let value = propagate string_take_suffix(line, line.length - separator - 1)
     let maximum: int64 = guard string_to_int64(value) into parsed else -1
     if name is not 'default':
-        if name.length < 3:
-            return key: '', maximum: -1
-        let suffix = propagate string_take_suffix(name, 3)
-        if suffix is not '.rs' or not canonical_key(name):
+        if not string_ends_with(name, '.rs') or not canonical_key(name):
             return key: '', maximum: -1
     return key: name, maximum: maximum
 
@@ -68,7 +66,7 @@ public let load_limits = f(root: string): names: string[], limits: int64[], fall
     for row in rows:
         number = number + 1
         let line = propagate string_trim_whitespace(row)
-        if line is '' or string_find_index_or(line, '#', -1 as int64) is 0:
+        if line is '' or string_starts_with(line, '#'):
             continue
         let key, maximum = propagate parse_limit(line)
         if maximum < 0:

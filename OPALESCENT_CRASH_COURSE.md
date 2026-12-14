@@ -214,6 +214,17 @@ print('unicode={unicode}')
 
 If the index is outside `0 <= index < message.length`, `.at(...)` returns `IndexOutOfBoundsError`, so the read must be handled with `guard` or `propagate`. If it is left unhandled, the runtime currently prints `IndexOutOfBoundsError` on stderr.
 
+For a yes/no question you don't need to take a slice or handle an index error:
+
+```opal
+import string_starts_with, string_ends_with from standard
+
+let is_source = f(name: string): boolean =>
+    return string_ends_with(name, '.op') and not string_starts_with(name, '.')
+```
+
+[Literal searches and ASCII checks](STDLIB.md#literal-searches-and-ascii-checks) also include counting, finding the last position with a fallback, and testing digits. These operations work in memory, so their names don't end in `_sync`.
+
 ## 8. Functions
 
 A function is declared with `let name = f(...): ReturnType =>`.

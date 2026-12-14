@@ -1,20 +1,13 @@
 import type FilesystemRawReadErrors, FilesystemTextReadErrors, FilesystemListErrors from standard.errors
 import path_from, read_contents_sync, bytes_count from standard
 import is_file_sync, is_directory_nofollow_sync, list_directory_sync, path_to_string from standard
-import string_find_index_or, string_take_suffix from standard
+import string_starts_with, string_ends_with from standard
 import load_limits, limit_for from ./limits
 
-let included = f(name: string): boolean errors StringNegativeCountError, StringRangeOutOfBoundsError, AllocationFailureError =>
-    if name.length < 3 or name is 'tests.rs':
+let included = f(name: string): boolean =>
+    if name is 'tests.rs' or string_starts_with(name, 'test_'):
         return false
-    if string_find_index_or(name, 'test_', -1 as int64) is 0:
-        return false
-    if name.length >= 8:
-        let ending = propagate string_take_suffix(name, 8)
-        if ending is '_test.rs':
-            return false
-    let suffix = propagate string_take_suffix(name, 3)
-    return suffix is '.rs'
+    return string_ends_with(name, '.rs') and not string_ends_with(name, '_test.rs')
 
 # Like wc -l, count LF bytes, not logical lines or UTF-8 characters.
 let count_lines = f(path: FilesystemPath): int64 errors FilesystemRawReadErrors =>
@@ -40,8 +33,7 @@ let summary = f(total: int64, violations: string[]): int64 =>
 
 # Give each entry a short-lived frame, including its path and line buffers.
 let visit = f(root: string, prefix: string, name: string, names: string[], limits: int64[], fallback: int64, mutable ref pending: string[]): added: int64, violation: string errors
-    FilesystemRawReadErrors, StringNegativeCountError, StringRangeOutOfBoundsError,
-    AllocationFailureError, IndexOutOfBoundsError
+    FilesystemRawReadErrors, IndexOutOfBoundsError
 =>
     let filename = '{prefix}{name}'
     if filename is 'target' or filename is '.git':
@@ -51,8 +43,7 @@ let visit = f(root: string, prefix: string, name: string, names: string[], limit
     if directory:
         pending.push('{filename}/')
         return added: 0, violation: ''
-    let candidate = propagate included(name)
-    if not candidate:
+    if not included(name):
         return added: 0, violation: ''
     let regular = propagate is_file_sync(path)
     if not regular:
@@ -66,8 +57,7 @@ let visit = f(root: string, prefix: string, name: string, names: string[], limit
     return added: 1, violation: ''
 
 let scan_directory = f(root: string, names: string[], limits: int64[], fallback: int64, mutable ref pending: string[]): checked: int64, failures: string[] errors
-    FilesystemRawReadErrors, FilesystemListErrors, StringNegativeCountError,
-    StringRangeOutOfBoundsError, AllocationFailureError, IndexOutOfBoundsError
+    FilesystemRawReadErrors, FilesystemListErrors, IndexOutOfBoundsError
 =>
     let prefix = pending.pop()
     let entries = propagate list_directory_sync(path_from('{root}/{prefix}'))

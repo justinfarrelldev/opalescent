@@ -1,0 +1,33 @@
+import string_starts_with, string_ends_with as ends, string_contains, string_count from standard
+import string_find_last_index_or, string_is_ascii, string_is_ascii_digit, string_is_ascii_digits from standard
+import string_is_ascii_letter, string_equals_ignoring_ascii_case from standard
+
+pure rust_source = f(name: string): boolean =>
+    return ends(name, '.rs') and not string_starts_with(name, 'test_')
+
+##
+  Description: Check literal boundaries, scalar positions and ASCII rules.
+##
+entry main = f(): void =>
+    if not rust_source('é.rs') or rust_source('test_é.rs') or rust_source('s'):
+        print('filename failure')
+    if not ends('', '') or not string_starts_with('🙂', '') or not ends('a🙂', '🙂'):
+        print('boundary failure')
+    if not string_contains('a🙂b', '🙂') or string_contains('x', '') or string_contains('', 'x'):
+        print('contains failure')
+    if not (string_count('aaaaa', 'aa') is 2 and string_count('éé', 'é') is 2 and string_count('a', '') is 0):
+        print('count failure')
+    if not (string_find_last_index_or('🙂ééé', 'éé', -1) is 2 and string_find_last_index_or('', 'a', 8) is 8 and string_find_last_index_or('a', '', -7) is -7):
+        print('position failure')
+    if not string_is_ascii('') or string_is_ascii('aé') or not string_is_ascii('a9'):
+        print('ascii failure')
+    if not string_is_ascii_letter('Z') or string_is_ascii_letter('é') or string_is_ascii_letter('é') or string_is_ascii_letter(''):
+        print('letter failure')
+    if not string_is_ascii_digit('0') or string_is_ascii_digit('99') or string_is_ascii_digit('٩'):
+        print('digit failure')
+    if not string_is_ascii_digits('0123') or string_is_ascii_digits('') or string_is_ascii_digits('+1'):
+        print('digits failure')
+    if not string_equals_ignoring_ascii_case('Aé', 'aé') or string_equals_ignoring_ascii_case('aé', 'AÉ') or string_equals_ignoring_ascii_case('a', 'ab'):
+        print('fold failure')
+    print('queries ok')
+    return void

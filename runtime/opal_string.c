@@ -35,7 +35,7 @@ typedef struct OpalManagedStringEntry {
 static OpalManagedStringEntry* initial_buckets[OPAL_STRING_INITIAL_BUCKETS];
 static OpalManagedStringEntry** string_buckets = initial_buckets;
 static size_t bucket_count = OPAL_STRING_INITIAL_BUCKETS;
-static size_t string_count;
+static size_t registered_string_count;
 
 static size_t string_bucket(const char* value, size_t count) {
     uint64_t key = (uintptr_t)value >> 3;
@@ -94,10 +94,10 @@ static void opal_string_drop_payload(void* value, void*** stack, size_t* top, si
         *slot = entry->next;
         if (entry->drop_metadata) entry->drop_metadata(entry->metadata, stack, top, cap);
         free(entry);
-        --string_count;
-        if (bucket_count > OPAL_STRING_INITIAL_BUCKETS && string_count < bucket_count / 4) {
+        --registered_string_count;
+        if (bucket_count > OPAL_STRING_INITIAL_BUCKETS && registered_string_count < bucket_count / 4) {
             /* Shrinking is optional under pressure; final teardown cannot fail. */
-            resize_string_table(string_count ? bucket_count / 2 : OPAL_STRING_INITIAL_BUCKETS);
+            resize_string_table(registered_string_count ? bucket_count / 2 : OPAL_STRING_INITIAL_BUCKETS);
         }
     }
 }
@@ -113,7 +113,7 @@ char* opal_string_alloc(uint64_t size) {
         free(entry);
         return NULL;
     }
-    if (string_count == bucket_count &&
+    if (registered_string_count == bucket_count &&
         (bucket_count > SIZE_MAX / 2 || !resize_string_table(bucket_count * 2))) {
         free(entry);
         opal_rc_dec(value);
@@ -127,7 +127,7 @@ char* opal_string_alloc(uint64_t size) {
     size_t index = string_bucket(value, bucket_count);
     entry->next = string_buckets[index];
     string_buckets[index] = entry;
-    ++string_count;
+    ++registered_string_count;
     return value;
 }
 
@@ -575,6 +575,68 @@ ParseResultI64 string_find_last_index_of_text(const char* value, const char* sea
 
     result.value = opal_utf8_scalar_index_from_ptr(value, last_match);
     return result;
+}
+
+// A valid UTF-8 needle cannot start inside a continuation sequence.
+_Bool opal_std_string_starts_with(const char *text, const char *prefix) {
+    return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+_Bool opal_std_string_ends_with(const char *text, const char *suffix) {
+    size_t size = strlen(text), tail = strlen(suffix);
+    return size >= tail && memcmp(text + (size - tail), suffix, tail) == 0;
+}
+
+_Bool opal_std_string_contains(const char *text, const char *needle) {
+    return *needle && strstr(text, needle) != NULL;
+}
+
+int64_t opal_std_string_count(const char *text, const char *needle) {
+    size_t step = strlen(needle);
+    if (!step) return 0;
+    int64_t count = 0;
+    while ((text = strstr(text, needle)) != NULL) {
+        ++count;
+        text += step;
+    }
+    return count;
+}
+
+int64_t opal_std_string_find_last_index_or(const char *text, const char *needle, int64_t fallback) {
+    ParseResultI64 found = string_find_last_index_of_text(text, needle);
+    return found.error ? fallback : found.value;
+}
+
+static unsigned char opal_ascii_lower(unsigned char c) {
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+_Bool opal_std_string_is_ascii(const char *text) {
+    for (; *text; ++text) if ((unsigned char)*text >= 128) return 0;
+    return 1;
+}
+
+_Bool opal_std_string_is_ascii_letter(const char *text) {
+    unsigned char c = opal_ascii_lower((unsigned char)*text);
+    return c >= 'a' && c <= 'z' && !text[1];
+}
+
+_Bool opal_std_string_is_ascii_digit(const char *text) {
+    return *text >= '0' && *text <= '9' && !text[1];
+}
+
+_Bool opal_std_string_is_ascii_digits(const char *text) {
+    if (!*text) return 0;
+    for (; *text; ++text) if (*text < '0' || *text > '9') return 0;
+    return 1;
+}
+
+_Bool opal_std_string_equals_ignoring_ascii_case(const char *left, const char *right) {
+    while (*left && opal_ascii_lower(*left) == opal_ascii_lower(*right)) {
+        ++left;
+        ++right;
+    }
+    return *left == *right;
 }
 
 static void drop_split_lines(void *array, void ***stack, size_t *top, size_t *capacity) {

@@ -1,4 +1,5 @@
 import string_join, string_is_blank, string_find_index_or from standard
+import string_is_ascii_digit, string_is_ascii_letter, string_contains from standard
 import type IndexAccessErrors, AllocationErrors from standard.errors
 import type LexResult, LexErrorKind, Token, TokenKind, SourcePosition from ./lexer.types
 
@@ -11,11 +12,8 @@ let uppercase = f(): string =>
 let digits = f(): string =>
     return '0123456789'
 
-let contains_scalar = f(alphabet: string, scalar: string): boolean =>
-    return string_find_index_or(alphabet, scalar, -1) >= 0
-
 let is_identifier_start = f(scalar: string): boolean =>
-    return scalar is '_' or contains_scalar(lowercase(), scalar) or contains_scalar(uppercase(), scalar)
+    return scalar is '_' or string_is_ascii_letter(scalar)
 
 let classify_word = f(name: string): TokenKind =>
     if name is 'create':
@@ -79,7 +77,6 @@ let word_at = f(
 ): kind: TokenKind, next_index: int64 errors IndexAccessErrors, AllocationErrors =>
     let lower = lowercase()
     let upper = uppercase()
-    let decimal = digits()
     let mutable parts: string[] = []
     let mutable index = start
     let mutable scanning = true
@@ -90,7 +87,7 @@ let word_at = f(
             let normalized: string = propagate lower.at(upper_index)
             parts.push(normalized)
         else:
-            if scalar is '_' or contains_scalar(lower, scalar) or contains_scalar(decimal, scalar):
+            if is_identifier_start(scalar) or string_is_ascii_digit(scalar):
                 parts.push(scalar)
             else:
                 scanning = false
@@ -222,7 +219,7 @@ public let tokenize = f(source: string): LexResult errors IndexAccessErrors, All
                 value: value
             tokens.push(token_at(kind, start_line, start_column))
             continue
-        if scalar is '-' or contains_scalar(digits(), scalar):
+        if scalar is '-' or string_is_ascii_digit(scalar):
             let start: int64 = index
             let decimal = digits()
             let negative = scalar is '-'
@@ -284,7 +281,7 @@ public let tokenize = f(source: string): LexResult errors IndexAccessErrors, All
             index = index + width
             column = column + width
             continue
-        if not contains_scalar('(),;*', scalar):
+        if not string_contains('(),;*', scalar):
             return lex_failure(new LexErrorKind.UnexpectedCharacter, scalar, line, column)
         tokens.push(token_at(delimiter_kind(scalar), line, column))
         index = index + 1

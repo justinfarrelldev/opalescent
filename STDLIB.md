@@ -205,6 +205,25 @@ Returns the last Unicode scalar index where `search_text` appears in `text`.
 let last = propagate string_find_last_index_of_text('bananana', 'ana')
 ```
 
+### Literal searches and ASCII checks
+
+Import these pure functions from `standard`. None allocates a result or declares errors. Comparisons are literal, without Unicode normalization or locale rules. Use `Bytes` for data containing embedded zero bytes.
+
+| Signature | Rule and example |
+|---|---|
+| `string_starts_with(text: string, prefix: string): boolean` | Match only at the beginning. `string_starts_with('test_a.rs', 'test_')` is true. An empty prefix always matches. |
+| `string_ends_with(text: string, suffix: string): boolean` | Match only at the end. `string_ends_with('é.rs', '.rs')` is true. Empty suffixes match, longer suffixes do not. |
+| `string_contains(text: string, search_text: string): boolean` | Look anywhere for a nonempty pattern. `string_contains('a🙂b', '🙂')` is true; an empty search returns false. |
+| `string_count(text: string, search_text: string): int64` | Count non-overlapping occurrences from the left. `string_count('aaa', 'aa')` is 1. Empty or absent patterns give 0. |
+| `string_find_last_index_or(text: string, search_text: string, fallback_index: int64): int64` | Last starting scalar index, allowing overlaps. `string_find_last_index_or('🙂aaa', 'aa', -1)` is 2. Empty or absent patterns return the fallback unchanged. |
+| `string_is_ascii(text: string): boolean` | Every scalar is ASCII, including controls. `string_is_ascii('')` is true; `string_is_ascii('é')` is false. |
+| `string_is_ascii_letter(text: string): boolean` | Exactly one A–Z or a–z. `string_is_ascii_letter('Z')` is true; `'ab'` and `'é'` fail. |
+| `string_is_ascii_digit(text: string): boolean` | Exactly one 0–9. `string_is_ascii_digit('0')` is true; `'10'` fails. |
+| `string_is_ascii_digits(text: string): boolean` | One or more 0–9. `string_is_ascii_digits('007')` is true; empty text, signs and spaces fail. Does not check numeric range. |
+| `string_equals_ignoring_ascii_case(left: string, right: string): boolean` | Ignore only ASCII letter case. `string_equals_ignoring_ascii_case('Aé', 'aé')` is true, but `'Aé'` and `'aÉ'` differ. |
+
+See [the runnable queries](test-projects/string-queries/src/main.op) and [CFC’s filename filter](test-projects/cfc/src/check.op).
+
 ### `string_split_lines(text: string): string[] errors AllocationFailureError`
 
 Splits `text` into logical lines.

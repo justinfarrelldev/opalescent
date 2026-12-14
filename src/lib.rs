@@ -43,6 +43,7 @@ pub(crate) mod numeric_conversions;
 pub mod package_manager;
 pub mod parser;
 pub mod runtime;
+pub(crate) use type_system::standard_helpers;
 pub mod stdlib;
 pub mod testing;
 pub mod token;

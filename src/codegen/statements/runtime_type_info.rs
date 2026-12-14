@@ -79,6 +79,9 @@ fn numeric_type_name_to_core_type(name: &str) -> Option<CoreType> {
 
 /// Map known runtime functions to language-level return `CoreType`.
 pub(super) fn known_runtime_return_type(name: &str) -> Option<CoreType> {
+    if let Some(helper) = crate::standard_helpers::lookup_native(name) {
+        return Some(helper.result.clone());
+    }
     if let Some(destination_type) = numeric_conversion_destination_core_type(name) {
         return Some(destination_type);
     }

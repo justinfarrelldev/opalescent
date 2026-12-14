@@ -11,6 +11,36 @@ use crate::codegen::functions_stdlib::declare_fs_result_function;
 use inkwell::AddressSpace;
 use inkwell::values::FunctionValue;
 
+pub(super) fn declare_helper<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    helper: &crate::standard_helpers::Helper,
+) -> FunctionValue<'ctx> {
+    use crate::type_system::types::CoreType;
+    let ctx = codegen.context;
+    let module = &codegen.module;
+    let native_name = alloc::format!("opal_std_{}", helper.name);
+    let name = native_name.as_str();
+    if let Some(function) = module.get_function(name) {
+        return function;
+    }
+    let pointer = ctx.i8_type().ptr_type(AddressSpace::default());
+    let inputs: alloc::vec::Vec<_> = helper
+        .inputs
+        .iter()
+        .map(|input| match *input {
+            CoreType::Int64 => ctx.i64_type().into(),
+            _ => pointer.into(),
+        })
+        .collect();
+    // C _Bool returns i1, including indirect calls through array callbacks.
+    let result = if helper.result == CoreType::Boolean {
+        ctx.bool_type()
+    } else {
+        ctx.i64_type()
+    };
+    module.add_function(name, result.fn_type(&inputs, false), None)
+}
+
 pub(super) const STRING_STDLIB_NAMES: &[&str] = &[
     "string_length",
     "string_index",

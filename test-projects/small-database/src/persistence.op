@@ -1,4 +1,5 @@
 import string_join, string_split_lines, string_find_index_or, int64_to_string from standard
+import string_starts_with, string_is_ascii_digit from standard
 import write_text_atomic_sync, read_contents_sync, read_text_sync, bytes_slice, bytes_to_hex from standard
 import empty_database, execute_create, execute_insert, mark_clean from ./database
 import parse_query from ./parser
@@ -92,13 +93,13 @@ let invalid_snapshot = f(line: int64, detail: string): SnapshotResult =>
         detail: detail
 
 let invalid_header = f(header: string): SnapshotResult errors IndexAccessErrors =>
-    if string_find_index_or(header, 'OPALDB ', -1) is not 0 or header.length <= 7:
+    if not string_starts_with(header, 'OPALDB ') or header.length <= 7:
         return invalid_snapshot(1, 'expected OPALDB version header')
     let mutable index: int64 = 7
     let mutable version: string = ''
     while index < header.length:
         let digit: string = propagate header.at(index)
-        if string_find_index_or('0123456789', digit, -1) < 0:
+        if not string_is_ascii_digit(digit):
             return invalid_snapshot(1, 'version must be decimal')
         version = '{version}{digit}'
         index = index + 1
@@ -124,7 +125,7 @@ public let deserialize = f(text: string): SnapshotResult errors IndexAccessError
         let line: string = propagate lines.at(index)
         let number: int64 = index + 1
         index = number
-        if string_find_index_or(line, 'END ', -1) is 0:
+        if string_starts_with(line, 'END '):
             if line is not end_record(table_count, row_count):
                 return invalid_snapshot(number, 'invalid end marker or incorrect table or row counts')
             if number < lines.length:
