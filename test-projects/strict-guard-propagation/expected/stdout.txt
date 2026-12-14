@@ -1,0 +1,2 @@
+INNER_GUARD=logged-before-propagate
+OUTER_GUARD=used-fallback

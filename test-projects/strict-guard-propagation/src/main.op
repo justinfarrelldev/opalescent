@@ -1,0 +1,22 @@
+import string_to_int32 from standard
+
+##
+  Description: Parse an integer, logging any parse error before propagating it.
+##
+let parse_number = f(text: string): int32 errors ParseError =>
+    guard string_to_int32(text) into number: int32 else err =>
+        print('INNER_GUARD=logged-before-propagate')
+        propagate err
+    return number
+
+##
+  Description: Handle the propagated parse error with a nonzero fallback.
+##
+entry main = f(args: string[]): void =>
+    let fallback: int32 = 42
+    let parsed: int32 = guard parse_number('not a number') into value: int32 else fallback
+    if parsed is fallback:
+        print('OUTER_GUARD=used-fallback')
+        return void
+    print('UNEXPECTED_PARSE_SUCCESS')
+    return void

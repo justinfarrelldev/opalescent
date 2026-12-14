@@ -1,7 +1,7 @@
 //! Resolve canonical checked signatures into deterministic case-local addresses.
 use super::{
     CheckedNativeProject, CoreType, LoweredNativeCase, LoweredNativeProject,
-    NativeCallbackDefinition, NativeCallbackIdentity, NativeCallbackRole, NativeInjection,
+    NativeCallbackDefinition, NativeCallbackIdentity, NativeCallbackReference, NativeCallbackRole,
     NativeInvocationPlan, NativeLoweringError, NativeScopePlan, NativeWorldPlan, WorldIdentity,
 };
 use crate::ast::{AstNode, testing::ManagedCallback};
@@ -20,12 +20,12 @@ struct Planner<'checked> {
 
 /// Exact case-local positions and permitted non-World reference arguments.
 #[derive(Clone, Copy)]
-struct InjectionContext<'case> {
+struct CallbackReferenceContext<'case> {
     /// Canonical provider to unique initialization slot.
     slots: &'case BTreeMap<WorldIdentity, usize>,
     /// State-first cleanup owner, distinct from dependencies with the same type.
     cleanup: Option<(&'case WorldIdentity, usize)>,
-    /// Example position follows effective body injections only.
+    /// Example position follows the body's World reference arguments.
     example_index: Option<usize>,
 }
 
@@ -55,7 +55,7 @@ pub(super) fn lower(
                 "duplicate canonical World in case initialization order",
             ));
         }
-        let context = InjectionContext {
+        let context = CallbackReferenceContext {
             slots: &slots,
             cleanup: None,
             example_index: None,
@@ -70,7 +70,7 @@ pub(super) fn lower(
             &body.module_path,
             &body.callback,
             NativeCallbackRole::Body,
-            InjectionContext {
+            CallbackReferenceContext {
                 example_index,
                 ..context
             },
@@ -105,7 +105,7 @@ impl Planner<'_> {
     fn worlds(
         &mut self,
         body: &ResolvedTestBody,
-        context: InjectionContext<'_>,
+        context: CallbackReferenceContext<'_>,
     ) -> Result<Vec<NativeWorldPlan>, NativeLoweringError> {
         let checked = self.checked;
         let mut result = Vec::new();
@@ -138,7 +138,7 @@ impl Planner<'_> {
                         &world.module_path,
                         callback,
                         NativeCallbackRole::WorldCleanup,
-                        InjectionContext {
+                        CallbackReferenceContext {
                             cleanup: Some((identity, index)),
                             ..context
                         },
@@ -159,7 +159,7 @@ impl Planner<'_> {
     fn scopes(
         &mut self,
         body: &ResolvedTestBody,
-        context: InjectionContext<'_>,
+        context: CallbackReferenceContext<'_>,
     ) -> Result<Vec<NativeScopePlan>, NativeLoweringError> {
         let mut result = Vec::new();
         for scope in &body.hook_scopes {
@@ -189,7 +189,7 @@ impl Planner<'_> {
         module: &Path,
         callback: &ManagedCallback,
         role: NativeCallbackRole,
-        context: InjectionContext<'_>,
+        context: CallbackReferenceContext<'_>,
     ) -> Result<NativeInvocationPlan, NativeLoweringError> {
         let span = callback.function.span();
         let signature = self
@@ -238,8 +238,8 @@ impl Planner<'_> {
         &self,
         parameter: &CoreType,
         index: usize,
-        context: InjectionContext<'_>,
-    ) -> Result<NativeInjection, NativeLoweringError> {
+        context: CallbackReferenceContext<'_>,
+    ) -> Result<NativeCallbackReference, NativeLoweringError> {
         if index == 0 {
             if let Some((identity, slot)) = context.cleanup {
                 if self.checked.world_states.get(identity) != Some(parameter) {
@@ -247,7 +247,7 @@ impl Planner<'_> {
                         "cleanup state parameter differs from its provider's checked state",
                     ));
                 }
-                return Ok(NativeInjection::StateReference {
+                return Ok(NativeCallbackReference::StateReference {
                     identity: identity.clone(),
                     index: slot,
                 });
@@ -262,20 +262,20 @@ impl Planner<'_> {
             let slot = context.slots.get(identity).ok_or_else(|| {
                 invalid("callback requests a World absent from its case lifecycle")
             })?;
-            return Ok(NativeInjection::WorldReference {
+            return Ok(NativeCallbackReference::WorldReference {
                 identity: identity.clone(),
                 index: *slot,
             });
         }
         if matches!(*parameter, CoreType::Generic { ref name, .. } if name == "__opal_testing::TestContext")
         {
-            return Ok(NativeInjection::ContextReference);
+            return Ok(NativeCallbackReference::ContextReference);
         }
         if context.example_index == Some(index) {
-            return Ok(NativeInjection::ExampleReference);
+            return Ok(NativeCallbackReference::ExampleReference);
         }
         Err(invalid(
-            "checked managed parameter has no explicit typed injection position",
+            "checked managed parameter has no resolved callback reference",
         ))
     }
 }

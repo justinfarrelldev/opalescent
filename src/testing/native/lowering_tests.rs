@@ -1,6 +1,6 @@
 //! Checked suites become canonical reusable callback and per-case slot plans.
 use super::checking::check_project;
-use super::lowering::{NativeInjection, lower_checked_project};
+use super::lowering::{NativeCallbackReference, lower_checked_project};
 use super::project::NativeTestProject;
 use std::path::Path;
 
@@ -23,7 +23,10 @@ fn named_examples_share_one_lowered_source_body_but_keep_independent_case_plans(
     assert_eq!(examples[0].body.callback, examples[1].body.callback);
     for case in examples {
         assert!(case.worlds.is_empty());
-        assert_eq!(case.body.arguments, vec![NativeInjection::ExampleReference]);
+        assert_eq!(
+            case.body.arguments,
+            vec![NativeCallbackReference::ExampleReference]
+        );
     }
     let ordinary = lowered
         .cases
@@ -33,7 +36,7 @@ fn named_examples_share_one_lowered_source_body_but_keep_independent_case_plans(
     assert_eq!(ordinary.worlds.len(), 1);
     assert_eq!(
         ordinary.body.arguments,
-        vec![NativeInjection::WorldReference {
+        vec![NativeCallbackReference::WorldReference {
             identity: ordinary.worlds[0].identity.clone(),
             index: 0
         }]
@@ -58,7 +61,7 @@ fn diamond_dependencies_hooks_and_cleanup_subsets_use_canonical_actual_slots() {
     assert_eq!(names, ["Root", "Left", "Right", "Top"]);
     assert_eq!(
         case.body.arguments,
-        vec![NativeInjection::WorldReference {
+        vec![NativeCallbackReference::WorldReference {
             identity: case.worlds[3].identity.clone(),
             index: 3
         }]
@@ -66,11 +69,11 @@ fn diamond_dependencies_hooks_and_cleanup_subsets_use_canonical_actual_slots() {
     assert_eq!(
         case.worlds[3].setup.arguments,
         vec![
-            NativeInjection::WorldReference {
+            NativeCallbackReference::WorldReference {
                 identity: case.worlds[1].identity.clone(),
                 index: 1
             },
-            NativeInjection::WorldReference {
+            NativeCallbackReference::WorldReference {
                 identity: case.worlds[2].identity.clone(),
                 index: 2
             }
@@ -83,11 +86,11 @@ fn diamond_dependencies_hooks_and_cleanup_subsets_use_canonical_actual_slots() {
             .expect("declared cleanup")
             .arguments,
         vec![
-            NativeInjection::StateReference {
+            NativeCallbackReference::StateReference {
                 identity: case.worlds[3].identity.clone(),
                 index: 3
             },
-            NativeInjection::WorldReference {
+            NativeCallbackReference::WorldReference {
                 identity: case.worlds[2].identity.clone(),
                 index: 2
             }
@@ -96,11 +99,11 @@ fn diamond_dependencies_hooks_and_cleanup_subsets_use_canonical_actual_slots() {
     assert_eq!(
         case.scopes[0].before[0].arguments,
         vec![
-            NativeInjection::WorldReference {
+            NativeCallbackReference::WorldReference {
                 identity: case.worlds[1].identity.clone(),
                 index: 1
             },
-            NativeInjection::ContextReference
+            NativeCallbackReference::ContextReference
         ]
     );
 }

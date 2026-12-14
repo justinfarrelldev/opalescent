@@ -1,12 +1,12 @@
-# delete-downloads-strict-legal
+# Strict guard propagation
 
 An end-to-end test fixture for the Opalescent compiler. This project verifies that a strict `guard` clause can log a message before propagating an error, and that an outer `guard` in the entry point correctly handles the propagated error.
 
-The program always produces this output and exits cleanly:
+The program tries to parse `not a number` as an integer. It prints these lines in order and exits successfully:
 
 ```
-STRICT_LEGAL_LIST_ERR=handled-before-propagate
-STRICT_LEGAL_PROPAGATED=outer-guard
+INNER_GUARD=logged-before-propagate
+OUTER_GUARD=used-fallback
 ```
 
 ## What it tests

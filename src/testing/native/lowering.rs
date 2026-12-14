@@ -46,9 +46,9 @@ pub struct NativeCallbackDefinition {
     pub role: NativeCallbackRole,
 }
 
-/// Exact compiler-resolved references, not names looked up during execution.
+/// Compiler-resolved reference argument for a native test callback.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NativeInjection {
+pub enum NativeCallbackReference {
     /// Borrow a nominal handle into the case's initialized World vector.
     WorldReference {
         /// Canonical provider, retained for validation and reporting.
@@ -69,13 +69,13 @@ pub enum NativeInjection {
     ContextReference,
 }
 
-/// A reusable source body plus one case-specific ordered injection plan.
+/// A reusable source body plus its ordered, case-specific arguments.
 #[derive(Debug, Clone)]
 pub struct NativeInvocationPlan {
     /// Key into the deduplicated source definition table.
     pub callback: NativeCallbackIdentity,
     /// Positional reference arguments in checked source signature order.
-    pub arguments: Vec<NativeInjection>,
+    pub arguments: Vec<NativeCallbackReference>,
 }
 
 /// State is initialized once, only after successful setup.

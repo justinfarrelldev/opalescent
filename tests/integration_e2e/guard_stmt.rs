@@ -494,6 +494,20 @@ fn guard_stmt_propagate_call_valid_project_compiles_links_and_runs() {
     );
 }
 
+/// The inner guard logs before propagating to the entry point's fallback.
+#[test]
+fn strict_guard_propagation_logs_before_outer_guard_handles_error() -> Result<(), String> {
+    let project_name = "strict-guard-propagation";
+    let expected = read_expected_stdout(project_name)?;
+    let actual = run_guard_stmt_project(project_name)?;
+    if actual != expected {
+        return Err(format!(
+            "{project_name} should log before handling the propagated error: expected {expected:?}, got {actual:?}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn delete_downloads_project_compiles_and_runs_with_strict_terminal_handlers() {
     let execution_result = run_guard_stmt_project("delete-downloads");

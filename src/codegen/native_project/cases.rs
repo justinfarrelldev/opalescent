@@ -11,7 +11,7 @@ use crate::codegen::native_descriptors::{
     NativeWorldDescriptor,
 };
 use crate::testing::native::lowering::{
-    LoweredNativeCase, LoweredNativeProject, NativeCallbackIdentity, NativeInjection,
+    LoweredNativeCase, LoweredNativeProject, NativeCallbackIdentity, NativeCallbackReference,
     NativeInvocationPlan,
 };
 use crate::type_system::types::CoreType;
@@ -157,14 +157,18 @@ impl<'context> CaseEmitter<'_, 'context> {
             .arguments
             .iter()
             .map(|argument| match *argument {
-                NativeInjection::WorldReference { index, .. } => {
+                NativeCallbackReference::WorldReference { index, .. } => {
                     NativeCallbackArgument::WorldReference(index)
                 }
-                NativeInjection::StateReference { index, .. } => {
+                NativeCallbackReference::StateReference { index, .. } => {
                     NativeCallbackArgument::StateReference(index)
                 }
-                NativeInjection::ExampleReference => NativeCallbackArgument::ExampleReference,
-                NativeInjection::ContextReference => NativeCallbackArgument::ContextReference,
+                NativeCallbackReference::ExampleReference => {
+                    NativeCallbackArgument::ExampleReference
+                }
+                NativeCallbackReference::ContextReference => {
+                    NativeCallbackArgument::ContextReference
+                }
             })
             .collect();
         let function = if let Some(core) = value {
