@@ -46,7 +46,8 @@ fn register_standard_module(resolver: &mut ModuleResolver) {
     for (name, core_type, symbol_type) in standard_symbols {
         let mut symbol =
             ModuleResolver::module_symbol(name, symbol_type, core_type, Visibility::Public);
-        symbol.is_pure = crate::standard_helpers::lookup(&symbol.name).is_some();
+        symbol.is_pure = crate::standard_helpers::lookup(&symbol.name)
+            .is_some_and(|helper| helper.name != "file_size_sync");
         let register_result = interface.register_symbol(symbol);
         if register_result.is_err() {
             return;

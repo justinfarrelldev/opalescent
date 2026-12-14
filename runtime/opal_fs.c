@@ -2816,6 +2816,77 @@ FsBooleanResult path_exists_sync(const char* path) {
     return r;
 }
 
+#if OPAL_WINDOWS
+// Win32 also reports PATH_NOT_FOUND for a path through a regular file.
+// Inspect ancestors only on a miss, using the disposable absolute path.
+static DWORD opal_size_path_error(wchar_t *wide, DWORD error) {
+    if (error != ERROR_PATH_NOT_FOUND && error != ERROR_FILE_NOT_FOUND) return error;
+    wchar_t *end = wide + wcslen(wide);
+    while (end > wide) {
+        --end;
+        if (*end != L'\\' && *end != L'/') continue;
+        if (end == wide || end[-1] == L':' || end[-1] == L'?') break;
+        *end = L'\0';
+        DWORD attrs = GetFileAttributesW(wide);
+        if (attrs != INVALID_FILE_ATTRIBUTES)
+            return (attrs & FILE_ATTRIBUTE_DIRECTORY) ? error : ERROR_DIRECTORY;
+        DWORD parent_error = GetLastError();
+        if (parent_error != ERROR_PATH_NOT_FOUND && parent_error != ERROR_FILE_NOT_FOUND) break;
+    }
+    return error;
+}
+#endif
+
+// Size queries must distinguish a verified zero from unavailable metadata.
+// In particular, opal_stat's Windows attribute fallback cannot supply a size.
+static int opal_strict_file_size(const char *path, int64_t *size) {
+#if OPAL_WINDOWS
+    wchar_t *wide = opal_utf8_to_wide_path(path);
+    if (!wide) return -1;
+    HANDLE handle = CreateFileW(wide, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        DWORD error = opal_size_path_error(wide, GetLastError());
+        free(wide);
+        opal_set_errno_from_win32(error);
+        return -1;
+    }
+    free(wide);
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, &info)) {
+        DWORD error = GetLastError();
+        CloseHandle(handle);
+        opal_set_errno_from_win32(error);
+        return -1;
+    }
+    CloseHandle(handle);
+    uint64_t bytes = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+    if (bytes > INT64_MAX) { errno = EIO; return -1; }
+    *size = (int64_t)bytes;
+#else
+    struct opal_stat_result info;
+    if (opal_stat(path, &info) != 0) return -1;
+    if (info.size < 0) { errno = EIO; return -1; }
+    *size = info.size;
+#endif
+    return 0;
+}
+
+// Static leaf errors, not malloc-owned Fs error details. No adoption required.
+FsInt64Result opal_std_file_size_sync(const char *path) {
+    int64_t size;
+    if (!path || !*path) return (FsInt64Result){0, "InvalidPathError"};
+    if (opal_strict_file_size(path, &size) == 0) return (FsInt64Result){size, NULL};
+    switch (errno) {
+        case ENOENT: return (FsInt64Result){0, "FileNotFoundError"};
+        case EACCES: case EPERM: return (FsInt64Result){0, "PermissionDeniedError"};
+        case ENOTDIR: case EINVAL: case ENAMETOOLONG: case EILSEQ:
+            return (FsInt64Result){0, "InvalidPathError"};
+        default: return (FsInt64Result){0, "MetadataUnavailableError"};
+    }
+}
+
 FsMetadataResult read_metadata_sync(const char* path) {
     FsMetadataResult r;
     r.value = NULL;

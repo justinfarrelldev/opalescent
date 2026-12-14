@@ -4,6 +4,7 @@ Most functions come from `standard`. Use `standard.errors` for [error sets](#nam
 
 ## Compatibility notes
 
+- The `opal_std_` function prefix is reserved for native standard-library helpers. Import helpers by their documented names, not their native symbols.
 - `Bytes`, paths, directory listings, metadata, string builders, frame clocks and stdout handles have compiler-managed lifetimes, including when stored in containers. Releasing a stdout handle does not close process stdout. Finishing a builder returns an independent string; unfinished builders also release their buffers. If push or finish reports `AllocationFailureError`, retrying is safe. An unrelated error set (for example, malformed hex) does not make allocation failure recoverable.
 - Runtime ownership is single-threaded. Break strong cycles explicitly with `weak_ref`. Expired observers cannot resurrect children; the backing allocation remains reserved until the final observer is gone. See the [ABI and ownership contract](language-spec/requirements/memory-model.md) before exchanging values with C.
 - Ordinary `string` values are compiler-owned: returning, storing, reading fields, and using string arrays should not require defensive copy helpers for ownership safety.
@@ -401,6 +402,15 @@ Returns an array with capacity reserved for at least `capacity` elements. This i
 
 Returns an empty array of the same element type.
 
+### String-array searches
+
+Import `string_array_contains` and `string_array_find_index_or` from `standard`. Both are pure, infallible and compare complete elements literally, including empty strings. Neither changes the array.
+
+- `string_array_contains(values: string[], value: string): boolean` — true on the first match, false for an empty array. `string_array_contains(['a', ''], '')` is true.
+- `string_array_find_index_or(values: string[], value: string, fallback_index: int64): int64` — first zero-based index or the unchanged fallback on a miss. `string_array_find_index_or(['b', 'a', 'a'], 'a', -1)` returns 1.
+
+[CFC](test-projects/cfc/src/limits.op) uses membership to reject duplicate keys and the first index to look up file overrides.
+
 ### Member operations
 
 Arrays also support member-style operations such as:
@@ -477,6 +487,38 @@ Counts occurrences of one byte without decoding text, allocating a result buffer
 let lf: uint8 = 10
 let lines = bytes_count(buffer, lf)
 ```
+
+### Binary search and comparison
+
+Import these helpers from `standard`. All work on raw bytes, including values after a zero byte. They do not decode UTF-8 or allocate a result buffer. New byte offsets and fallback indexes are `int64` so they can represent positions beyond the `int32` limit of `bytes_slice` and `bytes_length`. Pass a `uint8` or a literal in 0–255 for a single byte. For a wider arithmetic expression, use a [checked conversion](#checked-numeric-conversions) first; the search does not implicitly narrow its operands.
+
+| Signature | Behavior |
+|---|---|
+| `bytes_contains(buffer: Bytes, value: uint8): boolean` | True if the byte occurs; false for an empty buffer. Use this instead of counting all matches to test for a NUL. |
+| `bytes_find_index_or(buffer: Bytes, value: uint8, fallback_index: int64): int64` | First zero-based byte offset. A miss, including an empty buffer, returns the supplied fallback. |
+| `bytes_find_last_index_or(buffer: Bytes, value: uint8, fallback_index: int64): int64` | Last offset or the unchanged fallback. |
+| `bytes_equals(left: Bytes, right: Bytes): boolean` | Exact equality by content and length. Two empty buffers are equal. Not a constant-time comparison. |
+| `bytes_starts_with(buffer: Bytes, prefix: Bytes): boolean` | Match the leading bytes. An empty prefix matches; a longer one fails. |
+| `bytes_ends_with(buffer: Bytes, suffix: Bytes): boolean` | Match the trailing bytes. An empty suffix matches; a longer one fails. |
+| `bytes_at(buffer: Bytes, index: int64): uint8 errors IndexOutOfBoundsError` | Read a byte. A negative index, an empty buffer or an index at or beyond the length fails. |
+
+```opal
+import bytes_from_hex, bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_at from standard
+import bytes_equals, bytes_starts_with, bytes_ends_with from standard
+
+let data = propagate bytes_from_hex('00ff00')
+let marker = propagate bytes_from_hex('00')
+let nul: uint8 = 0
+print(bytes_contains(data, nul))                 # true
+print(bytes_find_index_or(data, nul, -1))        # 0
+print(bytes_find_last_index_or(data, nul, -1))   # 2
+let middle = propagate bytes_at(data, 1)         # 255
+print(bytes_equals(data, marker))                # false
+print(bytes_starts_with(data, marker))           # true
+print(bytes_ends_with(data, marker))             # true
+```
+
+See the [binary query project](test-projects/binary-queries/src/main.op) for a complete program with error declarations.
 
 ### `bytes_to_hex(buffer: Bytes): string`
 
@@ -650,12 +692,31 @@ Returns whether a path exists, while still surfacing permission and invalid-path
 ## Metadata and directories
 
 ```opal
-import read_metadata_sync, read_metadata_nofollow_sync, create_directory_sync,
+import file_size_sync, read_metadata_sync, read_metadata_nofollow_sync, create_directory_sync,
     create_directory_recursive_sync, delete_directory_sync,
     delete_directory_recursive_sync, list_directory_sync, is_file_sync,
     is_file_nofollow_sync, is_directory_sync, is_directory_nofollow_sync
 from standard
 ```
+
+### `file_size_sync(path: FilesystemPath): int64 errors FileNotFoundError, PermissionDeniedError, MetadataUnavailableError, InvalidPathError`
+
+Query the current byte size from host metadata without reading file contents. Follows symlinks. An empty regular file returns zero; a failed lookup never fabricates a size. Directory and special-file sizes are host metadata, not readable lengths. Check actual data length if a file might change between the query and a read.
+
+- `FileNotFoundError` — missing path or dangling link.
+- `PermissionDeniedError` — the host refused access.
+- `InvalidPathError` — empty or invalid path, including a non-directory ancestor reported by the host.
+- `MetadataUnavailableError` — other failures obtaining a representable size.
+
+```opal
+import file_size_sync, path_from from standard
+import type FilesystemMetadataErrors from standard.errors
+
+let readme_size = f(): int64 errors FilesystemMetadataErrors =>
+    return propagate file_size_sync(path_from('README.md'))
+```
+
+See [file-size](test-projects/file-size/src/main.op) for command-line usage.
 
 ### `read_metadata_sync(path: FilesystemPath): FileMetadata errors FileNotFoundError, PermissionDeniedError, MetadataUnavailableError, InvalidPathError`
 

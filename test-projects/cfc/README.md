@@ -33,6 +33,8 @@ src/generated bindings.rs = 2000
 - Limits are nonnegative signed 64-bit integers. Zero allows no newline characters. A file exactly at the limit passes. Duplicate keys and malformed entries fail the check.
 - `default` is optional. File overrides win regardless of order. See [this repository's limits](../../cfc.limits) for the policy from [the Bash checker](../../scripts/check-line-count.sh).
 
+[Policy parsing](src/limits.op) checks the bytes actually read with `bytes_contains` before decoding text. `string_array_contains` catches duplicates and `string_array_find_index_or` finds an override by exact filename.
+
 ## What gets checked
 
 [The filename filter](src/check.op) uses `string_starts_with` and `string_ends_with` so even short filenames need no slicing or special length checks.

@@ -1,0 +1,42 @@
+import bytes_from_hex, bytes_equals, bytes_starts_with, bytes_ends_with, bytes_contains from standard
+import bytes_at as read_byte, bytes_find_index_or, bytes_find_last_index_or from standard
+import string_array_contains, string_array_find_index_or, string_repeat from standard
+
+##
+  Description: Verify binary and array searches, including embedded zero bytes.
+##
+entry main = f(): void errors HexDecodeError, IndexOutOfBoundsError, AllocationFailureError, StringEmptyInputError, StringNegativeCountError =>
+    let names = ['a', '', 'é', 'a']
+    let no_names: string[] = []
+    if not string_array_contains(names, '') or string_array_contains(no_names, ''):
+        print('membership failure')
+    print(string_array_find_index_or(names, 'a', -1))
+    print(string_array_find_index_or(['abc', 'a'], 'a', -1))
+    print(string_array_find_index_or(no_names, 'x', 17))
+    let data = propagate bytes_from_hex('00ff0100ff')
+    let empty: Bytes = new Bytes
+    let prefix = propagate bytes_from_hex('00ff01')
+    let high: uint8 = 255
+    let nul: uint8 = 0
+    if not bytes_contains(data, nul) or bytes_contains(empty, high):
+        print('byte membership failure')
+    if not bytes_equals(data, propagate bytes_from_hex('00FF0100FF')) or bytes_equals(prefix, data) or not bytes_equals(empty, new Bytes):
+        print('equality failure')
+    if not bytes_starts_with(data, prefix) or bytes_starts_with(prefix, data) or not bytes_starts_with(data, empty):
+        print('prefix failure')
+    if not bytes_ends_with(data, propagate bytes_from_hex('0100ff')) or bytes_ends_with(empty, data) or not bytes_ends_with(empty, empty):
+        print('suffix failure')
+    let first = bytes_find_index_or(data, high, -1)
+    let last = bytes_find_last_index_or(data, high, -1)
+    print(first)
+    print(last)
+    print(bytes_find_last_index_or(empty, high, 4294967296))
+    let value: uint8 = propagate read_byte(data, last)
+    let middle = propagate bytes_from_hex('80')
+    print(propagate read_byte(middle, 0))
+    print('{value}:{propagate read_byte(middle, 0)}')
+    let repeated = propagate string_repeat('x', propagate read_byte(data, last))
+    print(repeated.length)
+    if (propagate read_byte(data, last)) is 255 and bytes_contains(data, value) and value is high:
+        print('binary ok')
+    return void

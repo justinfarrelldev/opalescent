@@ -36,11 +36,7 @@ pub(in crate::codegen) fn operands<'ast>(
     let Expr::Identifier { ref name, .. } = **callee else {
         return None;
     };
-    let intrinsic = name == "append"
-        || env
-            .imported_functions
-            .get(name)
-            .is_some_and(|symbol| symbol == "append");
+    let intrinsic = env.imported_functions.get(name).unwrap_or(name) == "append";
     (intrinsic && !env.native_double_calls.contains_key(name)).then_some(args.as_slice())
 }
 

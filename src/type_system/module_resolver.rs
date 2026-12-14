@@ -444,6 +444,15 @@ impl ModuleInterface {
     }
 }
 
+/// Preserve the exported name across aliases so call rules do not depend on spelling.
+#[derive(Debug, Clone)]
+struct ImportOrigin {
+    /// Bare or relative module specifier.
+    module: String,
+    /// Identifier in the exporting module.
+    export: String,
+}
+
 /// Resolver for imports and module dependency validation.
 #[derive(Debug, Clone)]
 pub struct ModuleResolver {
@@ -452,7 +461,7 @@ pub struct ModuleResolver {
     /// Directed import graph: module -> imported modules.
     dependency_graph: BTreeMap<String, Vec<String>>,
     /// Imported local bindings per module for conflict detection.
-    import_name_bindings: BTreeMap<String, BTreeMap<String, String>>,
+    import_name_bindings: BTreeMap<String, BTreeMap<String, ImportOrigin>>,
 }
 
 impl ModuleResolver {
@@ -604,16 +613,28 @@ impl ModuleResolver {
         source_module: &str,
         span: Span,
     ) -> Result<(), TypeError> {
+        self.validate_named_import(module_path, local_name, source_module, local_name, span)
+    }
+
+    /// Register a local name together with its original export.
+    pub(super) fn validate_named_import(
+        &mut self,
+        module_path: &str,
+        local_name: &str,
+        source_module: &str,
+        export: &str,
+        span: Span,
+    ) -> Result<(), TypeError> {
         let module_bindings = self
             .import_name_bindings
             .entry(module_path.to_owned())
             .or_default();
 
-        if let Some(first_module) = module_bindings.get(local_name) {
-            if first_module != source_module {
+        if let Some(origin) = module_bindings.get(local_name) {
+            if origin.module != source_module || origin.export != export {
                 return Err(TypeError::ImportNameConflict {
                     name: local_name.to_owned(),
-                    first_module: first_module.clone(),
+                    first_module: origin.module.clone(),
                     second_module: source_module.to_owned(),
                     span: TypeError::span_from_span(span),
                 });
@@ -621,7 +642,13 @@ impl ModuleResolver {
             return Ok(());
         }
 
-        module_bindings.insert(local_name.to_owned(), source_module.to_owned());
+        module_bindings.insert(
+            local_name.to_owned(),
+            ImportOrigin {
+                module: source_module.to_owned(),
+                export: export.to_owned(),
+            },
+        );
         Ok(())
     }
 
@@ -630,7 +657,13 @@ impl ModuleResolver {
         self.import_name_bindings
             .get(module)?
             .get(local_name)
-            .map(String::as_str)
+            .map(|origin| origin.module.as_str())
+    }
+
+    /// Resolve explicitly imported standard functions, including local aliases.
+    pub(super) fn standard_export(&self, module: &str, local: &str) -> Option<&str> {
+        let origin = self.import_name_bindings.get(module)?.get(local)?;
+        (origin.module == "standard").then_some(origin.export.as_str())
     }
 
     /// Resolve a named symbol import from a source module.

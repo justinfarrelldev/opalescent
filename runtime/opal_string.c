@@ -577,6 +577,20 @@ ParseResultI64 string_find_last_index_of_text(const char* value, const char* sea
     return result;
 }
 
+int64_t opal_std_string_array_find_index_or(const void *values, const char *value, int64_t fallback) {
+    size_t count = opal_array_len(values);
+    if (!count) return fallback;
+    const char *const *items = opal_array_data_const(values, _Alignof(char *));
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(items[i], value) == 0) return (int64_t)i;
+    }
+    return fallback;
+}
+
+_Bool opal_std_string_array_contains(const void *values, const char *value) {
+    return opal_std_string_array_find_index_or(values, value, -1) >= 0;
+}
+
 // A valid UTF-8 needle cannot start inside a continuation sequence.
 _Bool opal_std_string_starts_with(const char *text, const char *prefix) {
     return strncmp(text, prefix, strlen(prefix)) == 0;

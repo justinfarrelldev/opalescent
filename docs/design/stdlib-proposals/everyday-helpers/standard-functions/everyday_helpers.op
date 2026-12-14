@@ -91,3 +91,18 @@ let parent_separator = f(relative_path: string): int64 =>
 ##
 let override_index = f(keys: string[], filename: string): int64 =>
     return string_array_find_index_or(keys, filename, -1)
+
+##
+  Description: Demonstrate parsing, path validation and display helpers.
+##
+entry main = f(): void errors StringEmptyInputError, StringEmptySearchTextError, StringNegativeCountError, AllocationFailureError, IndexOutOfBoundsError =>
+    let key = 'src/main.rs'
+    if valid_key(key):
+        propagate print_module(key)
+    print(parent_separator(key))
+    print(override_index([key], key))
+    print(identifier_continuation('_'))
+    print(propagate valid_version_syntax('OPALDB 1'))
+    propagate show_setting('default = 1000')
+    propagate show_command('HELP', ['help'])
+    return void

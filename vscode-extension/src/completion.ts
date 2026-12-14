@@ -413,7 +413,18 @@ function arrayHelperCompletions(): ExternalCompletionDefinition[] {
 function bytesHelperCompletions(): ExternalCompletionDefinition[] {
   return externalDefinitions('standard', [
     ['bytes_new', 'bytes_new(): Bytes', 'Returns an empty `Bytes` value. New code can also use `new Bytes`.'],
+    ['string_array_contains', 'string_array_contains(values: string[], value: string): boolean', 'Tests for an exact string element, including the empty string.'],
+    ['string_array_find_index_or', 'string_array_find_index_or(values: string[], value: string, fallback_index: int64): int64', 'Returns the first matching element index or the supplied fallback.'],
     ['bytes_length', 'bytes_length(buffer: Bytes): int32', 'Returns the number of bytes in an immutable byte buffer.'],
+    ['bytes_count', 'bytes_count(buffer: Bytes, value: uint8): int64', 'Counts occurrences of one byte without decoding the buffer.'],
+    ['bytes_contains', 'bytes_contains(buffer: Bytes, value: uint8): boolean', 'Tests whether the buffer contains the specified byte.'],
+    ['bytes_find_index_or', 'bytes_find_index_or(buffer: Bytes, value: uint8, fallback_index: int64): int64', 'Returns the first matching byte offset or the fallback.'],
+    ['bytes_find_last_index_or', 'bytes_find_last_index_or(buffer: Bytes, value: uint8, fallback_index: int64): int64', 'Returns the last matching byte offset or the fallback.'],
+    ['bytes_equals', 'bytes_equals(left: Bytes, right: Bytes): boolean', 'Compares length and contents, including bytes after NUL.'],
+    ['bytes_starts_with', 'bytes_starts_with(buffer: Bytes, prefix: Bytes): boolean', 'Checks for a binary prefix. Empty prefixes match.'],
+    ['bytes_ends_with', 'bytes_ends_with(buffer: Bytes, suffix: Bytes): boolean', 'Checks for a binary suffix. Empty suffixes match.'],
+    ['bytes_at', 'bytes_at(buffer: Bytes, index: int64): uint8 errors IndexOutOfBoundsError', 'Reads a single byte at a checked zero-based offset.'],
+    ['file_size_sync', 'file_size_sync(path: FilesystemPath): int64 errors FileNotFoundError, PermissionDeniedError, MetadataUnavailableError, InvalidPathError', 'Queries the byte size from host metadata, following symlinks. Does not read file contents.'],
     ['bytes_to_hex', 'bytes_to_hex(buffer: Bytes): string', 'Encodes a byte buffer as lowercase hexadecimal text.'],
     ['bytes_from_hex', 'bytes_from_hex(text: string): Bytes errors HexDecodeError', 'Decodes hexadecimal text into bytes. Accepts uppercase and lowercase digits; odd length or non-hex characters fail with `HexDecodeError`.'],
     ['bytes_concatenate', 'bytes_concatenate(left: Bytes, right: Bytes): Bytes', 'Returns a new byte buffer containing `left` followed by `right`.'],

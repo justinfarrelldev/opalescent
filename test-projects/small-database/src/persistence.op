@@ -1,6 +1,6 @@
-import string_join, string_split_lines, string_find_index_or, int64_to_string from standard
+import string_join, string_split_lines, int64_to_string from standard
 import string_starts_with, string_is_ascii_digit from standard
-import write_text_atomic_sync, read_contents_sync, read_text_sync, bytes_slice, bytes_to_hex from standard
+import write_text_atomic_sync, read_contents_sync, read_text_sync, bytes_contains from standard
 import empty_database, execute_create, execute_insert, mark_clean from ./database
 import parse_query from ./parser
 import type Database, Table, Creation, CreateResult, Insertion, InsertResult from ./database.types
@@ -170,36 +170,13 @@ public let save_snapshot = f(path: FilesystemPath, ref database: Database): void
     propagate write_text_atomic_sync(path, text)
     return void
 
-# Use bounded byte slices so scalar indexing of hex text cannot make the scan quadratic.
-let has_nul = f(contents: Bytes): boolean errors SliceRangeError, IndexAccessErrors =>
-    let length: int32 = contents.length
-    let mutable offset: int32 = 0
-    while offset < length:
-        let mutable end: int32 = length
-        if length - offset > 256:
-            end = offset + 256
-        let chunk: Bytes = propagate bytes_slice(contents, offset, end)
-        let hex: string = bytes_to_hex(chunk)
-        let first: int64 = string_find_index_or(hex, '00', -1)
-        if first >= 0:
-            let mutable index: int64 = first - first % 2
-            let hex_length: int64 = hex.length
-            while index < hex_length:
-                let high: string = propagate hex.at(index)
-                let low: string = propagate hex.at(index + 1)
-                if high is '0' and low is '0':
-                    return true
-                index = index + 2
-        offset = end
-    return false
-
 ##
   Description: Rejects NUL in the raw file before using the UTF-8 text reader and validating a candidate.
 ##
-public let load_snapshot = f(path: FilesystemPath): SnapshotResult errors IndexAccessErrors, AllocationErrors, FilesystemTextReadErrors, SliceRangeError =>
+public let load_snapshot = f(path: FilesystemPath): SnapshotResult errors IndexAccessErrors, AllocationErrors, FilesystemTextReadErrors =>
     let raw: Bytes = propagate read_contents_sync(path)
-    let contains_nul: boolean = propagate has_nul(raw)
-    if contains_nul:
+    let nul: uint8 = 0
+    if bytes_contains(raw, nul):
         return invalid_snapshot(1, 'snapshot contains a NUL byte')
     let text: string = propagate read_text_sync(path)
     return propagate deserialize(text)

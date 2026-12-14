@@ -254,6 +254,20 @@ fn lower_interpolation_argument<'context>(
 
         format_text.push_str("%lld");
         let lowered = match bit_width.cmp(&64_u32) {
+            core::cmp::Ordering::Less
+                if bit_width == 8
+                    && crate::codegen::statements::inference::infer_core_type_from_expr(
+                        codegen_context,
+                        env,
+                        expr,
+                    ) == CoreType::UInt8 =>
+            {
+                codegen_context.builder.build_int_z_extend(
+                    int_value,
+                    codegen_context.context.i64_type(),
+                    &env.next_name("interp.byte.i64"),
+                )?
+            }
             core::cmp::Ordering::Less => codegen_context.builder.build_int_s_extend(
                 int_value,
                 codegen_context.context.i64_type(),

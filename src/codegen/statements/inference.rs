@@ -308,13 +308,17 @@ pub(super) fn infer_call_return_types<'context>(
             }]
         });
     }
-    if name == "append" || name == "reserve" || name == "clear" {
+    let resolved = env
+        .imported_functions
+        .get(name)
+        .map_or(name.as_str(), String::as_str);
+    if matches!(resolved, "append" | "reserve" | "clear") {
         return args.first().and_then(|array_expr| {
             let array_type = infer_core_type_from_expr(codegen_context, env, array_expr);
             matches!(array_type, CoreType::Array(_)).then_some(vec![array_type])
         });
     }
-    if name == "array_filled" {
+    if resolved == "array_filled" {
         return args
             .get(1)
             .map(|element_expr| infer_core_type_from_expr(codegen_context, env, element_expr))

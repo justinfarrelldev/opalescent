@@ -115,24 +115,9 @@ pub fn codegen_call_expression<'context>(
         if imported_name.as_deref() == Some("attach_text") && !env.variables.contains_key(name) {
             return super::native_attachments::lower(codegen_context, env, args);
         }
-        let direct_intrinsic = is_array_intrinsic_name(name.as_str());
-        let imported_intrinsic = imported_name
-            .as_deref()
-            .is_some_and(is_array_intrinsic_name);
-        if direct_intrinsic || imported_intrinsic {
-            let intrinsic_name = if direct_intrinsic {
-                name.clone()
-            } else {
-                imported_name.ok_or_else(|| {
-                    CodegenError::new(format!("missing imported intrinsic mapping for '{name}'"))
-                })?
-            };
-            return codegen_array_intrinsic_call(
-                codegen_context,
-                env,
-                intrinsic_name.as_str(),
-                args,
-            );
+        let intrinsic_name = imported_name.as_deref().unwrap_or(name);
+        if is_array_intrinsic_name(intrinsic_name) {
+            return codegen_array_intrinsic_call(codegen_context, env, intrinsic_name, args);
         }
     }
     if let Expr::Member {
@@ -197,6 +182,14 @@ pub fn codegen_call_expression<'context>(
             &mut cleanup_records,
         )?;
         if !specialized {
+            // New standard helpers borrow the managed array, not a raw data/length
+            // pair. Keep them on the ordinary temporary-rooting path below.
+            let managed_arrays = function
+                .get_name()
+                .to_str()
+                .ok()
+                .and_then(crate::standard_helpers::lookup_native)
+                .is_some();
             for (index, arg) in args.iter().enumerate() {
                 let expected_arg_type = expected_argument_core_type(env, callee, function, index);
                 let source_mode = if let Expr::Identifier { ref name, .. } = *callee {
@@ -225,7 +218,9 @@ pub fn codegen_call_expression<'context>(
                     lowered_args.push(lowered.into());
                     continue;
                 }
-                if let Some(&CoreType::Array(ref element_core_type)) = expected_arg_type.as_ref() {
+                if let Some(&CoreType::Array(ref element_core_type)) =
+                    expected_arg_type.as_ref().filter(|_| !managed_arrays)
+                {
                     let (array_ptr, array_length) = lower_array_argument(
                         codegen_context,
                         env,
@@ -297,7 +292,7 @@ pub fn codegen_call_expression<'context>(
         }
 
         if let Expr::Identifier { ref name, .. } = *callee {
-            if name == "print" {
+            if env.imported_functions.get(name).unwrap_or(name) == "print" {
                 if let Some(print_value) = first_lowered_arg {
                     let void_value = codegen_context
                         .context
@@ -359,6 +354,16 @@ pub fn codegen_call_expression<'context>(
                         }
 
                         let print_fn_name = match bit_width {
+                            8 if args.first().is_some_and(|arg| {
+                                crate::codegen::statements::inference::infer_core_type_from_expr(
+                                    codegen_context,
+                                    env,
+                                    arg,
+                                ) == CoreType::UInt8
+                            }) =>
+                            {
+                                "print_uint8"
+                            }
                             8 => "print_int8",
                             16 => "print_int16",
                             32 => "print_int32",

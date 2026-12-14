@@ -29,7 +29,8 @@ pub(super) fn declare_helper<'ctx>(
         match kind {
             Kind::Boolean => ctx.bool_type().into(), // C _Bool, also for callbacks.
             Kind::Int64 => ctx.i64_type().into(),
-            Kind::Text | Kind::Strings => pointer.into(),
+            Kind::Byte => ctx.i8_type().into(),
+            Kind::Text | Kind::Strings | Kind::Bytes | Kind::Path => pointer.into(),
         }
     };
     let inputs: alloc::vec::Vec<_> = helper

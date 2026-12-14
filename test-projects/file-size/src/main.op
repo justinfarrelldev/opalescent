@@ -1,0 +1,14 @@
+import path_from, file_size_sync from standard
+import type FilesystemMetadataErrors from standard.errors
+
+##
+  Description: Report host byte sizes without decoding or reading file contents.
+##
+entry main = f(args: string[]): void errors FilesystemMetadataErrors, IndexOutOfBoundsError =>
+    let mutable index: int64 = 1
+    while index < args.length:
+        let name = propagate args.at(index)
+        let size = propagate file_size_sync(path_from(name))
+        print(size)
+        index = index + 1
+    return void

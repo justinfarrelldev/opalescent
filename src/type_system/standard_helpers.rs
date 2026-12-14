@@ -17,8 +17,14 @@ pub enum Kind {
     Text,
     /// Managed array of owned strings.
     Strings,
+    /// Unsigned byte value, distinct from the boolean ABI.
+    Byte,
+    /// Opaque managed byte buffer.
+    Bytes,
+    /// Filesystem path passed using its string representation.
+    Path,
 }
-use Kind::{Boolean, Int64, Strings, Text};
+use Kind::{Boolean, Byte, Bytes, Int64, Path, Strings, Text};
 
 impl Kind {
     /// Construct heap-backed type nodes only when needed by the compiler.
@@ -28,6 +34,15 @@ impl Kind {
             Int64 => CoreType::Int64,
             Text => CoreType::String,
             Strings => CoreType::Array(Box::new(CoreType::String)),
+            Byte => CoreType::UInt8,
+            Bytes | Path => CoreType::Generic {
+                name: String::from(if self == Bytes {
+                    "Bytes"
+                } else {
+                    "FilesystemPath"
+                }),
+                type_args: Vec::new(),
+            },
         }
     }
 }
@@ -138,6 +153,41 @@ static HELPERS: &[Helper] = &[
             "StringEmptyInputError",
             "StringNegativeCountError",
             "AllocationFailureError",
+        ],
+    ),
+    helper("string_array_contains", &[Strings, Text], Boolean, &[]),
+    helper(
+        "string_array_find_index_or",
+        &[Strings, Text, Int64],
+        Int64,
+        &[],
+    ),
+    helper("bytes_contains", &[Bytes, Byte], Boolean, &[]),
+    helper("bytes_find_index_or", &[Bytes, Byte, Int64], Int64, &[]),
+    helper(
+        "bytes_find_last_index_or",
+        &[Bytes, Byte, Int64],
+        Int64,
+        &[],
+    ),
+    helper("bytes_equals", &[Bytes, Bytes], Boolean, &[]),
+    helper("bytes_starts_with", &[Bytes, Bytes], Boolean, &[]),
+    helper("bytes_ends_with", &[Bytes, Bytes], Boolean, &[]),
+    helper(
+        "bytes_at",
+        &[Bytes, Int64],
+        Byte,
+        &["IndexOutOfBoundsError"],
+    ),
+    helper(
+        "file_size_sync",
+        &[Path],
+        Int64,
+        &[
+            "FileNotFoundError",
+            "PermissionDeniedError",
+            "MetadataUnavailableError",
+            "InvalidPathError",
         ],
     ),
 ];

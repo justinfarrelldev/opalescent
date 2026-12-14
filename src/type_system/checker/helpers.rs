@@ -113,14 +113,14 @@ pub(super) fn coerce_literal_to_expected(
                     let all_elements_match = elements.iter().all(|element| {
                         let actual_element_type = match *element {
                             Expr::Literal { ref value, .. } => Some(literal_to_core_type(value)),
-                            Expr::Array {
-                                elements: ref nested_elements,
-                                ..
-                            } => Some(if nested_elements.is_empty() {
-                                CoreType::Array(alloc::boxed::Box::new(CoreType::Int64))
-                            } else {
-                                expected_element.as_ref().clone()
-                            }),
+                            Expr::Array { .. } => {
+                                return coerce_literal_to_expected(
+                                    expected_element,
+                                    element,
+                                    actual,
+                                )
+                                .is_some();
+                            }
                             _ => None,
                         };
                         actual_element_type.as_ref().is_some_and(|actual_type| {

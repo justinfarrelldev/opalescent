@@ -33,7 +33,7 @@
 
 extern char* opal_string_alloc(uint64_t size);
 
-typedef struct {
+typedef struct OpalBytes {
   size_t length;
   uint8_t *data;
 } OpalBytes;
@@ -109,6 +109,46 @@ int64_t bytes_count(OpalBytes *bytes, uint8_t value) {
     count += bytes->data[i] == value;
   }
   return count;
+}
+
+// Managed payloads fit in 56 bits. Never narrow through bytes_length here.
+int64_t opal_std_bytes_find_index_or(const OpalBytes *buffer, uint8_t value, int64_t fallback) {
+  if (!buffer->length) return fallback;
+  const uint8_t *found = memchr(buffer->data, value, buffer->length);
+  return found ? (int64_t)(found - buffer->data) : fallback;
+}
+
+int64_t opal_std_bytes_find_last_index_or(const OpalBytes *buffer, uint8_t value, int64_t fallback) {
+  for (size_t i = buffer->length; i > 0; --i) {
+    if (buffer->data[i - 1] == value) return (int64_t)(i - 1);
+  }
+  return fallback;
+}
+
+_Bool opal_std_bytes_contains(const OpalBytes *buffer, uint8_t value) {
+  return opal_std_bytes_find_index_or(buffer, value, -1) >= 0;
+}
+
+_Bool opal_std_bytes_starts_with(const OpalBytes *buffer, const OpalBytes *prefix) {
+  return !prefix->length || (prefix->length <= buffer->length &&
+      memcmp(buffer->data, prefix->data, prefix->length) == 0);
+}
+
+_Bool opal_std_bytes_ends_with(const OpalBytes *buffer, const OpalBytes *suffix) {
+  return !suffix->length || (suffix->length <= buffer->length &&
+      memcmp(buffer->data + (buffer->length - suffix->length), suffix->data, suffix->length) == 0);
+}
+
+_Bool opal_std_bytes_equals(const OpalBytes *left, const OpalBytes *right) {
+  return left->length == right->length && opal_std_bytes_starts_with(left, right);
+}
+
+typedef struct { uint8_t value; const char *error; } OpalByteResult;
+
+OpalByteResult opal_std_bytes_at(const OpalBytes *buffer, int64_t index) {
+  if (index < 0 || (uint64_t)index >= buffer->length)
+    return (OpalByteResult){0, "IndexOutOfBoundsError"};
+  return (OpalByteResult){buffer->data[index], NULL};
 }
 
 int32_t bytes_length(OpalBytes *bytes) {

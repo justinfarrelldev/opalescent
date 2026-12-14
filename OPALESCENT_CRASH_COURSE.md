@@ -633,6 +633,8 @@ import bytes_from_hex, bytes_to_hex, bytes_concatenate, bytes_slice from standar
 
 Because decoding and slicing can fail, use `guard` or `propagate` with those operations.
 
+For a [binary search or comparison](STDLIB.md#binary-search-and-comparison), keep the data as `Bytes`. For example, `bytes_contains(buffer, 0)` detects a NUL even in a file that isn't valid UTF-8. Use `propagate bytes_at(buffer, index)` for a checked single-byte read. If you only need the size on disk, `propagate file_size_sync(path)` avoids reading the contents. Import these functions from `standard`.
+
 ## 22. Filesystem example
 
 This simplified version of the markdown roundtrip fixture reads lines, joins them, writes output, and prints the result. Run it in a scratch directory containing `input.md`; it overwrites `output.md`.

@@ -270,7 +270,8 @@ fn codegen_literal<'context>(
     }
 }
 
-fn coerce_loaded_value_to_expected_type<'context>(
+/// Convert integer values at loads and call boundaries using the source signedness.
+pub(super) fn coerce_loaded_value_to_expected_type<'context>(
     codegen_context: &CodegenContext<'context>,
     value: BasicValueEnum<'context>,
     source_type: &CoreType,
@@ -385,8 +386,20 @@ fn identifier_core_type(env: &CodegenEnv<'_>, name: &str) -> Option<CoreType> {
 
 /// Infer the `CoreType` of an expression for comparison purposes.
 /// Returns None if type cannot be determined (fallback to strcmp).
-fn infer_operand_type(expr: &Expr, env: &CodegenEnv<'_>) -> Option<CoreType> {
+fn infer_operand_type<'ctx>(
+    codegen_context: &CodegenContext<'ctx>,
+    expr: &Expr,
+    env: &CodegenEnv<'ctx>,
+) -> Option<CoreType> {
     match *expr {
+        Expr::Parenthesized { ref expr, .. } => infer_operand_type(codegen_context, expr, env),
+        Expr::Propagate { .. } | Expr::Guard { .. } => Some(
+            crate::codegen::statements::inference::infer_core_type_from_expr(
+                codegen_context,
+                env,
+                expr,
+            ),
+        ),
         Expr::Identifier { ref name, .. } => identifier_core_type(env, name),
         Expr::Literal { ref value, .. } => Some(match *value {
             LiteralValue::String(_) => CoreType::String,
@@ -454,7 +467,7 @@ fn codegen_binary<'context>(
         | BinaryOp::Less
         | BinaryOp::LessEqual
         | BinaryOp::Greater
-        | BinaryOp::GreaterEqual => infer_operand_type(left, env),
+        | BinaryOp::GreaterEqual => infer_operand_type(codegen_context, left, env),
         BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => Some(CoreType::Boolean),
         _ => expected_type.cloned(),
     };
@@ -477,19 +490,14 @@ fn codegen_binary<'context>(
         }
         BinaryOp::Divide => codegen_div(codegen_context, env, lhs, rhs, expected_type),
         BinaryOp::Modulo => codegen_rem(codegen_context, env, lhs, rhs, expected_type),
-        BinaryOp::Equal | BinaryOp::NotEqual | BinaryOp::Is | BinaryOp::IsNot => {
-            let operand_type = infer_operand_type(left, env);
-            codegen_cmp(codegen_context, lhs, rhs, operator, operand_type.as_ref())
-        }
-        BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
-            codegen_cmp(
-                codegen_context,
-                lhs,
-                rhs,
-                operator,
-                operand_expected_type.as_ref(),
-            )
-        }
+        BinaryOp::Equal
+        | BinaryOp::NotEqual
+        | BinaryOp::Is
+        | BinaryOp::IsNot
+        | BinaryOp::Less
+        | BinaryOp::LessEqual
+        | BinaryOp::Greater
+        | BinaryOp::GreaterEqual => codegen_cmp(codegen_context, lhs, rhs, operator, expected),
         BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => {
             codegen_bool(codegen_context, lhs, rhs, operator)
         }

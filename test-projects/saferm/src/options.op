@@ -62,21 +62,3 @@ public let help_options: string[] = ['--help', 'help']
     Description: Options that print the saferm version and exit.
 ##
 public let version_options: string[] = ['--version']
-
-##
-    Description: Tests whether a candidate string is present in a string array.
-##
-public let contains_string = f(values: string[], candidate: string): boolean =>
-    for value in values:
-        if candidate is value:
-            return true
-    return false
-
-##
-    Description: Tests whether a candidate string begins with a dash.
-##
-public let starts_with_dash = f(candidate: string): boolean =>
-    let first_char: string = guard candidate.at(0) into value: string else ''
-    if first_char is '-':
-        return true
-    return false

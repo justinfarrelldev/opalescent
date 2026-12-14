@@ -441,22 +441,14 @@ impl TypeChecker {
                         .resolve_symbol(source, name, item_span)?;
                     let resolved_import_name = alias.as_deref().unwrap_or(name.as_str()).to_owned();
                     let mut symbol_to_register = imported_symbol;
-                    if let Some(alias_name) = alias.as_ref() {
-                        self.module_resolver.validate_import_name_binding(
-                            &self.current_module_path,
-                            alias_name,
-                            source,
-                            item_span,
-                        )?;
-                        symbol_to_register.name.clone_from(alias_name);
-                    } else {
-                        self.module_resolver.validate_import_name_binding(
-                            &self.current_module_path,
-                            name,
-                            source,
-                            item_span,
-                        )?;
-                    }
+                    self.module_resolver.validate_named_import(
+                        &self.current_module_path,
+                        &resolved_import_name,
+                        source,
+                        name,
+                        item_span,
+                    )?;
+                    symbol_to_register.name.clone_from(&resolved_import_name);
                     self.validate_native_import_binding(
                         &resolved_import_name,
                         &symbol_to_register.core_type,

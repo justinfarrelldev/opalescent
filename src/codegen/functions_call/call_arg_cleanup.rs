@@ -139,6 +139,12 @@ pub(super) fn lower_call_argument<'context>(
         env,
         argument,
     );
+    let lowered = crate::codegen::expressions::coerce_loaded_value_to_expected_type(
+        codegen_context,
+        lowered,
+        &inferred,
+        expected_type,
+    )?;
     let managed_type = expected_type
         .filter(|core| binding_requires_rc_cleanup(codegen_context, core))
         .or_else(|| binding_requires_rc_cleanup(codegen_context, &inferred).then_some(&inferred))

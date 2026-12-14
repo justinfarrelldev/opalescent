@@ -1,3 +1,4 @@
+import string_is_ascii_digits as clear, string_ends_with as append from standard
 import string_is_ascii as string_count, string_count as hits, string_is_ascii_letter from standard
 
 ##
@@ -21,4 +22,7 @@ entry main = f(): void errors IndexOutOfBoundsError =>
     print(letters.length)
     print(flag)
     print(count)
+    let digits = clear('123')
+    let ends = append('test', 'st')
+    print(digits and ends)
     return void

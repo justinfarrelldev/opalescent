@@ -1,6 +1,6 @@
 import type FilesystemTextReadErrors from standard.errors
 import path_from, path_exists_sync, read_lines_sync, is_file_sync from standard
-import read_contents_sync, bytes_count from standard
+import read_contents_sync, bytes_contains, string_array_contains, string_array_find_index_or from standard
 import string_contains, string_starts_with, string_ends_with from standard
 import string_trim_whitespace, string_find_index_or, string_take_suffix, string_take_prefix, string_to_int64 from standard
 
@@ -28,14 +28,6 @@ let parse_limit = f(line: string): key: string, maximum: int64 errors
             return key: '', maximum: -1
     return key: name, maximum: maximum
 
-let index_of = f(names: string[], filename: string): int64 =>
-    let mutable index: int64 = 0
-    for name in names:
-        if name is filename:
-            return index
-        index = index + 1
-    return -1
-
 ##
   Description: Parse the project policy once. A negative default signals invalid input.
 ##
@@ -58,7 +50,7 @@ public let load_limits = f(root: string): names: string[], limits: int64[], fall
         print('cfc.limits: maximum policy size is 32 KiB')
         return names: names, limits: limits, fallback: -1
     let nul: uint8 = 0
-    if bytes_count(data, nul) > 0:
+    if bytes_contains(data, nul):
         print('cfc.limits: unexpected NUL byte')
         return names: names, limits: limits, fallback: -1
     let rows = propagate read_lines_sync(config)
@@ -72,7 +64,7 @@ public let load_limits = f(root: string): names: string[], limits: int64[], fall
         if maximum < 0:
             print('cfc.limits:{number}: expected default or relative .rs path = nonnegative integer')
             return names: names, limits: limits, fallback: -1
-        if index_of(names, key) >= 0:
+        if string_array_contains(names, key):
             print('cfc.limits:{number}: duplicate key {key}')
             return names: names, limits: limits, fallback: -1
         if key is 'default':
@@ -85,7 +77,7 @@ public let load_limits = f(root: string): names: string[], limits: int64[], fall
   Description: Exact file overrides take precedence over the project default.
 ##
 public let limit_for = f(filename: string, names: string[], limits: int64[], fallback: int64): int64 errors IndexOutOfBoundsError =>
-    let index = index_of(names, filename)
+    let index = string_array_find_index_or(names, filename, -1)
     if index < 0:
         return fallback
     return propagate limits.at(index)

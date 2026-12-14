@@ -185,7 +185,7 @@ pub(super) fn expected_argument_core_type<'context>(
     arg_index: usize,
 ) -> Option<CoreType> {
     if let Expr::Identifier { ref name, .. } = *callee {
-        if name == "print" {
+        if env.imported_functions.get(name).unwrap_or(name) == "print" {
             return None;
         }
         if let Some(&CoreType::Function { ref parameters, .. }) = env.imported_signatures.get(name)
@@ -193,6 +193,15 @@ pub(super) fn expected_argument_core_type<'context>(
             if let Some(parameter) = parameters.get(arg_index) {
                 return Some(parameter.clone());
             }
+        }
+        // Standalone compilation may lack project signatures. Do not infer a
+        // string from i8* when the helper owns a path, array or Bytes operand.
+        if let Some(helper) = env
+            .imported_functions
+            .get(name)
+            .and_then(|native| crate::standard_helpers::lookup_native(native))
+        {
+            return helper.inputs.get(arg_index).map(|kind| kind.core());
         }
         // Implicit Bytes builtins lack an import signature. An LLVM i8*
         // alone would incorrectly select string retain/release for a buffer.

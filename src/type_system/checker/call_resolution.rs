@@ -14,13 +14,25 @@ use crate::ast::{AstNode, BorrowKind, Expr, Type};
 use crate::token::Span;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::checker::helpers::{
-    coerce_literal_to_expected, is_integer_type, type_mismatch_error,
+    coerce_literal_to_expected, extract_integer_constant, integer_bounds, is_integer_type,
+    type_mismatch_error,
 };
 use crate::type_system::constraints::TypeConstraint;
 use crate::type_system::errors::TypeError;
 use crate::type_system::substitution::Substitution;
 use crate::type_system::types::{CoreType, GenericTypeParameter};
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
+
+/// A literal can fit even if its default type is wider than the parameter.
+fn integer_argument_fits(parameter: &CoreType, actual: &CoreType, expr: &Expr) -> bool {
+    let (Some((min, max)), Some((low, high))) = (integer_bounds(parameter), integer_bounds(actual))
+    else {
+        return true;
+    };
+    (min <= low && high <= max)
+        || (matches!(*expr, Expr::Literal { .. })
+            && extract_integer_constant(expr).is_some_and(|value| (min..=max).contains(&value)))
+}
 
 /// Standard library functions that are impure (have side effects)
 const IMPURE_STDLIB_FUNCTIONS: &[&str] = &[
@@ -126,7 +138,10 @@ impl TypeChecker {
                 ..
             } = *callee
             {
-                if IMPURE_STDLIB_FUNCTIONS.contains(&name.as_str()) {
+                let export = self
+                    .module_resolver
+                    .standard_export(&self.current_module_path, name);
+                if IMPURE_STDLIB_FUNCTIONS.contains(&export.unwrap_or(name)) {
                     return Err(TypeError::PurityViolation {
                         callee_name: name.clone(),
                         reason: String::from("this function performs I/O or has side effects"),
@@ -134,7 +149,7 @@ impl TypeChecker {
                     });
                 }
                 // Standard library builtins that are not in the impure denylist are treated as pure.
-                if self.environment.lookup_builtin(name).is_none() {
+                if export.is_some() || self.environment.lookup_builtin(name).is_none() {
                     // Transitive check: if callee is a user-defined function that is NOT pure, reject.
                     if let Some(symbol_info) = self.symbol_table.lookup(name) {
                         if !symbol_info.is_pure {
@@ -339,6 +354,11 @@ impl TypeChecker {
                     });
                 }
 
+                // Never let permissive legacy integer coercion silently truncate
+                // a byte search or turn a large unsigned offset into a negative one.
+                let checked_integers = matches!(*callee, Expr::Identifier { ref name, .. }
+                    if self.module_resolver.standard_export(&self.current_module_path, name)
+                        .and_then(crate::standard_helpers::lookup).is_some());
                 for (index, arg_expr) in args.iter().enumerate() {
                     let param_type = instantiated_parameters[index].clone();
                     let arg_type = self.type_check_call_argument_for_param(
@@ -347,6 +367,15 @@ impl TypeChecker {
                         arg_expr,
                         &param_type,
                     )?;
+                    if checked_integers && !integer_argument_fits(&param_type, &arg_type, arg_expr)
+                    {
+                        return Err(type_mismatch_error(
+                            &param_type,
+                            None,
+                            &arg_type,
+                            arg_expr.span(),
+                        ));
+                    }
                     let constrained_target = Self::resolve_constrained_target(
                         &param_type,
                         generic_params.as_slice(),

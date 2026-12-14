@@ -43,6 +43,7 @@ static void report_counters(void) {
         );
     }
 
+    if (opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_BYTES) != 0) balanced = 0;
     printf("counter_status=%s\n", balanced ? "balanced" : "imbalanced");
 }
 
@@ -253,6 +254,16 @@ fn run_scope_leak_test_case(test_name: &str, fixture_name: &str, source: &str) {
 
 #[test]
 #[serial(fs)]
+fn scope_leak_temporary_query_operands() {
+    let source = "import string_split, string_array_contains, string_array_find_index_or, bytes_equals, bytes_from_hex from standard\n##\n  Description: Query temporary managed arrays and immutable byte buffers.\n##\nentry main = f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError, HexDecodeError =>\n    print(string_array_contains(propagate string_split('a,b', ','), 'b'))\n    print(string_array_find_index_or(['x', 'y'], 'y', -1))\n    print(bytes_equals(propagate bytes_from_hex('00'), propagate bytes_from_hex('ff')))\n    return void\n";
+    run_scope_leak_test_case(
+        "scope_leak_temporary_query_operands",
+        "scope_leak_temporary_query_operands",
+        source,
+    );
+}
+
+#[test]
 fn scope_leak_nested_transforms() {
     let source = "import string_split, string_join, string_repeat from standard\n##\n  Description: Release owned arrays and temporary strings after a join.\n##\nentry main = f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError, StringNegativeCountError, IndexOutOfBoundsError =>\n    let first = propagate (propagate string_split('abc,d', ',')).at(0)\n    print(first)\n    let size = (propagate string_repeat('a', 3)).length\n    print(size)\n    let text = propagate string_join(propagate string_split(propagate string_repeat('x,', 4), ','), '|')\n    print(text)\n    return void\n";
     run_scope_leak_test_case(

@@ -62,10 +62,7 @@ pub fn declare_stdlib_function<'context>(
     if let Some(function) = testing::declare(codegen_context, name) {
         return Some(function);
     }
-    #[cfg(test)]
-    let is_test_fallible_constructor = name == "test_frame_clock_new";
-    #[cfg(not(test))]
-    let is_test_fallible_constructor = false;
+    let is_test_fallible_constructor = cfg!(test) && name == "test_frame_clock_new";
 
     if !STDLIB_NAMES.contains(&name)
         && !is_numeric_conversion_runtime_name(name)
@@ -441,14 +438,16 @@ pub fn declare_stdlib_function<'context>(
             let ft = i8_ptr.fn_type(&[i8_ptr.into(), i8_ptr.into()], false);
             Some(module.add_function("bytes_concatenate", ft, None))
         }),
-        "bytes_from_hex" => module.get_function("bytes_from_hex").or_else(|| {
-            let ft = pointer_error_result_type.fn_type(&[i8_ptr.into()], false);
-            Some(module.add_function("bytes_from_hex", ft, None))
-        }),
-        "bytes_slice" => module.get_function("bytes_slice").or_else(|| {
-            let ft = pointer_error_result_type
-                .fn_type(&[i8_ptr.into(), i32_type.into(), i32_type.into()], false);
-            Some(module.add_function("bytes_slice", ft, None))
+        "bytes_from_hex" | "bytes_slice" => module.get_function(name).or_else(|| {
+            // Both return a two-pointer result via a hidden out parameter on MSVC.
+            let params = [i8_ptr.into(), i32_type.into(), i32_type.into()];
+            let count = if name == "bytes_slice" { 3 } else { 1 };
+            Some(declare_fs_result_function(
+                codegen_context,
+                name,
+                pointer_error_result_type,
+                &params[..count],
+            ))
         }),
         // ── T5: Path manipulation ─────────────────────────────────────────────
         // FsPathResult { char* value; const char* error; }

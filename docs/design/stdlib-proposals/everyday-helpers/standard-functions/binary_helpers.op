@@ -1,3 +1,5 @@
+import bytes_from_hex, path_from from standard
+import type FilesystemMetadataErrors from standard.errors
 import bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_equals from standard
 import bytes_starts_with, bytes_ends_with, bytes_at, file_size_sync from standard
 
@@ -45,4 +47,18 @@ let version_byte = f(data: Bytes): uint8 errors IndexOutOfBoundsError =>
 let show_size = f(path: FilesystemPath): void errors FileNotFoundError, PermissionDeniedError, MetadataUnavailableError, InvalidPathError =>
     let size = propagate file_size_sync(path)
     print('Size: {size} bytes')
+    return void
+
+##
+  Description: Run from the repository root to inspect README metadata.
+##
+entry main = f(): void errors HexDecodeError, IndexOutOfBoundsError, FilesystemMetadataErrors =>
+    let bytes = propagate bytes_from_hex('010a000a')
+    print(valid_policy_bytes(bytes))
+    show_newlines(bytes)
+    print(verify_roundtrip(bytes, propagate bytes_from_hex('010a000a')))
+    print(boundaries_match(bytes, propagate bytes_from_hex('01'), propagate bytes_from_hex('0a')))
+    let version = propagate version_byte(bytes)
+    print('Version: {version}')
+    propagate show_size(path_from('README.md'))
     return void

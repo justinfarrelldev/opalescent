@@ -60,6 +60,12 @@ pub fn codegen_function_declaration<'context>(
         )));
     };
 
+    if name.starts_with("opal_std_") {
+        return Err(CodegenError::new(format!(
+            "function '{name}' uses the opal_std_ prefix reserved for standard helpers"
+        )));
+    }
+
     let parameter_core_types = parameters
         .iter()
         .map(|parameter| ast_type_to_core_type_for_signature(&parameter.param_type))

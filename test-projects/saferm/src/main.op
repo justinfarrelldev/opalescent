@@ -5,8 +5,8 @@ import print_help from ./help
 import force_options, prompt_each_options, prompt_once_options, prompt_never_options from ./options
 import recursive_options, preserve_root_options, preserve_root_all_options from ./options
 import no_preserve_root_options, verbose_options, dir_options from ./options
-import one_file_system_options, help_options, version_options, contains_string from ./options
-import starts_with_dash from ./options
+import one_file_system_options, help_options, version_options from ./options
+import string_array_contains as contains_string, string_starts_with from standard
 import trash_directory, create_trash_path_if_not_exists, get_trash_entries from ./trash
 import move_to_destination, trash_entry_exists, targets_current_directory from ./trash
 import targets_root_directory from ./trash
@@ -137,7 +137,7 @@ entry main = f(args: string[]): void errors
                 one_file_system = true
                 handled_option = true
             if handled_option is false:
-                if starts_with_dash(arg):
+                if string_starts_with(arg, '-'):
                     print('saferm: unrecognized option {arg}')
                     return void
                 operands.push(arg)

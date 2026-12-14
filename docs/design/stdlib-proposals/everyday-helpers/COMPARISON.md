@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-Draft. Compare [named standard functions](./standard-functions/proposal.md) against retaining the local helpers and inline checks used today.
+Selected: named standard functions. Compare [named standard functions](./standard-functions/proposal.md) against retaining the local helpers and inline checks used today.
 
 ## Comparison matrix
 
