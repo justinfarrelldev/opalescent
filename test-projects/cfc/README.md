@@ -4,7 +4,7 @@ Run `cfc` from the root of a Rust project. It checks files under the **current w
 
 ## Build, test and install
 
-Install the [compiler prerequisites](../../CONTRIBUTING.md#setup), then build from the Opalescent repository root. The executable-level test uses a POSIX pseudo-terminal.
+From the Opalescent repository root, with the [compiler prerequisites](../../README.md#requirements) installed, rebuild the compiler so it includes the regular-file predicate fix. The executable-level test uses a POSIX pseudo-terminal.
 
 ```sh
 cargo build --release

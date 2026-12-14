@@ -32,7 +32,7 @@ Suppose a function declaration parses incorrectly. Open [the parser tests](src/p
 cargo test parser::tests::test_simple_function_parsing
 ```
 
-Add a small case that reproduces the problem. Run it to see the failure, make the smallest fix and run it again. Refactor with the test green. For a new language feature, also add a minimal [test project](test-projects/README.md) and exercise it from a Rust integration test. A failing-language fixture is useful too: assert the intended diagnostic, not just a nonzero exit.
+Add a small case that reproduces the problem. Run it to see the failure, make the smallest fix and run it again. Refactor with the test green. For a new language feature, also add a minimal [test project](docs/examples.md) and exercise it from a Rust integration test. A failing-language fixture is useful too: assert the intended diagnostic, not just a nonzero exit.
 
 | If you're changing… | Look here first |
 | --- | --- |
@@ -50,14 +50,13 @@ The [compiler map](docs/compiler.md) explains how the pieces connect. [Plans](pl
 Run commands from the repository root. **`cargo test` tests the compiler; `opal test` runs tests written in Opalescent.**
 
 ```bash
-python3 scripts/check-docs.py --compiler target/debug/opalescent
 cargo fmt --check
 cargo test
 cargo test --features integration --test integration_e2e fs_markdown_roundtrip
 opal test --root test-projects/native-testing-basic
 ```
 
-Stage new Markdown files before checking links. Omit `--compiler` for a paths-only check. With a compiler the script also checks complete `entry main` examples in the introductory guides. Run example commands too. Integration tests compile and execute real programs; use temporary directories and bounded subprocess helpers, not a developer-specific path. Keep fixture inputs and expected output under version control, not generated binaries or logs.
+For documentation changes, follow the links and run the example commands from the stated directory. Integration tests compile and execute real programs; use temporary directories and bounded subprocess helpers, not a developer-specific path. Keep fixture inputs and expected output under version control, not generated binaries or logs.
 
 For broader checks, install `cargo-make` with `cargo install cargo-make`, and add Clippy and rustfmt with `rustup component add clippy rustfmt`. See [Makefile.toml](Makefile.toml) for individual tasks.
 

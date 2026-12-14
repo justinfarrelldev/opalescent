@@ -7,7 +7,7 @@ An end-to-end test project for the legacy `bytes_new()` constructor. It verifies
 Use the Opalescent compiler to compile and execute the program:
 
 ```bash
-opal run src/main.op
+opal src/main.op
 ```
 
 This will print `legacy length: 0` to stdout.

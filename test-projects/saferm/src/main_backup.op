@@ -2,7 +2,7 @@ import current_working_directory_sync from process
 import join_path_components, move_path_sync, path_to_string, path_from from standard
 import path_exists_sync from standard
 
-# Regression input for the filesystem error-set tests, not the application entry module.
+# This is only here to track a bug, see main_backup.md next to this file
 
 ##
     Description: saferm is an alternative to rm which places the removed item in

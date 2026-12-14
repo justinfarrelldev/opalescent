@@ -1,3 +1,3 @@
 # array-zip
 
-Integration fixture for array zip behavior.
+Red integration fixture for array zip behavior.

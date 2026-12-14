@@ -1,6 +1,6 @@
 # Project history
 
-These are snapshots from development, not setup instructions or a list of open bugs. For current examples, see the [project guide](../../test-projects/README.md).
+These are snapshots from development, not setup instructions or a list of open bugs. For current examples, see the [project guide](../examples.md).
 
 - [Game of Life retrospective](GAME_OF_LIFE_POST_MORTEM.md)
 - [Terminal editor retrospective](SIMPLE_NEOVIM_POST_MORTEM.md)

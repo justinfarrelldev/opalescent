@@ -1,3 +1,3 @@
 # array-double
 
-Integration fixture for nested double-array behavior.
+Red integration fixture for nested double-array behavior.

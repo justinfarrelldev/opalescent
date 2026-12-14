@@ -1,3 +1,3 @@
 # array-pair
 
-Integration fixture for predefined Pair behavior.
+Red integration fixture for predefined Pair behavior.

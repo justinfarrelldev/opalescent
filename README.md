@@ -14,9 +14,11 @@ entry main = f(args: string[]): void =>
 
 The `##` block documents the entry point. `let` gives a value a name. Inside a string, `{world}` inserts that value. Change `'world'` to your name and run the program again to see the difference.
 
-## Try it locally
+## Requirements
 
 Start with stable Rust (edition 2024), LLVM **14** development libraries and a C compiler/linker. On Debian or Ubuntu, see [setup instructions](CONTRIBUTING.md#setup) for the packages. You don't need the editor extension or the contributor test tools to run examples.
+
+## Try it locally
 
 From the repository root on Linux:
 
@@ -42,7 +44,7 @@ The [quiz](test-projects/simple-quiz/src/main.op) asks for a name and a number. 
 
 | I want to… | Start here |
 | --- | --- |
-| Learn the language | [Crash course](OPALESCENT_CRASH_COURSE.md) · [Runnable examples](test-projects/README.md) |
+| Learn the language | [Crash course](OPALESCENT_CRASH_COURSE.md) · [Runnable examples](docs/examples.md) |
 | Build a project | [Command guide](docs/cli.md) · [Standard library](STDLIB.md) · [VS Code](vscode-extension/README.md) |
 | Write my first test | [Native testing guide](docs/native-testing.md) |
 | Work on the compiler | [Contributor guide](CONTRIBUTING.md) · [Compiler map](docs/compiler.md) |

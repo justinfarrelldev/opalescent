@@ -10,13 +10,13 @@ opal test --root test-projects/native-testing-basic
 
 | Start with | What to look for |
 | --- | --- |
-| [Hello world](hello-world/src/main.op) | Change the name inside the string. |
-| [Iterative Fibonacci](fib-iterative/src/main.op) | Follow the two values that change on each loop. |
-| [Simple quiz](simple-quiz/src/main.op) | Compare forwarding an input error with retrying a bad guess. |
-| [Array map](array-map/src/main.op) | Change the multiplier captured by the callback. See [more array examples](../docs/arrays.md). |
-| [Multiple returns](multiple-returns-cross-module/) | Follow a labeled result across two files. |
-| [Native tests](native-testing-basic/tests/addition.test.op) | Add another pair of inputs and run the suite. |
-| [Game of Life](game-of-life-full/) | Explore a larger project with a types file, rules and terminal rendering. Stop it with Ctrl+C. |
+| [Hello world](../test-projects/hello-world/src/main.op) | Change the name inside the string. |
+| [Iterative Fibonacci](../test-projects/fib-iterative/src/main.op) | Follow the two values that change on each loop. |
+| [Simple quiz](../test-projects/simple-quiz/src/main.op) | Compare forwarding an input error with retrying a bad guess. |
+| [Array map](../test-projects/array-map/src/main.op) | Change the multiplier captured by the callback. See [more array examples](arrays.md). |
+| [Multiple returns](../test-projects/multiple-returns-cross-module/) | Follow a labeled result across two files. |
+| [Native tests](../test-projects/native-testing-basic/tests/addition.test.op) | Add another pair of inputs and run the suite. |
+| [Game of Life](../test-projects/game-of-life-full/) | Explore a larger project with a types file, rules and terminal rendering. Stop it with Ctrl+C. |
 
 ## Why are there so many directories?
 

@@ -17,7 +17,4 @@ runtime/*.o
 /worktrees/
 
 # Test-project build output
-/test-projects/**/target/
-/test-projects/**/*.o
-/test-projects/terminal-simple-editor/workspace/*
-!/test-projects/terminal-simple-editor/workspace/.gitkeep
+/test-projects/**/target/*

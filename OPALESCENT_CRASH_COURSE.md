@@ -2,7 +2,7 @@
 
 This guide teaches Opalescent from the ground up. You do not need to know programming language theory. If you already write compilers or typed languages, skim the first sections and use the rest as a syntax-and-footguns reference.
 
-Opalescent is early software. Use the [runnable examples](test-projects/README.md) alongside this guide. Blocks with an `entry main` are whole programs. Other snippets show just the declarations or statements under discussion.
+Opalescent is early software. Use the [runnable examples](docs/examples.md) alongside this guide. Blocks with an `entry main` are whole programs. Other snippets show just the declarations or statements under discussion.
 
 ## Fast path for experienced readers
 
