@@ -1,0 +1,17 @@
+import weak_ref from standard
+
+let replace = f(mutable ref text: string): void =>
+    text = 'changed'
+    return void
+
+##
+    Description: Passing an alias by mutable reference does not rebind its original.
+##
+entry main = f(): void =>
+    let original = 'root {43}'
+    let alias = original
+    let observer = weak_ref(alias)
+    replace(mutable ref alias)
+    let result = guard observer into live else 'expired'
+    print(result)
+    return void

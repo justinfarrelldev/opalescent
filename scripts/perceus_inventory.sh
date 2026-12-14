@@ -47,6 +47,9 @@ project() {
     cp -R "test-projects/$name/"{src,opal.toml} "$dir/"
     (cd "$dir" && "$opal" build >"$tmp/build" 2>&1) || { head -50 "$tmp/build"; exit 1; }
     local extra=()
+    if [[ $name == perceus-host-observer ]]; then
+        extra=(-I"$root" "$fixtures/perceus_host_observer.c")
+    fi
     if [[ $name == perceus-resource-errors ]]; then
         extra=(-DCHECK_FS_ERRORS -Wl,--wrap=read_contents_sync,--wrap=read_metadata_sync,--wrap=list_directory_sync)
     fi
@@ -92,6 +95,18 @@ project() {
         grep -Fxq 'kind=7 allocations=3000' "$tmp/report"
     fi
 }
+# A non-CLI entry is invoked only through its typed host ABI. Exercise both
+# object writers, checking expiration at return in the host itself.
+cp -R test-projects/perceus-host-entry/{src,opal.toml} "$tmp/"
+(cd "$tmp" && "$opal" build && "$opal" src/main.op)
+for object in "$tmp"/target/module_0.o "$tmp"/target/program.o; do
+    link -I"$root" -DCHECK_HOST_ENTRY -Wl,--wrap=main "$object" "$fixtures/perceus_host_observer.c"
+    "${runner[@]}" "$tmp/probe" > "$tmp/host-entry"
+    grep -Fxq 'still live: host' "$tmp/host-entry"
+done
+project perceus-host-observer 'still live: host'
+project perceus-append-projection 'other 1: child 42 / other 8: child 42'
+project perceus-reborrow-observer 'root 43'
 project perceus-append-observer 'child 42'
 project perceus-donor-extent 'next5'
 project perceus-shared-retirement '4'

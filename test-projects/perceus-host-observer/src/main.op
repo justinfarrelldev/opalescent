@@ -1,0 +1,25 @@
+let acquire = f(watch: Weak<string>): string =>
+    guard watch into live else expired =>
+        print(expired)
+        return 'expired'
+    return live
+
+##
+    Description: A host can supply a weak observer without importing its constructor.
+##
+public let observe_host = f(mutable ref holder: string, watch: Weak<string>): void =>
+    let local = acquire(watch)
+    print(local)
+    holder = 'changed'
+    guard watch into again else expired =>
+        print(expired)
+        return void
+    print('still live: {again}')
+    return void
+
+##
+    Description: The native host exercises the public function before entry.
+##
+entry main = f(args: string[]): void =>
+    print(args.length)
+    return void

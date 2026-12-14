@@ -325,12 +325,13 @@ pub fn compile_to_module_for_target<'context>(
     let adt_layout_aliases = collect_imported_adt_layout_aliases(&checker, &program);
     merge_adt_field_indices_from_layouts(&mut adt_field_indices, &imported_adt_field_layouts);
     adt_field_layouts.extend(imported_adt_field_layouts);
-    let codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
+    let mut codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| {
             let mut codegen_report = CompilationErrorReport::new();
             codegen_report.push_codegen_error_full(CodegenError::new(format!("{error:?}")));
             (codegen_report, normalized_source.clone())
         })?;
+    codegen_context.weak_free = compiler_helpers::standalone_weak_free(&program);
     let mut env = CodegenEnv::new(true);
     env.current_source_path = source_path.display().to_string();
     env.current_source_text.clone_from(&normalized_source);

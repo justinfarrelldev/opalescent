@@ -52,12 +52,13 @@ pub(super) fn codegen_let_statement<'context>(
         .builder
         .build_alloca(llvm_type, binding.name.as_str())?;
     let mut retain = initializer.is_some_and(|expression| value_expr_is_borrowed(env, expression));
-    // An immutable alias in the same frame lives at least as long as the
-    // source. Transfer its owner rather than retaining and releasing a pair.
+    // Even an immutable alias can be rebound through a mutable ref. A later
+    // observer must still see the original lexical owner in that case.
     if let Some(&Expr::Identifier { ref name, .. }) =
         initializer.map(crate::codegen::reuse::allocation_root)
     {
         if retain
+            && codegen.weak_free
             && llvm_type.is_pointer_type()
             && !binding.is_mutable
             && reuse_sources.after.contains(&name.as_str())
@@ -124,7 +125,16 @@ pub(in crate::codegen) fn codegen_initializer<'context>(
             .filter(|(target, _)| *target == name.as_str())
             .map(|(_, slot)| slot)
             .or_else(|| {
-                if reuse_sources.after.contains(&name.as_str()) {
+                // Append exposes the old children through the result. An alias
+                // can be acquired *after* donation, beyond any runtime probe.
+                // Same-slot assignment above explicitly ends the old lifetime.
+                let preserves_children = codegen.weak_free
+                    || core_type.array_element_type().is_some_and(|element| {
+                        !crate::codegen::binding_store::binding_requires_rc_cleanup(
+                            codegen, element,
+                        )
+                    });
+                if preserves_children && reuse_sources.after.contains(&name.as_str()) {
                     local_slot(env, core_type, &[name])
                 } else {
                     None

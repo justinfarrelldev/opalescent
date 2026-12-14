@@ -38,6 +38,9 @@ fn link_rc_counter_harness(
         repo_root().join("tests/integration_e2e/fixtures/rc_store_leak_regressions.c");
 
     let mut compile_command = Command::new("cc");
+    if fixture_name == "perceus_host_observer.op" {
+        compile_command.arg("tests/integration_e2e/fixtures/perceus_host_observer.c");
+    }
     compile_command
         .arg("-std=gnu11")
         .arg("-DOPAL_ENABLE_INTERNAL_TESTING")
@@ -75,6 +78,21 @@ fn link_rc_counter_harness(
     }
 
     Ok(harness_bin)
+}
+
+#[test]
+#[serial]
+fn perceus_exported_function_preserves_host_observers() {
+    let output = execute_rc_store_case(
+        "perceus-host-observer",
+        "perceus_host_observer.op",
+        include_str!("../../test-projects/perceus-host-observer/src/main.op"),
+    )
+    .expect("standalone host observer fixture");
+    assert!(
+        output.lines().any(|line| line == "still live: host"),
+        "{output}"
+    );
 }
 
 fn run_rc_store_case(temp_dir: &Path, fixture_name: &str, source: &str) -> Result<String, String> {

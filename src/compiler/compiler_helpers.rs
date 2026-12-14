@@ -613,19 +613,52 @@ pub struct ImportedSymbolSignatures {
     pub weak_free: bool,
 }
 
-/// Weak construction requires an import. Inspect original names (not aliases)
-/// across the whole application. Unknown import forms never grant permission.
+/// A standalone source has no discovery graph. Do not infer the effects of
+/// missing project modules, foreign code, or test doubles from their names.
+pub(super) fn standalone_weak_free(program: &Program) -> bool {
+    let has_entry = program
+        .declarations
+        .iter()
+        .any(|decl| matches!(decl, Decl::Function { is_entry: true, .. }));
+    let known_imports = program.declarations.iter().all(|decl| match decl {
+        Decl::Import { source, .. } => matches!(source.as_str(), "standard" | "math" | "process"),
+        _ => true,
+    });
+    has_entry && known_imports && excludes_weak_construction(program)
+}
+
+/// A host can supply observers through any public function or value, even
+/// when no source file imports `weak_ref`. The executable entry is the only
+/// permitted external root. Check original import names, not their aliases.
 pub(super) fn excludes_weak_construction(program: &Program) -> bool {
-    program.declarations.iter().all(|declaration| {
-        let Decl::Import { items, .. } = declaration else {
-            return true;
-        };
-        items.iter().all(|item| match item {
-            ImportItem::Named { name, .. } => name != "weak_ref",
-            ImportItem::Type { .. } => true,
-            ImportItem::Glob { .. } => false,
+    use crate::ast::Visibility;
+    program
+        .declarations
+        .iter()
+        .all(|declaration| match declaration {
+            Decl::Function { is_entry: true, parameters, .. } => match parameters.as_slice() {
+                [] => true,
+                [argument] if argument.borrow_kind == BorrowKind::Owned => {
+                    matches!(ast_type_to_core_type(&argument.param_type), Ok(CoreType::Array(element)) if *element == CoreType::String)
+                }
+                _ => false,
+            },
+            Decl::Function {
+                is_entry: false,
+                visibility: Visibility::Public,
+                ..
+            }
+            | Decl::Let {
+                visibility: Visibility::Public,
+                ..
+            } => false,
+            Decl::Import { items, .. } => items.iter().all(|item| match item {
+                ImportItem::Named { name, .. } => name != "weak_ref",
+                ImportItem::Type { .. } => true,
+                ImportItem::Glob { .. } => false,
+            }),
+            _ => true,
         })
-    })
 }
 
 /// Compiles a type-checked program into an LLVM module.

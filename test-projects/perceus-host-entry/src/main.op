@@ -1,0 +1,18 @@
+let acquire = f(watch: Weak<string>): string =>
+    guard watch into live else expired =>
+        print(expired)
+        return 'expired'
+    return live
+
+##
+    Description: Invoked directly by the test host with externally supplied arguments.
+##
+public entry main = f(mutable ref holder: string, watch: Weak<string>): void =>
+    let local = acquire(watch)
+    print(local)
+    holder = 'changed'
+    guard watch into again else expired =>
+        print(expired)
+        return void
+    print('still live: {again}')
+    return void

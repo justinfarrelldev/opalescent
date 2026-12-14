@@ -1,0 +1,25 @@
+import weak_ref, append, reserve from standard
+
+let inspect = f(capacity: int64): string errors IndexOutOfBoundsError =>
+    let unrelated = 'other {capacity}'
+    let observer = weak_ref(unrelated)
+    let empty: string[] = []
+    let mutable parent = reserve(empty, capacity)
+    parent.push('child {42}')
+    let mutable other = append(parent, 'second')
+    let mutable child = propagate other.at(0)
+    let watch = weak_ref(child)
+    child = 'changed'
+    other = []
+    let live = guard watch into upgraded else 'expired'
+    let still_live = guard observer into text else 'expired'
+    return '{still_live}: {live}'
+
+##
+    Description: Taking a child after append must not expose whether storage was donated.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let copied = propagate inspect(1)
+    let reserved = propagate inspect(8)
+    print('{copied} / {reserved}')
+    return void
