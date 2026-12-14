@@ -58,6 +58,8 @@ opal test --root test-projects/native-testing-basic
 
 For documentation changes, follow the links and run the example commands from the stated directory. Integration tests compile and execute real programs; use temporary directories and bounded subprocess helpers, not a developer-specific path. Keep fixture inputs and expected output under version control, not generated binaries or logs.
 
+Run `bash scripts/check-line-count.sh` to check Rust file limits. The first run builds the debug compiler through Cargo and caches the repository's [cfc](test-projects/cfc/README.md) under `target/tools/`. No global installation or PATH change is needed. Subsequent runs rebuild the checker when its sources, manifest or compiler change. Edit [cfc.limits](cfc.limits) to change project policy without rebuilding. The launcher exits with the checker's status (0 for success, 1 for violations, 2 for a scan or configuration error); build failures also stop the check.
+
 For broader checks, install `cargo-make` with `cargo install cargo-make`, and add Clippy and rustfmt with `rustup component add clippy rustfmt`. See [Makefile.toml](Makefile.toml) for individual tasks.
 
 ```bash
