@@ -227,7 +227,7 @@ pub(super) fn known_runtime_return_type(name: &str) -> Option<CoreType> {
         "random_int8" => Some(CoreType::Int8),
         "random_int16" => Some(CoreType::Int16),
         "random_int32" | "bytes_length" => Some(CoreType::Int32),
-        "random_int64" => Some(CoreType::Int64),
+        "random_int64" | "bytes_count" => Some(CoreType::Int64),
         "random_uint8" => Some(CoreType::UInt8),
         "random_uint16" => Some(CoreType::UInt16),
         "random_uint32" => Some(CoreType::UInt32),

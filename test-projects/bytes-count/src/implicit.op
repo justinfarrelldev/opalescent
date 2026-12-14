@@ -1,0 +1,17 @@
+import bytes_new from standard
+
+let replace = f(mutable ref data: Bytes): uint8 =>
+    data = bytes_new()
+    return 10
+
+##
+  Description: Exercise implicit builtin resolution across a later argument's effects.
+##
+public let count_before_replace = f(mutable ref data: Bytes): int64 =>
+    return bytes_count(data, replace(mutable ref data))
+
+##
+  Description: Exercise cleanup of a temporary byte buffer passed without an import.
+##
+public let count_empty = f(): int64 =>
+    return bytes_count(bytes_new(), 0)

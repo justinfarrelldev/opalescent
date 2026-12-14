@@ -1,0 +1,30 @@
+import bytes_count, bytes_from_hex, bytes_new, bytes_to_hex from standard
+import count_before_replace, count_empty from ../src/implicit
+
+scenario counting raw bytes:
+    it should keep the original buffer alive while evaluating a later argument:
+        f(): void errors inferred =>
+            let mutable data = propagate bytes_from_hex('0a000a')
+            let count = count_before_replace(mutable ref data)
+            expect count to be 2
+            expect bytes_to_hex(data) to be ''
+            expect count_empty() to be 0
+            return void
+
+    it should return zero for empty buffers and absent values:
+        f(): void errors inferred =>
+            expect bytes_count(bytes_new(), 0 as uint8) to be 0
+            let data = propagate bytes_from_hex('ff00ff')
+            expect bytes_count(data, 10 as uint8) to be 0
+            return void
+
+    it should include adjacent matches and preserve the buffer through aliases:
+        f(): void errors inferred =>
+            let data = propagate bytes_from_hex('ff000a0a000aff')
+            let alias = data
+            let count: int64 = bytes_count(data, 10 as uint8)
+            expect count to be 3
+            expect bytes_count(alias, 255 as uint8) to be 2
+            expect bytes_count(data, 0 as uint8) to be 2
+            expect bytes_to_hex(alias) to be 'ff000a0a000aff'
+            return void

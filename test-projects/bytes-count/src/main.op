@@ -1,0 +1,17 @@
+import bytes_count, bytes_from_hex from standard
+import count_before_replace, count_empty from ./implicit
+
+##
+  Description: Count a byte without consuming or decoding the source buffer.
+##
+entry main = f(args: string[]): void errors HexDecodeError =>
+    let data = propagate bytes_from_hex('ff000a0a000aff')
+    let lf: uint8 = 10
+    let high: uint8 = 255
+    let count: int64 = bytes_count(data, lf)
+    let high_count = bytes_count(data, high)
+    let empty = count_empty()
+    let mutable owned = propagate bytes_from_hex('0a0a')
+    let before = count_before_replace(mutable ref owned)
+    print('{count} {high_count} {empty} {before}')
+    return void

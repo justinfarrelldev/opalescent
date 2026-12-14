@@ -412,7 +412,7 @@ A guard expression can supply a fallback value of the same type, for example `le
 ## Bytes
 
 ```opal
-import bytes_new, bytes_length, bytes_to_hex, bytes_from_hex,
+import bytes_new, bytes_length, bytes_count, bytes_to_hex, bytes_from_hex,
     bytes_concatenate, bytes_slice
 from standard
 ```
@@ -430,6 +430,15 @@ let buffer: Bytes = new Bytes
 ### `bytes_length(buffer: Bytes): int32`
 
 Returns the number of bytes in `buffer`. Source usually uses `buffer.length`, which lowers to this helper.
+
+### `bytes_count(buffer: Bytes, value: uint8): int64`
+
+Counts occurrences of one byte without decoding text, allocating a result buffer, or changing the input. An empty buffer returns zero. For example, count LF bytes, including those after embedded NULs:
+
+```opal
+let lf: uint8 = 10
+let lines = bytes_count(buffer, lf)
+```
 
 ### `bytes_to_hex(buffer: Bytes): string`
 

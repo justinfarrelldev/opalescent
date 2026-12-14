@@ -29,7 +29,7 @@ const HEX_DECODE_ERROR: &str = "HexDecodeError";
 const SLICE_RANGE_ERROR: &str = "SliceRangeError";
 
 impl TypeChecker {
-    /// Register the `Bytes` nominal type and the six bytes built-in signatures.
+    /// Register the `Bytes` nominal type and the bytes built-in signatures.
     ///
     /// Call this exactly once from
     /// [`TypeChecker::register_standard_builtins`](super::TypeChecker::register_standard_builtins).
@@ -42,6 +42,13 @@ impl TypeChecker {
             "bytes_length",
             vec![bytes_core_type()],
             vec![CoreType::Int32],
+            Vec::new(),
+        );
+
+        self.register_bytes_builtin(
+            "bytes_count",
+            vec![bytes_core_type(), CoreType::UInt8],
+            vec![CoreType::Int64],
             Vec::new(),
         );
 

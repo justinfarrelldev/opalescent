@@ -40,6 +40,22 @@ macro_rules! bytes_symbols_vec {
                 SymbolType::Function,
             ),
             (
+                String::from("bytes_count"),
+                CoreType::Function {
+                    generic_params: Vec::new(),
+                    parameters: vec![
+                        CoreType::Generic {
+                            name: String::from("Bytes"),
+                            type_args: Vec::new(),
+                        },
+                        CoreType::UInt8,
+                    ],
+                    return_types: vec![CoreType::Int64],
+                    error_types: Vec::new(),
+                },
+                SymbolType::Function,
+            ),
+            (
                 String::from("bytes_to_hex"),
                 CoreType::Function {
                     generic_params: Vec::new(),

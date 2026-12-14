@@ -185,6 +185,7 @@ typedef struct { OpalBytes* value; const char* error; } BytesResult;
 
 OpalBytes* bytes_new(void);
 int32_t    bytes_length(OpalBytes* bytes);
+int64_t    bytes_count(OpalBytes* bytes, uint8_t value);
 char*      bytes_to_hex(OpalBytes* bytes);
 OpalBytes* bytes_concatenate(OpalBytes* left, OpalBytes* right);
 BytesResult bytes_from_hex(const char* hex);

@@ -100,6 +100,17 @@ static char opal_bytes_nibble_to_hex_char(uint8_t nibble) {
 
 OpalBytes *bytes_new(void) { return opal_bytes_allocate(0); }
 
+int64_t bytes_count(OpalBytes *bytes, uint8_t value) {
+  if (!bytes || bytes->length > INT64_MAX) {
+    opal_runtime_error("bytes_count requires a valid buffer with int64 length");
+  }
+  int64_t count = 0;
+  for (size_t i = 0; i < bytes->length; ++i) {
+    count += bytes->data[i] == value;
+  }
+  return count;
+}
+
 int32_t bytes_length(OpalBytes *bytes) {
   if (bytes == NULL) {
     opal_runtime_error("bytes_length called on NULL Bytes pointer");

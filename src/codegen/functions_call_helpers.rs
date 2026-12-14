@@ -194,6 +194,21 @@ pub(super) fn expected_argument_core_type<'context>(
                 return Some(parameter.clone());
             }
         }
+        // Implicit Bytes builtins lack an import signature. An LLVM i8*
+        // alone would incorrectly select string retain/release for a buffer.
+        if !env.source_borrow_modes.contains_key(name) && function.count_basic_blocks() == 0 {
+            match (name.as_str(), arg_index) {
+                ("bytes_length" | "bytes_count" | "bytes_to_hex" | "bytes_slice", 0)
+                | ("bytes_concatenate", 0 | 1) => {
+                    return Some(CoreType::Generic {
+                        name: String::from("Bytes"),
+                        type_args: Vec::new(),
+                    });
+                }
+                ("bytes_count", 1) => return Some(CoreType::UInt8),
+                _ => {}
+            }
+        }
     }
 
     let uses_sret =

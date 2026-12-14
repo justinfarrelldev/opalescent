@@ -147,6 +147,7 @@ project perceus-array-reuse '11 22 21 32 41'
 project perceus-borrowed-parameters '42 2'
 project perceus-branch-liveness 33
 project perceus-call-operand-lifetime '11 101'
+project bytes-count '3 2 0 2'
 project perceus-deep-structure 32768
 project perceus-discarded-results discarded
 project perceus-functional-append '4 5 5'

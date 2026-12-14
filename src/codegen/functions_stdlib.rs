@@ -426,6 +426,10 @@ pub fn declare_stdlib_function<'context>(
             let ft = i32_type.fn_type(&[i8_ptr.into()], false);
             Some(module.add_function("bytes_length", ft, None))
         }),
+        "bytes_count" => module.get_function("bytes_count").or_else(|| {
+            let ft = i64_type.fn_type(&[i8_ptr.into(), i8_type.into()], false);
+            Some(module.add_function("bytes_count", ft, None))
+        }),
         "bytes_to_hex" => module.get_function("bytes_to_hex").or_else(|| {
             let ft = i8_ptr.fn_type(&[i8_ptr.into()], false);
             Some(module.add_function("bytes_to_hex", ft, None))
@@ -977,6 +981,7 @@ pub const STDLIB_NAMES: &[&str] = &[
     "opal_runtime_error",
     "bytes_new",
     "bytes_length",
+    "bytes_count",
     "bytes_to_hex",
     "bytes_concatenate",
     "bytes_from_hex",
