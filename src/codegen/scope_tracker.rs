@@ -6,6 +6,8 @@
 )]
 
 extern crate alloc;
+#[cfg(test)]
+mod identity_tests;
 mod operands;
 
 use crate::ast::{Expr, LetBinding, Stmt};
@@ -29,8 +31,8 @@ pub(crate) const MALLOC_STRING_CLEANUP_VALUE: &str = "malloc_string";
 /// Ownership and visibility state for one lexical frame.
 #[derive(Clone, Debug, Default)]
 pub struct OwnershipFrame<'context> {
-    /// Owned binding names in creation order.
-    bindings: Vec<String>,
+    /// Lowered storage identity is stable even when a shadow changes its name.
+    bindings: Vec<(String, Option<inkwell::values::PointerValue<'context>>)>,
     /// Synthetic frames protect temporaries but never introduce lexical names.
     operand_frame: bool,
     /// Initial jump into a repeated expression, before its first evaluation.
@@ -67,7 +69,14 @@ impl OwnershipFrame<'_> {
 
     /// Test whether this frame owns the visible binding name.
     pub fn contains(&self, name: &str) -> bool {
-        self.bindings.iter().any(|binding| binding == name)
+        self.bindings.iter().any(|owner| owner.0 == name)
+    }
+
+    /// Never donate or release a same-named replacement for a planned slot.
+    pub(super) fn owns(&self, name: &str, address: inkwell::values::PointerValue<'_>) -> bool {
+        self.bindings
+            .iter()
+            .any(|owner| owner.0 == name && owner.1 == Some(address))
     }
 }
 
@@ -114,7 +123,10 @@ impl<'context> CodegenEnv<'context> {
             return;
         };
         if !frame.contains(name) {
-            frame.bindings.push(name.to_owned());
+            frame.bindings.push((
+                name.to_owned(),
+                self.variables.get(name).map(|binding| binding.alloca),
+            ));
         }
     }
 
@@ -145,7 +157,8 @@ impl<'context> CodegenEnv<'context> {
                 frame
                     .bindings
                     .iter_mut()
-                    .find(|binding| binding.as_str() == name)
+                    .find(|owner| owner.0 == name)
+                    .map(|owner| &mut owner.0)
             }) {
                 // Preserve creation order: the new declaration is appended by
                 // its caller; the hidden binding keeps its old position.
@@ -160,7 +173,7 @@ impl<'context> CodegenEnv<'context> {
     /// Drop only compiler metadata on an already-terminated control-flow edge.
     pub(super) fn discard_scope(&mut self) {
         if let Some(frame) = self.scope_stack.pop() {
-            for name in frame.bindings {
+            for (name, _) in frame.bindings {
                 self.variables.remove(&name);
                 self.variable_field_indices.remove(&name);
                 self.variable_field_aliases.remove(&name);
@@ -400,7 +413,9 @@ impl<'context> CodegenEnv<'context> {
         }
 
         let Some(binding) = self.variables.remove(name) else {
-            return Ok(());
+            return Err(CodegenError::new(format!(
+                "missing cleanup binding: {name}"
+            )));
         };
         let _removed_indices = self.variable_field_indices.remove(name);
         let _removed_aliases = self.variable_field_aliases.remove(name);
@@ -439,7 +454,14 @@ impl<'context> CodegenEnv<'context> {
             return Ok(());
         };
 
-        for binding_name in frame.bindings.into_iter().rev() {
+        for (binding_name, expected) in frame.bindings.into_iter().rev() {
+            if expected.is_none()
+                || self.variables.get(&binding_name).map(|owner| owner.alloca) != expected
+            {
+                return Err(CodegenError::new(format!(
+                    "missing or replaced cleanup slot: {binding_name}"
+                )));
+            }
             self.release_using_cleanup_obligation(
                 codegen_context,
                 binding_name.as_str(),

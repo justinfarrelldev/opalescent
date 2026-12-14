@@ -100,6 +100,30 @@ impl<'ctx> CodegenEnv<'ctx> {
         Ok(())
     }
 
+    /// Discharge a receiver snapshot before choosing storage. Remove the exact
+    /// obligation as well, so the normal unwind cannot consume it a second time.
+    pub fn retire_snapshot(
+        &mut self,
+        codegen: &CodegenContext<'ctx>,
+        name: &str,
+    ) -> Result<(), CodegenError> {
+        let frame = self
+            .scope_stack
+            .last_mut()
+            .filter(|frame| frame.operand_frame)
+            .ok_or_else(|| CodegenError::new("missing operand scope"))?;
+        let slot = self
+            .variables
+            .get(name)
+            .ok_or_else(|| CodegenError::new("missing receiver snapshot"))?;
+        if !frame.owns(name, slot.alloca) {
+            return Err(CodegenError::new("unregistered receiver snapshot"));
+        }
+        frame.bindings.retain(|owner| owner.0 != name);
+        frame.transfers.retain(|binding| binding != name);
+        self.release_scope_binding_value(codegen, name, &[])
+    }
+
     /// Successful construction transfers these slots, not every owner in scope.
     pub fn register_provisional_owner(&mut self, name: &str) {
         self.register_scope_binding(name);

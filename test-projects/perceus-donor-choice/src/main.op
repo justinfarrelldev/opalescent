@@ -1,0 +1,18 @@
+import weak_ref from standard
+
+##
+    Description: Select viable storage while unrelated weak handles remain live.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let first: string[] = ['one {1}']
+    let observer = weak_ref(first)
+    let second: string[] = ['two {2}']
+    print(first.length + second.length)
+    let next: string[] = ['new {3}']
+    guard observer into original else expired =>
+        print(expired)
+        return void
+    let old_text = propagate original.at(0)
+    let new_text = propagate next.at(0)
+    print('{old_text} {new_text}')
+    return void

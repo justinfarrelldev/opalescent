@@ -59,7 +59,7 @@ Every RC-managed object is preceded by a 24-byte header. The user pointer points
 | 8 | 8 | `weak_count` | Weak reference count (`size_t`) |
 | 16 | 8 | `drop_children_fn` | Function pointer for enqueuing children |
 
-Total Header Size: **24 bytes**.
+Total Header Size: **24 bytes**. On supported 64-bit hosts the runtime also reserves 16 private bytes before the header (40 bytes total before the payload). These hold a callback pin and size, kind and lifetime flags. The allocation size including the header must fit in 56 bits. This excludes allocator overhead, array fields and the separate string registry. Only the shared runtime may allocate, release or inspect private storage; never mix independently linked runtime instances.
 
 **ABI Stability**: This layout is guaranteed to remain stable across compiler versions to facilitate binary compatibility and hot-module reloading.
 
@@ -73,7 +73,7 @@ The runtime provides the following C-compatible API (see `runtime/opal_rc.h`):
 ### 3.4 RC Insertion Points
 A produced value is trivial, static, borrowed or owned. Stores retain borrowed managed values before releasing overwritten contents; owned results transfer once. A local alias owns a share even when initialized from a borrow. Returning a projection requires an independent owner. Earlier operands remain rooted while later operands evaluate, including on failure. A propagated error transfers to its caller.
 
-`RcAnalysis` (`src/type_system/rc_analysis.rs`) plans last uses at statement boundaries. Conditional edges may inherit dead slots, but loop-carried slots survive backedges. A slot transferred or recycled is cleared so all exit cleanups can use the same frame. Ambiguous shadows and escaping captures conservatively keep lexical cleanup. A weak observation takes precedence over early retirement.
+`RcAnalysis` (`src/type_system/rc_analysis.rs`) plans last uses at statement boundaries. Conditional edges may inherit dead slots, but loop-carried slots survive backedges. A slot transferred or recycled is cleared so all exit cleanups can use the same frame. Ambiguous shadows and escaping captures conservatively keep lexical cleanup. A weak observation takes precedence over early retirement. Lowering records the actual storage address for each cleanup obligation, checks it again at unwind and preserves it across shadow renaming. The schedule verifier checks transfer rights; it is not a formal proof of arbitrary LLVM IR. Fixed stack slots are placed in the function entry block before object emission. Loop iterations reinitialize and drain the same storage, including in native test workers.
 
 The C string ABI uses `char *`, not a tagged pointer. An address hash table distinguishes managed strings in expected constant time without inspecting memory preceding a literal. Only an explicitly caller-owned raw result may be adopted: adoption can relocate it and consumes the original. The generated filesystem adapters also import raw errors, byte buffers and metadata. C callers using the raw filesystem ABI remain responsible for its results. A non-null error sentinel makes the success fields undefined: test the sentinel before reading, copying or adopting a payload.
 
@@ -154,7 +154,9 @@ Reuse is safe and performed when:
 4. **Ownership**: The source is an owned variable (not a `ref` parameter).
 
 ### 6.2 Analysis Pass
-`RcAnalysis` supplies candidate slots. The generated code evaluates operands first and checks uniqueness and absence of weak observers; the runtime verifies layout or available capacity. Functional append may discount its own temporary snapshot. Shared, borrowed, observed or incompatible storage is not repurposed. Reuse drains the old child edges before installing the new layout.
+`RcAnalysis` supplies candidate slots. The generated code evaluates operands first and checks uniqueness and absence of weak observers; the runtime verifies layout or available capacity. Functional append may discount its own temporary snapshot. Shared, borrowed, observed or incompatible storage is not repurposed. Reuse drains the old child edges before installing the new layout. For multiple eligible same-type donors, array capacity and string buffer size distinguish compatible storage. Unselected slots remain owned until their normal retirement.
+
+Retirement and donation are different. In a closed project with no possible `weak_ref` import (including aliases), a dead share may be dropped even when another owner survives. Donation always requires uniqueness. Otherwise lexical retirement protects both current observers and shared descendants reachable by a later observer. Compiler-generated pure child enumerators can be walked without dropping anything. This check uses at most 64 queue entries; excessive width or depth, cycles, opaque finalizers and unknown layouts conservatively prevent the optimization. It does not call arbitrary C destructors or change the rules for explicit replacement or ordinary scope exit.
 
 ### 6.3 Runtime Operation
 `opal_rc_reuse(obj, new_drop_fn, size)`:

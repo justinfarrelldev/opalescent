@@ -139,10 +139,19 @@ pub(in crate::codegen) fn codegen_initializer<'context>(
     }
     // Every reusable constructor finishes all operand reads before consuming
     // its donor; an owned local can die either just before or in those reads.
-    let slot = overwrite
-        .map(|(_, slot)| slot)
-        .or_else(|| local_slot(env, core_type, reuse_sources.before))
-        .or_else(|| local_slot(env, core_type, reuse_sources.after));
+    let mut slots = Vec::new();
+    if let Some((_, address)) = overwrite {
+        slots.push(address);
+    } else {
+        for name in reuse_sources.before.iter().chain(reuse_sources.after) {
+            if let Some(address) = local_slot(env, core_type, &[*name]) {
+                if !slots.contains(&address) {
+                    slots.push(address);
+                }
+            }
+        }
+    }
+    let slot = (!slots.is_empty()).then_some(slots.as_slice());
     match (root, core_type) {
         (&Expr::Constructor { .. }, _) => crate::codegen::adts::codegen_constructor_expression(
             codegen,

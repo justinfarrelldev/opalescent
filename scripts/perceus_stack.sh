@@ -4,7 +4,9 @@ set -euo pipefail
 opal=$(realpath "${1:-target/debug/opalescent}")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cp -R test-projects/perceus-record-loop/opal.toml test-projects/perceus-record-loop/src "$tmp/"
+cp -R test-projects/perceus-record-loop/{opal.toml,src,tests} "$tmp/"
+"$opal" test --root "$tmp" > "$tmp/native-result"
+grep -F '1 passed, 0 flaky, 0 failed' "$tmp/native-result"
 cd "$tmp"
 # Keep the ordinary fixture's short inventory checkpoints unchanged.
 source_text=$(<src/main.op)

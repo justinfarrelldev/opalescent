@@ -29,7 +29,7 @@ link() {
     "$cc" "${flags[@]}" -no-pie "$@" "$tmp/runtime.a" -ldl -o "$tmp/probe"
 }
 link "$fixtures/perceus_runtime.c"
-for mode in leaf strings builder; do "${runner[@]}" "$tmp/probe" "$mode"; done
+for mode in leaf strings builder observers; do "${runner[@]}" "$tmp/probe" "$mode"; done
 expect_failure() {
     if "${runner[@]}" "$tmp/probe" "$1" >"$tmp/control" 2>&1; then
         echo "negative control $1 did not fail" >&2; exit 1
@@ -78,6 +78,11 @@ project() {
     for fault in "${@:3}"; do
         OPAL_FAIL=$fault expect_failure "$fault" 'Runtime error: out of memory creating managed value'
     done
+    if [[ $name == perceus-donor-extent || $name == perceus-donor-choice ]]; then
+        grep -Fxq 'kind=2 allocations=2' "$tmp/report"
+    fi
+    if [[ $name == perceus-donor-extent ]]; then grep -Fxq 'kind=1 allocations=2' "$tmp/report"; fi
+    if [[ $name == perceus-shared-retirement ]]; then grep -Fxq 'kind=2 allocations=1' "$tmp/report"; fi
     if [[ $name == perceus-argument-loop ]]; then grep -Fxq 'kind=2 allocations=1002' "$tmp/report"; fi
     if [[ $name == perceus-resource-loop ]]; then
         for k in 1 2 3 4 5 6 8; do grep -q "^kind=$k allocations=" "$tmp/report"; done
@@ -87,6 +92,11 @@ project() {
         grep -Fxq 'kind=7 allocations=3000' "$tmp/report"
     fi
 }
+project perceus-append-observer 'child 42'
+project perceus-donor-extent 'next5'
+project perceus-shared-retirement '4'
+project perceus-late-observer 'child 42 root 43'
+project perceus-donor-choice 'one 1 new 3'
 project perceus-borrowed-args '2 42 1'
 project perceus-break-shares '2 2 2'
 project perceus-managed-filter 'kept 42'

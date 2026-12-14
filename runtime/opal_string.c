@@ -77,6 +77,7 @@ void opal_string_set_metadata(char *value, void *metadata,
                               void (*drop)(void*, void***, size_t*, size_t*)) {
     OpalManagedStringEntry *entry = *opal_string_find_slot(value);
     if (!entry || entry->metadata || !drop) abort();
+    opal_rc_set_leaf(value, 0);
     entry->metadata = metadata;
     entry->drop_metadata = drop;
 }
@@ -118,6 +119,7 @@ char* opal_string_alloc(uint64_t size) {
         opal_rc_dec(value);
         return NULL;
     }
+    opal_rc_set_leaf(value, 1);
     entry->metadata = NULL;
     entry->drop_metadata = NULL;
     entry->value = value;
@@ -177,6 +179,11 @@ void opal_string_release(char* value) {
     if (value && *opal_string_find_slot(value)) opal_rc_dec(value);
 }
 
+size_t opal_string_capacity(const char *value) {
+    OpalManagedStringEntry *entry = *opal_string_find_slot(value);
+    return entry ? entry->size : 0;
+}
+
 int opal_string_is_reuse_eligible(const char* value) {
     OpalManagedStringEntry *entry = *opal_string_find_slot(value);
     return entry && !entry->metadata && opal_rc_is_reuse_eligible(value);
@@ -191,6 +198,7 @@ char* opal_string_alloc_reusing(char* old_value, uint64_t size) {
          * entry. Keep that entry for the new string as well as its payload. */
         *slot = entry->next;
         opal_rc_reuse(old_value, opal_string_drop_payload, (size_t)size);
+        opal_rc_set_leaf(old_value, 1);
         entry->next = *slot;
         *slot = entry;
         return old_value;

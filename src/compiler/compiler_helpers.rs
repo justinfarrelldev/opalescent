@@ -609,6 +609,23 @@ pub struct ImportedSymbolSignatures {
     pub managed_nominals: BTreeSet<String>,
     /// Product keys whose canonical name contains dots from the source path.
     pub product_layouts: BTreeSet<String>,
+    /// Proof from discovery of the entire application, never just this module.
+    pub weak_free: bool,
+}
+
+/// Weak construction requires an import. Inspect original names (not aliases)
+/// across the whole application. Unknown import forms never grant permission.
+pub(super) fn excludes_weak_construction(program: &Program) -> bool {
+    program.declarations.iter().all(|declaration| {
+        let Decl::Import { items, .. } = declaration else {
+            return true;
+        };
+        items.iter().all(|item| match item {
+            ImportItem::Named { name, .. } => name != "weak_ref",
+            ImportItem::Type { .. } => true,
+            ImportItem::Glob { .. } => false,
+        })
+    })
 }
 
 /// Compiles a type-checked program into an LLVM module.
@@ -629,8 +646,9 @@ pub fn compile_checked_program_to_module<'context>(
     adt_variant_discriminants: &BTreeMap<String, i64>,
     target: &crate::build_system::targets::TargetTriple,
 ) -> Result<Module<'context>, crate::codegen::error::CodegenError> {
-    let codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
+    let mut codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
+    codegen_context.weak_free = imported_signatures.weak_free;
     let mut env = CodegenEnv::new(true);
     // A source callable may expose a record without an explicit type import
     // in its caller. Resolve transitive aliases against the same manifests.

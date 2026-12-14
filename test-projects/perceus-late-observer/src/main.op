@@ -1,0 +1,22 @@
+import weak_ref as watch from standard
+
+##
+    Description: Late observers still see shares held by otherwise dead lexical owners.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let parent: string[] = ['child {42}']
+    let mutable child = propagate parent.at(0)
+    print(parent.length)
+    print(1)
+    let child_watch = watch(child)
+    child = 'changed'
+    let live_child = guard child_watch into upgraded_child else 'expired'
+    let original = 'root {43}'
+    let mutable alias = original
+    print(original.length)
+    print(2)
+    let root_watch = watch(alias)
+    alias = 'changed'
+    let live_root = guard root_watch into upgraded_root else 'expired'
+    print('{live_child} {live_root}')
+    return void

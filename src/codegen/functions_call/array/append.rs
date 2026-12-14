@@ -179,8 +179,14 @@ fn choose_destination<'context>(
     donor: PointerValue<'context>,
 ) -> Result<PointerValue<'context>, CodegenError> {
     let emitter = RcEmitter::new(&codegen.builder, &codegen.module);
-    let eligible = emitter
-        .emit_ownership_predicate(snapshot.payload, "opal_rc_is_reuse_eligible_with_snapshot")?;
+    let eligible = emitter.emit_ownership_predicate(
+        snapshot.payload,
+        if codegen.weak_free {
+            "opal_rc_is_reuse_eligible_with_snapshot"
+        } else {
+            "opal_rc_can_end_lifetime_with_snapshot"
+        },
+    )?;
     let current = codegen
         .builder
         .build_load(donor, "append.donor.current")?

@@ -1,0 +1,15 @@
+##
+    Description: Skip undersized arrays and strings without consuming the wrong owner.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let a: int64[] = [1]
+    let b: int64[] = [2, 3]
+    print(a.length + b.length)
+    let c: int64[] = [4, 5]
+    let last = propagate c.at(1)
+    let short = 'a{last}'
+    let suitable = 'long{last}'
+    print(short.length + suitable.length)
+    let result = 'next{last}'
+    print(result)
+    return void

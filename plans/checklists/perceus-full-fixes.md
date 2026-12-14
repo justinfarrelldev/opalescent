@@ -2,8 +2,14 @@
 
 - [x] Read language guides, spec and full-perceus acceptance matrix. Isolate 2d25cc0 in ignored worktrees/perceus-full-fixes.
 - [x] `scripts/perceus_stack.sh`: baseline signal 11 (139) → one million record/projection iterations complete on 1 MiB stack, including after removing Python from the test. One shared fixed-slot pass before application and native verification, no dynamic alloca sites. Hook up to sanitizer gate. Build cycle 1: compiler + focused E2E.
-- [ ] Separate retirement from reuse; localize weak observation and preserve observable lifetime.
-- [ ] Strengthen binding identity, ownership schedules and emitted cleanup checks; cover compound control flow, temporaries and errors.
-- [ ] Improve reuse selection and measure allocation/retention behavior and overhead.
-- [ ] Run unchanged hook, arrays, hot reload, native tests, instrumented inventory, sanitizer and both stress tests; document evidence and contracts.
-- [ ] Independent GPT-6.3 Astra production readiness review; resolve findings and rerun affected gates.
+- [x] Astra design check fc13f3c4: a later weak observation through an alias rules out unconditional shared retirement. `late-observer` printed `expired root 43` → `child 42 root 43`. Use whole-project import proof for shared retirement and bounded, pure child enumeration for weak-capable code, declining opaque callbacks. Observer C probe initially missing marker → ASan pass. `shared-retirement` failed the one-allocation gate on 8732948; rerun with full inventory.
+- [x] Negative actual-frame test accepted a missing slot → missing and replaced storage rejected, receiver snapshots explicitly discharged. 4 targeted unit and 33 E2E passed; inventory 52 balanced including single-allocation shared retirement. 48-byte private+ABI prefix failed new size assertion → 40 bytes with checked size; Linux and MSVC-target syntax pass. Added extent probe: old compiler missed 2-array gate, now 2 arrays and 2 strings.
+- [x] `donor-choice` initially failed the two-array gate; evaluating alternatives after operands passed with two allocations and preserved observed contents. Scratch inventory: 51 balanced samples including injected failure. Scratch builds: missing proposal inputs + build, clean; compiler + missing language-spec + negative verifier test, clean.
+- [x] Run unchanged hook, arrays, hot reload, native tests, instrumented inventory, sanitizer and both stress tests; document evidence and contracts. 8732948: focused 33/33, clean, unchanged hook passed (1,856 library, 293 E2E, extension and build), clean.
+- [ ] Independent GPT-6.3 Astra production readiness review; resolve findings and rerun affected gates. 851d7358 found late observation through functional append: capacity 8 printed expired vs child 42 at capacity 1. Snapshot now discounts only the root; capacity 8 prints child 42. The provider stopped both 851d7358 and independent retry d4be343a before a readiness verdict; neither is an approval.
+
+## Validation ledger
+
+- Native million-iteration worker: baseline worker_crashed → 1 passed. Scaled array benchmark: baseline 1,000,001 allocations, zero reuse, peak 126 RC bytes → 1 allocation, 1,000,000 renewals, peak 63 RC bytes, same output.
+- Focused test + library/array/hot reload + stress passed (1,857 library, 58 arrays, 4 hot reload, 3 native, 2 stress in 136.87s). Sanitizer compiler started before stress returned; interrupted script after compiler, cleaned 3.4 GiB and restarted full sanitizer from clean.
+- After append correction: sanitizer (two builds) passed 54 balanced samples, runtime controls, stack tests, 11 arrays, builder, both counter groups, 35 stores, 5 calls, 12 scope tests. ASan+UBSan leaf, registry, builder, observer probes passed. Corrected compiler line limit by collecting module signatures only as needed; lint, array 58, hot reload 4, native 3 and benchmark passed. Cleaned 3.4 GiB. The second commit requires the unchanged hook from a clean target.

@@ -959,19 +959,6 @@ pub fn compile_project_with_run_policy(
         imported_adt_aliases_by_module.insert(module_path.clone(), imported_adt_aliases);
     }
 
-    let mut module_symbol_signatures_by_module: BTreeMap<PathBuf, BTreeMap<String, CoreType>> =
-        BTreeMap::new();
-    for (module_path, interface) in &discovered_interfaces {
-        let mut module_signatures = BTreeMap::new();
-        for (name, symbol) in &interface.exports {
-            module_signatures.insert(name.clone(), symbol.core_type.clone());
-        }
-        for (name, symbol) in &interface.private_symbols {
-            module_signatures.insert(name.clone(), symbol.core_type.clone());
-        }
-        module_symbol_signatures_by_module.insert(module_path.clone(), module_signatures);
-    }
-
     let mut global_adt_field_indices: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
     let mut global_adt_field_layouts: BTreeMap<String, Vec<(String, CoreType)>> = BTreeMap::new();
     let mut global_adt_variant_discriminants: BTreeMap<String, i64> = BTreeMap::new();
@@ -985,6 +972,9 @@ pub fn compile_project_with_run_policy(
     merge_adt_field_indices_from_layouts(&mut global_adt_field_indices, &global_adt_field_layouts);
 
     let mut object_paths: Vec<PathBuf> = Vec::new();
+    let weak_free = parsed_programs
+        .values()
+        .all(compiler_helpers::excludes_weak_construction);
     for (index, module_path) in discovered_module_paths.iter().enumerate() {
         if is_types_file(module_path) {
             continue;
@@ -999,14 +989,16 @@ pub fn compile_project_with_run_policy(
                 span: TypeError::unknown_span(),
             }));
         };
-        let imported_signatures = imported_signatures_by_module
-            .get(module_path)
-            .cloned()
+        let mut imported_signatures = imported_signatures_by_module
+            .remove(module_path)
             .unwrap_or_default();
-        let module_symbol_signatures = module_symbol_signatures_by_module
+        imported_signatures.weak_free = weak_free;
+        let module_symbol_signatures = discovered_interfaces
             .get(module_path)
-            .cloned()
-            .unwrap_or_default();
+            .into_iter()
+            .flat_map(|interface| interface.exports.iter().chain(&interface.private_symbols))
+            .map(|(name, symbol)| (name.clone(), symbol.core_type.clone()))
+            .collect();
         let mut adt_layout_aliases = global_adt_layout_aliases.clone();
         if let Some(imported_aliases) = imported_adt_aliases_by_module.get(module_path) {
             adt_layout_aliases.extend(imported_aliases.clone());

@@ -71,7 +71,7 @@ pub fn codegen_constructor_expression<'context>(
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
     expected_type: Option<&CoreType>,
-    reuse_slot: Option<inkwell::values::PointerValue<'context>>,
+    reuse_slot: Option<&[inkwell::values::PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Expr::Constructor {
         ref callee,
@@ -752,7 +752,7 @@ pub(crate) fn codegen_product_constructor<'context>(
     env: &mut CodegenEnv<'context>,
     fields: &[crate::ast::ConstructorField],
     expected_type: Option<&CoreType>,
-    reuse_slot: Option<inkwell::values::PointerValue<'context>>,
+    reuse_slot: Option<&[inkwell::values::PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(&CoreType::Generic { ref name, .. }) = expected_type {
         if let Some(field_layout) = env.adt_field_layout(name.as_str()).cloned() {
@@ -810,7 +810,7 @@ pub(crate) fn codegen_product_constructor<'context>(
             };
             let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
             let old = reuse_slot
-                .map(|slot| crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false))
+                .map(|slot| crate::codegen::reuse::take_donor(codegen_context, slot, false, None))
                 .transpose()?;
             let payload_ptr = emitter.emit_alloc_reusing(payload_size, drop_children_fn, old)?;
             let typed_ptr = codegen_context.builder.build_pointer_cast(

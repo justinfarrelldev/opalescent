@@ -21,9 +21,48 @@ extern Finish string_builder_finish(OpalStringBuilder *);
 static void leaf(void) {
     void *value = opal_rc_alloc(8, NULL);
     assert(value);
+    assert(!opal_rc_alloc((UINT64_C(1) << 56) - sizeof(OpalRcHeader), NULL));
     opal_test_fail_next_allocation_for_test();
     opal_rc_dec(value);
     assert(!opal_rc_alloc(8, NULL)); /* dropping did not consume the injected failure */
+}
+
+static void visit_pair(void *payload, void ***stack, size_t *top, size_t *cap) {
+    void **pair = payload;
+    opal_rc_drop_child(pair[0], stack, top, cap);
+    opal_rc_drop_child(pair[1], stack, top, cap);
+}
+
+static void observers(void) {
+    void *target = opal_rc_alloc(1, NULL);
+    OpalWeakRef *watch = opal_weak_alloc(target);
+    char *text = opal_string_alloc(8);
+    assert(opal_rc_is_reuse_eligible(text));
+    assert(!opal_rc_is_reuse_eligible(target));
+    void **parent = opal_rc_alloc(2 * sizeof(void *), visit_pair);
+    void **nested = opal_rc_alloc(2 * sizeof(void *), visit_pair);
+    parent[0] = nested;
+    nested[0] = text;
+    assert(!opal_rc_is_reuse_eligible(parent)); /* unknown callbacks are never probed */
+    opal_rc_mark_visitor(parent);
+    opal_rc_mark_visitor(nested);
+    assert(opal_rc_is_reuse_eligible(parent));
+    assert(opal_rc_can_end_lifetime(parent));
+    opal_rc_inc(text);
+    assert(!opal_rc_can_end_lifetime(parent)); /* later observer through another share */
+    opal_rc_dec(text);
+    nested[1] = parent;
+    opal_rc_inc(parent);
+    assert(!opal_rc_is_reuse_eligible_with_snapshot(parent)); /* bounded cycle */
+    nested[1] = NULL;
+    opal_rc_dec(parent);
+    nested[1] = target;
+    assert(!opal_rc_is_reuse_eligible(parent));
+    assert(opal_weak_upgrade(watch) == target);
+    opal_rc_dec(parent);
+    assert(!opal_weak_upgrade(watch));
+    opal_weak_dec(watch);
+    assert(!opal_runtime_live_heap_bytes());
 }
 
 static void strings(void) {
@@ -68,6 +107,7 @@ static void builder(void) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     if (!strcmp(argv[1], "leaf")) leaf();
+    else if (!strcmp(argv[1], "observers")) observers();
     else if (!strcmp(argv[1], "strings")) strings();
     else if (!strcmp(argv[1], "builder")) builder();
     else if (!strcmp(argv[1], "invalid-history")) {

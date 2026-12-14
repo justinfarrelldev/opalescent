@@ -1,0 +1,18 @@
+import weak_ref, append, reserve from standard
+
+##
+    Description: Preserve observed child aliases after functional append transfers.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let empty: string[] = []
+    let mutable parent = reserve(empty, 8)
+    parent.push('child {42}')
+    let mutable child = propagate parent.at(0)
+    let mutable other = append(parent, 'second')
+    print(other.length)
+    let watch = weak_ref(child)
+    child = 'changed'
+    other = []
+    let live = guard watch into upgraded else 'expired'
+    print(live)
+    return void

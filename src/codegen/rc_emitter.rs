@@ -198,7 +198,46 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         })?;
         let payload = returned.into_pointer_value();
         self.require_allocation(payload)?;
+        if drop_fn_ptr.is_some() {
+            self.mark_visitor(payload)?;
+        }
         Ok(payload)
+    }
+
+    /// Compare exact allocation extents when multiple owners could donate.
+    pub(crate) fn donor_extent(
+        &self,
+        payload: PointerValue<'context>,
+        string: bool,
+    ) -> Result<IntValue<'context>, CodegenError> {
+        let symbol = if string {
+            "opal_string_capacity"
+        } else {
+            "opal_array_cap"
+        };
+        let pointer = self.cast_to_i8_ptr(payload, "reuse.payload")?;
+        let function = self.module.get_function(symbol).unwrap_or_else(|| {
+            let ty = self
+                .module
+                .get_context()
+                .i64_type()
+                .fn_type(&[pointer.get_type().into()], false);
+            self.module.add_function(symbol, ty, None)
+        });
+        self.builder
+            .build_call(function, &[pointer.into()], "reuse.extent")?
+            .try_as_basic_value()
+            .basic()
+            .map(BasicValueEnum::into_int_value)
+            .ok_or_else(|| CodegenError::new("missing reuse extent"))
+    }
+
+    /// Only generated child enumerators are safe for a non-destructive walk.
+    pub(crate) fn mark_visitor(&self, payload: PointerValue<'context>) -> Result<(), CodegenError> {
+        let mark = self.declare_or_get("opal_rc_mark_visitor");
+        let pointer = self.cast_to_i8_ptr(payload, "visitor.payload")?;
+        let _call = self.builder.build_call(mark, &[pointer.into()], "")?;
+        Ok(())
     }
 
     /// Infallible language operations must not observe a null allocation.

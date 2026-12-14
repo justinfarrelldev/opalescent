@@ -39,6 +39,8 @@ pub struct CodegenContext<'context> {
     pub(super) native_functions: RefCell<BTreeMap<String, NativeFunctionAbi<'context>>>,
     /// Source nominal values whose ABI uses an RC payload, not a C opaque pointer.
     managed_nominals: RefCell<BTreeSet<String>>,
+    /// Only closed applications with no weak constructor may retire shared owners.
+    pub(crate) weak_free: bool,
     /// Declared concrete generic bodies awaiting emission in their source modules.
     pub(super) native_specializations:
         RefCell<BTreeMap<String, super::native_generics::Specialization>>,
@@ -79,6 +81,7 @@ impl<'context> CodegenContext<'context> {
             target: target.clone(),
             native_functions: RefCell::new(BTreeMap::new()),
             managed_nominals: RefCell::new(BTreeSet::new()),
+            weak_free: false,
             native_specializations: RefCell::new(BTreeMap::new()),
         })
     }

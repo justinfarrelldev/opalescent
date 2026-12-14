@@ -29,7 +29,7 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     parts: &[StringPart],
-    reuse_slot: Option<PointerValue<'context>>,
+    reuse_slot: Option<&[PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(literal_text) = interpolation_literal_only(parts) {
         let ptr = codegen_context
@@ -102,7 +102,7 @@ fn allocate_interpolation_buffer<'context>(
     snprintf_function: FunctionValue<'context>,
     format_ptr: PointerValue<'context>,
     format_args: &[BasicMetadataValueEnum<'context>],
-    reuse_slot: Option<PointerValue<'context>>,
+    reuse_slot: Option<&[PointerValue<'context>]>,
 ) -> Result<(PointerValue<'context>, inkwell::values::IntValue<'context>), CodegenError> {
     let i8_ptr_type = codegen_context
         .context
@@ -151,7 +151,7 @@ fn allocate_interpolation_buffer<'context>(
         &env.next_name("interp.snprintf.size_plus_nul"),
     )?;
     let buffer_call = if let Some(slot) = reuse_slot {
-        let previous = super::reuse::take_eligible_slot(codegen_context, slot, true)?;
+        let previous = super::reuse::take_donor(codegen_context, slot, true, Some(buffer_size))?;
         let symbol = "opal_string_alloc_reusing";
         let function = codegen_context
             .module

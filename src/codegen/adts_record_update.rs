@@ -48,7 +48,7 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
     expected_type: Option<&CoreType>,
-    reuse_slot: Option<PointerValue<'context>>,
+    reuse_slot: Option<&[PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let Expr::RecordUpdate {
         ref receiver,
@@ -225,10 +225,10 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
     };
     let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
     if let Some(owner) = receiver_owner {
-        env.release_scope_binding_value(codegen_context, &owner, &[])?;
+        env.retire_snapshot(codegen_context, &owner)?;
     }
     let old = reuse_slot
-        .map(|slot| crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false))
+        .map(|slot| crate::codegen::reuse::take_donor(codegen_context, slot, false, None))
         .transpose()?;
     let payload_ptr = emitter.emit_alloc_reusing(payload_size, drop_children_fn, old)?;
     let typed_ptr = codegen_context.builder.build_pointer_cast(

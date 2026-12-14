@@ -831,7 +831,7 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
     env: &mut CodegenEnv<'context>,
     elements: &[Expr],
     expected_type: Option<&CoreType>,
-    reuse_slot: Option<PointerValue<'context>>,
+    reuse_slot: Option<&[PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let element_core = array_literal_element_core_type(expected_type);
     let count = u32::try_from(elements.len()).map_err(|conversion_error| {
@@ -853,16 +853,17 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
         )?;
         values.push(value);
     }
-    let old_array = reuse_slot
-        .map(|slot| {
-            let previous = crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false)?;
-            cast_array_payload_to_i8_ptr(codegen_context, env, previous, "array.reuse")
-        })
-        .transpose()?;
     let count_value = codegen_context
         .context
         .i64_type()
         .const_int(u64::from(count), false);
+    let old_array = reuse_slot
+        .map(|slot| {
+            let previous =
+                crate::codegen::reuse::take_donor(codegen_context, slot, false, Some(count_value))?;
+            cast_array_payload_to_i8_ptr(codegen_context, env, previous, "array.reuse")
+        })
+        .transpose()?;
     let (array_value, data_ptr) = allocate_array_payload_with_reuse(
         codegen_context,
         env,
@@ -930,10 +931,15 @@ fn allocate_array_or_reuse<'context>(
         &arguments,
         &env.next_name(format!("{name_prefix}.alloc").as_str()),
     )?;
-    call.try_as_basic_value()
+    let payload = call
+        .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new(String::from("opal_array_alloc returned no value")))
-        .map(BasicValueEnum::into_pointer_value)
+        .ok_or_else(|| CodegenError::new(String::from("opal_array_alloc returned no value")))?
+        .into_pointer_value();
+    if !drop_children_fn.is_null() {
+        RcEmitter::new(&codegen_context.builder, &codegen_context.module).mark_visitor(payload)?;
+    }
+    Ok(payload)
 }
 
 pub(crate) fn allocate_array_payload<'context>(

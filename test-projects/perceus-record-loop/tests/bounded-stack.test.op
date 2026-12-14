@@ -1,0 +1,9 @@
+scenario fixed stack slots in native workers:
+    it should reinitialize managed locals on every iteration:
+        f(): void =>
+            let mutable index: int64 = 0
+            while index < 1000000:
+                let values: int64[] = [index]
+                index = index + values.length
+            expect index to be 1000000
+            return void

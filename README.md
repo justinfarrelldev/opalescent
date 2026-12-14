@@ -294,7 +294,9 @@ Generate Markdown docs from a source file:
 
 Opalescent uses single-threaded, non-atomic reference counting. Ordinary values own their data; `ref` and `mutable ref` borrow caller storage without copying it. The compiler can move a last use or recycle compatible, unobserved storage. It releases nested values iteratively and does not collect strong cycles: use `weak_ref` for back edges. See the [memory model](language-spec/requirements/memory-model.md) for lifetime, FFI and hot-reload rules.
 
-On Linux, `bash scripts/array_memory_sanitizer.sh` runs generated programs with allocation checks and unsuppressed leak detection. It requires LLVM, a GNU-compatible linker and Clang with sanitizer support or Valgrind.
+On Linux, `bash scripts/array_memory_sanitizer.sh` checks loop stack usage in applications and native workers, then runs generated programs with allocation checks and unsuppressed leak detection. It requires LLVM, a GNU-compatible linker and Clang with sanitizer support or Valgrind.
+
+After `cargo build`, run `bash scripts/perceus_benchmark.sh` to compare the same million-iteration array reconstruction with and without storage donation. The Linux harness reports array allocations, reuse, generated retain/release calls, peak logical RC bytes (not process RSS) and CPU time. It checks output and allocation counts, not machine-specific timing.
 
 ## String ownership and access
 

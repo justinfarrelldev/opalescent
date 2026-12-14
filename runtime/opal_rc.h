@@ -172,6 +172,16 @@ int opal_rc_is_unique(const void *obj);
  */
 int opal_rc_is_reuse_eligible(const void *obj);
 
+/* Stronger lexical-owner check when later weak observation is possible. */
+int opal_rc_can_end_lifetime(const void *obj);
+int opal_rc_can_end_lifetime_with_snapshot(const void *obj);
+
+/* Compiler/runtime contracts only. A visitor is a pure enumeration of strong
+ * child edges via opal_rc_drop_child, never an arbitrary finalizer. Opaque
+ * callbacks (the default) are never invoked by an ownership predicate. */
+void opal_rc_mark_visitor(void *obj);
+void opal_rc_set_leaf(void *obj, int leaf);
+
 /** Like opal_rc_is_reuse_eligible, but the caller owns a second temporary reference. */
 int opal_rc_is_reuse_eligible_with_snapshot(const void *obj);
 

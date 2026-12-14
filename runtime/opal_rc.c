@@ -32,13 +32,22 @@ typedef void (*OpalDropCallback)(void *, void ***, size_t *, size_t *);
 /* Initial capacity of the iterative drop work-list stack. */
 #define OPAL_DROP_STACK_INIT 64
 
+enum OpalTraversal { OPAL_OPAQUE, OPAL_LEAF, OPAL_VISITOR };
+
 typedef struct OpalRcTrackedAllocation {
-    size_t tracked_bytes;
-    OpalRcDebugCounterKind counter_kind;
-    int destroying;
+    /* Private to this runtime, never serialized or read by generated code.
+     * Check the size before narrowing; never truncate a request into a match. */
+    uint64_t tracked_bytes : 56;
+    uint64_t counter_kind : 5;
+    uint64_t destroying : 1;
+    uint64_t traversal : 2;
     void *callback_module;
     OpalRcHeader header;
 } OpalRcTrackedAllocation;
+
+OPAL_STATIC_ASSERT(OPAL_RC_DEBUG_COUNTER_KIND_COUNT <= 32, "counter kind exceeds five bits");
+OPAL_STATIC_ASSERT(sizeof(OpalRcTrackedAllocation) == 40,
+                   "RC prefix must fit in two private words plus ABI header");
 
 typedef struct OpalRcDebugCounterEntry {
     size_t alloc_count;
@@ -264,7 +273,9 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     if (opal_size_add_overflow(sizeof(OpalRcTrackedAllocation), payload_size, &allocation_size)) {
         return NULL;
     }
-    if (opal_size_add_overflow(sizeof(OpalRcHeader), payload_size, &tracked_bytes)) {
+    if (opal_size_add_overflow(sizeof(OpalRcHeader), payload_size, &tracked_bytes) ||
+        tracked_bytes >= (UINT64_C(1) << 56) ||
+        (unsigned)counter_kind >= OPAL_RC_DEBUG_COUNTER_KIND_COUNT) {
         return NULL;
     }
 
@@ -274,6 +285,7 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     allocation->tracked_bytes = tracked_bytes;
     allocation->counter_kind = counter_kind;
     allocation->destroying = 0;
+    allocation->traversal = OPAL_OPAQUE;
     allocation->callback_module = opal_rc_pin_callback(drop_children_fn);
     header = &allocation->header;
     header->refcount = 1;
@@ -310,25 +322,67 @@ int opal_rc_is_unique(const void *obj) {
     return header->refcount == 1 ? 1 : 0;
 }
 
-/* A weak handle may observe a descendant, not just the candidate itself.
- * Without tracing children, conservatively leave callback-bearing owners in
- * their lexical slots while any dynamic observer exists. Static observers do
- * not participate. This is a single-threaded runtime, like the RC fields. */
+/* Only pay for checking descendants when a dynamic weak observer exists. */
 static size_t dynamic_observers;
 
-static int opal_rc_has_unobserved_owners(const void *obj, size_t owners) {
+void opal_rc_mark_visitor(void *obj) {
+    if (obj) header_to_allocation(obj_to_header(obj))->traversal = OPAL_VISITOR;
+}
+
+void opal_rc_set_leaf(void *obj, int leaf) {
+    header_to_allocation(obj_to_header(obj))->traversal = leaf ? OPAL_LEAF : OPAL_OPAQUE;
+}
+
+/* A bounded, read-only walk. Never run an opaque finalizer, allocate memory
+ * or recurse here. Repeated edges (including cycles) consume the same budget;
+ * on overflow decline the optimization, preserving the lexical owner. */
+#define OPAL_VISIT_LIMIT 64u
+static int opal_rc_unobserved_graph(const void *obj, int protect_future) {
+    void *queue[OPAL_VISIT_LIMIT] = { (void *)obj };
+    void **entries = queue;
+    size_t end = 1, probe = 0;
+    for (size_t i = 0; i < end; ++i) {
+        const OpalRcHeader *header = obj_to_header_const(queue[i]);
+        /* Caller checked the root, including any append snapshot. Never
+         * discount a child share, even when it points back to that root. */
+        if (header->weak_count || (i && protect_future && header->refcount != 1)) return 0;
+        if (!header->drop_children_fn) continue;
+        const OpalRcTrackedAllocation *allocation = header_to_allocation_const(header);
+        if (allocation->traversal == OPAL_LEAF) continue;
+        if (allocation->traversal != OPAL_VISITOR) return 0;
+        if (allocation->counter_kind == OPAL_RC_DEBUG_COUNTER_ARRAYS &&
+            opal_array_header_const(queue[i])->len > OPAL_VISIT_LIMIT) return 0;
+        header->drop_children_fn(queue[i], &entries, &end, &probe);
+        if (end > OPAL_VISIT_LIMIT) return 0;
+    }
+    return 1;
+}
+
+static int opal_rc_has_unobserved_owners(const void *obj, size_t owners, int protect_future) {
     if (!obj) return 0;
     const OpalRcHeader *header = obj_to_header_const(obj);
-    return header->refcount == owners && header->weak_count == 0 &&
-           (!header->drop_children_fn || !dynamic_observers);
+    if (header->refcount != owners || header->weak_count) return 0;
+    if (!header->drop_children_fn || (!protect_future && !dynamic_observers)) return 1;
+    return opal_rc_unobserved_graph(obj, protect_future);
+}
+
+/* A future weak_ref can reach even a currently unobserved descendant
+ * through a surviving share. Only retire a lexical owner when every strong
+ * edge is private. Overwrite and ordinary destruction have no such barrier. */
+int opal_rc_can_end_lifetime(const void *obj) {
+    return opal_rc_has_unobserved_owners(obj, 1, 1);
+}
+
+int opal_rc_can_end_lifetime_with_snapshot(const void *obj) {
+    return opal_rc_has_unobserved_owners(obj, 2, 1);
 }
 
 int opal_rc_is_reuse_eligible(const void *obj) {
-    return opal_rc_has_unobserved_owners(obj, 1);
+    return opal_rc_has_unobserved_owners(obj, 1, 0);
 }
 
 int opal_rc_is_reuse_eligible_with_snapshot(const void *obj) {
-    return opal_rc_has_unobserved_owners(obj, 2);
+    return opal_rc_has_unobserved_owners(obj, 2, 0);
 }
 
 int opal_rc_can_reuse(const void *obj, size_t payload_size) {
@@ -359,6 +413,12 @@ void opal_rc_drop_child(void *obj,
                         size_t *stack_cap) {
     if (!obj) return;
 
+    /* Zero capacity is reserved for the bounded observer probe. */
+    if (!*stack_cap) {
+        if (*stack_top < OPAL_VISIT_LIMIT) (*stack)[(*stack_top)++] = obj;
+        else *stack_top = OPAL_VISIT_LIMIT + 1;
+        return;
+    }
     if (*stack_top == *stack_cap) {
         opal_rc_grow_drop_stack(stack, stack_cap);
     }
@@ -486,6 +546,7 @@ void opal_rc_reuse(void *obj,
     memset(obj, 0, payload_size);
     header->refcount = 1;
     header->weak_count = 0;
+    allocation->traversal = OPAL_OPAQUE;
     header->drop_children_fn = new_drop_fn;
 }
 
@@ -561,7 +622,7 @@ size_t opal_array_len(const void *array) {
 
 size_t opal_array_cap(const void *array) {
     if (!array) return 0;
-    return opal_array_header_const(array)->cap;
+    return array ? opal_array_header_const(array)->cap : 0;
 }
 
 void opal_array_set_len(void *array, size_t len) {

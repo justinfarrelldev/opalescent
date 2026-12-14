@@ -1,0 +1,13 @@
+##
+    Description: Retiring one dead share enables reuse through a surviving alias.
+##
+entry main = f(): void errors IndexOutOfBoundsError =>
+    let first: int64[] = [1, 2]
+    let alias = first
+    print(first.length)
+    print(0)
+    print(alias.length)
+    let replacement: int64[] = [3, 4]
+    let result = propagate replacement.at(1)
+    print(result)
+    return void

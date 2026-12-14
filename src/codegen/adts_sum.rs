@@ -84,7 +84,7 @@ pub fn codegen_sum_variant_constructor<'context>(
     expected_type: Option<&CoreType>,
     variant_tag: i64,
     variant_layout_name: Option<&str>,
-    reuse_slot: Option<PointerValue<'context>>,
+    reuse_slot: Option<&[PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let owns_payload = matches!(expected_type, Some(&CoreType::Generic { .. }));
     let variant_field_layout = variant_layout_name
@@ -358,7 +358,7 @@ fn store_sum_variant_as_nominal_payload<'context>(
     tagged_type: inkwell::types::StructType<'context>,
     alloca: inkwell::values::PointerValue<'context>,
     drop_children_fn: Option<PointerValue<'context>>,
-    reuse_slot: Option<PointerValue<'context>>,
+    reuse_slot: Option<&[PointerValue<'context>]>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let payload_size = tagged_type.size_of().ok_or_else(|| {
         CodegenError::new(String::from(
@@ -367,7 +367,7 @@ fn store_sum_variant_as_nominal_payload<'context>(
     })?;
     let emitter = RcEmitter::new(&codegen_context.builder, &codegen_context.module);
     let old = reuse_slot
-        .map(|slot| crate::codegen::reuse::take_eligible_slot(codegen_context, slot, false))
+        .map(|slot| crate::codegen::reuse::take_donor(codegen_context, slot, false, None))
         .transpose()?;
     let payload_ptr = emitter.emit_alloc_reusing(payload_size, drop_children_fn, old)?;
     let typed_ptr = codegen_context.builder.build_pointer_cast(
