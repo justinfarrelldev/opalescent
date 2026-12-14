@@ -72,6 +72,7 @@ pub(crate) mod native_standard_adapters;
 pub mod native_value_callbacks;
 #[doc = "LLVM optimization pass pipeline configuration."]
 pub mod optimization;
+pub(crate) mod stack_slots;
 #[doc = "RC runtime call emission for reference counting operations."]
 pub mod rc_emitter;
 mod reuse;

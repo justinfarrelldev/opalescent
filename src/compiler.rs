@@ -472,6 +472,7 @@ pub fn emit_object_file(
             ))
         })?;
 
+    crate::codegen::stack_slots::place_fixed_slots(module);
     module.verify().map_err(|error| {
         CodegenError::new(format!(
             "LLVM module verification failed before object emission: {error}"

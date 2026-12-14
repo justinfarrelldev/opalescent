@@ -65,6 +65,7 @@ pub fn build_native_artifact(
     let codegen = CodegenContext::new(&llvm, "opalescent_native_tests");
     let compiled = crate::codegen::native_project::emit_checked_project(&codegen, project, checked)
         .map_err(|error| NativeArtifactError::Compilation(error.to_string()))?;
+    crate::codegen::stack_slots::place_fixed_slots(&codegen.module);
     codegen
         .module
         .verify()

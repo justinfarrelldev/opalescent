@@ -22,6 +22,7 @@ for line in (root/'artifacts').read_text().splitlines():
         (root/artifact['target']['name']).symlink_to(artifact['executable'])
 PY
 opal=${CARGO_TARGET_DIR:-$root/target}/debug/opalescent
+bash scripts/perceus_stack.sh "$(realpath "$opal")"
 bash scripts/perceus_inventory.sh "$(realpath "$opal")"
 
 run_tests() {
