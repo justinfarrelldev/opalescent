@@ -37,7 +37,7 @@ src/generated bindings.rs = 2000
 
 The scan includes `.rs` files even in `tests/`, except files named `tests.rs`, `test_*.rs`, or `*_test.rs`. It skips the top-level `target/` and `.git/`. It skips non-regular files such as named pipes and does not descend into directory symlinks. Links to regular files are checked by their link name.
 
-Like `wc -l`, the checker counts LF characters: CRLF counts once and an unterminated final line doesn't count. It expects UTF-8 Rust source and reads whole files, so allow memory for the largest file. It prints per-file counts, the total checked and a list of violations.
+Like `wc -l`, the checker counts LF characters: CRLF counts once and an unterminated final line doesn't count. It reads each source once as raw bytes, including embedded NULs and non-UTF-8 data. Allow memory for the largest file. It prints per-file counts, the total checked and a list of violations.
 
 | Exit | Meaning |
 | --- | --- |

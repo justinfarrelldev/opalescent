@@ -82,6 +82,18 @@ scenario checking a project:
             expect propagate check_project(root) to be 2
             return void
 
+    it should count LF bytes like wc even when the source is not UTF-8:
+        f(ref project: Project): void errors inferred =>
+            let config = temporary_directory_file(ref project.state, 'cfc.limits')
+            let root = path_to_string(path_parent_directory(path_from(config)))
+            let source = propagate bytes_from_hex('ff0d0a000a0dff')
+            propagate write_contents_sync(path_from('{root}/lib.rs'), source)
+            propagate write_text_sync(path_from(config), 'default=2')
+            expect propagate check_project(root) to be 0
+            propagate write_text_sync(path_from(config), 'default=1')
+            expect propagate check_project(root) to be 1
+            return void
+
     it should reject a NUL hidden inside the policy:
         f(ref project: Project): void errors inferred =>
             let config = temporary_directory_file(ref project.state, 'cfc.limits')

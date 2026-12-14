@@ -7,7 +7,7 @@ import exit_process from process
 ##
 entry main = f(args: string[]): void errors
     FilesystemTextReadErrors, FilesystemListErrors, StringNegativeCountError,
-    StringRangeOutOfBoundsError, AllocationFailureError, IndexOutOfBoundsError, SliceRangeError
+    StringRangeOutOfBoundsError, AllocationFailureError, IndexOutOfBoundsError
 =>
     guard check_project('.') into status else err =>
         print('cfc: {err}')
