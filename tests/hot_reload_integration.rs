@@ -114,6 +114,7 @@ mod tests {
                 ])
                 .args([
                     "tests/integration_e2e/fixtures/perceus_drop_host.c",
+                    "-Wl,--wrap=dlopen",
                     "-ldl",
                     "-o",
                 ])

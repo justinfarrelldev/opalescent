@@ -25,6 +25,10 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#if defined(__linux__)
+#include <link.h>
+#include <sys/auxv.h>
+#endif
 #endif
 
 typedef void (*OpalDropCallback)(void *, void ***, size_t *, size_t *);
@@ -176,6 +180,36 @@ static int opal_size_mul_overflow(size_t left, size_t right, size_t *out) {
     return 0;
 }
 
+#if defined(__linux__)
+/* AT_PHDR identifies the main executable even if the runtime itself lives in
+ * a shared object. Cache only a permanent executable segment, never a module
+ * address (which can be recycled after dlclose). The RC runtime is serial. */
+static int opal_rc_main_callback(OpalDropCallback callback) {
+    static uintptr_t start, length;
+    static int initialized;
+    if (!initialized) {
+        initialized = 1;
+        const ElfW(Phdr) *headers = (const ElfW(Phdr) *)getauxval(AT_PHDR);
+        size_t count = getauxval(AT_PHNUM);
+        if (!headers || getauxval(AT_PHENT) != sizeof(*headers)) return 0;
+        /* Derive the load bias for both PIE and fixed-address executables.
+         * Missing PT_PHDR or additional code segments take the normal path. */
+        const ElfW(Phdr) *table = NULL, *code = NULL;
+        for (size_t i = 0; i < count; ++i) {
+            if (headers[i].p_type == PT_PHDR) table = &headers[i];
+            if (headers[i].p_type == PT_LOAD && (headers[i].p_flags & PF_X)) {
+                code = &headers[i];
+            }
+        }
+        if (!table || !code) return 0;
+        uintptr_t bias = (uintptr_t)headers - table->p_vaddr;
+        start = bias + code->p_vaddr;
+        length = code->p_memsz;
+    }
+    return (uintptr_t)callback - start < length;
+}
+#endif
+
 /* Hold a loader reference independently of the host's active module handle.
  * The reference must cover both live objects and queued work-list entries. */
 static void *opal_rc_pin_callback(OpalDropCallback callback) {
@@ -188,6 +222,9 @@ static void *opal_rc_pin_callback(OpalDropCallback callback) {
     }
     return NULL;
 #else
+#if defined(__linux__)
+    if (opal_rc_main_callback(callback)) return NULL;
+#endif
     Dl_info info;
     if (!dladdr((const void *)callback, &info) || !info.dli_fname) return NULL;
     /* The main executable is not loadable with dlopen and cannot be unloaded. */
