@@ -111,6 +111,7 @@ const standardTypeNames: readonly string[] = [
   "SliceRangeError",
   "IndexOutOfBoundsError",
   "AllocationFailureError",
+  "StringEmptyInputError",
   "StringEmptySearchTextError",
   "StringPatternNotFoundError",
   "StringNegativeCountError",

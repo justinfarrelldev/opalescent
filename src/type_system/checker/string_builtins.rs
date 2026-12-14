@@ -225,6 +225,10 @@ impl TypeChecker {
             stdlib_error_core_type(ALLOCATION_FAILURE_ERROR),
         );
         self.environment.register_type(
+            String::from("StringEmptyInputError"),
+            stdlib_error_core_type("StringEmptyInputError"),
+        );
+        self.environment.register_type(
             STRING_EMPTY_SEARCH_TEXT_ERROR.to_owned(),
             stdlib_error_core_type(STRING_EMPTY_SEARCH_TEXT_ERROR),
         );

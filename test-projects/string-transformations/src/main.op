@@ -1,0 +1,45 @@
+import type StringEmptyInputError from standard
+import string_strip_prefix, string_strip_suffix, string_to_ascii_lowercase, string_to_ascii_uppercase from standard
+import string_trim_leading_whitespace, string_trim_trailing_whitespace, string_repeat from standard
+import string_split as fields, string_split_whitespace, string_replace_all, string_join from standard
+
+##
+  Description: Check text transformations, split ownership and nested temporary strings.
+##
+entry main = f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError, StringNegativeCountError, IndexOutOfBoundsError =>
+    let text = propagate string_repeat('Éx', 2)
+    let first = propagate string_strip_prefix(text, 'Éx')
+    let last = propagate string_strip_suffix(text, 'x')
+    let same = propagate string_strip_prefix(text, 'z')
+    let empty = propagate string_strip_suffix(text, text)
+    let lower = propagate string_to_ascii_lowercase('ÉaZ')
+    let upper = propagate string_to_ascii_uppercase(first)
+    let unchanged = propagate string_to_ascii_lowercase(empty)
+    print('{first}:{last}:{same}:{empty}:{lower}:{upper}:{unchanged}')
+    let left = propagate string_trim_leading_whitespace('　 a ')
+    let right = propagate string_trim_trailing_whitespace(' a　')
+    let blank = propagate string_trim_leading_whitespace('')
+    let none = propagate string_repeat('x', 0)
+    print('[{left}][{right}][{blank}][{none}]')
+    let parts = propagate fields('🙂a🙂🙂b🙂', '🙂')
+    let joined = propagate string_join(parts, '|')
+    let single = propagate fields('abc', ',')
+    guard string_split_whitespace('　 a  猫\t') into words else err =>
+        print(err)
+        propagate err
+    let tokens = propagate string_join(words, '-')
+    let spaces = propagate string_split_whitespace('　 ')
+    print('{parts.length}:{joined}:{single.length}:{tokens}:{spaces.length}')
+    let deleted = propagate string_replace_all('a-a-a', '-', '')
+    let expanded = propagate string_replace_all('aaa', 'aa', 'aaaa')
+    let replaced = propagate string_replace_all(text, 'Éx', 'z')
+    print('{deleted}:{expanded}:{replaced}:{text}')
+    let nested = propagate string_strip_suffix(propagate string_repeat('a.', 2), '.')
+    print(nested)
+    let count: uint8 = 255
+    let repeated = propagate string_repeat('x', count)
+    print(repeated.length)
+    let head = propagate (propagate fields('a,b', ',')).at(0)
+    let size = (propagate string_repeat('猫', 3)).length
+    print('{head}:{size}')
+    return void

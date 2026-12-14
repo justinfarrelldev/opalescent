@@ -11,6 +11,15 @@ import { collectSymbolsFromSource } from '../symbols.js';
 const currentFile = path.resolve('/workspace/app/src/main.op');
 const nestedHelperFile = path.resolve('/workspace/app/src/features/deep/down/helper.op');
 
+test('ASCII case conversions are not described as decimal parsers', () => {
+  const completions = completionItemsForSymbols({ currentFilePath: currentFile, source: '', symbols: [] });
+  for (const name of ['string_to_ascii_lowercase', 'string_to_ascii_uppercase']) {
+    const item = completions.find(candidate => candidate.name === name);
+    expect(item?.documentation).toContain('ASCII');
+    expect(item?.documentation).not.toContain('ParseError');
+  }
+});
+
 const nestedHelperSource = `##
   Description: Function exported from a deeply nested helper module.
 ##

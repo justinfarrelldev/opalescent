@@ -273,6 +273,7 @@ fn codegen_literal<'context>(
 fn coerce_loaded_value_to_expected_type<'context>(
     codegen_context: &CodegenContext<'context>,
     value: BasicValueEnum<'context>,
+    source_type: &CoreType,
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let Some(expected_type) = expected_type else {
@@ -293,7 +294,7 @@ fn coerce_loaded_value_to_expected_type<'context>(
                 .build_int_truncate(int_value, target_type, "load.trunc")?
         }
         core::cmp::Ordering::Less => {
-            if is_signed_core_type(expected_type) {
+            if is_signed_core_type(source_type) {
                 codegen_context
                     .builder
                     .build_int_s_extend(int_value, target_type, "load.sext")?
@@ -316,7 +317,12 @@ pub(super) fn codegen_identifier<'context>(
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(binding) = env.variables.get(name) {
         let loaded = codegen_context.builder.build_load(binding.alloca, name)?;
-        return coerce_loaded_value_to_expected_type(codegen_context, loaded, expected_type);
+        return coerce_loaded_value_to_expected_type(
+            codegen_context,
+            loaded,
+            &binding.core_type,
+            expected_type,
+        );
     }
 
     let Some(accessor_binding) = env.value_accessors.get(name).cloned() else {
@@ -356,7 +362,12 @@ pub(super) fn codegen_identifier<'context>(
         let value = outcome
             .completed_application_value(codegen_context, result)?
             .ok_or_else(|| CodegenError::new("native value accessor has no completed value"))?;
-        return coerce_loaded_value_to_expected_type(codegen_context, value, expected_type);
+        return coerce_loaded_value_to_expected_type(
+            codegen_context,
+            value,
+            &accessor_binding.core_type,
+            expected_type,
+        );
     }
     Ok(result)
 }

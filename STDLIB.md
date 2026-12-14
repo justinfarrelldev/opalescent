@@ -224,6 +224,25 @@ Import these pure functions from `standard`. None allocates a result or declares
 
 See [the runnable queries](test-projects/string-queries/src/main.op) and [CFC’s filename filter](test-projects/cfc/src/check.op).
 
+### Transforming and splitting text
+
+Import these from `standard`. Each result is independently owned, including unchanged text and empty fields. All ten operations can report `AllocationFailureError`, including when output cannot fit. Use `guard` or `propagate` as in [the transformation fixture](test-projects/string-transformations/src/main.op).
+
+**Empty values:** stripping, splitting with these two functions, replacing and repeating require nonempty source text. `StringEmptyInputError` is a separate leaf, not part of `StringSearchErrors` or `StringProcessingErrors`. It takes precedence over an empty pattern or negative count; validation precedes allocation. Trimming and case changes accept `''`. An empty *result* is always valid.
+
+| Signature | Behavior after `propagate` |
+|---|---|
+| `string_strip_prefix(text: string, prefix: string): string errors StringEmptyInputError, StringEmptySearchTextError, AllocationFailureError` | Remove one nonempty prefix if present. `string_strip_prefix('++a', '+')` → `'+a'`. A miss keeps all text. |
+| `string_strip_suffix(text: string, suffix: string): string errors StringEmptyInputError, StringEmptySearchTextError, AllocationFailureError` | Remove one nonempty suffix if present. `string_strip_suffix('.rs', '.rs')` → `''`. A miss keeps all text. |
+| `string_trim_leading_whitespace(text: string): string errors AllocationFailureError` | Remove initial Unicode `White_Space` only. `string_trim_leading_whitespace(' a ')` → `'a '`. |
+| `string_trim_trailing_whitespace(text: string): string errors AllocationFailureError` | Remove final Unicode `White_Space` only. `string_trim_trailing_whitespace(' a ')` → `' a'`. |
+| `string_to_ascii_lowercase(text: string): string errors AllocationFailureError` | Convert A–Z only. `string_to_ascii_lowercase('ÉX')` → `'Éx'`. |
+| `string_to_ascii_uppercase(text: string): string errors AllocationFailureError` | Convert a–z only. `string_to_ascii_uppercase('éx')` → `'éX'`. |
+| `string_split(text: string, separator: string): string[] errors StringEmptyInputError, StringEmptySearchTextError, AllocationFailureError` | Split left to right at non-overlapping literal separators. `string_split(',a,,', ',')` → `['', 'a', '', '']`. A miss returns `[text]`. Empty separator fails. |
+| `string_split_whitespace(text: string): string[] errors StringEmptyInputError, AllocationFailureError` | Return nonempty words between Unicode whitespace runs. `string_split_whitespace('  a  b ')` → `['a', 'b']`; whitespace alone gives `[]`, but `''` fails. |
+| `string_replace_all(text: string, search_text: string, replacement: string): string errors StringEmptyInputError, StringEmptySearchTextError, AllocationFailureError` | Replace a nonempty literal left to right without overlap or rescanning replacements. `string_replace_all('12-34', '-', '')` → `'1234'`. |
+| `string_repeat(text: string, count: int64): string errors StringEmptyInputError, StringNegativeCountError, AllocationFailureError` | Concatenate copies. `string_repeat('ab', 2)` → `'abab'`. Zero copies yield `''`, negative counts fail. `string_repeat('', 0)` fails because the source is empty. |
+
 ### `string_split_lines(text: string): string[] errors AllocationFailureError`
 
 Splits `text` into logical lines.

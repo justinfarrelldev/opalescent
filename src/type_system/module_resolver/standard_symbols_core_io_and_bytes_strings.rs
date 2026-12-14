@@ -270,6 +270,11 @@ pub(super) fn standard_symbols_string_helpers() -> Vec<(String, CoreType, Symbol
             SymbolType::Type,
         ),
         (
+            String::from("StringEmptyInputError"),
+            crate::type_system::error_families::stdlib_error_core_type("StringEmptyInputError"),
+            SymbolType::Type,
+        ),
+        (
             String::from("StringEmptySearchTextError"),
             CoreType::Generic {
                 name: String::from("StringEmptySearchTextError"),

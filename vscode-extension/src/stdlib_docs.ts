@@ -132,7 +132,7 @@ function generatedDocumentation(moduleName: string, name: string): string | unde
     const typeName = name.slice('random_'.length);
     return `Returns a pseudo-random ${typeName} in the inclusive range from \`min\` to \`max\`. Use it for simple non-cryptographic choices such as dice rolls, randomized examples, or fixture variation; do not use it for secrets or security decisions.`;
   }
-  if (moduleName === 'standard' && name.startsWith('string_to_')) {
+  if (moduleName === 'standard' && /^string_to_(?:u?int(?:8|16|32|64)|float(?:32|64))$/.test(name)) {
     const typeName = name.slice('string_to_'.length);
     return `Parses decimal text into ${typeName}. Use it for command-line input, config values, and file fields after trimming or validating surrounding text; handle \`ParseError\` for empty, malformed, or out-of-range values.`;
   }

@@ -734,6 +734,9 @@ fn expression_yields_owned_string_value(env: &CodegenEnv<'_>, expr: &Expr) -> bo
 }
 
 pub(crate) fn runtime_returns_owned_string(name: &str) -> bool {
+    if let Some(helper) = crate::standard_helpers::lookup_native(name) {
+        return helper.result == crate::standard_helpers::Kind::Text;
+    }
     matches!(
         name,
         "string_join"

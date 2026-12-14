@@ -80,7 +80,7 @@ fn numeric_type_name_to_core_type(name: &str) -> Option<CoreType> {
 /// Map known runtime functions to language-level return `CoreType`.
 pub(super) fn known_runtime_return_type(name: &str) -> Option<CoreType> {
     if let Some(helper) = crate::standard_helpers::lookup_native(name) {
-        return Some(helper.result.clone());
+        return Some(helper.result.core());
     }
     if let Some(destination_type) = numeric_conversion_destination_core_type(name) {
         return Some(destination_type);
@@ -375,6 +375,9 @@ pub(super) fn known_runtime_return_type(name: &str) -> Option<CoreType> {
 
 /// Map known runtime result wrappers to the success type produced by `guard`.
 pub(super) fn known_guard_success_type(name: &str) -> Option<CoreType> {
+    if let Some(helper) = crate::standard_helpers::lookup_native(name) {
+        return Some(helper.result.core());
+    }
     if let Some(destination_type) = numeric_conversion_destination_core_type(name) {
         return Some(destination_type);
     }

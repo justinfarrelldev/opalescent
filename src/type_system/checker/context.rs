@@ -17,10 +17,6 @@ pub(super) struct TypeCheckContext {
     pub(super) pending_guard_success_bindings: Vec<String>,
     /// Stack of active guard error binding metadata currently in scope.
     pub(super) active_guard_error_bindings: Vec<ActiveGuardErrorBinding>,
-    /// Tracks whether calls are being checked from within a propagate expression.
-    pub(super) in_propagate_context: bool,
-    /// Tracks whether calls are being checked as the subject expression of a guard.
-    pub(super) in_guard_subject_context: bool,
     /// Stack tracking return label mode for active function/lambda bodies.
     pub(super) return_label_modes: Vec<ReturnLabelMode>,
     /// Stack of inferred break payload types for nested loop analysis.

@@ -1,13 +1,7 @@
 import string_join, string_is_blank, string_find_index_or from standard
-import string_is_ascii_digit, string_is_ascii_letter, string_contains from standard
+import string_is_ascii_digit, string_is_ascii_letter, string_contains, string_to_ascii_lowercase from standard
 import type IndexAccessErrors, AllocationErrors from standard.errors
 import type LexResult, LexErrorKind, Token, TokenKind, SourcePosition from ./lexer.types
-
-let lowercase = f(): string =>
-    return 'abcdefghijklmnopqrstuvwxyz'
-
-let uppercase = f(): string =>
-    return 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
 let digits = f(): string =>
     return '0123456789'
@@ -75,25 +69,16 @@ let word_at = f(
     start: int64,
     length: int64
 ): kind: TokenKind, next_index: int64 errors IndexAccessErrors, AllocationErrors =>
-    let lower = lowercase()
-    let upper = uppercase()
     let mutable parts: string[] = []
     let mutable index = start
-    let mutable scanning = true
-    while index < length and scanning:
+    while index < length:
         let scalar: string = propagate source.at(index)
-        let upper_index = string_find_index_or(upper, scalar, -1)
-        if upper_index >= 0:
-            let normalized: string = propagate lower.at(upper_index)
-            parts.push(normalized)
-        else:
-            if is_identifier_start(scalar) or string_is_ascii_digit(scalar):
-                parts.push(scalar)
-            else:
-                scanning = false
-                continue
+        if not (is_identifier_start(scalar) or string_is_ascii_digit(scalar)):
+            break
+        parts.push(scalar)
         index = index + 1
-    let name: string = propagate string_join(parts, '')
+    let word = propagate string_join(parts, '')
+    let name = propagate string_to_ascii_lowercase(word)
     return kind: classify_word(name), next_index: index
 
 # No valid escape decodes to the empty string.

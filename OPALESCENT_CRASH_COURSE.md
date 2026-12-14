@@ -225,6 +225,20 @@ let is_source = f(name: string): boolean =>
 
 [Literal searches and ASCII checks](STDLIB.md#literal-searches-and-ascii-checks) also include counting, finding the last position with a fallback, and testing digits. These operations work in memory, so their names don't end in `_sync`.
 
+When a helper builds new text, check its `errors` clause. For example, `string_split` keeps empty fields, while `string_split_whitespace` skips runs of spaces. Both reject an empty source, so handle blank lines first if they're normal in your input:
+
+```opal
+import string_is_blank, string_split_whitespace from standard
+
+let word_count = f(line: string): int64 errors StringEmptyInputError, AllocationFailureError =>
+    if string_is_blank(line):
+        return 0
+    let words = propagate string_split_whitespace(line)
+    return words.length
+```
+
+[Transforming and splitting text](STDLIB.md#transforming-and-splitting-text) also covers one-sided trimming, ASCII case changes, stripping, repetition and replacement.
+
 ## 8. Functions
 
 A function is declared with `let name = f(...): ReturnType =>`.

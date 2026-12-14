@@ -21,6 +21,81 @@ fn run_fixture(project: &str, expected: &str) -> Result<(), String> {
 }
 
 #[test]
+fn nested_unhandled_transform_is_rejected() -> Result<(), String> {
+    let source = "import string_split, string_join from standard\n##\n  Description: Outer propagation cannot handle inner errors.\n##\nentry main = f(): void errors AllocationFailureError =>\n    let value = propagate string_join(string_split('', ','), '|')\n    print(value)\n    return void\n";
+    expect_unhandled_transform(source)
+}
+
+#[test]
+fn unhandled_transform_is_rejected() -> Result<(), String> {
+    let source = "import string_split from standard\n##\n  Description: Require callers to handle all split errors.\n##\nentry main = f(): void =>\n    let parts = string_split('a,b', ',')\n    print(parts.length)\n    return void\n";
+    expect_unhandled_transform(source)
+}
+
+fn expect_unhandled_transform(source: &str) -> Result<(), String> {
+    let output = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let result = compile_program_for_tests(
+        Path::new("unchecked.op"),
+        source,
+        output.path(),
+        &TargetTriple::host(),
+    );
+    if let Err(CompileError::Report { report, .. }) = result {
+        if report.entries().iter().any(|entry| {
+            matches!(
+                &entry.1,
+                &CompilerError::TypeChecker(TypeError::UnhandledCallError { .. })
+            )
+        }) {
+            return Ok(());
+        }
+    }
+    Err("expected an unhandled string_split error".to_owned())
+}
+
+#[test]
+fn string_transformations() -> Result<(), String> {
+    run_fixture(
+        "string-transformations",
+        "Éx:ÉxÉ:ÉxÉx::Éaz:ÉX:\n[a ][ a][][]\n5:|a||b|:1:a-猫:0\naaa:aaaaa:zz:ÉxÉx\na.a\n255\na:3\n",
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn transformation_failure_rollback() -> Result<(), String> {
+    let output = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let binary = output.path().join("standard_helpers_probe");
+    let status = Command::new("cc")
+        .args([
+            "-std=gnu11",
+            "-DOPAL_ENABLE_INTERNAL_TESTING",
+            "-Iruntime",
+            "tests/integration_e2e/standard_helpers_probe.c",
+            "runtime/opal_string.c",
+            "runtime/opal_rc.c",
+            "-Wl,--wrap=opal_test_malloc_for_test",
+            "-ldl",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("compiling rollback probe: {status}"));
+    }
+    let result =
+        run_binary_output_with_timeout(&binary, Duration::from_secs(30), "rollback probe")?;
+    if !result.status.success() {
+        return Err(format!(
+            "rollback probe failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn string_queries() -> Result<(), String> {
     run_fixture("string-queries", "queries ok\n")
 }

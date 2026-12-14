@@ -231,6 +231,18 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<ResolvedCallType, TypeError> {
+        self.resolve_call_with_handling(callee, generic_args, args, span, false)
+    }
+
+    /// Handling belongs to this call only, never to nested argument expressions.
+    pub(super) fn resolve_call_with_handling(
+        &mut self,
+        callee: &Expr,
+        generic_args: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+        handled: bool,
+    ) -> Result<ResolvedCallType, TypeError> {
         self.validate_call_borrows(args)?;
         let callee_type = self.type_check_expr(callee)?;
         match callee_type {
@@ -240,10 +252,7 @@ impl TypeChecker {
                 return_types,
                 error_types,
             } => {
-                if !error_types.is_empty()
-                    && !self.context.in_propagate_context
-                    && !self.context.in_guard_subject_context
-                {
+                if !error_types.is_empty() && !handled {
                     let callee_name = if let Expr::Identifier { ref name, .. } = *callee {
                         name.clone()
                     } else {

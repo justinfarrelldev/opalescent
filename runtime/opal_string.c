@@ -762,6 +762,176 @@ OpalSplitResult opal_string_split_lines_managed(const char *text) {
     return (OpalSplitResult){array, NULL};
 }
 
+// These helpers always return managed strings, even for unchanged content.
+static FsStringResult opal_text_copy(const char *text, size_t bytes) {
+    char *copy = opal_string_alloc(bytes + 1);
+    if (!copy) return (FsStringResult){NULL, "AllocationFailureError"};
+    memcpy(copy, text, bytes);
+    copy[bytes] = '\0';
+    return (FsStringResult){copy, NULL};
+}
+
+static const char *opal_pattern_error(const char *text, const char *pattern) {
+    if (!*text) return "StringEmptyInputError";
+    return *pattern ? NULL : "StringEmptySearchTextError";
+}
+
+FsStringResult opal_std_string_strip_prefix(const char *text, const char *prefix) {
+    const char *error = opal_pattern_error(text, prefix);
+    if (error) return (FsStringResult){NULL, error};
+    if (opal_std_string_starts_with(text, prefix)) text += strlen(prefix);
+    return opal_text_copy(text, strlen(text));
+}
+
+FsStringResult opal_std_string_strip_suffix(const char *text, const char *suffix) {
+    const char *error = opal_pattern_error(text, suffix);
+    if (error) return (FsStringResult){NULL, error};
+    size_t bytes = strlen(text);
+    if (opal_std_string_ends_with(text, suffix)) bytes -= strlen(suffix);
+    return opal_text_copy(text, bytes);
+}
+
+static FsStringResult opal_ascii_case(const char *text, int uppercase) {
+    FsStringResult output = opal_text_copy(text, strlen(text));
+    if (output.error) return output;
+    for (char *p = output.value; *p; ++p) {
+        if ((unsigned char)*p >= 128) continue;
+        if (!uppercase) *p = (char)opal_ascii_lower(*p);
+        else if (*p >= 'a' && *p <= 'z') *p -= 'a' - 'A';
+    }
+    return output;
+}
+
+FsStringResult opal_std_string_to_ascii_lowercase(const char *text) {
+    return opal_ascii_case(text, 0);
+}
+
+FsStringResult opal_std_string_to_ascii_uppercase(const char *text) {
+    return opal_ascii_case(text, 1);
+}
+
+// Advance over one run of whitespace or non-whitespace. Treat malformed bytes
+// defensively as text and always make progress, as in the existing trim API.
+static const char *opal_skip_run(const char *text, int whitespace) {
+    while (*text) {
+        uint32_t scalar;
+        size_t bytes;
+        int valid = opal_utf8_decode_scalar((const unsigned char *)text, &scalar, &bytes);
+        if ((valid && opal_is_unicode_white_space(scalar)) != whitespace) break;
+        text += valid ? bytes : 1;
+    }
+    return text;
+}
+
+FsStringResult opal_std_string_trim_leading_whitespace(const char *text) {
+    const char *start = opal_skip_run(text, 1);
+    return opal_text_copy(start, strlen(start));
+}
+
+FsStringResult opal_std_string_trim_trailing_whitespace(const char *text) {
+    const char *end = text;
+    const char *start = opal_skip_run(text, 1);
+    while (*start) {
+        end = opal_skip_run(start, 0);
+        start = opal_skip_run(end, 1);
+    }
+    return opal_text_copy(text, (size_t)(end - text));
+}
+
+// NULL separator means whitespace mode. NULL cursor means no fields remain;
+// an empty cursor after a literal separator still denotes a final empty field.
+static const char *opal_next_field(const char **cursor, const char *separator, size_t step, size_t *size) {
+    const char *start = *cursor;
+    if (!start) return NULL;
+    const char *end;
+    if (separator) {
+        end = strstr(start, separator);
+        *cursor = end ? end + step : NULL;
+        if (!end) end = start + strlen(start);
+    } else {
+        start = opal_skip_run(start, 1);
+        if (!*start) return NULL;
+        end = opal_skip_run(start, 0);
+        *cursor = end;
+    }
+    *size = (size_t)(end - start);
+    return start;
+}
+
+static OpalSplitResult opal_split_fields(const char *text, const char *separator) {
+    if (!*text) return (OpalSplitResult){NULL, "StringEmptyInputError"};
+    if (separator && !*separator) return (OpalSplitResult){NULL, "StringEmptySearchTextError"};
+    const size_t step = separator ? strlen(separator) : 0;
+    const char *cursor = text;
+    size_t count = 0, size;
+    while (opal_next_field(&cursor, separator, step, &size)) ++count;
+    // Allocate the final array first. Publish its length only on success.
+    void *array = opal_array_alloc(sizeof(char *), _Alignof(char *), 0, count, drop_split_lines);
+    if (!array) return (OpalSplitResult){NULL, "AllocationFailureError"};
+    char **fields = opal_array_data(array, _Alignof(char *));
+    cursor = text;
+    for (size_t i = 0; i < count; ++i) {
+        const char *start = opal_next_field(&cursor, separator, step, &size);
+        FsStringResult field = opal_text_copy(start, size);
+        if (field.error) {
+            // Release one leaf at a time: rollback must not allocate a spill stack.
+            for (size_t j = 0; j < i; ++j) opal_string_release(fields[j]);
+            opal_rc_dec(array);
+            return (OpalSplitResult){NULL, field.error};
+        }
+        fields[i] = field.value;
+    }
+    opal_array_set_len(array, count);
+    return (OpalSplitResult){array, NULL};
+}
+
+OpalSplitResult opal_std_string_split(const char *text, const char *separator) {
+    return opal_split_fields(text, separator);
+}
+
+OpalSplitResult opal_std_string_split_whitespace(const char *text) {
+    return opal_split_fields(text, NULL);
+}
+
+FsStringResult opal_std_string_replace_all(const char *text, const char *needle, const char *replacement) {
+    const char *error = opal_pattern_error(text, needle);
+    if (error) return (FsStringResult){NULL, error};
+    const size_t matches = (size_t)opal_std_string_count(text, needle);
+    const size_t step = strlen(needle), width = strlen(replacement);
+    // Matches are disjoint, so their total size cannot exceed strlen(text).
+    const size_t kept = strlen(text) - matches * step;
+    if (matches && width > (SIZE_MAX - kept - 1) / matches)
+        return (FsStringResult){NULL, "AllocationFailureError"};
+    char *output = opal_string_alloc(kept + matches * width + 1);
+    if (!output) return (FsStringResult){NULL, "AllocationFailureError"};
+    char *dest = output;
+    const char *match;
+    while ((match = strstr(text, needle)) != NULL) {
+        size_t bytes = (size_t)(match - text);
+        memcpy(dest, text, bytes);
+        dest += bytes;
+        memcpy(dest, replacement, width);
+        dest += width;
+        text = match + step;
+    }
+    memcpy(dest, text, strlen(text) + 1);
+    return (FsStringResult){output, NULL};
+}
+
+FsStringResult opal_std_string_repeat(const char *text, int64_t count) {
+    if (!*text) return (FsStringResult){NULL, "StringEmptyInputError"};
+    if (count < 0) return (FsStringResult){NULL, "StringNegativeCountError"};
+    size_t width = strlen(text);
+    if ((uint64_t)count > (SIZE_MAX - 1) / width)
+        return (FsStringResult){NULL, "AllocationFailureError"};
+    size_t bytes = (size_t)count * width;
+    char *output = opal_string_alloc(bytes + 1);
+    if (!output) return (FsStringResult){NULL, "AllocationFailureError"};
+    for (size_t i = 0; i < bytes; i += width) memcpy(output + i, text, width);
+    output[bytes] = '\0';
+    return (FsStringResult){output, NULL};
+}
+
 int8_t string_is_blank(const char* value) {
     if (!value) { fprintf(stderr, "Runtime error: string_is_blank called with NULL string pointer\n"); exit(1); }
     if (value[0] == '\0') {
@@ -826,16 +996,7 @@ FsStringResult string_trim_whitespace(const char* value) {
         return r;
     }
 
-    size_t trimmed_len = (size_t)(end - start);
-    char* result = (char*)opal_string_alloc(trimmed_len + 1u);
-    if (!result) {
-        r.error = "AllocationFailureError";
-        return r;
-    }
-    memcpy(result, start, trimmed_len);
-    result[trimmed_len] = '\0';
-    r.value = result;
-    return r;
+    return opal_text_copy(start, (size_t)(end - start));
 }
 
 FsStringResult string_take_prefix(const char* value, int64_t count) {

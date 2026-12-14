@@ -15,7 +15,8 @@ pub(super) fn declare_helper<'ctx>(
     codegen: &CodegenContext<'ctx>,
     helper: &crate::standard_helpers::Helper,
 ) -> FunctionValue<'ctx> {
-    use crate::type_system::types::CoreType;
+    use crate::standard_helpers::Kind;
+    use inkwell::types::{BasicType, BasicTypeEnum};
     let ctx = codegen.context;
     let module = &codegen.module;
     let native_name = alloc::format!("opal_std_{}", helper.name);
@@ -24,21 +25,24 @@ pub(super) fn declare_helper<'ctx>(
         return function;
     }
     let pointer = ctx.i8_type().ptr_type(AddressSpace::default());
+    let abi = |kind| -> BasicTypeEnum<'ctx> {
+        match kind {
+            Kind::Boolean => ctx.bool_type().into(), // C _Bool, also for callbacks.
+            Kind::Int64 => ctx.i64_type().into(),
+            Kind::Text | Kind::Strings => pointer.into(),
+        }
+    };
     let inputs: alloc::vec::Vec<_> = helper
         .inputs
         .iter()
-        .map(|input| match *input {
-            CoreType::Int64 => ctx.i64_type().into(),
-            _ => pointer.into(),
-        })
+        .map(|input| abi(*input).into())
         .collect();
-    // C _Bool returns i1, including indirect calls through array callbacks.
-    let result = if helper.result == CoreType::Boolean {
-        ctx.bool_type()
-    } else {
-        ctx.i64_type()
-    };
-    module.add_function(name, result.fn_type(&inputs, false), None)
+    let result = abi(helper.result);
+    if helper.errors.is_empty() {
+        return module.add_function(name, result.fn_type(&inputs, false), None);
+    }
+    let outcome = ctx.struct_type(&[result, pointer.into()], false);
+    declare_fs_result_function(codegen, name, outcome, &inputs)
 }
 
 pub(super) const STRING_STDLIB_NAMES: &[&str] = &[

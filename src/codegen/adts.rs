@@ -261,25 +261,31 @@ pub fn codegen_field_access_expression<'context>(
     });
     let owned =
         result_ownership(codegen_context, env, object, &object_core_type) == Ownership::Owned;
-    if matches!(object_core_type, CoreType::Array(_)) && member.as_str() == "length" {
-        let array_value = codegen_expression(
+    if matches!(object_core_type, CoreType::Array(_) | CoreType::String)
+        && member.as_str() == "length"
+    {
+        let receiver = codegen_expression(
             codegen_context,
             env,
             object.as_ref(),
             Some(&object_core_type),
         )?
         .into_pointer_value();
-        let length_value =
-            load_array_length_from_value(codegen_context, env, array_value, "array.length.expr")?;
+        let length_value = if object_core_type == CoreType::String {
+            string_length_value(codegen_context, receiver.into())?
+        } else {
+            load_array_length_from_value(codegen_context, env, receiver, "array.length.expr")?
+                .as_basic_value_enum()
+        };
         if owned {
             release_binding_value_if_needed(
                 codegen_context,
                 &object_core_type,
-                array_value.into(),
+                receiver.into(),
                 "temporary length receiver",
             )?;
         }
-        return Ok(length_value.as_basic_value_enum());
+        return Ok(length_value);
     }
     let object_value = codegen_expression(codegen_context, env, object.as_ref(), None)?;
     let field_index = product_field_index_for_core_type(env, &object_core_type, member.as_str())
@@ -368,6 +374,22 @@ pub fn codegen_field_access_expression<'context>(
     Ok(field)
 }
 
+/// Read the scalar length of either an evaluated temporary or a binding.
+fn string_length_value<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    receiver: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let function = crate::codegen::functions_stdlib::declare_stdlib_function(ctx, "string_length")
+        .ok_or_else(|| CodegenError::new(String::from("string_length declaration missing")))?;
+    ctx.builder
+        .build_call(function, &[receiver.into()], "string.length")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| {
+            CodegenError::new(String::from("string_length should return an int64 value"))
+        })
+}
+
 #[doc = "Lower intrinsic member access forms that are backed by runtime functions."]
 #[expect(
     clippy::needless_borrowed_reference,
@@ -409,25 +431,10 @@ fn codegen_intrinsic_member_access<'context>(
     }
 
     if binding.core_type == CoreType::String && member_name == "length" {
-        let runtime_function = crate::codegen::functions_stdlib::declare_stdlib_function(
-            codegen_context,
-            "string_length",
-        )
-        .ok_or_else(|| CodegenError::new(String::from("string_length declaration missing")))?;
-        let receiver_value = codegen_context
+        let receiver = codegen_context
             .builder
             .build_load(binding.alloca, &env.next_name("string.length.receiver"))?;
-        let call_site = codegen_context.builder.build_call(
-            runtime_function,
-            &[receiver_value.into()],
-            &env.next_name("string.length.call"),
-        )?;
-        let Some(length_value) = call_site.try_as_basic_value().basic() else {
-            return Err(CodegenError::new(String::from(
-                "string_length should return an int64 value",
-            )));
-        };
-        return Ok(Some(length_value));
+        return string_length_value(codegen_context, receiver).map(Some);
     }
 
     if matches!(binding.core_type, CoreType::Array(_)) && member_name == "length" {

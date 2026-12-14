@@ -254,21 +254,13 @@ impl TypeChecker {
             return Err(Self::non_error_expression_type_error(context, expr.span()));
         }
 
-        let previous_propagate_context = self.context.in_propagate_context;
-        let previous_guard_subject_context = self.context.in_guard_subject_context;
-        match context {
-            FallibleExpressionContext::Propagate => self.context.in_propagate_context = true,
-            FallibleExpressionContext::Guard => self.context.in_guard_subject_context = true,
-        }
-        let resolved = self.resolve_call_type(
+        let resolved = self.resolve_call_with_handling(
             callee.as_ref(),
             generic_args.as_deref(),
             args.as_slice(),
             *span,
-        );
-        self.context.in_propagate_context = previous_propagate_context;
-        self.context.in_guard_subject_context = previous_guard_subject_context;
-        let resolved = resolved?;
+            true,
+        )?;
 
         Ok(FallibleCallShape {
             success_types: resolved.return_types,

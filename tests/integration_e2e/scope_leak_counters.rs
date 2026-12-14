@@ -253,6 +253,16 @@ fn run_scope_leak_test_case(test_name: &str, fixture_name: &str, source: &str) {
 
 #[test]
 #[serial(fs)]
+fn scope_leak_nested_transforms() {
+    let source = "import string_split, string_join, string_repeat from standard\n##\n  Description: Release owned arrays and temporary strings after a join.\n##\nentry main = f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError, StringNegativeCountError, IndexOutOfBoundsError =>\n    let first = propagate (propagate string_split('abc,d', ',')).at(0)\n    print(first)\n    let size = (propagate string_repeat('a', 3)).length\n    print(size)\n    let text = propagate string_join(propagate string_split(propagate string_repeat('x,', 4), ','), '|')\n    print(text)\n    return void\n";
+    run_scope_leak_test_case(
+        "scope_leak_nested_transforms",
+        "scope_leak_nested_transforms",
+        source,
+    );
+}
+
+#[test]
 fn scope_leak_block_exit() {
     let source = "
 import string_join from standard

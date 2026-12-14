@@ -770,6 +770,16 @@ fn is_identifier_backed_index_assignment_target(object: &Expr) -> bool {
 
 pub fn infer_expression_core_type(env: &CodegenEnv<'_>, expr: &Expr) -> Option<CoreType> {
     match *expr {
+        Expr::Parenthesized { ref expr, .. } | Expr::Propagate { call: ref expr, .. } => {
+            infer_expression_core_type(env, expr)
+        }
+        Expr::Call { ref callee, .. } => {
+            let Expr::Identifier { ref name, .. } = **callee else {
+                return None;
+            };
+            let native = env.imported_functions.get(name)?;
+            crate::standard_helpers::lookup_native(native).map(|helper| helper.result.core())
+        }
         Expr::Identifier { ref name, .. } => env
             .variables
             .get(name.as_str())
