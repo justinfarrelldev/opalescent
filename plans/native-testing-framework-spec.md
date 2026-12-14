@@ -2177,4 +2177,4 @@ Verify these against the implementation checkout:
   <https://github.com/justinfarrelldev/opalescent/blob/main/test-projects/terminal-simple-editor/src/main.op>
 
 - Terminal testing proposal:
-  <https://github.com/justinfarrelldev/opalescent/blob/main/stdlib-proposals/terminal-session-input/TESTING.md>
+  [Terminal session testing](../docs/design/stdlib-proposals/terminal-session-input/TESTING.md)

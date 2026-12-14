@@ -1,7 +1,7 @@
 //! Dedicated `Bytes` type for the Opalescent standard library.
 //!
 //! This module is the Rust-side implementation of the `Bytes` type proposal from
-//! `stdlib-proposals/byte-buffer-type/dedicated-bytes-type/`. It provides a
+//! `docs/design/stdlib-proposals/byte-buffer-type/dedicated-bytes-type/`. It provides a
 //! struct-backed byte buffer that wraps an owned `Vec<u8>` with a dedicated,
 //! semantically clear API for binary data — concatenation, slicing, and hex
 //! encoding/decoding.

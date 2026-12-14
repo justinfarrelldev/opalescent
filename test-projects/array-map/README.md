@@ -1,3 +1,3 @@
 # array-map
 
-Red integration fixture for array map behavior.
+Integration fixture for array map behavior.

@@ -52,7 +52,7 @@ fn help_text(topic: Option<&str>) -> String {
             out.push_str("opal pkg <command>\n\nPlanned commands (not yet implemented):\n  init <name>              Initialise a new project manifest\n  add <pkg> <version>      Add a dependency\n  remove <pkg>             Remove a dependency\n  install                  Install all declared dependencies\n  publish                  Publish the package to the registry\n");
         }
         Some("fmt") => {
-            out.push_str("opal fmt [--check] [--config <path>] [--output <path>] <file>\nopal fmt --project [path] [--check] [--config <path>]\n\nFormat Opalescent source files.\n  --check     Exit with error if any file would change (CI mode)\n  --config    Path to opal-fmt.toml configuration file\n  --project   Format every .op file under a project directory (default: .)\n");
+            out.push_str("opal fmt [--check | --output <path>] [--config <path>] <file>\nopal fmt --project [path] [--check] [--config <path>]\n\nFormat Opalescent source files.\n  --check     Exit with error if any file would change (CI mode)\n  --config    Path to opal-fmt.toml configuration file\n  --project   Format every .op file under a project directory (default: .)\n");
         }
         Some("lsp") => {
             out.push_str("opal lsp --stdio\n\nInitialize the experimental server and exit (no request loop yet).\n");

@@ -12,6 +12,12 @@ runtime/*.o
 # Local assistant/tool metadata
 .serena
 .sisyphus/
+/.claude/
+/.vscode/settings.json
+/worktrees/
 
 # Test-project build output
-/test-projects/**/target/*
+/test-projects/**/target/
+/test-projects/**/*.o
+/test-projects/terminal-simple-editor/workspace/*
+!/test-projects/terminal-simple-editor/workspace/.gitkeep

@@ -1,6 +1,6 @@
 # Small database checklist
 
-Contract: [`db-test-project.md`](../../db-test-project.md). This checklist tracks progress; it does not change the contract.
+Contract: [`docs/history/db-test-project.md`](../../docs/history/db-test-project.md). This checklist tracks progress; it does not change the contract.
 
 - [x] Investigate the starting revision, language/runtime surfaces, and reference projects.
 - [x] Start the application README and root observations log.

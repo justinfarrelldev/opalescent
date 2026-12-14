@@ -1,3 +1,3 @@
 # array-filter
 
-Red integration fixture for array filter behavior.
+Integration fixture for array filter behavior.

@@ -25,25 +25,26 @@ pub(super) const TERMINAL_CHORDS_MODULE_PATH: &str = "standard.terminal.chords";
 pub(super) const TERMINAL_TESTING_MODULE_PATH: &str = "standard.testing.terminal";
 
 /// Exact source path for selected terminal-session declarations.
-pub(super) const TYPED_EVENT_SESSION_TYPES_PATH: &str =
-    "stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op";
+pub(super) const TYPED_EVENT_SESSION_TYPES_PATH: &str = "docs/design/stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op";
 /// Exact source path for selected terminal chord declarations.
 pub(super) const TERMINAL_CHORDS_TYPES_PATH: &str =
-    "stdlib-proposals/terminal-session-input/terminal_chords.types.op";
+    "docs/design/stdlib-proposals/terminal-session-input/terminal_chords.types.op";
 /// Exact source path for test-only terminal declarations.
 pub(super) const TERMINAL_TESTING_TYPES_PATH: &str =
-    "stdlib-proposals/terminal-session-input/terminal_testing.types.op";
+    "docs/design/stdlib-proposals/terminal-session-input/terminal_testing.types.op";
 
 /// Authoritative selected terminal-session declaration source.
 const TYPED_EVENT_SESSION_TYPES_SOURCE: &str = include_str!(
-    "../../../stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op"
+    "../../../docs/design/stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op"
 );
 /// Authoritative terminal chord declaration source.
-const TERMINAL_CHORDS_TYPES_SOURCE: &str =
-    include_str!("../../../stdlib-proposals/terminal-session-input/terminal_chords.types.op");
+const TERMINAL_CHORDS_TYPES_SOURCE: &str = include_str!(
+    "../../../docs/design/stdlib-proposals/terminal-session-input/terminal_chords.types.op"
+);
 /// Authoritative test-only terminal declaration source.
-const TERMINAL_TESTING_TYPES_SOURCE: &str =
-    include_str!("../../../stdlib-proposals/terminal-session-input/terminal_testing.types.op");
+const TERMINAL_TESTING_TYPES_SOURCE: &str = include_str!(
+    "../../../docs/design/stdlib-proposals/terminal-session-input/terminal_testing.types.op"
+);
 
 /// Register proposal declaration interfaces without opening production terminal imports.
 pub(super) fn register_terminal_proposal_modules(resolver: &mut ModuleResolver) {

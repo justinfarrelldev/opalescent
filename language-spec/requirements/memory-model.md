@@ -17,6 +17,8 @@ Second-class references in Opalescent provide a way to borrow data without takin
 - `ref x: T` — A read-only (immutable) borrow of a value.
 - `mutable ref x: T` — A mutable borrow of a value.
 
+Repeat the borrow mode at the call site: `count(ref values)` or `increment(mutable ref number)`. The latter requires a mutable binding. See [the working example](../../test-projects/perceus-borrowed-parameters/src/main.op).
+
 Second-class references are restricted to function parameters. They **cannot** appear in:
 - `let` bindings (locals)
 - Return types
@@ -46,7 +48,7 @@ Reference counting is used for heap-allocated types:
 
 Primitives (e.g., `int32`, `float64`, `boolean`) are stored inline and are **not** RC-managed.
 
-For public language semantics, ordinary `string` values are owned values. Function parameters of type `string` are owned unless declared as `ref string`; returning a string transfers an owned value to the caller; product fields, variant payloads, field reads, and string arrays retain, transfer, or release string storage at compiler-managed ownership boundaries. String literals have static lifetime and must not be released as heap allocations.
+For public language semantics, ordinary `string` values are owned values. Function parameters of type `string` are owned unless declared with a borrow such as `ref text: string`; returning a string transfers an owned value to the caller; product fields, variant payloads, field reads, and string arrays retain, transfer, or release string storage at compiler-managed ownership boundaries. String literals have static lifetime and must not be released as heap allocations.
 
 Fallible string access still yields a `string` on success. `value.at(0)` and `value.at(value.length - 1)` produce one-scalar strings, using zero-based Unicode scalar positions. This model does not add a public `char` or `rune` type, and out-of-bounds access surfaces `IndexOutOfBoundsError` for callers to handle with `guard` or `propagate`. The additive string helpers (`string_find_index_or`, `string_find_last_index_of_text`, `string_take_prefix`, `string_take_suffix`, and `string_extract_range`) follow the same scalar-position contract.
 

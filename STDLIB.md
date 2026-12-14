@@ -1,6 +1,6 @@
 # Opalescent Standard Library
 
-This is the user-facing reference for functions imported from `standard` plus the runtime helpers that the compiler may lower to internally. Every public entry below includes what the function does, not just its name.
+Most functions come from `standard`. Use `standard.errors` for [error sets](#named-error-sets), `standard.numeric` for [checked conversions](#checked-numeric-conversions), `math` for [random integers](#random-integer-helpers), and `process` for [environment and path queries](#process-module). See also [terminal sessions](#terminal-sessioninput-apis) and [native test helpers](#native-testing-helpers-test-artifacts-only).
 
 ## Compatibility notes
 
@@ -17,7 +17,7 @@ The authoritative implementation is split across:
 - `src/type_system/module_resolver/` for language-level signatures and error types.
 - `src/codegen/functions_stdlib.rs` for runtime symbol declarations and import resolution.
 - `runtime/*.c` for many generated-program runtime helpers.
-- `stdlib/prelude.op` for documentation-oriented signatures.
+- [The numeric conversion table](src/numeric_conversions.rs) for supported source/destination pairs.
 
 Names ending in `_sync` are blocking operations. If a signature has `errors ...`, call it with `propagate` or `guard`.
 
@@ -25,6 +25,9 @@ Names ending in `_sync` are blocking operations. If a signature has `errors ...`
 import path_from, read_text_sync from standard
 import type FilesystemTextReadErrors from standard.errors
 
+##
+  Description: Read and display the local README file.
+##
 entry main = f(args: string[]): void errors FilesystemTextReadErrors =>
     let path = path_from('README.md')
     let text = propagate read_text_sync(path)
@@ -125,7 +128,7 @@ let port = propagate int32_to_uint16(configured_port)
 let count = propagate float64_to_int32(42.0)
 ```
 
-Use these helpers when runtime narrowing or signedness/float conversion could fail. Statically safe widening casts can still use `as`.
+Other examples include `int32_to_int16` and `float64_to_float32`. Use these helpers when runtime narrowing or signedness/float conversion could fail. Statically safe widening casts can still use `as`.
 
 ## Converting values to strings
 
@@ -312,23 +315,15 @@ Finishes the builder and returns the accumulated string. Calling push or finish 
 ## Random integer helpers
 
 ```opal
-import random_int8, random_int16, random_int32, random_int64,
-    random_uint8, random_uint16, random_uint32, random_uint64
-from math
+import random_int32, random_int64 from math
 ```
 
-These return a pseudo-random value in the requested inclusive range. The type-specific runtime helpers exist for code generation; the language-facing surface is still being refined, so prefer examples already present in tests.
+These return a pseudo-random value in the requested inclusive range. Only these two random integer functions are exported by `math`. Other runtime widths aren't imports. `sqrt`, `abs`, `sin` and `cos` have type signatures but aren't lowered as `math` imports by native code generation.
 
 | Function | Description |
 |---|---|
-| `random_int8(min: int8, max: int8): int8` | Returns a pseudo-random signed 8-bit integer between `min` and `max`. |
-| `random_int16(min: int16, max: int16): int16` | Returns a pseudo-random signed 16-bit integer between `min` and `max`. |
 | `random_int32(min: int32, max: int32): int32` | Returns a pseudo-random signed 32-bit integer between `min` and `max`. |
 | `random_int64(min: int64, max: int64): int64` | Returns a pseudo-random signed 64-bit integer between `min` and `max`. |
-| `random_uint8(min: uint8, max: uint8): uint8` | Returns a pseudo-random unsigned 8-bit integer between `min` and `max`. |
-| `random_uint16(min: uint16, max: uint16): uint16` | Returns a pseudo-random unsigned 16-bit integer between `min` and `max`. |
-| `random_uint32(min: uint32, max: uint32): uint32` | Returns a pseudo-random unsigned 32-bit integer between `min` and `max`. |
-| `random_uint64(min: uint64, max: uint64): uint64` | Returns a pseudo-random unsigned 64-bit integer between `min` and `max`. |
 
 ```opal
 let roll = random_int32(1, 6)
@@ -338,7 +333,7 @@ print('roll: {roll}')
 ## Arrays and collections
 
 ```opal
-import array_length, array_filled, reserve, clear from standard
+import append, array_length, array_filled, reserve, clear from standard
 ```
 
 Most users should prefer source-level array syntax and member operations. These helpers exist for lowering and library-style array construction.
@@ -351,6 +346,10 @@ Most users should prefer source-level array syntax and member operations. These 
 let values: int32[] = [1, 2, 3]
 print(values.length)
 ```
+
+### `append<T>(array: T[], value: T): T[]`
+
+Returns a new array with the extra element at the end. The original value remains usable. For in-place growth of a mutable binding, use `.push(value)`. See [arrays and nested rows](docs/arrays.md).
 
 ### `array_filled<T>(count: int64, value: T): T[]`
 
@@ -720,11 +719,13 @@ The Game of Life project uses this family to redraw the terminal. See `test-proj
 
 ## Terminal session/input APIs
 
+Import session functions from `standard.terminal`, chord handling from `standard.terminal.chords` and cancellation helpers such as `cancellation_source_new` and `cancellation_token` from `standard.system`. The [terminal editor](test-projects/terminal-simple-editor/src/main.op) shows how these work together. For scripted events see the [fake backend fixture](test-projects/terminal-generated-fake-backend/src/main.op).
+
 The selected terminal session/input v1 is the `typed-event-session` proposal. The current branch implements the Rust runtime/stdlib model for owning the process interactive standard-input/raw-output terminal pair through a coordinator, exposing typed `TerminalInputEvent` values, requiring explicit `TrustedTerminalOutput` or `SafeTerminalDiagnosticOutput` for session writes, and rejecting legacy standard I/O while a session owns the terminal. Generated Opalescent programs lower session open/read/write/flush/close, size/capability queries, high-level rendering helpers (`terminal_session_clear_screen_sync`, `terminal_session_move_cursor_sync`, `terminal_session_draw_rows_sync`, `terminal_session_bell_sync`, cursor visibility, and cursor shape), pause/resume, deterministic fake-backend scripted events, diagnostic write/format declarations, and the editor-relevant chord-router subset. Production generated fixtures do not yet construct structured `TerminalDiagnostic` objects; current diagnostic fixture coverage is declarations/status coverage. Generated production terminal opening no longer requires `OPAL_TERMINAL_FAKE_BACKEND=1`; setting that variable opts into deterministic test events. There is intentionally no `terminal_session_output_terminal` or `AcquireOutputTerminal` API.
 
 Supported implementation surfaces include selected session lifecycle, one-event reads, pause/resume workflow, Linux and Windows backend contracts, safe diagnostic output/write declarations, deterministic fake backend support, and the companion terminal chord router under `standard.terminal.chords`. Windows process-control remains unavailable and returns the unsupported-host contract from the process-control prerequisite; it is not synthesized as terminal input.
 
-Historical alternatives such as portable input packet streams or batched event pumps remain archived proposal records only. Use the selected declarations in `stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op` and `terminal_chords.types.op` as the source of truth.
+Historical alternatives such as portable input packet streams or batched event pumps remain archived proposal records only. Use the selected declarations in `docs/design/stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op` and `terminal_chords.types.op` as the source of truth.
 
 ## Time APIs
 
@@ -814,7 +815,7 @@ Returns whether the environment variable `name` exists.
 
 Immediately terminates the current process with the given exit code.
 
-**Footgun:** This function currently returns `void` but should be treated as if it never returns. It will eventually return a `never` type once supported by the language. Portable shell-facing exit codes should be low nonnegative values (e.g., `42`).
+**Footgun:** This function currently returns `void` but should be treated as if it never returns. Portable shell-facing exit codes should be low nonnegative values (e.g., `42`).
 
 ```opal
 exit_process(42)
@@ -840,6 +841,8 @@ These names appear in the compiler/runtime registry but are not normal user-faci
 Function signatures above deliberately list the precise leaf errors their implementation can emit. Named error sets in `standard.errors` are compatibility-preserving aliases: a set may be used in an `errors` clause to cover exactly its listed leaves, without changing the function's emitted leaf set.
 
 Every individual leaf remains valid. For example, `errors HexDecodeError` is still accepted even though `BytesErrors` covers `HexDecodeError` and `SliceRangeError`. Singleton sets such as `ParseErrors` and `IndexAccessErrors` are available for consistency, but the linter does not force them over direct leaf spelling.
+
+The table highlights common sets. The [compiler registry](src/type_system/error_families/data.rs) lists every canonical set, its members, warning eligibility and compatibility aliases, including more specific filesystem, terminal and process-control groups.
 
 | Canonical set | Exact leaf members | Suggestion warning |
 |---|---|---:|
@@ -868,6 +871,7 @@ Every individual leaf remains valid. For example, `errors HexDecodeError` is sti
 A complete explicit leaf list may produce a non-fatal warning that suggests the applicable set. This is guidance only: it never rewrites source, never rejects a declaration, and never turns a valid manual leaf declaration into an error. Compatibility aliases using older singular names remain importable but are not preferred in new code.
 
 ```opal
+import bytes_from_hex from standard
 import type BytesErrors from standard.errors
 
 let decode = f(text: string): Bytes errors BytesErrors =>
@@ -904,4 +908,4 @@ The following are proposal areas, not finished public APIs:
 - Property testing and snapshot-testing extensions beyond the implemented native scenario/World framework
 - Expanded time/date APIs
 
-See `stdlib-proposals/` for design drafts.
+See `docs/design/stdlib-proposals/` for design drafts.

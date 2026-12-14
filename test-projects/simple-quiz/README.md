@@ -1,10 +1,10 @@
 # simple-quiz
 
-An end-to-end test project for the Opalescent compiler. This project implements an interactive number-guessing quiz to verify function imports, string interpolation, mutable variables, while loops, and the `is` operator for equality comparisons.
+An interactive guessing game. In [main.op](src/main.op), `guard` retries a failed number conversion, `break` returns two labeled values from the loop, and `is` compares the guess with the answer.
 
 ## Setup
 
-You need the `opal` binary on your PATH. See [CONTRIBUTING.md](../../CONTRIBUTING.md) for full setup instructions.
+Use the `opal` alias or the full path to the `opalescent` binary. See [CONTRIBUTING.md](../../CONTRIBUTING.md) for full setup instructions.
 
 ## How to run
 

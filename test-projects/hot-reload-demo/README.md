@@ -1,9 +1,5 @@
-# hot-reload-demo
+# Greeting module
 
-A minimal Opalescent project demonstrating module hot-reloading. The `greeting` module exports a `greet()` function that can be hot-swapped at runtime without restarting the host process.
+Run `opal run` in this directory. The entry point in [main.op](src/main.op) imports `greet` from [greeting.op](src/greeting.op) and prints `Hello from hot-reload-demo`.
 
-## How to compile and run
-
-```bash
-opal src/greeting.op
-```
+This is an input for hot-reload experiments, not a live reload host. Edit the greeting and run the command again to see the change. See the [hot-reload tests](../../tests/hot_reload_integration.rs) for the host behavior.

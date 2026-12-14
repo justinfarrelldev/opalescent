@@ -45,8 +45,9 @@ fn fs_read_text_lines_fixture_showcase() {
             return;
         };
 
-        let output_result = run_binary_output_with_timeout(
+        let output_result = run_binary_in_dir_output_with_timeout(
             &binary_path,
+            &project_dir,
             std::time::Duration::from_secs(10),
             "compiled binary",
         );

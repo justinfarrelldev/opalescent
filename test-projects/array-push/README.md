@@ -1,3 +1,3 @@
 # array-push
 
-Red integration fixture for array push behavior.
+Integration fixture for array push behavior.

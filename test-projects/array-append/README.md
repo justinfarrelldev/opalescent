@@ -1,3 +1,3 @@
 # array-append
 
-Red integration fixture for array append behavior.
+Integration fixture for array append behavior.

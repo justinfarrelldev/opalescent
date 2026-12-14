@@ -1,3 +1,3 @@
 # array-reduce
 
-Red integration fixture for array reduce behavior.
+Integration fixture for array reduce behavior.

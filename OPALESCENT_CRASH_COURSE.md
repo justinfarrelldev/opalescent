@@ -2,7 +2,7 @@
 
 This guide teaches Opalescent from the ground up. You do not need to know programming language theory. If you already write compilers or typed languages, skim the first sections and use the rest as a syntax-and-footguns reference.
 
-Opalescent is early software. Prefer examples that already exist under `test-projects/`; those examples are used by the repository's tests and are more reliable than invented snippets.
+Opalescent is early software. Use the [runnable examples](test-projects/README.md) alongside this guide. Blocks with an `entry main` are whole programs. Other snippets show just the declarations or statements under discussion.
 
 ## Fast path for experienced readers
 
@@ -25,7 +25,7 @@ Key ideas:
 - Blocks are indentation-sensitive. Match the style the formatter emits; do not rely on a fixed manual rule such as "always four spaces".
 - Strings use single quotes and support interpolation with `{expression}`.
 - Fallible functions declare `errors ...` (often with named error sets) and callers use `propagate` or `guard`.
-- Standard-library functions are imported from `standard`.
+- Most library functions come from `standard`; others use modules such as `math`, `process` and `standard.numeric`.
 
 A minimal working project is `test-projects/hello-world/`.
 
@@ -42,7 +42,7 @@ The language is designed around a few habits:
 
 ## 2. Build the compiler and set up `opal`
 
-Build the compiler from the repository root:
+After [installing the dependencies](CONTRIBUTING.md#setup), build the compiler from the repository root. This guide uses a release build; the [quick start](README.md#try-it-locally) uses the faster debug build.
 
 ```bash
 export LLVM_SYS_140_PREFIX=/usr/lib/llvm-14
@@ -78,8 +78,7 @@ opal check test-projects/hello-world/src/main.op
 To avoid typing `src/main.op`, run from a project directory that has `opal.toml`:
 
 ```bash
-cd test-projects/hello-world
-opal run
+(cd test-projects/hello-world && opal run)
 ```
 
 `opal run` and `opal build` use the current project's `opal.toml` and `src/main.op`.
@@ -89,6 +88,9 @@ opal run
 The hello-world source shape is:
 
 ```opal
+##
+  Description: Print a greeting with an interpolated name.
+##
 entry main = f(args: string[]): void =>
     let world = 'world'
     print('Hello {world}')
@@ -112,7 +114,7 @@ Single-line comments start with `#`.
 let answer = 42
 ```
 
-Public functions and examples usually use doc blocks:
+Public functions, including `entry main`, require a `##` documentation block of at least 30 characters. You can also document private helpers:
 
 ```opal
 ##
@@ -282,6 +284,9 @@ The working ordinary fixture is `test-projects/multiple-returns-basic/src/main.o
 Every runnable program has one entry point:
 
 ```opal
+##
+  Description: Announce that the program has started.
+##
 entry main = f(args: string[]): void =>
     print('program started')
     return void
@@ -327,7 +332,7 @@ if answer is 42:
     print('correct')
 ```
 
-> **`is` means equality, not type identity.** If you come from Python, `is` checks whether two values are equal, the same role that `==` plays in most languages. It does not check whether two variables refer to the same object in memory, and it has nothing to do with type testing. Use `is` anywhere you would write `==` in another language.
+> For ordinary values, `is` compares values, not object identity. Unlike Python's `is`, it does not ask whether the two names refer to the same object. For sum types it can also check a variant (section 16).
 
 Boolean combinations use words:
 
@@ -434,7 +439,7 @@ Important caveats:
 
 - `.types.op` files may contain type declarations and type imports, not values or functions. Putting `let` in a `.types.op` file triggers `TypeError::NonTypeDeclarationInTypesFile`.
 - Regular `.op` files should not declare types. Doing so triggers `TypeError::TypeDeclarationOutsideTypesFile`.
-- Imported `.types.op` names are not yet reliable in every function-signature position. This is expected to be supported eventually, but for now follow working fixture patterns and keep signatures near the defining type module when possible.
+- Use `opal check --project` from the project directory to check imported types across files.
 
 ## 15. Sum types and enums
 
@@ -463,16 +468,16 @@ public type Direction:
     West
 ```
 
-## 16. ADT checks and `match` caution
+## 16. Checking a variant
 
-The tested fixtures use `is` checks when branching on simple values and constructor results:
+Use `is` to check which variant a value holds. For instance, a terminal application can tell a paste from typed text:
 
 ```opal
-if cell_at(board, width, height, x, y) is alive_cell():
-    return 1
+if event is TerminalInputEvent.Paste:
+    print('paste received')
 ```
 
-Top-level proposal documents discuss richer `match` forms, and the compiler has parser/type-checker work in this area, but the beginner fixtures audited for this guide do not provide a copy-pasteable `match` control-flow example. Until a passing fixture is added, do not treat proposal `match` snippets as public tutorial syntax.
+See [the input event example](test-projects/terminal-paste-quarantine/src/main.op) for the surrounding code. Use `if` and `is`, not a `match` statement.
 
 ## 17. Imports
 
@@ -605,12 +610,15 @@ Because decoding and slicing can fail, use `guard` or `propagate` with those ope
 
 ## 22. Filesystem example
 
-This simplified version of the markdown roundtrip fixture reads lines, joins them, writes output, and verifies the result:
+This simplified version of the markdown roundtrip fixture reads lines, joins them, writes output, and prints the result. Run it in a scratch directory containing `input.md`; it overwrites `output.md`.
 
 ```opal
 import path_from, read_lines_sync, read_text_sync, write_text_sync, string_join from standard
 import type AllocationErrors, FilesystemOverwriteErrors, FilesystemTextReadErrors from standard.errors
 
+##
+  Description: Copy the lines of input.md to output.md.
+##
 entry main = f(args: string[]): void errors FilesystemTextReadErrors, FilesystemOverwriteErrors, AllocationErrors =>
     let input_path = path_from('input.md')
     let output_path = path_from('output.md')
@@ -685,7 +693,7 @@ and running individual cases.
 - Set `LLVM_SYS_140_PREFIX` before building.
 - Run from a directory containing `opal.toml` if you want `opal run` without a file path.
 - Keep type declarations in `.types.op` files and values/functions in `.op` files.
-- Type imports from `.types.op` modules work in common fixture patterns, but using imported type names in every signature position is still incomplete.
+- Use `import type` and include `.types` in the path for a local types file.
 - Do not rely on `opal pkg`; command help exists, but execution is not implemented yet.
 - Proposal directories are not finished APIs.
 - The formatter is still under development. Use it, but review its output and prefer tested fixtures when behavior is unclear.

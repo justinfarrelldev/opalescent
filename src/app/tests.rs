@@ -46,7 +46,7 @@ fn help_pkg_shows_all_subcommands() {
 #[test]
 fn help_fmt_shows_all_flags() {
     let help = help_text(Some("fmt"));
-    assert!(help.contains("--check"));
+    assert!(help.contains("[--check | --output <path>]"));
     assert!(help.contains("--config"));
     assert!(help.contains("--project"));
 }

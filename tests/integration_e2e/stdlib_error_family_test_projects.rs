@@ -125,7 +125,7 @@ const REMEDIATED_FIXTURES: &[Fixture] = &[
         leaves: "InvalidPathError, PermissionDeniedError",
     },
     Fixture {
-        source: "test-projects/saferm/src/main_backup.op",
+        source: "test-projects/saferm/src/move_regression.op",
         family: "FilesystemPathErrors",
         leaves: "InvalidPathError, PermissionDeniedError",
     },

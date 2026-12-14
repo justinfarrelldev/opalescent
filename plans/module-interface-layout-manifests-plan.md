@@ -2,7 +2,7 @@
 
 ## Goal
 
-Implement `language-proposals/user-defined-adts-cross-module/module-interface-layout-manifests/proposal.md` so public user-defined ADT layout metadata is exported through module interfaces and consumed by downstream type checking/codegen, including transitive imports.
+Implement `docs/design/language-proposals/user-defined-adts-cross-module/module-interface-layout-manifests/proposal.md` so public user-defined ADT layout metadata is exported through module interfaces and consumed by downstream type checking/codegen, including transitive imports.
 
 ## Required behavior
 

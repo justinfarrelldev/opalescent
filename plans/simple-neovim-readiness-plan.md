@@ -15,21 +15,21 @@ Primary language and stdlib sources reviewed:
 - `OPALESCENT_CRASH_COURSE.md`
 - `STDLIB.md`
 - all files under `language-spec/`
-- `ARRAY_FEATURES.md`
+- `docs/arrays.md`
 - selected terminal-session proposal documents:
-  - `stdlib-proposals/terminal-session-input/COMPARISON.md`
-  - `stdlib-proposals/terminal-session-input/core-prerequisites.md`
-  - `stdlib-proposals/terminal-session-input/typed-event-session/proposal.md`
-  - `stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op`
-  - `stdlib-proposals/terminal-session-input/CHORDS.md`
-  - `stdlib-proposals/terminal-session-input/terminal_chords.types.op`
-  - `stdlib-proposals/terminal-session-input/TESTING.md`
-  - `stdlib-proposals/terminal-session-input/terminal_testing.types.op`
+  - `docs/design/stdlib-proposals/terminal-session-input/COMPARISON.md`
+  - `docs/design/stdlib-proposals/terminal-session-input/core-prerequisites.md`
+  - `docs/design/stdlib-proposals/terminal-session-input/typed-event-session/proposal.md`
+  - `docs/design/stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op`
+  - `docs/design/stdlib-proposals/terminal-session-input/CHORDS.md`
+  - `docs/design/stdlib-proposals/terminal-session-input/terminal_chords.types.op`
+  - `docs/design/stdlib-proposals/terminal-session-input/TESTING.md`
+  - `docs/design/stdlib-proposals/terminal-session-input/terminal_testing.types.op`
 - proposal workspace guidance:
-  - `stdlib-proposals/README.md`
-  - `stdlib-proposals/.template.proposal.md`
-  - `stdlib-proposals/.comparison-schema.md`
-  - `stdlib-proposals/.reference-patterns.md`
+  - `docs/design/stdlib-proposals/README.md`
+  - `docs/design/stdlib-proposals/.template.proposal.md`
+  - `docs/design/stdlib-proposals/.comparison-schema.md`
+  - `docs/design/stdlib-proposals/.reference-patterns.md`
 - relevant implementation status files:
   - `src/type_system/module_resolver/terminal_proposal_runtime_ready.rs`
   - `src/type_system/module_resolver/terminal_proposal_symbols.rs`
@@ -45,7 +45,7 @@ Primary language and stdlib sources reviewed:
   - `runtime/opal_terminal_model.c`
   - `runtime/opal_io.c`
   - `tests/integration_e2e/terminal_session_input_gated.rs`
-  - `.sisyphus/evidence/terminal-session-input-traceability.md`
+  - [Terminal session testing contract](../docs/design/stdlib-proposals/terminal-session-input/TESTING.md)
 
 Important current facts:
 
@@ -127,14 +127,14 @@ The first feasible target is not full Neovim. It is a tiny full-screen modal edi
 
 ## 3. Proposal work required before implementation
 
-Before implementing new public stdlib surface, draft the required stdlib proposals. Follow `stdlib-proposals/.template.proposal.md`, `stdlib-proposals/.comparison-schema.md`, and `stdlib-proposals/README.md` style rules.
+Before implementing new public stdlib surface, draft the required stdlib proposals. Follow `docs/design/stdlib-proposals/.template.proposal.md`, `docs/design/stdlib-proposals/.comparison-schema.md`, and `docs/design/stdlib-proposals/README.md` style rules.
 
 ### 3.1 Proposal A: session-owned terminal rendering helpers
 
 Create a new concern, for example:
 
 ```text
-stdlib-proposals/terminal-session-rendering/
+docs/design/stdlib-proposals/terminal-session-rendering/
     COMPARISON.md
     high-level-session-rendering/proposal.md
     high-level-session-rendering/terminal_rendering.types.op
@@ -189,7 +189,7 @@ Red fixtures required:
 Create a new concern, for example:
 
 ```text
-stdlib-proposals/string-editing-primitives/
+docs/design/stdlib-proposals/string-editing-primitives/
     COMPARISON.md
     scalar-range-functions/proposal.md
     scalar-range-functions/string_editing.op
@@ -238,7 +238,7 @@ Red fixtures required:
 Create a new concern, for example:
 
 ```text
-stdlib-proposals/terminal-text-layout/
+docs/design/stdlib-proposals/terminal-text-layout/
     COMPARISON.md
     scalar-width-baseline/proposal.md
     scalar-width-baseline/layout.op
@@ -281,7 +281,7 @@ Red fixtures required:
 Create or extend a collections concern, for example:
 
 ```text
-stdlib-proposals/collections-editing/
+docs/design/stdlib-proposals/collections-editing/
     COMPARISON.md
     method-style-array-editing/proposal.md
     method-style-array-editing/array_editing.op

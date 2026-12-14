@@ -7,7 +7,7 @@ An end-to-end test project for inferred `new Bytes` constructor typing. It verif
 Use the Opalescent compiler to compile and execute the program:
 
 ```bash
-opal src/main.op
+opal run src/main.op
 ```
 
 This will print `inferred syntax length: 0` to stdout.

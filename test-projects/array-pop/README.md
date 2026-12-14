@@ -1,3 +1,3 @@
 # array-pop
 
-Red integration fixture for array pop behavior.
+Integration fixture for array pop behavior.

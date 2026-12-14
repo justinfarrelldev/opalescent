@@ -72,11 +72,11 @@ pub(crate) mod native_standard_adapters;
 pub mod native_value_callbacks;
 #[doc = "LLVM optimization pass pipeline configuration."]
 pub mod optimization;
-pub(crate) mod stack_slots;
 #[doc = "RC runtime call emission for reference counting operations."]
 pub mod rc_emitter;
 mod reuse;
 pub mod scope_tracker;
+pub(crate) mod stack_slots;
 /// Statement lowering for LLVM backend.
 pub mod statements;
 #[doc = "Compiler-owned string ownership helper routines for LLVM lowering."]

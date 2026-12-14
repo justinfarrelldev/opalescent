@@ -1,8 +1,10 @@
 #[test]
 fn terminal_aggregate_proposal_traceability_mentions_private_runtime_contract() {
-    let chords = include_str!("../../stdlib-proposals/terminal-session-input/CHORDS.md");
-    let example =
-        include_str!("../../stdlib-proposals/terminal-session-input/configure_editor_chords.op");
+    let chords =
+        include_str!("../../docs/design/stdlib-proposals/terminal-session-input/CHORDS.md");
+    let example = include_str!(
+        "../../docs/design/stdlib-proposals/terminal-session-input/configure_editor_chords.op"
+    );
 
     assert!(
         chords.contains("transactional affine aggregate rule"),
