@@ -215,6 +215,12 @@ Alternatives:
 - [`harness-injected-fake-backend`](./terminal-generated-testing/harness-injected-fake-backend/)
 - [`deterministic-fixture-runner`](./terminal-generated-testing/deterministic-fixture-runner/)
 
+### 26. [everyday-helpers](./everyday-helpers/)
+Common text, string-array, byte and file-size operations.
+
+Alternatives:
+- [`standard-functions`](./everyday-helpers/standard-functions/proposal.md) (draft for review)
+
 ## Tier Recommendations
 
 Recommended “most idiomatic for Opalescent” choice per concern (explicit errors, verbose names, no exceptions, Perceus model):
@@ -246,6 +252,7 @@ Recommended “most idiomatic for Opalescent” choice per concern (explicit err
 | terminal-text-layout | `scalar-width-baseline` first, `unicode-grapheme-cell-width` later | ASCII/single-cell layout is the honest first-editor limit; grapheme cell width is required before broad Unicode correctness claims. |
 | collections-editing | `free-function-array-editing` first | Free functions are the smallest stable lowering surface; method aliases can follow once array method registration is consistently documented. |
 | terminal-generated-testing | `harness-injected-fake-backend` | Harness injection keeps test-only terminal authority out of production source while making terminal fixtures executable. |
+| everyday-helpers | `standard-functions` (draft) | Direct predicates avoid fallible slices; only file metadata access needs `_sync`. |
 
 ## How to Read a Proposal
 

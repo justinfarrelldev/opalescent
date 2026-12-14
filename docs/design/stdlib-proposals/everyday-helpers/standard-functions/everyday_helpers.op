@@ -1,0 +1,93 @@
+import string_starts_with, string_ends_with, string_contains, string_count from standard
+import string_find_last_index_or, string_is_ascii, string_is_ascii_letter from standard
+import string_is_ascii_digit, string_is_ascii_digits, string_equals_ignoring_ascii_case from standard
+import string_strip_prefix, string_strip_suffix, string_trim_leading_whitespace from standard
+import string_trim_trailing_whitespace, string_to_ascii_lowercase, string_to_ascii_uppercase from standard
+import string_split, string_split_whitespace, string_replace_all, string_repeat from standard
+import string_array_contains, string_array_find_index_or from standard
+
+# Check CFC policy keys without taking substrings.
+##
+  Description: Accept relative Rust keys without dot or empty segments.
+##
+let valid_key = f(name: string): boolean =>
+    let rooted = '/{name}'
+    if string_contains(rooted, '//') or string_contains(rooted, '/./'):
+        return false
+    return string_ends_with(name, '.rs') and not string_contains(rooted, '/../')
+
+##
+  Description: Recognize a continuation of an ASCII identifier.
+##
+let identifier_continuation = f(scalar: string): boolean =>
+    return scalar is '_' or string_is_ascii_letter(scalar) or string_is_ascii_digit(scalar)
+
+##
+  Description: Validate syntax only, not whether the version is supported.
+##
+let valid_version_syntax = f(line: string): boolean errors StringEmptyInputError, StringEmptySearchTextError, AllocationFailureError =>
+    if not string_starts_with(line, 'OPALDB '):
+        return false
+    let version = propagate string_strip_prefix(line, 'OPALDB ')
+    return string_is_ascii_digits(version)
+
+##
+  Description: Look up an ASCII command and display unknown commands.
+##
+let show_command = f(line: string, commands: string[]): void errors StringEmptyInputError, AllocationFailureError, IndexOutOfBoundsError =>
+    if line is '':
+        return void
+    let words = propagate string_split_whitespace(line)
+    if words.length is 0:
+        return void
+    let command = propagate words.at(0)
+    if not string_is_ascii(command):
+        print('Expected an ASCII command')
+        return void
+    if string_equals_ignoring_ascii_case(command, 'help'):
+        print('Available commands: help, show, quit')
+        return void
+    let key = propagate string_to_ascii_lowercase(command)
+    if not string_array_contains(commands, key):
+        let label = propagate string_to_ascii_uppercase(command)
+        print('Unknown command: {label}')
+    return void
+
+##
+  Description: Clean whitespace around a single assignment separator.
+##
+let show_setting = f(line: string): void errors StringEmptyInputError, AllocationFailureError, StringEmptySearchTextError, IndexOutOfBoundsError =>
+    if string_count(line, '=') is not 1:
+        return void
+    let parts = propagate string_split(line, '=')
+    let left = propagate parts.at(0)
+    let right = propagate parts.at(1)
+    let key = propagate string_trim_trailing_whitespace(left)
+    let value = propagate string_trim_leading_whitespace(right)
+    print('{key}: {value}')
+    return void
+
+##
+  Description: Render a Rust module path with a simple ASCII underline.
+##
+let print_module = f(filename: string): void errors StringEmptyInputError, AllocationFailureError, StringEmptySearchTextError, StringNegativeCountError =>
+    let stem = propagate string_strip_suffix(filename, '.rs')
+    if stem is '':
+        return void
+    let module_name = propagate string_replace_all(stem, '/', '::')
+    let underline = propagate string_repeat('-', module_name.length)
+    print(module_name)
+    print(underline)
+    return void
+
+##
+  Description: Locate the final directory separator if present.
+##
+let parent_separator = f(relative_path: string): int64 =>
+    return string_find_last_index_or(relative_path, '/', -1)
+
+##
+  Description: Find an exact filename override in a list of policy keys.
+##
+let override_index = f(keys: string[], filename: string): int64 =>
+    return string_array_find_index_or(keys, filename, -1)

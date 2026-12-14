@@ -1,0 +1,48 @@
+import bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_equals from standard
+import bytes_starts_with, bytes_ends_with, bytes_at, file_size_sync from standard
+
+# Inspect data before attempting to decode it as text.
+##
+  Description: Reject embedded zero bytes before reading policy text.
+##
+let valid_policy_bytes = f(data: Bytes): boolean =>
+    let nul: uint8 = 0
+    return not bytes_contains(data, nul)
+
+##
+  Description: Report the first and last newline offsets when present.
+##
+let show_newlines = f(data: Bytes): void =>
+    let lf: uint8 = 10
+    let missing: int64 = -1
+    let first = bytes_find_index_or(data, lf, missing)
+    if first is not missing:
+        let last = bytes_find_last_index_or(data, lf, missing)
+        print('First LF: {first}, last LF: {last}')
+    return void
+
+##
+  Description: Compare original and restored file contents directly.
+##
+let verify_roundtrip = f(original: Bytes, restored: Bytes): boolean =>
+    return bytes_equals(original, restored)
+
+##
+  Description: Check both boundaries, allowing them to overlap.
+##
+let boundaries_match = f(data: Bytes, header: Bytes, trailer: Bytes): boolean =>
+    return bytes_starts_with(data, header) and bytes_ends_with(data, trailer)
+
+##
+  Description: Read a version from the first byte of a binary record.
+##
+let version_byte = f(data: Bytes): uint8 errors IndexOutOfBoundsError =>
+    return propagate bytes_at(data, 0)
+
+##
+  Description: Display the observed file size without reading content.
+##
+let show_size = f(path: FilesystemPath): void errors FileNotFoundError, PermissionDeniedError, MetadataUnavailableError, InvalidPathError =>
+    let size = propagate file_size_sync(path)
+    print('Size: {size} bytes')
+    return void
