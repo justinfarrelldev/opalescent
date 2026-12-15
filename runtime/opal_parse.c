@@ -38,10 +38,14 @@ static char* skip_trailing_whitespace_parse(char* s) {
     return s;
 }
 
+char *opal_error_new(const char *variant_name);
+
+/* Multiple completed operations on the same thread can hold different
+ * failures. A single thread-local formatting buffer aliases all of them. */
 static const char* invalid_digit_error_parse(char ch) {
-    static OPAL_THREAD_LOCAL char msg[64];
+    char msg[64];
     snprintf(msg, sizeof(msg), "invalid digit '%c' in input", ch);
-    return msg;
+    return opal_error_new(msg);
 }
 
 ParseResultI8 string_to_int8(const char* s) {

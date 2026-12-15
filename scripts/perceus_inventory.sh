@@ -28,6 +28,8 @@ fi
 link() {
     "$cc" "${flags[@]}" -no-pie "$@" "$tmp/runtime.a" -ldl -o "$tmp/probe"
 }
+link "$fixtures/parse_identity.c"
+"${runner[@]}" "$tmp/probe"
 link "$fixtures/perceus_runtime.c"
 for mode in leaf strings builder observers; do "${runner[@]}" "$tmp/probe" "$mode"; done
 expect_failure() {
