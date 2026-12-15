@@ -4,11 +4,36 @@
 
 An async call describes work. `start` schedules it in the current scope. `await` obtains its result, starting it first if necessary. `threaded` marks a boundary across which only isolated work can pass. A promise is a single-use obligation to observe an outcome, **not a thread**.
 
-### One `print` for synchronous and asynchronous code
+### Console output without blocking the scheduler
 
-Keep `print(value)` and `println(text)` synchronous, non-suspending and best-effort everywhere, including in synchronous helpers. Use the [terminal coordinator diagnostic lane](../../stdlib-proposals/terminal-session-input/core-prerequisites.md) in both modes. In `Free`, `Active` and `Paused` escape controls and unsafe scalars, bound output and mark truncation visibly. In `Opening`, `RestorePending`, `FailedOpenRecovery` and `FailedCloseRecovery` drop immediately without writing or buffering. Use nonblocking admission; count capacity drops. Serialize writes with coordinator transitions, invalidate queued records on ownership or state changes and never replay them in a later session. No delivery, ordering, atomicity or flush guarantee. Use fallible writers for required output and protocol replies.
+Keep `standard.print` and `standard.println` synchronous with their existing names, signatures, formatting and terminal ownership rules. Never redirect them to a lossy diagnostic queue or change their meaning inside async code. Calling either function in an async context is a **compiler error**, not a warning or an implicit rewrite. Resolve the actual function, including import aliases. Require the matching diagnostic and show the original argument in the suggested replacement:
 
-**Alternative for discussion:** guaranteed queue admission on a stalled sink requires waiting or an explicit failure. Suspending only async callers also needs suspendable synchronous helpers or rejection of those call paths. Do not introduce that difference implicitly.
+```text
+error: `print` can block in async code; use `print_async` instead
+help: import `print_async` from `standard.async` and use `propagate await print_async(value)`
+```
+
+```text
+error: `println` can block in async code; use `println_async` instead
+help: import `println_async` from `standard.async` and use `propagate await println_async(text)`
+```
+
+If the caller does not declare `StdoutWriteErrors` or equivalent leaves, suggest `guard await` for local handling or explain how to extend the `errors` clause. For a synchronous helper reached on the scheduler, show the call chain from the async caller to the blocking call. Suggest moving the output to the async caller or making the helper async; never suggest inserting `await` into a synchronous body.
+
+Apply the same compiler error and fix guidance to **all blocking console output**, not just these two functions. Require these additional replacements in `standard.async`:
+
+| Blocking call | Async replacement |
+| --- | --- |
+| `print_text_sync(text)` | `print_text_async(text)` |
+| `flush_standard_output_sync()` | `flush_standard_output_async()` |
+| `writer_write_sync(writer, text)` | `writer_write_async(writer, text)` |
+| `writer_flush_sync(writer)` | `writer_flush_async(writer)` |
+
+Preserve the original arguments, output semantics and exact error leaves (`StdoutWriteErrors` for writes, `StdoutFlushErrors` for flushes). Keep writer handles local and alive until completion. For other blocking calls, including terminal and session output, name the registered async equivalent when available. Otherwise recommend a supported nonblocking adapter or moving the call outside the scheduler. Never invent an API by changing a suffix or suggest transferring a terminal handle to a worker.
+
+`standard.async` exports `print_async(value)` and `println_async(text)` with the same respective inputs and formatting as their synchronous counterparts. Both return cold `Promise<void errors StdoutWriteErrors>` operations. On execution, submit owned output to a bounded writer in admission order. Wait asynchronously for capacity; never drop or truncate application output on saturation. Use nonblocking I/O or a separate output service, not a scheduler worker blocked on stdout. Complete only after the full write succeeds, not merely on enqueue. Report write failure or a closed sink; this is not a flush guarantee. Cancellation removes pending writes or drains in-flight work before release; already written bytes cannot be recalled. Never replay a partial write or redirect a queued write into a new terminal session. Report a revoked output lease as `SinkClosedError`. Use transport writers for protocol replies.
+
+For optional logging, `standard.async.diagnostic(value)` explicitly selects the [terminal coordinator diagnostic lane](../../stdlib-proposals/terminal-session-input/core-prerequisites.md). This synchronous, nonblocking, best-effort call returns `void`. In `Free`, `Active` and `Paused` escape controls and unsafe scalars, bound output and mark truncation visibly. In `Opening`, `RestorePending`, `FailedOpenRecovery` and `FailedCloseRecovery` drop immediately without writing or buffering. Count capacity drops, serialize writes with coordinator transitions and invalidate queued diagnostics on ownership or state changes. Never rely on diagnostics for application output.
 
 ## A first program
 
@@ -16,20 +41,20 @@ Read two files concurrently, without creating threads or abandoning the second r
 
 ```opal
 import path_from from standard
-import read_text from standard.async
-import type FilesystemTextReadErrors from standard.errors
+import read_text, print_async from standard.async
+import type FilesystemTextReadErrors, StdoutWriteErrors from standard.errors
 
 ##
   Description: Display both documents in a predictable order.
 ##
-entry main = async f(args: string[]): void errors FilesystemTextReadErrors =>
+entry main = async f(args: string[]): void errors FilesystemTextReadErrors, StdoutWriteErrors =>
     let introduction = start propagate read_text(path_from('intro.md'))
     let chapter = start propagate read_text(path_from('chapter.md'))
 
     let first = await introduction
     let second = await chapter
-    print(first)
-    print(second)
+    propagate await print_async(first)
+    propagate await print_async(second)
     return void
 ```
 
@@ -64,17 +89,18 @@ An async entry is the root scope. The runtime drives it until its children and c
 ### Cold means the body has not run
 
 ```opal
+# trace appends to an in-memory test log without suspending.
 let announce = async f(name: string): string =>
-    print('Running {name}')
+    trace('Running {name}')
     return name
 
 let demonstrate = async f(): void =>
     let pending: Promise<string> = announce('one')
-    print('Prepared')
+    trace('Prepared')
     let running: StartedPromise<string> = start pending
-    print('Scheduled')
+    trace('Scheduled')
     let name = await running
-    print('Finished {name}')
+    trace('Finished {name}')
     return void
 ```
 
@@ -87,7 +113,7 @@ let mutable name = 'first'
 let pending = announce(name)
 name = 'second'
 let original = await pending
-print(original)  # first
+trace(original)  # first
 ```
 
 In `read_number(propagate paths.at(0))`, indexing can fail before a promise exists. Reading and parsing can fail only after execution starts. Creating an async call does not move errors from argument evaluation into the promise. Infallible runtime bookkeeping follows the [existing allocation policy](../../../../language-spec/requirements/memory-model.md); exhaustion must not masquerade as a domain error. Bounded executor admission waits asynchronously for capacity, never silently drops work.
@@ -129,12 +155,12 @@ Follow the summary in the reference with the checksum example above and the reje
 ### Handling errors locally
 
 ```opal
-let show_number = async f(path: FilesystemPath): void =>
+let show_number = async f(path: FilesystemPath): void errors StdoutWriteErrors =>
     guard await read_number(path) into number else err =>
-        print('Could not load a number: {err}')
+        diagnostic('Could not load a number: {err}')
         return void
 
-    print('Loaded {number}')
+    propagate await print_async('Loaded {number}')
     return void
 ```
 
@@ -142,7 +168,7 @@ let show_number = async f(path: FilesystemPath): void =>
 
 ```opal
 guard await write_text(path, contents) else err =>
-    print('Save failed: {err}')
+    diagnostic('Save failed: {err}')
     return void
 ```
 
@@ -160,8 +186,8 @@ let read_pair = async f(a: FilesystemPath, b: FilesystemPath): left: string, rig
 ```opal
 let pending = read_pair(first_path, second_path)
 let left: title, right: body = propagate await pending
-print(title)
-print(body)
+propagate await print_async(title)
+propagate await print_async(body)
 ```
 
 The promise carries the ordered success shape plus labels in compiler metadata. Awaiting it requires ordinary destructuring or direct return forwarding. Labels cannot reorder fields and do not become ABI identity. This does not introduce a tuple type. Collection helpers initially accept only a single success value or `void`.
@@ -171,17 +197,17 @@ The promise carries the ordered success shape plus labels in compiler metadata. 
 Cold promises, started handles and unread settled outcomes are **consumed**, not copied. The checker tracks responsibility across branches, loop backedges, `break`, `continue`, returns and calls. A move invalidates the source. Normal paths must discharge every obligation; an unused binding or an underscore is not a discharge.
 
 ```opal
-let report = async f(read: Promise<string errors FilesystemTextReadErrors>): void =>
+let report = async f(read: Promise<string errors FilesystemTextReadErrors>): void errors StdoutWriteErrors =>
     guard await read into text else err =>
-        print('Read failed: {err}')
+        diagnostic('Read failed: {err}')
         return void
-    print(text)
+    propagate await print_async(text)
     return void
 ```
 
 ```opal
 let pending = read_text(path)
-await report(pending)  # ownership moves to report, which handles the read
+propagate await report(pending)  # ownership moves to report, which handles the read
 ```
 
 A cold promise may be returned by a synchronous factory when all captures can escape. A started handle belongs to its lexical scope; it cannot be returned, stored in a product, copied into a collection or captured by escaping code. No nesting a started handle inside another promise. A synchronous factory forwards the cold computation without adding an async layer:
@@ -207,7 +233,7 @@ let pending = start read_text(path)  # missing policy: use start propagate or st
 let pending = start independent read_text(path)
 if show_output:
     let text = propagate await pending
-    print(text)
+    propagate await print_async(text)
 return void  # pending unobserved on the false path
 ```
 
@@ -243,7 +269,7 @@ Import `discard_promise` and `cancel_operation` from `standard.async`. `discard_
 let primary = start independent get(primary_url)
 let fallback = start independent get(fallback_url)
 guard await primary into response else err =>
-    print('Primary failed: {err}')
+    diagnostic('Primary failed: {err}')
     return propagate await fallback
 propagate await cancel_operation(fallback)
 return response
@@ -277,6 +303,17 @@ A normal return must already have consumed the children; it still runs cleanup. 
 
 The propagated error is primary. Additional child failures are suppressed in child creation order, then cleanup failures in execution order. Use the runtime's owned error identity and bounded suppression metadata. On a successful body the first failing cleanup becomes primary, so declared errors must cover fallible cleanup. On inherited cancellation keep cancellation as the control outcome and carry genuine child and cleanup failures to the cancelling owner for reporting; do not turn them into a successful result. Fatal runtime defects remain fatal.
 
+### Reporting a supervised failure
+
+When `start propagate` interrupts an unrelated wait, preserve three distinct source locations in the failure report: the original failing operation, the supervising `start propagate` site and the owner's interrupted wait. Capture the wait before waking or unwinding the owner. Keep the original error identity and suppression order; the interrupted operation is context, not the cause. If no wait was interrupted, omit that field. Show this context when rendering the error, not as an extra unsolicited log on a handled failure.
+
+```text
+DatabaseInitializationError: Could not load snapshot
+  Origin: database.op:42 — load_snapshot
+  Supervised by: server.op:18 — start propagate initialize_database()
+  Interrupted wait: server.op:20 — awaiting incoming connection
+```
+
 ### When a later failure cannot wait
 
 With `start independent initialize_database()`, waiting for the first client before observing initialization can hide failure forever. `start propagate initialize_database()` wakes that wait on failure. Prefer finishing initialization **before listening** when it is a prerequisite. For independent work, `standard.async` also consumes homogeneous cold batches as follows:
@@ -295,19 +332,24 @@ For the last two require nonempty input (reject a known empty batch; otherwise `
 Cancellation flows down the execution tree using the existing `standard.system` cancellation infrastructure. No token parameter is required on each helper. Ordinary `guard` cannot swallow parent cancellation. Check for cancellation at await boundaries, timer and I/O suspension, channel waits and explicit yields. Generated computations in cancellable contexts also check at compiler-inserted safe points. Never kill a native thread mid-operation.
 
 ```opal
-import timeout, get from standard.async
+import timeout, get, diagnostic, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
 
-let check_site = async f(url: string): void =>
+let check_site = async f(url: string): void errors StdoutWriteErrors =>
     guard await timeout(get(url), 5000) into response else err =>
-        print('Request failed or exceeded its deadline: {err}')
+        diagnostic('Request failed or exceeded its deadline: {err}')
         return void
-    print('HTTP status: {response.status}')
+    propagate await print_async('HTTP status: {response.status}')
     return void
 ```
 
 `timeout` accepts a cold operation and a duration in milliseconds. The monotonic clock starts when the wrapper starts, not when constructed. A negative duration produces `InvalidDurationError` before starting the child; zero expires immediately. A stalled connection that has not completed by the deadline produces `TimeoutError` from the wrapper. The original operation's declared errors remain possible. A response with HTTP status 504 is a response, not local timer expiry.
 
 At the owner’s serialized completion decision, compare the monotonic clock with the deadline. A child result wins only strictly before the deadline. At or after it, expiry wins even if the timer callback is delayed; late failure is suppressed on the timeout. Ignore stale notifications after a decision. Expiry requests cancellation and joins before delivering the error, so five seconds is not an upper bound on cleanup time. Parent cancellation is not reclassified as a timeout. Cancellation cannot undo a write already accepted by another system.
+
+**Required reference and editor hover:** show this text directly on `timeout`, without requiring a link or expansion:
+
+> **`timeout(operation, milliseconds)` sets a deadline, not a maximum wait.** The clock starts when the wrapper starts. If the deadline wins, the runtime requests cancellation and waits for the operation, its children and cleanup to finish before returning `TimeoutError`. A 5,000 ms timeout can therefore take longer than five seconds. Cancellation cannot undo an accepted write.
 
 ### Cancellation escalation: one deadline API, three mechanisms
 
@@ -409,12 +451,13 @@ Release the lease first, then remove the directory. Cleanup runs under a cancell
 
 ```opal
 import path_from from standard
-import all_settled, read_text from standard.async
+import all_settled, read_text, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
 
 ##
   Description: Report each document independently, including missing files.
 ##
-entry main = async f(args: string[]): void =>
+entry main = async f(args: string[]): void errors StdoutWriteErrors =>
     let documents = await all_settled([
         read_text(path_from('intro.md')),
         read_text(path_from('missing.md')),
@@ -423,9 +466,9 @@ entry main = async f(args: string[]): void =>
 
     for document in documents:
         guard document into text else err =>
-            print('Document unavailable: {err}')
+            propagate await print_async('Document unavailable: {err}')
             continue
-        print(text)
+        propagate await print_async(text)
     return void
 ```
 
@@ -436,15 +479,16 @@ The bracketed input above is a consuming batch literal in this context, not a co
 ### Bounded work
 
 ```opal
-import map_concurrent, get from standard.async
+import map_concurrent, get, diagnostic, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
 
-let check_sites = async f(urls: string[]): void =>
+let check_sites = async f(urls: string[]): void errors StdoutWriteErrors =>
     let responses = await map_concurrent(urls, 8, get)
     for response in responses:
         guard response into page else err =>
-            print('Unable to reach site: {err}')
+            diagnostic('Unable to reach site: {err}')
             continue
-        print('Status: {page.status}')
+        propagate await print_async('Status: {page.status}')
     return void
 ```
 
@@ -455,16 +499,17 @@ let check_sites = async f(urls: string[]): void =>
 `standard.async` exports `get`, `head`, `options`, `delete`, `post`, `put` and `patch`. The first four take a URI string. The last three also require an `HttpBodyRequest` with a `body` field. The required field is `body: HttpBody`. `text_body(value: string): HttpBody` and `bytes_body(value: Bytes): HttpBody` produce owned payloads with media types. The request type is nominal: an unrelated record with a similarly named field does not qualify. `standard.async.http` supplies HTTP-specific constructors and types. URI validation and transport run when the promise starts.
 
 ```opal
-import get from standard.async
+import get, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
 import type HttpRequestErrors from standard.async.http
 
 ##
   Description: Print the status and size of the returned resource.
 ##
-entry main = async f(args: string[]): void errors HttpRequestErrors =>
+entry main = async f(args: string[]): void errors HttpRequestErrors, StdoutWriteErrors =>
     let response = propagate await get('https://www.example.com')
-    print('Status: {response.status}')
-    print('Bytes: {response.body.length}')
+    propagate await print_async('Status: {response.status}')
+    propagate await print_async('Bytes: {response.body.length}')
     return void
 ```
 
@@ -473,11 +518,11 @@ A buffered `HttpResponse` has `status: int32`, `headers: HttpHeaders` and `body:
 ```opal
 let response = propagate await get(url)
 if response.status is 404:
-    print('No document at this address')
+    propagate await print_async('No document at this address')
     return void
 propagate response.ensure_success()
 let text = propagate response.text()
-print(text)
+propagate await print_async(text)
 ```
 
 ### Sending typed bodies
@@ -540,9 +585,9 @@ let download = async f(url: string, destination: FilesystemPath): void errors Do
 Do not request another chunk before the write completes. Bound any internal prefetch. Early exit finalizes the iterator and cancels and joins its producer before releasing its source. An iterator must not close the same underlying resource twice when combined with `using`.
 
 ```opal
-let consume = async f(messages: AsyncStream<string errors MessageErrors>): void errors MessageErrors =>
+let consume = async f(messages: AsyncStream<string errors MessageErrors>): void errors MessageErrors, StdoutWriteErrors =>
     for await message in propagate messages:
-        print(message)
+        propagate await print_async(message)
     return void
 ```
 
@@ -555,11 +600,11 @@ let publish_names = async f(sender: Sender<string>): void errors SendErrors =>
     propagate await sender.send('Grace')
     return void
 
-let show_names = async f(): void errors ChannelErrors, SendErrors =>
+let show_names = async f(): void errors ChannelErrors, SendErrors, StdoutWriteErrors =>
     let sender, receiver = propagate channel<string>(1)
     let producer = start propagate publish_names(sender)
     for await name in receiver:
-        print(name)
+        propagate await print_async(name)
     await producer
     return void
 ```
@@ -697,7 +742,7 @@ let increment_twice = async f(initial: int32): int32 =>
 
 ### Scheduler fairness and diagnosing stalls
 
-Use a finite per-worker budget of ready continuations **and** immediately ready awaits, including fast paths of all suspendable built-ins. Non-suspending `print` is not a checkpoint; a print-only loop merits the same warning as a compute loop. At exhaustion poll both I/O and monotonic timers without blocking, service cancellation, enqueue the current continuation at the tail and give older runnable work a turn. Also poll when idle, blocking only until the next event or timer. Bound each source's dispatch batch so a flood of completions cannot starve runnable work or another event source. Publish the budgets and make them configurable in deterministic tests. No extra yield inside `start` or ordinary synchronous code.
+Use a finite per-worker budget of ready continuations **and** immediately ready awaits, including fast paths of all suspendable built-ins. Non-suspending `diagnostic` is not a checkpoint; a diagnostic-only loop merits the same warning as a compute loop. At exhaustion poll both I/O and monotonic timers without blocking, service cancellation, enqueue the current continuation at the tail and give older runnable work a turn. Also poll when idle, blocking only until the next event or timer. Bound each source's dispatch batch so a flood of completions cannot starve runnable work or another event source. Publish the budgets and make them configurable in deterministic tests. No extra yield inside `start` or ordinary synchronous code.
 
 A loop with no suspension point can still monopolize its worker. Warn on obvious unbounded async loops without a possible suspension and on measured long turns in debug runs, including time inside synchronous helpers. Split scans into bounded chunks and `await yield_now()` between them, ending borrows first, or move independent CPU work to `threaded`. This is cooperative fairness, not a wall-clock latency guarantee.
 
@@ -717,16 +762,17 @@ A bounded CPU pool owns independent execution domains. Local continuations stay 
 
 ```opal
 import bytes_count from standard
-import map_threaded from standard.async
+import map_threaded, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
 
 let count_lines = f(data: Bytes): int64 =>
     let lf: uint8 = 10
     return bytes_count(data, lf)
 
-let show_counts = async f(files: Bytes[]): void =>
+let show_counts = async f(files: Bytes[]): void errors StdoutWriteErrors =>
     let counts = await map_threaded(files, count_lines)
     for count in counts:
-        print(count)
+        propagate await print_async(count)
     return void
 ```
 
@@ -775,6 +821,7 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | Start with `propagate` but omit a declared leaf from the owner | Reject at start, not at await |
 | Fail the second `start propagate` read while awaiting the first | Wake parent without completing the first read; cancel and join it, then report the second error once |
 | Repeat with `start independent` on the second read | First wait remains pending; after completing it, recover locally with `guard await` on the second |
+| Fail supervised database initialization while the owner waits for a connection | Render the original error once with the correct file and line for Origin, Supervised by and Interrupted wait. The wait is not the cause. Repeat without a pending wait and verify no stale wait site appears. |
 | Propagate a failed read with a sibling still pending | Sibling cancellation and cleanup precede parent completion |
 | Fail both children and a close operation | Primary identity preserved; suppressed failures in specified order |
 | Settle three reads with a failing middle member | Last read completes; each outcome consumed exactly once |
@@ -790,6 +837,8 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | Request cancellation immediately after sync lease acquisition and async open | Registration precedes delivery; release exactly once even on registration failure |
 | Cancel isolated work before launch, during grace and after grace | No launch, cooperative exit or forced exit respectively; reap every launched child, preserve parent cleanup and unrelated requests |
 | Advance virtual time to just before and through expiry | No early timeout; one winner; cleanup joined even with a late callback |
+| Hover over `timeout` in a direct await and a named cold operation | Both show the full deadline warning inline, including cancellation, joining cleanup, the five-second example and irreversible writes. |
+| Hold cleanup behind a barrier at 5,000 ms expiry | Cancellation begins at expiry; advancing virtual time further does not release the caller. Release cleanup and observe one `TimeoutError`. |
 | Delay the timer callback until after a completion at the deadline | Timeout wins exactly once; no late success |
 | Propagate while a completed batch handle is unread | Unread failures survive in input order |
 | Start an acquisition outside `using` | Diagnostic before code generation |
@@ -802,6 +851,10 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | Cancel an infallible parent before its guard observes a failed child | Runtime report preserves the failure without inventing a checked error |
 | Close a channel containing a reply sender; try sending nested unchecked work | Waiting client receives `ReplyMissingError`; unsafe payload rejected statically |
 | Stop with a pending accept, a busy client and an idle keep-alive | Normal stream end, admitted reply drains, no new request executes |
+| Run existing synchronous `print` and `println` fixtures; call both directly and through helpers from async code | Synchronous output is unchanged. Assert a compile error for each direct and aliased call naming `print_async` for `print` and `println_async` for `println`, with import and checked-await guidance. Indirect calls include the helper chain. Verify the suggested fixes compile. |
+| Repeat the compiler diagnostic tests for every blocking output pair above and a terminal call without an async equivalent | Check the exact replacement, arguments, import and error handling for writes and flushes. The unsupported call gives a valid alternative without naming a nonexistent API. |
+| Stall stdout and saturate the async writer, then resume it | Timers and peers progress. Both async print functions wait for capacity and full writes, preserving formatting and admission order without loss. A closed sink produces a checked error. |
+| Revoke a queued application write's terminal lease | Fail with `SinkClosedError` without replaying bytes in a later session. |
 | Change terminal state with queued diagnostics | No buffered output crosses the transition; drop states admit nothing |
 | Discard cold work; cancel a running operation and a completed failure | No cold body, cleanup joined once, real failure observed; hover states all three limits on cancellation |
 | Flood immediately ready awaits while a timer, socket and peer are ready | All progress within configured scheduler turns |
