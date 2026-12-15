@@ -11,6 +11,7 @@
 )]
 
 pub mod obligations;
+pub mod suspension;
 use crate::ast::{Expr, LambdaBody, Stmt, StringPart};
 extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet};
