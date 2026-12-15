@@ -261,7 +261,7 @@ Require direct `await` so the request cannot itself be forgotten or moved outsid
 
 Every started child has a parent. Check the cold promise's expanded error set at each `start`, including named promises and `threaded` calls. Argument evaluation errors are handled separately before scheduling. Direct `await` of cold work is unchanged.
 
-* **`start propagate`** checks the child's errors against the enclosing async function at the start site. On success use plain `await` to consume the result. On failure the owner records the error, stops admission, wakes any pending wait (including a channel, timer or unrelated I/O) and requests cancellation of outstanding siblings. Deliver propagation at the next safe point, never in the middle of synchronous code. An unrelated `guard` cannot catch it. Unwind to the function boundary using the rules below.
+* **`start propagate`** checks the child's errors against the enclosing async function at the start site. On success use plain `await` to consume the result. On failure the owner records the error, stops admission, wakes any pending wait (including a channel, timer or unrelated I/O) and requests cancellation of outstanding siblings. Deliver propagation at the next compiler-verified safe point, never at an arbitrary instruction. An unrelated `guard` cannot catch it. Unwind to the function boundary using the rules below.
 * **`start independent`** keeps the error on the handle. Use `guard await` or `propagate await` to observe it. A failure alone does not wake a parent waiting elsewhere, so observation can be delayed indefinitely. Independence is not detachment or immunity from cancellation: a propagating sibling can still cancel this child.
 * **Plain `start`** is for an empty error set only. Reject a missing policy on fallible work. Both policies preserve the single-use obligation. Moving a handle preserves its supervision metadata; it cannot redirect propagation to another function. For fallible CPU work write `start propagate threaded compute(data)` or `start independent threaded compute(data)`.
 
@@ -292,7 +292,7 @@ For the last two require nonempty input (reject a known empty batch; otherwise `
 
 ### Deadlines and cooperative cancellation
 
-Cancellation flows down the execution tree using the existing `standard.system` cancellation infrastructure. No token parameter is required on each helper. Ordinary `guard` cannot swallow parent cancellation. Check for cancellation at await boundaries, timer and I/O suspension, channel waits and explicit yields. A long compute loop must reach a safe point to cooperate. Never kill a native thread mid-operation.
+Cancellation flows down the execution tree using the existing `standard.system` cancellation infrastructure. No token parameter is required on each helper. Ordinary `guard` cannot swallow parent cancellation. Check for cancellation at await boundaries, timer and I/O suspension, channel waits and explicit yields. Generated computations in cancellable contexts also check at compiler-inserted safe points. Never kill a native thread mid-operation.
 
 ```opal
 import timeout, get from standard.async
@@ -309,11 +309,65 @@ let check_site = async f(url: string): void =>
 
 At the owner’s serialized completion decision, compare the monotonic clock with the deadline. A child result wins only strictly before the deadline. At or after it, expiry wins even if the timer callback is delayed; late failure is suppressed on the timeout. Ignore stale notifications after a decision. Expiry requests cancellation and joins before delivering the error, so five seconds is not an upper bound on cleanup time. Parent cancellation is not reclassified as a timeout. Cancellation cannot undo a write already accepted by another system.
 
+### Cancellation escalation: one deadline API, three mechanisms
+
+`timeout(operation, milliseconds)` is the only deadline wrapper. The caller specifies a deadline, not a cancellation mode. Use cooperative cancellation for runtime operations and compiler checkpoints for generated code automatically. Only a **process boundary** permits escalation to forced termination, and creating that boundary is explicit. Never silently spawn a process, weaken a requested guarantee, detach live work or forcibly stop an in-process thread.
+
+| Work reachable from a cancellable call | Required behavior | Cost or limitation |
+| --- | --- | --- |
+| Runtime I/O, timers, channel and admission waits | Wake the waiter, cancel or disarm the registration and drain racing completions before release | Efficient; needs a cancellation-aware backend |
+| Generated Opalescent computation | Check inherited cancellation at safe points and enter generated cleanup | Adds checks and cleanup edges; not native preemption |
+| Native operation with a trusted cancellation adapter | Invoke its cancellation protocol and await acknowledgement of quiescence | Requires operation-specific integration and review |
+| Native operation without such a contract | Assume uninterruptible. Require explicit process isolation for a deadline, or explicitly accept potentially unbounded waiting off the scheduler without a deadline | A running native call may never return |
+
+#### What the compiler must know
+
+Infer cancellation capabilities transitively, alongside but distinct from blocking and transfer safety. A function may be safe to run on another thread yet impossible to stop there. Follow calls, captures, callbacks, generic instantiations, cleanup and native imports through dependencies. Compute a conservative summary across recursive calls and all possible callback targets. Preserve it in exported module metadata, function values and cold promises, including across factories and aliases. Check compatibility on linking and hot reload. Missing, stale or unverifiable summaries cannot establish cancellability. Do not let type erasure, a wrapper marked `async`, `threaded` or a package author's annotation upgrade a capability.
+
+Treat foreign code as uninterruptible by default. Only a trusted runtime binding with a reviewed contract for cancellation, completion races, storage lifetime and cleanup can establish native cancellation support. For a short nonblocking native primitive, the binding may instead establish bounded return and a check immediately afterwards. An arbitrary declaration is not proof. Unknown memory or thread effects still fail the separate in-process safety checks.
+
+Enforce this at the point where work is scheduled or constrained. Never run blocking calls on scheduler workers. `run_blocking` explicitly accepts waiting for a running call to return **only** when its other isolation requirements hold. Queued work can be removed. Reject `timeout` when any reachable in-process native operation lacks a trusted stop or bounded-return contract, even through a dependency. Waiting indefinitely **for input** is fine if the wait can be cancelled. Check every helper on the path, not just the outer promise. Directly awaiting that path without a deadline still joins on parent cancellation and can delay shutdown. This is a static admission check, not a second timeout API. It does not promise a wall-clock bound for cleanup.
+
+For example, an imported `resize_image` may use `run_blocking` internally. The application author should not have to inspect the package source:
+
+```opal
+let image = propagate await timeout(resize_image(data), 5000)
+```
+
+```text
+error: deadline reaches uninterruptible native work
+  resize_image -> decode_image -> native_png_decode
+  No trusted cancellation adapter is registered for native_png_decode.
+  Use isolated resize_image(data) if its inputs and result can cross a process boundary.
+```
+
+Report the call site, dependency chain, first unsupported boundary and applicable remedies. If transfer is impossible, explain which value prevents it; suggest a supported adapter or restructuring the call instead. Changing a dependency from pure Opalescent to uninterruptible native code must cause rechecking, not silent fallback.
+
+#### Automatic lowering and safe points
+
+Ordinary Opalescent library authors need no tokens, hand-written polling loops or per-function lowering. The compiler generates cancellable paths through synchronous helpers called from async and threaded work. Insert checks at loop backedges, recursive cycles and bounded chunks of long-running standard-library computations. Allow batching or vectorization only if no unbounded path can skip checks. Keep ordinary synchronous-only code free of cancellation polling. Measure throughput, code size and delay between checks before choosing a polling interval.
+
+A check observes an inherited stop request or expired monotonic deadline, even when the owner cannot yet run its timer callback. Publish a stop request through synchronized runtime state for other workers; only the owner decides the final outcome. A check is **not** a scheduler yield or permission to interrupt arbitrary code. Other local work still needs scheduler turns. Preserve `yield_now()` and the fairness diagnostics below.
+
+Extend Perceus analysis through the new unwind edges. Check only where ownership, borrows and partially initialized slots have known cleanup states, never halfway through a transfer or runtime mutation. Unwind synchronous frames through generated cleanup to the async owner; release initialized values once, join children before releasing their dependencies and respect cancellation shields. Do not turn cancellation into an error caught by ordinary `guard`. Native adapters, not generated polls, handle time spent inside foreign code.
+
+#### Explicit supervised processes
+
+```opal
+let image = propagate await timeout(isolated resize_image(data), 5000)
+```
+
+`isolated` prepares a cold process operation, not a dedicated thread or a second deadline. Evaluate arguments locally as usual; execute the named call in the child, driving an async callee to completion there. Do not run the native body while constructing the promise. Normal `await` and fallible `start` policies apply. Unlike `threaded`, the child has its own address space and runtime. Require a child-loadable entry and checked, owned, serializable arguments, results and error packets. Reject borrowed pointers, live resources, local endpoints and dependencies on parent mutable state. At this boundary, the parent checks the supervisor and transfer code, not the child's ability to stop cooperatively. The child still enforces its own scheduler, ABI and memory rules. Isolation contains unknown cancellation behavior; it does not validate an unsafe ABI or provide a security sandbox.
+
+Bound process admission and message bytes. Use a dedicated supervised child per independently terminable operation; never terminate unrelated requests. Charge launch and transfer time to the deadline. Cancellation before launch removes queued work. After launch, request cooperative stop first. After a finite runtime-configured grace period, request OS termination if necessary, drain or close IPC and reap the child before reporting it gone. No escalation can move a stuck thread into a process after the fact. Startup, serialization and IPC overhead, plus different process-local state, are why isolation is explicit.
+
+Preserve declared application errors and add typed launch, transfer, communication and unexpected-exit failures to the cold promise. Keep timeout or inherited cancellation primary when it won; record genuine late failures without inventing an application failure for requested termination. Forced exit can skip child `defer` and `using` cleanup. Parent cleanup still runs. External writes may survive: report an unknown outcome where appropriate and never assume rollback or replay the operation automatically.
+
 ### Graceful shutdown and its limits
 
 `standard.async` supplies a shutdown signal (`wait_for_shutdown`), `stop_accepting` on listeners, and `shutdown_gracefully` on service scopes. Before iteration, obtain a scoped `shutdown_control()` capability that can signal the service without borrowing the exclusive stream. `stop_accepting` is idempotent: atomically seal connection admission and stop request admission on existing sessions, including HTTP keep-alive. Intentional stop wakes pending accepts and idle request reads as normal end-of-stream, not failure. Serialize admission against stop at the request queue: drain already admitted requests and replies, reject later submissions without execution and close idle peers. Keep genuine transport errors distinct. Let accepted requests drain until a monotonic grace deadline, then request cancellation of **all** remaining children before joining any. Keep dependencies such as the database owner alive until their users drain. Give cleanup its own budget and report pending task IDs, resources and last progress on expiry. An expired budget is a diagnostic, not permission to release live storage or claim that shutdown finished.
 
-**Open escalation policy:** keep waiting in-process, or isolate potentially uncooperative work in a supervised process from the outset. In the latter case exchange owned messages, not runtime pointers; after grace, request process termination and reap before claiming exit. External effects may survive. Use recoverable storage protocols and report unknown outcomes. No general hard deadline for reclaiming native work, even when a process is stuck in kernel I/O. Never kill a thread holding runtime or application state.
+Keep waiting and reporting progress for in-process work. Escalate only for explicitly isolated children as above. Neither a shutdown budget nor `timeout` guarantees reclamation by a fixed wall-clock instant: even process exit can be delayed in kernel I/O.
 
 ## Resource lifetimes
 
@@ -514,7 +568,7 @@ import run_blocking from standard.async
 let data = propagate await run_blocking(legacy_read_sync, path)
 ```
 
-The call itself happens in the pool, not during argument evaluation. Isolation checks apply to the function, arguments, result and errors. Cancellation can remove queued work; an uninterruptible native call must finish before its storage is reclaimed. Never return a pointer into the caller's suspended frame to a blocking thread.
+The call itself happens in the pool, not during argument evaluation. Isolation and transitive cancellation checks apply to the function, arguments, result and errors. The example assumes an isolated-worker-safe binding; if its native call is uninterruptible, this path cannot be wrapped in `timeout` in-process. Cancellation can remove queued work; an uninterruptible native call must finish before its storage is reclaimed. Never return a pointer into the caller's suspended frame to a blocking thread.
 
 ### Concurrent streams and scoped task groups
 
@@ -649,10 +703,10 @@ The target is competitive or better performance than Go on equivalent workloads,
 ## Implementation phases
 
 1. **Phase 1 — Local suspension.** Cold calls, async entry, direct await, labeled errors and results, suspension-aware RC, timers, `yield_now`, fairness and deterministic scheduling. Verify coordinator transitions and stdout backpressure.
-2. **Phase 2 — Structured lifetimes.** `start`, obligation checks, explicit discard and cancellation, propagation, deadlines, `using`, `defer`, mandatory failure policies for fallible starts and batch combinators. Verify cleanup under cancellation.
+2. **Phase 2 — Structured lifetimes.** `start`, obligation checks, explicit discard and cancellation, propagation, deadlines, `using`, `defer`, mandatory failure policies for fallible starts and batch combinators. Implement inherited runtime cancellation, capability summaries and safe-point lowering for local work. Verify cleanup under cancellation; reject unsupported deadline paths until their backends exist.
 3. **Phase 3 — Continuous work.** Streams, channels, replies, task groups, configurable limits, concurrent consumption, shutdown signals and task inspection. Demonstrate bounded memory on a never-ending source.
 4. **Phase 4 — Networking and storage.** TCP, async filesystem operations, atomic snapshots, graceful server shutdown and the TCP `small-database-extended` fixture. Native blocking adapters may use bounded pools with owned raw packets; no arbitrary generated code on other workers yet.
-5. **Phase 5 — Parallel execution.** Isolate registries, check transitive effects, implement packets, `threaded`, `map_threaded`, `run_blocking` and shared immutable bytes. Verify isolation before enabling multiple domains.
+5. **Phase 5 — Parallel execution.** Isolate registries, check transitive effects, implement packets, `threaded`, `map_threaded`, `run_blocking` and shared immutable bytes. Extend safe-point lowering to worker calls and verify isolation before enabling multiple domains. Then add explicit `isolated` process submission, cooperative grace, termination and reaping as a separate backend, not a prerequisite for local async.
 6. **Phase 6 — HTTP.** Pooled clients, HTTP servers, streamed requests and responses, and HTTP parity for the extended database. Benchmark mixed reads, writes, slow consumers and cancellation.
 
 ## Acceptance examples for a future implementation
@@ -672,6 +726,12 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | Settle three reads with a failing middle member | Last read completes; each outcome consumed exactly once |
 | Break from a settled batch with unread elements | Diagnostic at exit identifies the unconsumed collection |
 | Run 100 calls through a limit of eight | Peak active count at most eight; input order preserved |
+| Wrap an uninterruptible dependency through an imported factory and callback | Deadline rejected with native call chain; wrappers and missing metadata cannot hide it |
+| Replace a trusted binding with an unsupported version | Recheck callers or reject the incompatible reload before running |
+| Cancel nested compute loops and recursion without explicit yields | Automatic checks unwind once, preserving borrows and shields; synchronous-only paths contain no polls |
+| Cancel a trusted native operation during completion | Exactly one outcome, callback drained before storage release |
+| Cancel queued and running uninterruptible `run_blocking` work without a deadline | Queued call never starts; running call retains storage until return and reports stalled shutdown |
+| Cancel isolated work before launch, during grace and after grace | No launch, cooperative exit or forced exit respectively; reap every launched child, preserve parent cleanup and unrelated requests |
 | Advance virtual time to just before and through expiry | No early timeout; one winner; cleanup joined even with a late callback |
 | Delay the timer callback until after a completion at the deadline | Timeout wins exactly once; no late success |
 | Propagate while a completed batch handle is unread | Unread failures survive in input order |
