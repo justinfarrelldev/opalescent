@@ -97,23 +97,13 @@ impl Parser {
                     .get(index.saturating_add(1))
                     .copied()
                     .unwrap_or(span.start);
-                let expr_lexer = Lexer::new_with_start_position(&expr_str, expr_start_position);
-                let (expr_tokens, _) = expr_lexer.tokenize();
-                let mut expr_parser = Self::new(expr_tokens);
-
-                match expr_parser.parse_expression() {
-                    Ok(expr) => {
-                        parts.push(StringPart::Expression(expr));
-                    }
-                    Err(_) => {
-                        return Err(ParseError::InvalidSyntax {
-                            message: format!(
-                                "Invalid expression in string interpolation: {expr_str}"
-                            ),
-                            span: LexError::span_from_span(span),
-                        });
-                    }
-                }
+                let expr = self
+                    .interpolated_expression(&expr_str, expr_start_position)
+                    .map_err(|_error| ParseError::InvalidSyntax {
+                        message: format!("Invalid expression in string interpolation: {expr_str}"),
+                        span: LexError::span_from_span(span),
+                    })?;
+                parts.push(StringPart::Expression(expr));
 
                 index = expr_index.saturating_add(1);
             } else {
@@ -130,6 +120,18 @@ impl Parser {
             span,
             id: self.next_node_id(),
         })
+    }
+
+    /// An interpolation has its own token cursor, not its own AST identity
+    /// space. Otherwise a synchronous subexpression can reuse the ID of a
+    /// cold producer and acquire a spurious observation obligation.
+    fn interpolated_expression(&mut self, source: &str, start: Position) -> ParseResult<Expr> {
+        let (tokens, _) = Lexer::new_with_start_position(source, start).tokenize();
+        let mut nested = Self::new(tokens);
+        nested.next_node_id = self.next_node_id;
+        let expression = nested.parse_expression()?;
+        self.next_node_id = nested.next_node_id;
+        Ok(expression)
     }
 
     /// Advance a source position by one consumed character.

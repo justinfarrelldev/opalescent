@@ -24,6 +24,37 @@ use proptest::proptest;
 use proptest::strategy::Strategy;
 use proptest::string::string_regex;
 
+#[test]
+fn interpolations_share_the_enclosing_node_id_space() {
+    use crate::ast::AstNode;
+
+    let Ok(Expr::Call {
+        callee, args, id, ..
+    }) = parse_expression_from_string("output('{one()} {two()}')")
+    else {
+        panic!("expected outer call");
+    };
+    let [
+        Expr::StringInterpolation {
+            parts,
+            id: argument,
+            ..
+        },
+    ] = args.as_slice()
+    else {
+        panic!("expected interpolated argument");
+    };
+    let mut ids = vec![callee.node_id().0, id.0, argument.0];
+    for part in parts {
+        if let StringPart::Expression(Expr::Call { callee, id, .. }) = part {
+            ids.extend([callee.node_id().0, id.0]);
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 7);
+}
+
 fn parse_expression_from_string(input: &str) -> ParseResult<Expr> {
     let lexer = Lexer::new(input);
     let (tokens, _) = lexer.tokenize();
