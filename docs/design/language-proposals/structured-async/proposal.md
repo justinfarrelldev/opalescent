@@ -4,7 +4,11 @@
 
 An async call describes work. `start` schedules it in the current scope. `await` obtains its result, starting it first if necessary. `threaded` marks a boundary across which only isolated work can pass. A promise is a single-use obligation to observe an outcome, **not a thread**.
 
-In these examples `print` is diagnostic output, not a call to today's blocking C printing path. In async bodies the compiler must enqueue owned, formatted bytes for an independent output service without blocking or yielding. Preserve per-worker order and drain accepted output on orderly shutdown. Bound the queue, count dropped diagnostics at capacity and report loss at shutdown. For guaranteed delivery use a fallible awaited writer instead. Reject blocking print implementations reached indirectly through synchronous helpers.
+### One `print` for synchronous and asynchronous code
+
+Keep `print(value)` and `println(text)` synchronous, non-suspending and best-effort everywhere, including in synchronous helpers. Use the [terminal coordinator diagnostic lane](../../stdlib-proposals/terminal-session-input/core-prerequisites.md) in both modes. In `Free`, `Active` and `Paused` escape controls and unsafe scalars, bound output and mark truncation visibly. In `Opening`, `RestorePending`, `FailedOpenRecovery` and `FailedCloseRecovery` drop immediately without writing or buffering. Use nonblocking admission; count capacity drops. Serialize writes with coordinator transitions, invalidate queued records on ownership or state changes and never replay them in a later session. No delivery, ordering, atomicity or flush guarantee. Use fallible writers for required output and protocol replies.
+
+**Alternative for discussion:** guaranteed queue admission on a stalled sink requires waiting or an explicit failure. Suspending only async callers also needs suspendable synchronous helpers or rejection of those call paths. Do not introduce that difference implicitly.
 
 ## A first program
 
@@ -73,7 +77,7 @@ let demonstrate = async f(): void =>
     return void
 ```
 
-`Prepared` precedes `Running one`. Local `start` queues work without invoking the body inline or yielding, so `Scheduled` also precedes `Running one`. `Finished one` comes last. A worker running explicit parallel work may make progress immediately after submission.
+The calls occur in order: `Prepared`, `Scheduled`, `Running one`, `Finished one`. Local `start` queues work without invoking the body inline or yielding. Test call order with a trace, not observed stdout. A worker running explicit parallel work may make progress immediately after submission.
 
 Arguments evaluate left to right **now**, even when the body runs later. The cold promise owns the evaluated arguments, not pointers to the caller's variables:
 
@@ -226,6 +230,26 @@ let second = await pending  # already consumed, even if the result was infallibl
 
 Diagnostics point to creation, the first move or consumption, and the offending use or unobserved exit. A missing `await` suggestion must also mention `guard` or `propagate` when required.
 
+### Giving up an operation explicitly
+
+Import `discard_promise` and `cancel_operation` from `standard.async`. `discard_promise(pending)` consumes a cold promise synchronously, releases its owned arguments without running the body and does not undo argument evaluation. It cannot erase nested obligations: reject captures requiring observation or asynchronous cleanup. Neither operation accepts a settled collection.
+
+```opal
+let primary = start get(primary_url)
+let fallback = start get(fallback_url)
+guard await primary into response else err =>
+    print('Primary failed: {err}')
+    return propagate await fallback
+propagate await cancel_operation(fallback)
+return response
+```
+
+**Required reference and editor hover** on `cancel_operation` itself, without expanding a link:
+
+> **`await cancel_operation(operation)`** asks this started operation and its children to stop, then waits until they have finished and released their resources. It consumes the handle. It cannot undo a write or forcibly stop a thread. A completed success is discarded; a real operation or cleanup failure still needs `guard` or `propagate`.
+
+Require direct `await` so the request cannot itself be forgotten or moved outside the scope. Cooperative stopping is success (`void`); retain the original error set and suppression order. A cancellation-only failure (for example, a child failed before an infallible parent reached its planned `guard`) belongs to the cancellation report, not a new checked leaf. Attach the report to an outgoing error or inherited cancellation; otherwise surface it through runtime diagnostics, never silently drop it. Drain checked results as on unwind, exposing the first unread failure and suppressing the rest; include those leaves in the inferred errors. Parent cancellation still wins and joins the subtree. In the example a genuine fallback failure can therefore prevent returning the primary response; use `guard` to implement another policy.
+
 ## Scopes, failure and cancellation
 
 Every started child has a parent. Child completion does not interrupt a sibling. The parent observes failures at the chosen await sites. In the first program a slow introduction can delay observation of an already failed chapter. `start` is not an implicit group error handler.
@@ -239,6 +263,21 @@ On a propagated error or inherited cancellation, unwind each exited scope in thi
 A normal return must already have consumed the children; it still runs cleanup. An error caught by `guard` is not by itself a scope exit. The handler must still account for other live promises if it recovers or returns normally.
 
 The propagated error is primary. Additional child failures are suppressed in child creation order, then cleanup failures in execution order. Use the runtime's owned error identity and bounded suppression metadata. On a successful body the first failing cleanup becomes primary, so declared errors must cover fallible cleanup. On inherited cancellation keep cancellation as the control outcome and carry genuine child and cleanup failures to the cancelling owner for reporting; do not turn them into a successful result. Fatal runtime defects remain fatal.
+
+### When a later failure cannot wait
+
+Starting `accept_client()` and `initialize_database()` then awaiting the accept first can hide an initialization failure forever. Prefer finishing initialization **before listening** when it is a prerequisite. For independent work, `standard.async` also consumes homogeneous cold batches as follows:
+
+| Helper | Decision |
+| --- | --- |
+| `all` | First observed failure cancels siblings; otherwise return successes in input order. Empty succeeds. |
+| `all_settled` | Wait for every outcome, even after failure. Not a prompt failure mechanism. |
+| `race` | First success **or** failure wins. A fast success can cancel initialization; not a substitute for `all`. |
+| `first_success` | First success wins; if all fail, report failures in input order with the first primary. |
+
+For the last two require nonempty input (reject a known empty batch; otherwise `EmptyBatchError`). Use owner decision order, breaking same-turn ties by input position. Cancel and join losers before returning, suppress genuine secondary failures on an error and report them through runtime diagnostics on success. Preserve the union of declared errors for fallible results. Use `void` for all-void `all`. Do not use acquisitions in these batches.
+
+**Open decision:** helpers alone cannot guarantee prompt observation. Candidate checker rule: when suspending with another unobserved fallible started sibling, require an explicit choice of ordered observation or a fail-fast scope. Start with a diagnostic showing the pending creation site and the blocking await. For a mandatory rule, define the opt-in spelling and cover indirect waits, loops and channels first. Do not silently turn local `guard` recovery into asynchronous interruption. A stronger alternative is fail-fast supervision by default with explicit independent children; this changes which errors reach which handlers. Neither choice bounds time spent joining.
 
 ### Deadlines and cooperative cancellation
 
@@ -259,9 +298,15 @@ let check_site = async f(url: string): void =>
 
 At the owner’s serialized completion decision, compare the monotonic clock with the deadline. A child result wins only strictly before the deadline. At or after it, expiry wins even if the timer callback is delayed; late failure is suppressed on the timeout. Ignore stale notifications after a decision. Expiry requests cancellation and joins before delivering the error, so five seconds is not an upper bound on cleanup time. Parent cancellation is not reclassified as a timeout. Cancellation cannot undo a write already accepted by another system.
 
+### Graceful shutdown and its limits
+
+`standard.async` supplies a shutdown signal (`wait_for_shutdown`), `stop_accepting` on listeners, and `shutdown_gracefully` on service scopes. Before iteration, obtain a scoped `shutdown_control()` capability that can signal the service without borrowing the exclusive stream. `stop_accepting` is idempotent: atomically seal connection admission and stop request admission on existing sessions, including HTTP keep-alive. Intentional stop wakes pending accepts and idle request reads as normal end-of-stream, not failure. Serialize admission against stop at the request queue: drain already admitted requests and replies, reject later submissions without execution and close idle peers. Keep genuine transport errors distinct. Let accepted requests drain until a monotonic grace deadline, then request cancellation of **all** remaining children before joining any. Keep dependencies such as the database owner alive until their users drain. Give cleanup its own budget and report pending task IDs, resources and last progress on expiry. An expired budget is a diagnostic, not permission to release live storage or claim that shutdown finished.
+
+**Open escalation policy:** keep waiting in-process, or isolate potentially uncooperative work in a supervised process from the outset. In the latter case exchange owned messages, not runtime pointers; after grace, request process termination and reap before claiming exit. External effects may survive. Use recoverable storage protocols and report unknown outcomes. No general hard deadline for reclaiming native work, even when a process is stuck in kernel I/O. Never kill a thread holding runtime or application state.
+
 ## Resource lifetimes
 
-`using` binds a resource with a known close operation. An async acquisition returning such a resource is legal only directly in `using … = propagate await …`; reject independent `start`, storage, batching and ordinary awaits of acquisitions. A native acquisition adapter must close any resource produced after cancellation and join that close before reporting cancellation. Successful acquisition registers the close before the next cancellation point. Failed acquisition registers nothing. Scope exit joins users before closing the resource. A resource, or cold promise borrowing its capability, cannot escape the owning scope. An exclusive resource cannot be lent to overlapping operations.
+`using` binds a resource with a known close operation. An async acquisition returning such a resource is legal only directly in `using … = propagate await …` (the scoped listener stream below owns its accepted resources internally); reject independent `start`, storage, batching and ordinary awaits of acquisitions. A native acquisition adapter must close any resource produced after cancellation and join that close before reporting cancellation. Successful acquisition registers the close before the next cancellation point. Failed acquisition registers nothing. Scope exit joins users before closing the resource. A resource, or cold promise borrowing its capability, cannot escape the owning scope. An exclusive resource cannot be lent to overlapping operations.
 
 ```opal
 let copy_report = async f(source: FilesystemPath, output: FilesystemPath): void errors ReportErrors =>
@@ -332,7 +377,7 @@ let check_sites = async f(urls: string[]): void =>
     return void
 ```
 
-`map_concurrent` takes inputs and an async function, not started handles. Construct the next operation only when a slot opens. At most eight calls are active here. A statically positive limit is required for this initial form. Results follow the same checked settlement rules as `all_settled`. Limiting active calls does not bound the memory needed to retain every result; use streams for large or unbounded sources.
+`map_concurrent` takes inputs and an async function, not started handles. Construct the next operation only when a slot opens. At most eight calls are active here. For all bounded helpers accept a positive `int32` from configuration. Reject nonpositive constants; dynamic limits add `InvalidConcurrencyLimitError` at the outer await, before consuming any source item or invoking any callback. Proven positive limits add no error. Results follow the same checked settlement rules as `all_settled`. Limiting active calls does not bound the memory needed to retain every result; use streams for large or unbounded sources.
 
 ## HTTP requests
 
@@ -460,6 +505,46 @@ let data = propagate await run_blocking(legacy_read_sync, path)
 
 The call itself happens in the pool, not during argument evaluation. Isolation checks apply to the function, arguments, result and errors. Cancellation can remove queued work; an uninterruptible native call must finish before its storage is reclaimed. Never return a pointer into the caller's suspended frame to a blocking thread.
 
+### Concurrent streams and scoped task groups
+
+Prefer `for_each_concurrent(source, limit, handler)` from `standard.async` for a live stream. The callback is an async function returning `void`; the outer await covers source and callback errors plus any limit error. Unlike `map_concurrent`, it retains no result history.
+
+```opal
+let serve_queries = async f(address: string, limit: int32): void errors ServerErrors =>
+    using listener = propagate await listen_tcp(address)
+    propagate await for_each_concurrent(listener.connections, limit, handle_client)
+    return void
+```
+
+Reserve capacity **before** requesting the next item. Reclaim a slot only after callback cleanup. Observe completions even while waiting for the next item, including when no more connections arrive. On normal end drain active children; on first unhandled callback or stream failure stop pulling, wake pending reads, cancel and join peers and finalize the iterator. Preserve failure and suppression rules. Catch expected disconnects and malformed requests inside `handle_client` so one peer cannot stop the service. Stop accepting before draining; bound buffered bytes independently of handler count. No detached work.
+
+The listener stream accepts into a runtime-owned per-item scope. Lend the exclusive connection capability to one callback until its children finish, then close exactly once, including cancellation between acceptance and dispatch. This is not a raw `ref`, a copyable socket or permission to return the connection. No overlapping exclusive uses. Closing the stream stops accepts, not sockets already lent. Ordinary acquisitions still require `using`.
+
+For heterogeneous work `using group = propagate await task_group(limit)` creates a bounded group. `propagate await group.submit(work())` consumes a cold `void` operation, waiting for capacity without blocking a worker. `propagate await group.finish()` seals admission and drains. Normal close implies finish; exceptional close cancels and joins. A completed child failure seals the group, wakes pending submitters and cancels siblings immediately. Surface the primary once at the next submit, finish or close, with secondary failures suppressed. Infer the union of submitted errors at all observation sites. Reject captures that cannot live until group cleanup; a per-item socket cannot be moved to an outer group. Cancelled or rejected submissions release unstarted inputs exactly once. Do not wait for a slot in the same saturated group from one of its children.
+
+### Request and reply channels
+
+* Require recursively safe-to-drop payloads for both channel kinds. Reject cold or started work, unchecked outcomes and scoped resource capabilities even inside containers. A moved reply sender is allowed because disposal explicitly signals `ReplyMissingError`.
+* `channel<T>(capacity)` has one receiver. `sender.clone_sender()` creates another independently closable local producer. Close or drop each endpoint exactly once. Only the last sender ends input, after queued messages drain. Serve blocked senders in arrival order, skipping cancelled waiters. Receiver close releases queued items and wakes all senders with `ReceiverClosedError`. Do not transfer endpoints across worker domains.
+* `reply_channel<T>()` returns labeled `sender, receiver` for one response. A request may **move** the sender into a message; the message is not copyable. `send_reply(sender, response)` consumes the sender and deposits one owned result without waiting for a socket or queue slot. A vanished receiver produces `ReceiverClosedError`. `await receive_reply(receiver)` consumes the receiver; losing the sender without a reply yields `ReplyMissingError`. Cancellation closes the waiting endpoint. Serialize delivery against close and release undelivered payloads once.
+* A database owner receives requests from a bounded queue, applies one state transition at a time and hands the outcome to the reply endpoint. Only the network handler awaits socket output. Limit outstanding response bytes as well as request count; reject overload before execution or reserve response capacity. A slow reader must not hold the database owner hostage.
+
+### Transport surface
+
+`standard.async.tcp` provides `listen_tcp`, `connect_tcp`, `listener.connections`, `listener.stop_accepting()`, `connection.read_bytes(maximum)`, `connection.write_all(bytes)` and bounded framed readers/writers. Direct `connect_tcp` acquisition uses `using`. Reads can be short; distinguish clean EOF from a truncated frame. A write completes only after all bytes are accepted locally, not after peer processing. Report partial progress or retire a connection after interrupted writes; never silently replay. Use nonblocking readiness or completion notifications, not one blocking worker per socket. Specify typed bind, accept, connect, read, write, framing, size, timeout and close errors. Bound backlog, active clients, idle time and per-peer buffers.
+
+`standard.async.http` adds `HttpServer`, `listen_http`, `server.requests` and `server.stop_accepting()` with the same scoped dispatch rules. Each exchange exposes method, URI, headers and a bounded request body stream. Send one buffered response with `respond` or acquire a scoped response writer with `begin_response`, await each `write_bytes` and finish or abort it on close. After headers commit, abort incomplete output rather than sending a second status. Limit headers, body, in-flight exchanges and response bytes; enforce protocol ordering and drain or retire incomplete exchanges before reuse. Backpressure must reach the producer. Keep a streaming client (`get_stream`) alongside pooled buffered clients.
+
+### Database acceptance project: `small-database-extended`
+
+At the networking milestone copy `test-projects/small-database` to `test-projects/small-database-extended` as the starting point. Keep the original unchanged. Preserve the REPL and extract query execution from terminal input and printing. **The server must accept requests from multiple clients and send the corresponding responses back to each requesting client.** Include a client that sends requests and reads replies over real loopback TCP, then test the same engine through HTTP. Use bounded length-prefixed UTF-8 frames with request IDs for TCP, including multiline results. `QUIT` ends one session, not the server.
+
+Run the existing synchronous parser and short database operations inside a single state owner. Replace blocking snapshot I/O with async reads and atomic replacement. Serialize saves with mutations initially; if allowing concurrent snapshots, never install an old saved state over newer writes or mark a newer revision clean. Return rows, mutation counts or typed query errors, not captured stdout. Distinguish in-memory acceptance from snapshot persistence across an ordinary restart after `SAVE`. Atomic replacement alone does not guarantee stable storage after power loss.
+
+**Lost acknowledgement:** a client sends `INSERT INTO users VALUES (42, 'Justin');`. The owner publishes the new state, then the socket disconnects before the reply arrives. The row exists; the client cannot infer failure from EOF or timeout. Repeating the insert could create a second row. Cancellation before the commit decision may withdraw the request; after commit it cannot roll back publication. Report an unknown outcome to the client and never automatically retry. A correlation ID alone does not deduplicate: safe retries require recording the request identity and outcome with the mutation for a defined retention and recovery window.
+
+Test two simultaneous inserts without lost updates, a stalled client beside a healthy one, a bad query followed by a good one, fragmented frames, disconnects on both sides of commit, explicit save/restart, overload and graceful shutdown with no leaked connections. Use deterministic barriers for commit races, not sleeps.
+
 ## Execution domains and Perceus
 
 The [current memory contract](../../../../language-spec/requirements/memory-model.md) requires serialized access to counts **and registries**. Merely putting a queue on each thread would violate it. Keep local async usable on one worker before enabling parallel domains. Do not enable arbitrary generated code on multiple workers until the following boundaries hold.
@@ -490,6 +575,22 @@ let increment_twice = async f(initial: int32): int32 =>
     increment(mutable ref count)
     return count
 ```
+
+### Scheduler fairness and diagnosing stalls
+
+Use a finite per-worker budget of ready continuations **and** immediately ready awaits, including fast paths of all suspendable built-ins. Non-suspending `print` is not a checkpoint; a print-only loop merits the same warning as a compute loop. At exhaustion poll both I/O and monotonic timers without blocking, service cancellation, enqueue the current continuation at the tail and give older runnable work a turn. Also poll when idle, blocking only until the next event or timer. Bound each source's dispatch batch so a flood of completions cannot starve runnable work or another event source. Publish the budgets and make them configurable in deterministic tests. No extra yield inside `start` or ordinary synchronous code.
+
+A loop with no suspension point can still monopolize its worker. Warn on obvious unbounded async loops without a possible suspension and on measured long turns in debug runs, including time inside synchronous helpers. Split scans into bounded chunks and `await yield_now()` between them, ending borrows first, or move independent CPU work to `threaded`. This is cooperative fairness, not a wall-clock latency guarantee.
+
+`standard.async.debug` supplies `async_snapshot()` and `format_async_snapshot(snapshot)` for bounded, read-only task inspection. Return stable task and parent IDs, creation and current wait sites, last progress, pending timers, channel occupancy/capacity and waiter IDs, resource owners, queue depths and worker busy time. Mark truncated or stale observations. Never capture payloads, query text or managed pointers. A watchdog outside a stalled worker must be able to read published progress without acquiring that worker's locks. Enable detailed sites in debug/test builds; bound overhead and data retention.
+
+```text
+Possible async stall (no progress during observation window)
+Task 14 database_worker at database.op:42: waiting to send on channel 7 (1/1)
+Task 18 handle_client at server.op:61: waiting for task 14 before draining channel 7
+```
+
+Report known wait cycles with their source locations and suggest draining before awaiting the producer. Distinguish external waits and pending timers from a closed cycle. A quiet listener is not a deadlock. Expose diagnostics on demand or after a configurable no-progress interval; never cancel work solely on this heuristic.
 
 ### Parallel submission and return
 
@@ -524,6 +625,8 @@ let job = start threaded fill_builder(builder)  # rejected: mutable local handle
 
 Moving a uniquely owned flat buffer can avoid copying only if there are no observers, foreign aliases or incompatible allocator/finalizer obligations. A unique root does not prove unique descendants. Shared immutable backing storage needs a dedicated thread-safe lifetime with local handles; never relabel today's managed pointers as safe to share. These optimizations must preserve the observable behavior of isolated value transfer.
 
+`standard.async` should offer `share_bytes(data)` for explicitly immutable shared backing with a thread-safe lifetime and domain-local views. Allow a one-time copy on conversion; charge retained backing until the last view drops. Sharing bytes does not share arbitrary records or provide synchronization for mutations. For eight independent scans of one file, compare eight full copies with eight views; when each worker needs only one eighth, partition before dispatch instead. Include transfer, destruction and memory bandwidth in timings.
+
 ### Costs to measure
 
 Local reads and writes avoid atomic RC on every alias. Suspension can retain less memory than a whole stack, but every live capture still counts. At 256 bytes per frame, 100,000 suspended operations require about 24.4 MiB **before** application data, buffers and queue entries. This is arithmetic, not a measured frame size. A single retained 50 MiB input can outweigh all those frames.
@@ -531,6 +634,15 @@ Local reads and writes avoid atomic RC on every alias. Suspension can retain les
 Copying a 500 MiB input to eight workers can allocate another 4,000 MiB. Cap in-flight transfer bytes as well as job counts. Avoid submitting tiny jobs individually; partition large inputs into independent chunks. Locality restricts stealing, worker caches can fragment memory and releasing a large graph can delay the next continuation. Record per-worker queue depth, copied bytes, drop time and peak resident memory to identify these costs.
 
 The target is competitive or better performance than Go on equivalent workloads, not a blanket speed claim. Compare release builds at equal core limits, payload sizes, cancellation policies, connection reuse and output checks. Measure single-worker overhead, throughput, peak RSS, allocations, p50/p99/p99.9 latency and scaling from one to all cores. Include direct awaits, start/join, 100,000 parked timers, HTTP traffic, bounded channels, skewed CPU jobs, large shared inputs and cancellation of a deep tree. Publish regressions as well as wins.
+
+## Implementation phases
+
+1. **Phase 1 — Local suspension.** Cold calls, async entry, direct await, labeled errors and results, suspension-aware RC, timers, `yield_now`, fairness and deterministic scheduling. Verify coordinator transitions and stdout backpressure.
+2. **Phase 2 — Structured lifetimes.** `start`, obligation checks, explicit discard and cancellation, propagation, deadlines, `using`, `defer`, supervised failure decisions and batch combinators. Verify cleanup under cancellation.
+3. **Phase 3 — Continuous work.** Streams, channels, replies, task groups, configurable limits, concurrent consumption, shutdown signals and task inspection. Demonstrate bounded memory on a never-ending source.
+4. **Phase 4 — Networking and storage.** TCP, async filesystem operations, atomic snapshots, graceful server shutdown and the TCP `small-database-extended` fixture. Native blocking adapters may use bounded pools with owned raw packets; no arbitrary generated code on other workers yet.
+5. **Phase 5 — Parallel execution.** Isolate registries, check transitive effects, implement packets, `threaded`, `map_threaded`, `run_blocking` and shared immutable bytes. Verify isolation before enabling multiple domains.
+6. **Phase 6 — HTTP.** Pooled clients, HTTP servers, streamed requests and responses, and HTTP parity for the extended database. Benchmark mixed reads, writes, slow consumers and cancellation.
 
 ## Acceptance examples for a future implementation
 
@@ -555,4 +667,14 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | Hover over `threaded` alone, after `start`, and after `await` | Each hover shows the complete keyword summary from the reference |
 | Pass a builder hidden in a product or global to threaded code | Rejected before dispatch with a path to the unsafe state |
 | Compare transfers with and without optimized buffer moves | Identical values and failures; no cross-domain RC operations |
+| Cancel an infallible parent before its guard observes a failed child | Runtime report preserves the failure without inventing a checked error |
+| Close a channel containing a reply sender; try sending nested unchecked work | Waiting client receives `ReplyMissingError`; unsafe payload rejected statically |
+| Stop with a pending accept, a busy client and an idle keep-alive | Normal stream end, admitted reply drains, no new request executes |
+| Change terminal state with queued diagnostics | No buffered output crosses the transition; drop states admit nothing |
+| Discard cold work; cancel a running operation and a completed failure | No cold body, cleanup joined once, real failure observed; hover states all three limits on cancellation |
+| Flood immediately ready awaits while a timer, socket and peer are ready | All progress within configured scheduler turns |
+| Fill a channel and await its producer before draining | Snapshot identifies waits and capacity; idle listener alone triggers no cycle warning |
+| Hold one accept open while a handler fails | Failure wakes the pump, closes the accept and joins active handlers |
+| Saturate a configured stream limit then stop accepting | No over-admission, no retained result history, accepted callbacks drain |
+| Run `small-database-extended` with two clients and drop a committed reply | Replies stay paired; committed row remains; no retry or silent rollback |
 | Return from an async test with a live child or registration | Harness reports the owner and creation site, never a silent pass |
