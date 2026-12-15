@@ -87,14 +87,7 @@ const RUNTIME_SOURCE: &str = concat!(
     include_str!("../runtime/opal_fs.c"),
 );
 
-/// Embedded C runtime headers used during native linking.
-const OPAL_PORTABILITY_H: &[u8] = include_bytes!("../runtime/opal_portability.h");
-/// Embedded reference-counting runtime header.
-const OPAL_RC_H: &[u8] = include_bytes!("../runtime/opal_rc.h");
-/// Embedded public runtime API header.
-const OPAL_RUNTIME_H: &[u8] = include_bytes!("../runtime/opal_runtime.h");
-/// Embedded filesystem runtime error discriminant header.
-const OPAL_FS_ERRORS_H: &[u8] = include_bytes!("../runtime/opal_fs_errors.h");
+mod embedded;
 
 /// Temporary runtime source file materialized for the system C compiler.
 pub(crate) struct RuntimeTempFile {
@@ -120,16 +113,9 @@ impl RuntimeTempFile {
 
         // Write the C runtime source file
         let source_file = dir.join("opal_runtime.c");
-        std::fs::write(&source_file, RUNTIME_SOURCE).map_err(CompileError::Io)?;
-
-        // Write the header files
-        std::fs::write(dir.join("opal_portability.h"), OPAL_PORTABILITY_H)
-            .map_err(CompileError::Io)?;
-        std::fs::write(dir.join("opal_rc.h"), OPAL_RC_H).map_err(CompileError::Io)?;
-        std::fs::write(dir.join("opal_runtime.h"), OPAL_RUNTIME_H).map_err(CompileError::Io)?;
-        std::fs::write(dir.join("opal_fs_errors.h"), OPAL_FS_ERRORS_H).map_err(CompileError::Io)?;
-
-        Ok(Self { dir, source_file })
+        let runtime = Self { dir, source_file };
+        embedded::write(runtime.path(), runtime.include_dir()).map_err(CompileError::Io)?;
+        Ok(runtime)
     }
 
     /// Borrow the filesystem path for this temporary runtime source file.

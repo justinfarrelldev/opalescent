@@ -331,6 +331,11 @@ OpalWeakRef *opal_weak_alloc_static_string(const char *literal);
 /** Create a weak reference to a managed string or a static literal. */
 OpalWeakRef *opal_weak_alloc_string(char *value);
 
+/* A promoted literal must not borrow its weak handle's private image pin.
+ * Unlike opal_weak_upgrade, the string entry returns one owned share. */
+char *opal_string_capture(char *text);
+char *opal_weak_upgrade_string(OpalWeakRef *weak);
+
 /**
  * opal_weak_upgrade — attempt to upgrade a weak reference to a strong one.
  * Returns the payload pointer if the object is still alive (refcount > 0),

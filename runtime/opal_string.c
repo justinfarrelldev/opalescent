@@ -1,5 +1,6 @@
 #include "opal_portability.h"
 #include "opal_rc.h"
+#include "opal_module_pin.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,6 +211,35 @@ char* opal_string_alloc_reusing(char* old_value, uint64_t size) {
 OpalWeakRef* opal_weak_alloc_string(char* value) {
     if (value && *opal_string_find_slot(value)) return opal_weak_alloc(value);
     return opal_weak_alloc_static_string(value);
+}
+
+/* An escaping closure may outlive both its creator and the module that
+ * supplied a literal. Its payload must contain independent storage. */
+/* Transfer an already owned share into an aggregate. The payload may
+ * survive its creator's module, including through arbitrary nesting. */
+char *opal_string_move_to_heap(char *text) {
+    if (!text || *opal_string_find_slot(text)) return text;
+    void *provider = opal_pin_string_image(text);
+    if (!provider) return text;
+    size_t size = strlen(text) + 1;
+    char *owned = opal_string_alloc(size);
+    if (!owned) abort();
+    memcpy(owned, text, size);
+    opal_unpin_address(provider);
+    return owned;
+}
+
+/* A captured borrow, unlike an aggregate transfer, needs a new share. */
+char *opal_string_capture(char *text) {
+    return opal_string_move_to_heap(opal_string_retain(text));
+}
+
+/* The provider is pinned until the caller releases the weak handle. Copy
+ * only unloadable literals while that pin is live. Managed strings keep
+ * their identity and reuse constraints; permanent literals remain static. */
+char *opal_weak_upgrade_string(OpalWeakRef *weak) {
+    char *text = opal_weak_upgrade(weak);
+    return opal_string_capture(text);
 }
 
 void opal_string_register_module_root(char *value) {
