@@ -23,17 +23,17 @@ import type FilesystemTextReadErrors from standard.errors
   Description: Display both documents in a predictable order.
 ##
 entry main = async f(args: string[]): void errors FilesystemTextReadErrors =>
-    let introduction = start read_text(path_from('intro.md'))
-    let chapter = start read_text(path_from('chapter.md'))
+    let introduction = start propagate read_text(path_from('intro.md'))
+    let chapter = start propagate read_text(path_from('chapter.md'))
 
-    let first = propagate await introduction
-    let second = propagate await chapter
+    let first = await introduction
+    let second = await chapter
     print(first)
     print(second)
     return void
 ```
 
-Both reads become eligible to run before either wait. If the chapter finishes first, its result stays owned until the second await. If the introduction fails, propagation cancels any pending chapter read and joins it before exiting. An already recorded chapter failure is attached to the introduction error. To let both reads finish and handle each failure separately, use `all_settled` below.
+Both reads become eligible to run before either wait. If the chapter succeeds first, its result stays owned until the second await. If either read fails first, its error propagates even while waiting for the other read. Cancel and join the other read before exiting; suppress any secondary failure. To let both reads finish and handle each failure separately, use `all_settled` below.
 
 ## Calls and types
 
@@ -52,7 +52,8 @@ let read_number = async f(path: FilesystemPath): int32 errors FilesystemTextRead
 | Expression | Type or effect |
 | --- | --- |
 | `read_number(path)` | `Promise<int32 errors FilesystemTextReadErrors, ParseError>` |
-| `start read_number(path)` | `StartedPromise<int32 errors FilesystemTextReadErrors, ParseError>` |
+| `start propagate read_number(path)` | `StartedPromise<int32>`; the enclosing function must cover `FilesystemTextReadErrors, ParseError` here |
+| `start independent read_number(path)` | `StartedPromise<int32 errors FilesystemTextReadErrors, ParseError>`; handle the errors at await |
 | `await read_number(path)` | Fallible `int32`; requires `guard` or `propagate` |
 | `propagate await read_number(path)` | `int32` on success; transfer the original error otherwise |
 | `yield_now()` | `Promise<void>` |
@@ -101,8 +102,8 @@ let right = propagate await read_number(right_path)
 
 ```opal
 # Concurrent: both reads may be in flight; the await order is explicit.
-let left_read = start read_number(left_path)
-let right_read = start read_number(right_path)
+let left_read = start independent read_number(left_path)
+let right_read = start independent read_number(right_path)
 let left = propagate await left_read
 let right = propagate await right_read
 ```
@@ -149,10 +150,10 @@ guard await write_text(path, contents) else err =>
 
 ```opal
 let read_pair = async f(a: FilesystemPath, b: FilesystemPath): left: string, right: string errors FilesystemTextReadErrors =>
-    let first = start read_text(a)
-    let second = start read_text(b)
-    let x = propagate await first
-    let y = propagate await second
+    let first = start propagate read_text(a)
+    let second = start propagate read_text(b)
+    let x = await first
+    let y = await second
     return left: x, right: y
 ```
 
@@ -199,7 +200,11 @@ read_text(path)  # discarded cold promise, even though no I/O began
 ```
 
 ```opal
-let pending = start read_text(path)
+let pending = start read_text(path)  # missing policy: use start propagate or start independent
+```
+
+```opal
+let pending = start independent read_text(path)
 if show_output:
     let text = propagate await pending
     print(text)
@@ -208,17 +213,17 @@ return void  # pending unobserved on the false path
 
 ```opal
 let pending = read_text(path)
-let running = start pending
-let again = start pending  # use after move
+let running = start independent pending
+let again = start independent pending  # use after move
 ```
 
 ```opal
-let running = start read_text(path)
-let again = start running  # expected a cold promise
+let running = start independent read_text(path)
+let again = start independent running  # expected a cold promise
 ```
 
 ```opal
-let pending = start read_text(path)
+let pending = start independent read_text(path)
 let text = await pending  # unhandled FilesystemTextReadErrors
 ```
 
@@ -228,15 +233,15 @@ let first = await pending
 let second = await pending  # already consumed, even if the result was infallible
 ```
 
-Diagnostics point to creation, the first move or consumption, and the offending use or unobserved exit. A missing `await` suggestion must also mention `guard` or `propagate` when required.
+For a missing policy, show the operation's error set and both remedies: `start propagate` to fail the enclosing function or `start independent` to handle failure at await. Diagnostics point to creation, the first move or consumption, and the offending use or unobserved exit. A missing `await` suggestion must also mention `guard` or `propagate` when required.
 
 ### Giving up an operation explicitly
 
 Import `discard_promise` and `cancel_operation` from `standard.async`. `discard_promise(pending)` consumes a cold promise synchronously, releases its owned arguments without running the body and does not undo argument evaluation. It cannot erase nested obligations: reject captures requiring observation or asynchronous cleanup. Neither operation accepts a settled collection.
 
 ```opal
-let primary = start get(primary_url)
-let fallback = start get(fallback_url)
+let primary = start independent get(primary_url)
+let fallback = start independent get(fallback_url)
 guard await primary into response else err =>
     print('Primary failed: {err}')
     return propagate await fallback
@@ -246,13 +251,21 @@ return response
 
 **Required reference and editor hover** on `cancel_operation` itself, without expanding a link:
 
-> **`await cancel_operation(operation)`** asks this started operation and its children to stop, then waits until they have finished and released their resources. It consumes the handle. It cannot undo a write or forcibly stop a thread. A completed success is discarded; a real operation or cleanup failure still needs `guard` or `propagate`.
+> **`await cancel_operation(operation)`** asks this started operation and its children to stop, then waits until they have finished and released their resources. It consumes the handle. It cannot undo a write or forcibly stop a thread. A completed success is discarded. Use `guard` or `propagate` for errors remaining on the handle. Failures covered by `start propagate` already propagate through the owner.
 
-Require direct `await` so the request cannot itself be forgotten or moved outside the scope. Cooperative stopping is success (`void`); retain the original error set and suppression order. A cancellation-only failure (for example, a child failed before an infallible parent reached its planned `guard`) belongs to the cancellation report, not a new checked leaf. Attach the report to an outgoing error or inherited cancellation; otherwise surface it through runtime diagnostics, never silently drop it. Drain checked results as on unwind, exposing the first unread failure and suppressing the rest; include those leaves in the inferred errors. Parent cancellation still wins and joins the subtree. In the example a genuine fallback failure can therefore prevent returning the primary response; use `guard` to implement another policy.
+Require direct `await` so the request cannot itself be forgotten or moved outside the scope. Cooperative stopping is success (`void`); retain the handle's remaining error set and suppression order. Cancelling a `start propagate` handle does not revoke supervision: any real declared failure still propagates through the owner, never twice through the cancellation call. A cancellation-only failure (for example, a child failed before an infallible parent reached its planned `guard`) belongs to the cancellation report, not a new checked leaf. Attach the report to an outgoing error or inherited cancellation; otherwise surface it through runtime diagnostics, never silently drop it. Drain checked results as on unwind, exposing the first unread failure and suppressing the rest; include those leaves in the inferred errors. Parent cancellation still wins and joins the subtree. In the example a genuine fallback failure can therefore prevent returning the primary response; use `guard` to implement another policy.
 
 ## Scopes, failure and cancellation
 
-Every started child has a parent. Child completion does not interrupt a sibling. The parent observes failures at the chosen await sites. In the first program a slow introduction can delay observation of an already failed chapter. `start` is not an implicit group error handler.
+### Choose how a started operation fails
+
+Every started child has a parent. Check the cold promise's expanded error set at each `start`, including named promises and `threaded` calls. Argument evaluation errors are handled separately before scheduling. Direct `await` of cold work is unchanged.
+
+* **`start propagate`** checks the child's errors against the enclosing async function at the start site. On success use plain `await` to consume the result. On failure the owner records the error, stops admission, wakes any pending wait (including a channel, timer or unrelated I/O) and requests cancellation of outstanding siblings. Deliver propagation at the next safe point, never in the middle of synchronous code. An unrelated `guard` cannot catch it. Unwind to the function boundary using the rules below.
+* **`start independent`** keeps the error on the handle. Use `guard await` or `propagate await` to observe it. A failure alone does not wake a parent waiting elsewhere, so observation can be delayed indefinitely. Independence is not detachment or immunity from cancellation: a propagating sibling can still cancel this child.
+* **Plain `start`** is for an empty error set only. Reject a missing policy on fallible work. Both policies preserve the single-use obligation. Moving a handle preserves its supervision metadata; it cannot redirect propagation to another function. For fallible CPU work write `start propagate threaded compute(data)` or `start independent threaded compute(data)`.
+
+Serialize competing decisions at the owner. The first recorded propagating failure wins (creation order for same-turn ties); suppress later failures once, not again at await. If inherited cancellation already won, retain failures in its report. Check pending propagation before resuming user code and at scope exit. Preserve committed I/O effects and drain late completions. Waking the parent is not a guarantee of bounded shutdown.
 
 On a propagated error or inherited cancellation, unwind each exited scope in this order:
 
@@ -266,7 +279,7 @@ The propagated error is primary. Additional child failures are suppressed in chi
 
 ### When a later failure cannot wait
 
-Starting `accept_client()` and `initialize_database()` then awaiting the accept first can hide an initialization failure forever. Prefer finishing initialization **before listening** when it is a prerequisite. For independent work, `standard.async` also consumes homogeneous cold batches as follows:
+With `start independent initialize_database()`, waiting for the first client before observing initialization can hide failure forever. `start propagate initialize_database()` wakes that wait on failure. Prefer finishing initialization **before listening** when it is a prerequisite. For independent work, `standard.async` also consumes homogeneous cold batches as follows:
 
 | Helper | Decision |
 | --- | --- |
@@ -276,8 +289,6 @@ Starting `accept_client()` and `initialize_database()` then awaiting the accept 
 | `first_success` | First success wins; if all fail, report failures in input order with the first primary. |
 
 For the last two require nonempty input (reject a known empty batch; otherwise `EmptyBatchError`). Use owner decision order, breaking same-turn ties by input position. Cancel and join losers before returning, suppress genuine secondary failures on an error and report them through runtime diagnostics on success. Preserve the union of declared errors for fallible results. Use `void` for all-void `all`. Do not use acquisitions in these batches.
-
-**Open decision:** helpers alone cannot guarantee prompt observation. Candidate checker rule: when suspending with another unobserved fallible started sibling, require an explicit choice of ordered observation or a fail-fast scope. Start with a diagnostic showing the pending creation site and the blocking await. For a mandatory rule, define the opt-in spelling and cover indirect waits, loops and channels first. Do not silently turn local `guard` recovery into asynchronous interruption. A stronger alternative is fail-fast supervision by default with explicit independent children; this changes which errors reach which handlers. Neither choice bounds time spent joining.
 
 ### Deadlines and cooperative cancellation
 
@@ -306,7 +317,7 @@ At the owner’s serialized completion decision, compare the monotonic clock wit
 
 ## Resource lifetimes
 
-`using` binds a resource with a known close operation. An async acquisition returning such a resource is legal only directly in `using … = propagate await …` (the scoped listener stream below owns its accepted resources internally); reject independent `start`, storage, batching and ordinary awaits of acquisitions. A native acquisition adapter must close any resource produced after cancellation and join that close before reporting cancellation. Successful acquisition registers the close before the next cancellation point. Failed acquisition registers nothing. Scope exit joins users before closing the resource. A resource, or cold promise borrowing its capability, cannot escape the owning scope. An exclusive resource cannot be lent to overlapping operations.
+`using` binds a resource with a known close operation. An async acquisition returning such a resource is legal only directly in `using … = propagate await …` (the scoped listener stream below owns its accepted resources internally); reject every form of `start`, storage, batching and ordinary awaits of acquisitions. A native acquisition adapter must close any resource produced after cancellation and join that close before reporting cancellation. Successful acquisition registers the close before the next cancellation point. Failed acquisition registers nothing. Scope exit joins users before closing the resource. A resource, or cold promise borrowing its capability, cannot escape the owning scope. An exclusive resource cannot be lent to overlapping operations.
 
 ```opal
 let copy_report = async f(source: FilesystemPath, output: FilesystemPath): void errors ReportErrors =>
@@ -377,7 +388,7 @@ let check_sites = async f(urls: string[]): void =>
     return void
 ```
 
-`map_concurrent` takes inputs and an async function, not started handles. Construct the next operation only when a slot opens. At most eight calls are active here. For all bounded helpers accept a positive `int32` from configuration. Reject nonpositive constants; dynamic limits add `InvalidConcurrencyLimitError` at the outer await, before consuming any source item or invoking any callback. Proven positive limits add no error. Results follow the same checked settlement rules as `all_settled`. Limiting active calls does not bound the memory needed to retain every result; use streams for large or unbounded sources.
+`map_concurrent` takes inputs and an async function, not started handles. Construct the next operation only when a slot opens. At most eight calls are active here. For all bounded helpers accept a positive `int32` from configuration. Reject nonpositive constants; dynamic limits add `InvalidConcurrencyLimitError` to the helper's cold promise. Validate when execution starts, before consuming any source item or invoking any callback. Handle the error according to the start policy or at direct await. Proven positive limits add no error. Results follow the same checked settlement rules as `all_settled`. Limiting active calls does not bound the memory needed to retain every result; use streams for large or unbounded sources.
 
 ## HTTP requests
 
@@ -486,10 +497,10 @@ let publish_names = async f(sender: Sender<string>): void errors SendErrors =>
 
 let show_names = async f(): void errors ChannelErrors, SendErrors =>
     let sender, receiver = propagate channel<string>(1)
-    let producer = start publish_names(sender)
+    let producer = start propagate publish_names(sender)
     for await name in receiver:
         print(name)
-    propagate await producer
+    await producer
     return void
 ```
 
@@ -507,7 +518,7 @@ The call itself happens in the pool, not during argument evaluation. Isolation c
 
 ### Concurrent streams and scoped task groups
 
-Prefer `for_each_concurrent(source, limit, handler)` from `standard.async` for a live stream. The callback is an async function returning `void`; the outer await covers source and callback errors plus any limit error. Unlike `map_concurrent`, it retains no result history.
+Prefer `for_each_concurrent(source, limit, handler)` from `standard.async` for a live stream. The callback is an async function returning `void`; the cold promise declares source and callback errors plus any limit error, handled according to the start policy or at direct await. Unlike `map_concurrent`, it retains no result history.
 
 ```opal
 let serve_queries = async f(address: string, limit: int32): void errors ServerErrors =>
@@ -638,7 +649,7 @@ The target is competitive or better performance than Go on equivalent workloads,
 ## Implementation phases
 
 1. **Phase 1 — Local suspension.** Cold calls, async entry, direct await, labeled errors and results, suspension-aware RC, timers, `yield_now`, fairness and deterministic scheduling. Verify coordinator transitions and stdout backpressure.
-2. **Phase 2 — Structured lifetimes.** `start`, obligation checks, explicit discard and cancellation, propagation, deadlines, `using`, `defer`, supervised failure decisions and batch combinators. Verify cleanup under cancellation.
+2. **Phase 2 — Structured lifetimes.** `start`, obligation checks, explicit discard and cancellation, propagation, deadlines, `using`, `defer`, mandatory failure policies for fallible starts and batch combinators. Verify cleanup under cancellation.
 3. **Phase 3 — Continuous work.** Streams, channels, replies, task groups, configurable limits, concurrent consumption, shutdown signals and task inspection. Demonstrate bounded memory on a never-ending source.
 4. **Phase 4 — Networking and storage.** TCP, async filesystem operations, atomic snapshots, graceful server shutdown and the TCP `small-database-extended` fixture. Native blocking adapters may use bounded pools with owned raw packets; no arbitrary generated code on other workers yet.
 5. **Phase 5 — Parallel execution.** Isolate registries, check transitive effects, implement packets, `threaded`, `map_threaded`, `run_blocking` and shared immutable bytes. Verify isolation before enabling multiple domains.
@@ -652,6 +663,10 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | --- | --- |
 | Construct a cold call with a logging argument and body | Argument logs once at construction; body logs only after start |
 | Start two reads; complete the second first | Both in flight; outputs in await order; no lost result |
+| Start fallible work without a policy, including via a named promise | Reject with both fixes; plain infallible `start` remains valid |
+| Start with `propagate` but omit a declared leaf from the owner | Reject at start, not at await |
+| Fail the second `start propagate` read while awaiting the first | Wake parent without completing the first read; cancel and join it, then report the second error once |
+| Repeat with `start independent` on the second read | First wait remains pending; after completing it, recover locally with `guard await` on the second |
 | Propagate a failed read with a sibling still pending | Sibling cancellation and cleanup precede parent completion |
 | Fail both children and a close operation | Primary identity preserved; suppressed failures in specified order |
 | Settle three reads with a failing middle member | Last read completes; each outcome consumed exactly once |
