@@ -2,7 +2,7 @@
 
 **Status: proposal only.** The syntax, diagnostics and `standard.async` APIs below are not available in the compiler yet. Complete programs include an entry point; smaller examples assume the surrounding async function, imports and application helpers. A signature in a table describes a contract, not a new declaration syntax.
 
-An async call describes work. `start` schedules it in the current scope. `await` obtains its result, starting it first if necessary. `parallel` marks a boundary across which only isolated work can pass. A promise is a single-use obligation to observe an outcome, **not a thread**.
+An async call describes work. `start` schedules it in the current scope. `await` obtains its result, starting it first if necessary. `threaded` marks a boundary across which only isolated work can pass. A promise is a single-use obligation to observe an outcome, **not a thread**.
 
 In these examples `print` is diagnostic output, not a call to today's blocking C printing path. In async bodies the compiler must enqueue owned, formatted bytes for an independent output service without blocking or yielding. Preserve per-worker order and drain accepted output on orderly shutdown. Bound the queue, count dropped diagnostics at capacity and report loss at shutdown. For guaranteed delivery use a fallible awaited writer instead. Reject blocking print implementations reached indirectly through synchronous helpers.
 
@@ -105,13 +105,21 @@ let right = propagate await right_read
 
 ```opal
 # Parallel: two independent synchronous computations may run on different cores.
-let left_job = start parallel checksum(left_bytes)
-let right_job = start parallel checksum(right_bytes)
+let left_job = start threaded checksum(left_bytes)
+let right_job = start threaded checksum(right_bytes)
 let left = await left_job
 let right = await right_job
 ```
 
-`parallel checksum(data)` constructs a cold worker operation from a checked synchronous call. Its arguments evaluate locally; `checksum` runs in isolation. `await parallel checksum(data)` starts and joins one job. Hardware, pool capacity and load determine actual simultaneous execution. There is no parallelism guarantee on a one-core machine.
+`threaded checksum(data)` evaluates the arguments locally and creates a cold promise. `start threaded checksum(data)` schedules the call without waiting. `await threaded checksum(data)` schedules it and waits for the result. Hardware, pool capacity and load determine whether jobs run simultaneously.
+
+### Required keyword documentation and editor hover
+
+Use the following summary at the top of the `threaded` keyword reference and show it directly when a developer hovers over `threaded` in the editor, without requiring a link or expansion:
+
+> **`threaded`** prepares an isolated call on the runtime’s worker pool. `start` schedules it; `await` starts it if needed and waits for the result. The compiler rejects unsafe sharing of mutable state. No dedicated thread, fixed thread identity or separate CPU core is guaranteed. Use it on a synchronous call, not a function declaration.
+
+Follow the summary in the reference with the checksum example above and the rejected `StringBuilder` example below. Explain that the caller chooses where to run the computation; `threaded f(...)` is not a declaration form.
 
 ### Handling errors locally
 
@@ -489,20 +497,20 @@ A bounded CPU pool owns independent execution domains. Local continuations stay 
 
 ```opal
 import bytes_count from standard
-import map_parallel from standard.async
+import map_threaded from standard.async
 
 let count_lines = f(data: Bytes): int64 =>
     let lf: uint8 = 10
     return bytes_count(data, lf)
 
 let show_counts = async f(files: Bytes[]): void =>
-    let counts = await map_parallel(files, count_lines)
+    let counts = await map_threaded(files, count_lines)
     for count in counts:
         print(count)
     return void
 ```
 
-Here the callback is infallible, so `map_parallel` can return ordinary ordered values. Fallible callbacks produce the same checked settled collection as the concurrent map. Parallel helpers must preserve the input order regardless of scheduling.
+Here the callback is infallible, so `map_threaded` can return ordinary ordered values. Fallible callbacks produce the same checked settled collection as the concurrent map. Parallel helpers must preserve the input order regardless of scheduling.
 
 1. Check the callee and its transitive effects, captures, module globals, arguments, return values and error payloads. Reject unknown native effects, worker-local handles, `Weak<T>`, builders and references. Reject aliases to mutable local state even through an apparently immutable record. A copied primitive or immutable byte sequence is admissible.
 2. Export an owned transfer packet on the originating worker. Initially copy supported closed values; reject unsupported layouts and cycles. Never copy an RC header as ordinary bytes. Publish the packet through a synchronized queue, not a local managed pointer.
@@ -511,7 +519,7 @@ Here the callback is infallible, so `map_parallel` can return ordinary ordered v
 
 ```opal
 let builder = string_builder_new()
-let job = start parallel fill_builder(builder)  # rejected: mutable local handle
+let job = start threaded fill_builder(builder)  # rejected: mutable local handle
 ```
 
 Moving a uniquely owned flat buffer can avoid copying only if there are no observers, foreign aliases or incompatible allocator/finalizer obligations. A unique root does not prove unique descendants. Shared immutable backing storage needs a dedicated thread-safe lifetime with local handles; never relabel today's managed pointers as safe to share. These optimizations must preserve the observable behavior of isolated value transfer.
@@ -544,6 +552,7 @@ Use small positive and negative test projects, a virtual monotonic clock and a d
 | Cancel during acquisition, after registration and during close | No close before acquisition, exactly one close after success |
 | End a stream early while its channel is full | Sender wakes, producer joins, no dropped ownership edge |
 | Retire a module with a suspended function | Original code remains pinned until final cleanup |
-| Pass a builder hidden in a product or global to parallel code | Rejected before dispatch with a path to the unsafe state |
+| Hover over `threaded` alone, after `start`, and after `await` | Each hover shows the complete keyword summary from the reference |
+| Pass a builder hidden in a product or global to threaded code | Rejected before dispatch with a path to the unsafe state |
 | Compare transfers with and without optimized buffer moves | Identical values and failures; no cross-domain RC operations |
 | Return from an async test with a live child or registration | Harness reports the owner and creation site, never a silent pass |
