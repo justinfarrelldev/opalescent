@@ -46,26 +46,32 @@ impl Linker {
                 Edge::alternatives(options.iter().map(|item| self.edge(resolver, module, item)))
             }
             Edge::Sink(_) | Edge::Unverified(_) => edge.clone(),
-            Edge::Foreign(provider, slot) => {
-                let key = (provider.clone(), *slot);
+            Edge::Foreign(import) => {
+                let provider = &import.provider;
+                let unknown = || Edge::Unverified(format!("{provider}::{}", import.export));
+                let Some(graph) = resolver
+                    .effects(provider)
+                    .filter(|g| g.revision == import.revision)
+                else {
+                    return unknown();
+                };
+                let key = (provider.clone(), import.slot);
                 if !self.expanding.insert(key.clone()) {
-                    return Edge::Alternatives(BTreeSet::new());
+                    return unknown();
                 }
                 self.pending.insert(provider.clone());
-                let linked = resolver.effects(provider).and_then(|graph| {
-                    graph
-                        .bindings
-                        .get(slot)
-                        .map(|body| Edge::Local(self.id(provider, *body)))
-                        .or_else(|| {
-                            graph
-                                .aliases
-                                .get(slot)
-                                .map(|alias| self.edge(resolver, provider, alias))
-                        })
-                });
+                let linked = graph
+                    .bindings
+                    .get(&import.slot)
+                    .map(|body| Edge::Local(self.id(provider, *body)))
+                    .or_else(|| {
+                        graph
+                            .aliases
+                            .get(&import.slot)
+                            .map(|alias| self.edge(resolver, provider, alias))
+                    });
                 self.expanding.remove(&key);
-                linked.unwrap_or_else(|| Edge::Unverified(format!("{provider} at byte {slot}")))
+                linked.unwrap_or_else(unknown)
             }
         }
     }

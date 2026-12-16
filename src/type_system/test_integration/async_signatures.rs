@@ -111,6 +111,54 @@ fn missing_provider_effects_cannot_authorize_scheduler_execution() {
 }
 
 #[test]
+fn changed_provider_requires_rechecking_transitive_scheduler_callers() {
+    let provider = |value: i64| {
+        let mut checker = TypeChecker::new();
+        checker.set_current_module_path("pkg/data.op".to_owned());
+        let source = format!(
+            "public value = f(): int64 =>\n    return {value}\n\nentry main = f(): void =>\n    return void\n"
+        );
+        checker
+            .type_check_program(&parse_pipeline(&source))
+            .expect("provider");
+        checker.module_interface("pkg/data.op").expect("interface")
+    };
+    let original = provider(1);
+    let replacement = provider(2);
+    let mut adapter = TypeChecker::new();
+    adapter.set_current_module_path("pkg/adapter.op".to_owned());
+    adapter.register_module_interface(original.clone());
+    let mut view = original.clone();
+    view.module_path = "./data".to_owned();
+    adapter.register_module_interface(view);
+    let relay = "import value from ./data\n\npublic relay = f(): int64 =>\n    return value()\n\nentry main = f(): void =>\n    return void\n";
+    adapter
+        .type_check_program(&parse_pipeline(relay))
+        .expect("adapter");
+    let interface = adapter
+        .module_interface("pkg/adapter.op")
+        .expect("interface");
+    for (dependency, changed) in [(original, false), (replacement, true)] {
+        let mut caller = TypeChecker::new();
+        caller.register_module_interface(dependency);
+        caller.register_module_interface(interface.clone());
+        let mut alias = interface.clone();
+        alias.module_path = "./adapter".to_owned();
+        caller.register_module_interface(alias);
+        let source = "import relay from ./adapter\n\nentry main = async f(): void =>\n    let _v = relay()\n    return void\n";
+        let result = caller.type_check_program(&parse_pipeline(source));
+        if changed {
+            let errors =
+                result.expect_err("same offset and signature cannot prove identical effects");
+            let text = errors.first().expect("diagnostic").to_string();
+            assert!(text.contains("relay -> pkg/data.op::value"), "{text}");
+        } else {
+            result.expect("same checked provider");
+        }
+    }
+}
+
+#[test]
 fn diagnostic_is_not_a_scheduler_checkpoint() {
     for (effect, body, warned) in [
         ("async ", "diagnostic('busy')", true),

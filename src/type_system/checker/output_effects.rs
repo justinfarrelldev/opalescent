@@ -9,7 +9,7 @@ use super::{TypeChecker, TypeError};
 use crate::ast::{AstNode, Decl, Expr, Program};
 use crate::formatter::printer::Formatter;
 use crate::token::Span;
-use crate::type_system::module_resolver::ModuleResolver;
+use crate::type_system::module_resolver::{ImportedEffect, ModuleResolver};
 mod arrays;
 mod branches;
 mod linking;
@@ -82,7 +82,7 @@ enum Edge {
     /// Project a specific result position after resolving aliases and formals.
     ResultOf(Box<Self>, usize, Output),
     /// An imported value, before linking the diagnostic traversal.
-    Foreign(String, usize),
+    Foreign(ImportedEffect),
     /// No checked implementation or compiler-installed contract.
     Unverified(String),
     /// A resolved blocking standard function used as a value.
@@ -105,11 +105,8 @@ pub(super) struct CallInputs(Arguments);
 
 impl Edge {
     /// Keep absent proof distinct from both pure code and known blocking work.
-    fn imported(summary: Result<(String, usize), String>) -> Self {
-        match summary {
-            Ok((provider, slot)) => Self::Foreign(provider, slot),
-            Err(name) => Self::Unverified(name),
-        }
+    fn imported(summary: Result<ImportedEffect, String>) -> Self {
+        summary.map_or_else(Self::Unverified, Self::Foreign)
     }
 
     /// Keep recursive substitutions finite even when a parameter itself
@@ -156,10 +153,35 @@ impl Edge {
     }
 }
 
+/// In-memory proof identity. Clones pin only the token, never a dependency
+/// graph. Two live tokens cannot share an allocation, including after reload.
+#[derive(Debug, Clone, Default)]
+pub(in crate::type_system) struct Revision(alloc::sync::Arc<()>);
+
+impl PartialEq for Revision {
+    fn eq(&self, other: &Self) -> bool {
+        alloc::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Revision {}
+impl PartialOrd for Revision {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Revision {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        use alloc::sync::Arc;
+        Arc::as_ptr(&self.0).cmp(&Arc::as_ptr(&other.0))
+    }
+}
+
 /// Use the callee AST identity for call sites. Chained applications share
 /// their starting byte but must retain separate execution and argument edges.
 #[derive(Debug, Default, Clone)]
 pub(in crate::type_system) struct Graph {
+    /// Shared across export views but not subsequent checks.
+    pub(in crate::type_system) revision: Revision,
     /// Canonical source identity, unaffected by relative import views.
     pub(in crate::type_system) provider: String,
     /// Abrupt control-flow edges saved before checking later statements.

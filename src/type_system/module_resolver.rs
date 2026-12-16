@@ -298,6 +298,20 @@ pub struct ModuleTypeDeclaration {
 #[derive(Debug, Clone)]
 pub struct ModuleEffects(pub(super) alloc::sync::Arc<Graph>);
 
+/// Immutable dependency identity captured when resolving a callable. A new
+/// check has a fresh revision even if public names and offsets did not move.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ImportedEffect {
+    /// Canonical provider, not the local import spelling.
+    pub provider: String,
+    /// Original public name for dependency diagnostics.
+    pub export: String,
+    /// Binding within this particular provider revision.
+    pub slot: usize,
+    /// The check that supplied the binding.
+    pub revision: super::checker::output_effects::Revision,
+}
+
 /// Export/import view for one module path.
 #[derive(Debug, Clone)]
 pub struct ModuleInterface {
@@ -684,15 +698,20 @@ impl ModuleResolver {
         &self,
         module: &str,
         local: &str,
-    ) -> Option<Result<(String, usize), String>> {
+    ) -> Option<Result<ImportedEffect, String>> {
         let origin = self.import_name_bindings.get(module)?.get(local)?;
         if self.builtins.contains(&origin.module) {
             return None;
         }
         let summary = self.modules.get(&origin.module).and_then(|interface| {
-            let provider = &interface.effects.as_ref()?.0.provider;
+            let graph = &interface.effects.as_ref()?.0;
             let symbol = interface.exports.get(&origin.export)?;
-            Some((provider.clone(), symbol.source_location.start.offset))
+            Some(ImportedEffect {
+                provider: graph.provider.clone(),
+                export: origin.export.clone(),
+                slot: symbol.source_location.start.offset,
+                revision: graph.revision.clone(),
+            })
         });
         Some(summary.ok_or_else(|| format!("{}::{}", origin.module, origin.export)))
     }
