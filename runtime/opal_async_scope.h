@@ -134,7 +134,10 @@ static void opal_scope_decide(OpalAsyncTask *task) {
     OpalAsyncTask *owner = task->owner;
     if (!owner) abort();
     if (owner->stop_requested || owner->joining) return;
-    const char *wait = owner->child && owner->child != task ? owner->wait_site : NULL;
+    /* A protected cleanup runs to completion. Only name a wait that this
+     * decision will actually interrupt. */
+    const char *wait = !owner->shield_depth && owner->child && owner->child != task
+        ? owner->wait_site : NULL;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
     error = opal_error_supervised(error, task->origin, task->supervision_site, wait);
 #else

@@ -1,0 +1,21 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let parse = async f(): int64 errors ParseError =>
+    return propagate string_to_int64('zero')
+
+let finish = async f(): void =>
+    await yield_now()
+    return void
+
+##
+  Description: Supervision waits for cleanup without interrupting it.
+##
+entry main = async f(): void errors ParseError =>
+    let pending = start propagate parse()
+    if true:
+        defer await finish()
+    exit_process(3)
+    let _value = await pending
+    return void
