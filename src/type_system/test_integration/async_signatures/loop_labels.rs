@@ -68,6 +68,21 @@ fn grouped_timeout_observes_wrapped_loop_reads() {
 }
 
 #[test]
+fn captured_invocations_keep_enclosing_loop_reads() {
+    let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
+    let captured = source.replace(
+        "        let first: a, second: b = await selected()",
+        "        let copy = selected
+        let run = async f(): void =>
+            let first: a, second: b = await copy()
+            return void
+        await run()",
+    );
+    accepted(&captured.replace("let copy = selected", "let copy = original"));
+    ambiguous(&captured);
+}
+
+#[test]
 fn unobserved_callback_copies_do_not_constrain_labels() {
     let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
     let copied = source.replace("        selected = other", "        selected = original")

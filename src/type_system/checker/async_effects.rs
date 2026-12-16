@@ -118,6 +118,14 @@ impl TypeChecker {
         self.context.is_async = previous;
         let signature = result?;
         facts.verify(body)?;
+        // The callable owns its affine obligations, but captured producers
+        // still depend on reaching definitions in any enclosing loop.
+        if !self.context.output.loop_sites.is_empty() {
+            self.context
+                .operations
+                .label_reads
+                .extend(facts.label_reads);
+        }
         Ok(signature)
     }
 
