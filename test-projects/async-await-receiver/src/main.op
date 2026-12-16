@@ -5,10 +5,24 @@ let get_words = async f(): string[] =>
     await yield_now()
     return ['answer {42}']
 
+let get_text = async f(): string =>
+    return 'answer {42}'
+
+let index = async f(value: int64): int64 =>
+    await yield_now()
+    return value
+
 ##
   Description: The awaited receiver owns its contents until the lookup completes.
 ##
 entry main = async f(): void errors IndexOutOfBoundsError =>
+    guard (await get_text()).at(0) into first else err =>
+        diagnostic('unexpected {err}')
+        propagate err
+    let last = guard (await get_text()).at(await index(8)) into digit else ''
+    let missing = guard (await get_text()).at(await index(9)) into end else 'missing'
+    if first is not 'a' or last is not '2' or missing is not 'missing':
+        exit_process(4)
     guard (await get_words()).at(0) into word else err =>
         diagnostic('unexpected {err}')
         propagate err

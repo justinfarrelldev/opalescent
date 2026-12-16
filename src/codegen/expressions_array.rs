@@ -422,7 +422,7 @@ fn lower_string_receiver_index_and_length<'context>(
     ),
     CodegenError,
 > {
-    let object_core_type = infer_expression_core_type(env, object).ok_or_else(|| {
+    let object_core_type = receiver_type(codegen_context, env, object).ok_or_else(|| {
         CodegenError::new(String::from(
             "string access receiver type could not be inferred",
         ))
@@ -775,6 +775,8 @@ fn is_identifier_backed_index_assignment_target(object: &Expr) -> bool {
     }
 }
 
+/// Keep dispatch and lookup lowering on the same inference path: an awaited
+/// receiver's collection type comes from its continuation signature.
 pub(super) fn receiver_type<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &CodegenEnv<'ctx>,

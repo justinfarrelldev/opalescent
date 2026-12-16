@@ -63,7 +63,7 @@
 - [x] Cancelled `async-cold-argument` leaked one wrapper-owned array and missed module teardown (two independent red audits). Branch on the root tag before accessing a result; explicit argv ownership metadata distinguishes the borrowed legacy ABI. Green: exactly one teardown before activation and after suspension, 14 injected stops across `cold-argument`, `variant`, `start-drain`, `late-stop`, plus both native callback and World cancellation runs.
 - [x] Guard payload reads: `async_guard` red found both extractions in `completed.live` / `resume.live19` before the sentinel branch. Share `guard_payload` on success edges only; only zeroed storage dominates both paths. Green IR check and 14 ASan/UBSan cancellation injections across five guard projects.
 - [x] Array-first forwarding red: `propagate.len` panicked on the second string. Pass no scalar expectation when forwarding multiple successes. Removed duplicate raw-list conversion; runtime adapters already normalize those results by API identity. Green `forward-fallible` for array/string and array/integer, plus guard-pair, return-prefix, forward-void under sanitizers with nine injected cancellations.
-- [ ] Awaited string `.at` failed receiver inference.
+- [x] Awaited string `.at` red failed receiver inference. Dispatch and lowering now share `receiver_type`. Green direct and suspended indices, including an out-of-range fallback and seven injected cancellations across `await-receiver` and `short-guard`.
 - [ ] Check synchronous native polling helpers, testing PTY effects, synchronous println parity, test warning delivery and published scheduler controls.
 - [ ] Request fresh independent sign-offs after fixes and verification.
 
