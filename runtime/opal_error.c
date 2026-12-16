@@ -45,6 +45,9 @@ typedef struct OpalErrorMeta {
     const char* suppressed[OPAL_ERROR_MAX_SUPPRESSED];
     int64_t suppressed_count;
     OpalErrorTruncation truncation;
+    /* Prefix already attached when the first failing cleanup entered this
+     * accumulator. Later siblings are separate notes on inherited stop. */
+    uint8_t cleanup_prefix;
     /* Rendering context is not a cause and does not alter variant matching.
      * Copy the text before retiring the producer's code image. */
     char *supervision;
@@ -97,6 +100,7 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
         meta->suppressed[index] = opal_string_retain((char*)source->suppressed[index]);
     }
     meta->truncation = source->truncation;
+    meta->cleanup_prefix = source->cleanup_prefix;
     if (source->supervision) {
         size_t length = strlen(source->supervision) + 1;
         meta->supervision = malloc(length);
@@ -358,11 +362,32 @@ void opal_error_record_cleanup(char **outgoing, char *failure) {
     if (!outgoing) abort();
     char *owned = opal_cleanup_private_identity(failure);
     if (!*outgoing) {
+        OpalErrorMeta *meta = opal_error_find_meta(owned);
+        meta->cleanup_prefix = (uint8_t)meta->suppressed_count;
         *outgoing = owned;
         return;
     }
     *outgoing = opal_cleanup_private_identity(*outgoing);
     opal_error_suppress_owned(*outgoing, owned);
+}
+
+/* Split only this scope's cleanup siblings. Preserve the first failure's
+ * own descendants, and never edit the original owned attachment graph. */
+void opal_error_report_cleanup(const char *error, void (*report)(const char *)) {
+    const OpalErrorMeta *source = opal_error_find_meta(error);
+    if (!source || source->cleanup_prefix >= source->suppressed_count) {
+        report(error);
+        return;
+    }
+    OpalErrorMeta *meta = NULL;
+    char *first = opal_error_clone_identity(error, &meta);
+    if (!first) opal_runtime_error("out of memory preserving cancelled cleanup");
+    while (meta->suppressed_count > source->cleanup_prefix)
+        opal_string_release((char *)meta->suppressed[--meta->suppressed_count]);
+    report(first);
+    opal_string_release(first);
+    for (int64_t i = source->cleanup_prefix; i < source->suppressed_count; ++i)
+        report(source->suppressed[i]);
 }
 
 /* Consume the application's original error share and return a private

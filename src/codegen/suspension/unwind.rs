@@ -130,7 +130,9 @@ fn emit_checkpoint<'ctx>(
     builder.build_conditional_branch(stop, unwind, resume)?;
     builder.position_at_end(unwind);
     if let Some(error) = failure {
-        super::completed::suppress_failure(cg, error)?;
+        let ty = ctx.void_type().fn_type(&[error.get_type().into()], false);
+        let report = declare(&cg.module, "opal_async_cancel_cleanup", ty);
+        builder.build_call(report, &[error.into()], "")?;
     }
     if is_helper(function) {
         cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;

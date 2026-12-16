@@ -4,7 +4,26 @@
 #include <assert.h>
 #include "../runtime/opal_error.c"
 
+static int reported;
+static void report(const char *failure) {
+    if (!reported) {
+        assert(!strcmp(failure, "Nested"));
+        assert(error_suppressed_length(failure) == 1);
+    } else {
+        assert(reported == 1 && !strcmp(failure, "Sibling"));
+    }
+    ++reported;
+}
+
 int main(void) {
+    char *nested = opal_error_new("Nested");
+    opal_error_record_cleanup(&nested, opal_error_new("Descendant"));
+    char *scope = NULL;
+    opal_error_record_cleanup(&scope, nested);
+    opal_error_record_cleanup(&scope, opal_error_new("Sibling"));
+    opal_error_report_cleanup(scope, report);
+    assert(reported == 2 && error_suppressed_length(scope) == 2);
+    opal_string_release(scope);
     char *outgoing = NULL;
     opal_error_record_cleanup(&outgoing, NULL);
     assert(!outgoing);

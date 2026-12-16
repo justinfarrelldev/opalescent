@@ -382,6 +382,12 @@ void opal_async_suppress(const char *error) {
 }
 
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
+/* Consume a failed nonterminal accumulator when a stop wins the race. */
+void opal_async_cancel_cleanup(char *error) {
+    opal_error_report_cleanup(error, opal_async_suppress);
+    opal_string_release(error);
+}
+
 /* Called on the typed application return edge after all children have
  * joined. Never mutate a shared, literal or already published identity. */
 char *opal_async_finish_error(char *primary) {

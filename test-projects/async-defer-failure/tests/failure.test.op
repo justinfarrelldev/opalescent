@@ -48,20 +48,53 @@ let delayed = async f(): void errors InvalidDurationError, ParseError =>
 let staged = async f(): string errors InvalidDurationError, ParseError =>
     defer propagate await close('outer')
     let value, suffix = loop =>
+        defer propagate await close('middle')
         defer propagate await delayed()
         break value: 'staged {42}', suffix: 'next {1}'
     expect false to be true
     return '{value} {suffix}'
 
+let nested = async f(mode: int64): void errors ParseError =>
+    defer propagate await close('outer')
+    if mode is 0:
+        defer propagate await close('inner')
+    if mode is 1:
+        let mutable turn: int64 = 0
+        while turn < 1:
+            turn = turn + 1
+            defer propagate await close('inner')
+            continue
+    if mode is 2:
+        let values = ['inner']
+        for text in values:
+            defer propagate await close(text)
+    expect false to be true
+    return void
+
 scenario checked cleanup:
-    it should keep both failures when stop arrives during nested break cleanup:
+    it should propagate nested errors on fallthrough and continue:
+        async f(): void errors IndexOutOfBoundsError =>
+            let modes: int64[] = [0, 1, 2]
+            for mode in modes:
+                guard await nested(mode) else err =>
+                    expect '{err}' to be 'invalid digit \'i\' in input'
+                    expect error_suppressed_length(err) to be 1
+                    let last = propagate error_suppressed_at(err, 0)
+                    expect '{last}' to be 'invalid digit \'o\' in input'
+                    continue
+                expect false to be true
+            return void
+
+    it should keep all failures when stop arrives during nested break cleanup:
         async f(): void errors IndexOutOfBoundsError =>
             guard await timeout(staged(), 5) into _reply else err =>
                 expect '{err}' to be 'TimeoutError'
-                expect error_suppressed_length(err) to be 2
+                expect error_suppressed_length(err) to be 3
                 let first = propagate error_suppressed_at(err, 0)
-                let last = propagate error_suppressed_at(err, 1)
+                let middle = propagate error_suppressed_at(err, 1)
+                let last = propagate error_suppressed_at(err, 2)
                 expect '{first}' to be 'invalid digit \'i\' in input'
+                expect '{middle}' to be 'invalid digit \'m\' in input'
                 expect '{last}' to be 'invalid digit \'o\' in input'
                 return void
             expect false to be true
