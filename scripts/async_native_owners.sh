@@ -53,7 +53,10 @@ run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"
 run abort-cleanup 1 "actual='original', expected string='deliberate failure'"
-awk '/invalid digit .c. in input/{n++} /phase 4 aborted duration_ms=/{aborted++} END{exit n != 1 || aborted != 1}' "$tmp/log"
+awk '/invalid digit .c. in input/{order=order "c"}
+     /invalid digit .l. in input/{order=order "l"}
+     /phase 4 aborted duration_ms=/{aborted++}
+     END{exit order != "cl" || aborted != 1}' "$tmp/log"
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
 awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 8}' "$tmp/log"
 run closure 0 '3 passed'

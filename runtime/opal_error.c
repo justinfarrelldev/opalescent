@@ -342,6 +342,16 @@ static char *opal_cleanup_private_identity(char *error) {
     return owned;
 }
 
+/* The caller keeps the accumulator alive while the worker copies diagnostics.
+ * Visit only direct siblings, in suppression order, not arbitrary cause graphs. */
+void opal_error_visit_cleanup_notes(uint64_t origin, const char *primary,
+    void (*record)(uint64_t, const char *)) {
+    const OpalErrorMeta *meta = opal_error_find_meta(primary);
+    if (!meta) return;
+    for (int64_t i = 0; i < meta->suppressed_count; ++i)
+        record(origin, meta->suppressed[i]);
+}
+
 /* Consume a cleanup result into a lexical slot that owns its primary. */
 void opal_error_record_cleanup(char **outgoing, char *failure) {
     if (!failure) return;

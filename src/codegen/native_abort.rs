@@ -43,7 +43,7 @@ pub fn emit_native_abort<'context>(
         cleanup_return_scopes_preserving_codegen_env_with_error(codegen, env, transferred)?
     };
     if has_cleanup_errors {
-        record_secondary_cleanup_error(codegen, failure, cleanup_error)?;
+        record_secondary_cleanup_error(codegen, failure, cleanup_error, checked)?;
     }
     if super::suspension::needs_frame(current) {
         let _secondary = super::suspension::supervision::take_joined_failure(codegen, true)?;
@@ -93,6 +93,7 @@ fn record_secondary_cleanup_error<'context>(
     codegen: &CodegenContext<'context>,
     failure: IntValue<'context>,
     error: PointerValue<'context>,
+    accumulated: bool,
 ) -> Result<(), CodegenError> {
     let current = codegen
         .builder
@@ -124,6 +125,27 @@ fn record_secondary_cleanup_error<'context>(
     codegen
         .builder
         .build_call(record, &[failure.into(), error.into()], "")?;
+    if accumulated {
+        let callback = record.as_global_value().as_pointer_value();
+        let visit = "opal_error_visit_cleanup_notes";
+        let visitor = codegen.module.get_function(visit).unwrap_or_else(|| {
+            let params = [
+                failure.get_type().into(),
+                error.get_type().into(),
+                callback.get_type().into(),
+            ];
+            codegen.module.add_function(
+                visit,
+                codegen.context.void_type().fn_type(&params, false),
+                None,
+            )
+        });
+        codegen.builder.build_call(
+            visitor,
+            &[failure.into(), error.into(), callback.into()],
+            "",
+        )?;
+    }
     // The worker copies its diagnostic; it never takes the lexical share.
     super::string_ownership::emit_string_release_pointer(codegen, error, "cleanup.secondary")?;
     codegen.builder.build_unconditional_branch(continuation)?;

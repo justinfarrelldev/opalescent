@@ -7,6 +7,7 @@ let close = async f(text: string): void errors ParseError =>
     return void
 
 let work = async f(): void errors ParseError =>
+    defer propagate await close('last')
     defer propagate await close('cleanup')
     expect 'original' to be 'deliberate failure'
     return void
