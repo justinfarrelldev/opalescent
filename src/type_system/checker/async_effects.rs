@@ -137,9 +137,15 @@ impl TypeChecker {
         let first_copy = self.context.operations.label_copies.len();
         self.context.output.begin_loop(site);
         let first_jump = self.first_jump();
+        // An abrupt last statement contributes no fallthrough backedge.
+        // Keep the header seed, then join only explicit continue states.
+        let header = Self::branch_exits(body).then(|| self.binding_state());
         self.context.output.loop_sites.push(site);
         let result = self.type_check_stmt_with_return(body, expected);
         self.context.output.loop_sites.pop();
+        if let Some(seed) = header {
+            self.swap_bindings(seed);
+        }
         let breaks = self.close_jumps(first_jump);
         self.context.output.end_loop(site);
         self.context.operations.join_labels(&labels);
@@ -157,9 +163,7 @@ impl TypeChecker {
                 ));
             }
         }
-        for edge in breaks {
-            self.join_bindings(edge);
-        }
+        self.merge_loop_exits(breaks, unbounded.is_some());
         if let Some(span) = unbounded.filter(|_| !exited) {
             self.check_async_progress(before, span);
         }

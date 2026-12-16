@@ -215,6 +215,18 @@ fn projected_callback_requires_the_factory_revision_only_when_invoked() {
             ("", false),
             ("    invoke()\n", true),
             (
+                "    let mutable selected = silent\n    let safe, action = loop =>\n        let previous = selected\n        selected = invoke\n        break safe: previous, action: selected\n    safe()\n",
+                false,
+            ),
+            (
+                "    let mutable selected = silent\n    let safe, action = loop =>\n        let previous = selected\n        selected = invoke\n        break safe: previous, action: selected\n    action()\n",
+                true,
+            ),
+            (
+                "    let mutable selected = silent\n    loop =>\n        selected = invoke\n        break\n    selected()\n",
+                true,
+            ),
+            (
                 "    let mutable choices = box(invoke)\n    let action = choices.pop()\n    action()\n",
                 true,
             ),

@@ -113,6 +113,24 @@ impl TypeChecker {
         self.context.output.jumps.len()
     }
 
+    /// An unconditional loop has no zero-trip successor. Its first break
+    /// supplies the post-loop state, not the symbolic header.
+    pub(in crate::type_system::checker) fn merge_loop_exits(
+        &mut self,
+        breaks: Vec<State>,
+        unconditional: bool,
+    ) {
+        let mut exits = breaks.into_iter();
+        if unconditional {
+            if let Some(first) = exits.next() {
+                self.swap_bindings(first);
+            }
+        }
+        for edge in exits {
+            self.join_bindings(edge);
+        }
+    }
+
     /// Continue edges contribute to the next header; break edges only to the
     /// post-loop state. A break cannot invalidate a prior read inside the loop.
     pub(in crate::type_system::checker) fn close_jumps(&mut self, first: usize) -> Vec<State> {
