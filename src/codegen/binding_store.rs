@@ -387,6 +387,20 @@ pub(crate) fn lower_held_operand<'ctx>(
     Ok(value)
 }
 
+/// Use the same concrete destination for lowering and ownership. An overloaded
+/// callable identifier can produce an owned specialization, not a borrowed slot.
+pub(crate) fn lower_initializer<'ctx>(
+    codegen: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    expr: &crate::ast::Expr,
+    destination: &CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let value = super::expressions::codegen_expression(codegen, env, expr, Some(destination))?;
+    let retain = result_ownership(codegen, env, expr, destination) == Ownership::Borrowed;
+    hold_managed_initializer(codegen, env, destination, value, retain)?;
+    Ok(value)
+}
+
 /// Hold a managed initializer until the enclosing allocation takes ownership.
 /// On a nonlocal error or return the ordinary scope cleanup releases this reference.
 pub(crate) fn hold_managed_initializer<'context>(

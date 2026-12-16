@@ -14,6 +14,7 @@
 extern crate alloc;
 
 use crate::ast::Expr;
+use crate::codegen::binding_store::lower_initializer;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::{
@@ -341,16 +342,7 @@ pub fn codegen_identifier_indexed_array_assignment<'context>(
             ))),
         })?;
     env.enter_operand_scope();
-    let replacement_value =
-        codegen_expression(codegen_context, env, value, Some(&element_core_type))?;
-    let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, value);
-    crate::codegen::binding_store::hold_managed_initializer(
-        codegen_context,
-        env,
-        &element_core_type,
-        replacement_value,
-        borrowed,
-    )?;
+    let replacement_value = lower_initializer(codegen_context, env, value, &element_core_type)?;
 
     match *object {
         Expr::Identifier { ref name, .. } => {
@@ -872,16 +864,12 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
     env.enter_operand_scope();
     let mut values = Vec::with_capacity(elements.len());
     for element in elements {
-        let value = codegen_expression(codegen_context, env, element, Some(element_core))?;
-        let borrowed = crate::codegen::binding_store::value_expr_is_borrowed(env, element);
-        crate::codegen::binding_store::hold_managed_initializer(
+        values.push(lower_initializer(
             codegen_context,
             env,
+            element,
             element_core,
-            value,
-            borrowed,
-        )?;
-        values.push(value);
+        )?);
     }
     let count_value = codegen_context
         .context

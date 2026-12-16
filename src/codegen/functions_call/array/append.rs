@@ -6,8 +6,9 @@ use super::helpers::{
     validate_array_operation_metadata,
 };
 use crate::ast::Expr;
-use crate::codegen::binding_store::value_expr_is_borrowed;
-use crate::codegen::binding_store::{hold_managed_value, retain_new_binding_value_if_needed};
+use crate::codegen::binding_store::{
+    Ownership, hold_managed_value, result_ownership, retain_new_binding_value_if_needed,
+};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression, current_function};
@@ -96,7 +97,7 @@ pub(in crate::codegen) fn lower<'context>(
             .builder
             .build_in_bounds_gep(result_data, &[length], "append.slot")?
     };
-    if value_expr_is_borrowed(env, element) {
+    if result_ownership(codegen, env, element, element_type) == Ownership::Borrowed {
         retain_new_binding_value_if_needed(codegen, element_type, value)?;
     }
     let owned = crate::codegen::binding_store::aggregate_transfer(codegen, element_type, value)?;

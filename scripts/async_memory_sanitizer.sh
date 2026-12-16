@@ -78,7 +78,7 @@ for project in "$@"; do
         cancel) printf "target/program\nargument\nobserved invalid digit 'i' in input\n" | cmp - output.log ;;
         console) printf 'target/program\nanswer: 42\nhello\ntrue\n0.500000\nwriter 42' | cmp - output.log ;;
         shadow-yield) printf 'target/program\ncalled actual\n' | cmp - output.log ;;
-        builtin-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
+        builtin-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n6\ndone\n' | cmp - output.log ;;
         annotated-output) printf 'target/program\nhello\nagain\n' | cmp - output.log ;;
         diagnostic-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
         diagnostic) printf 'target/program\nhello\n42\ntrue\n' | cmp - output.log ;;

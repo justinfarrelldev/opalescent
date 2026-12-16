@@ -1,10 +1,11 @@
+import append from standard
 import print_async, yield_now from standard.async
 import type StdoutWriteErrors from standard.errors
 
 ##
   Description: Invoke local aliases of scheduler builtins through function values.
 ##
-entry main = async f(): void errors StdoutWriteErrors =>
+entry main = async f(): void errors StdoutWriteErrors, IndexOutOfBoundsError, AllocationFailureError =>
     let emit = print_async
     let pause = yield_now
     await pause()
@@ -15,4 +16,16 @@ entry main = async f(): void errors StdoutWriteErrors =>
     propagate await typed(24)
     typed = emit
     propagate await typed(12)
+    let mutable callbacks = [typed]
+    callbacks.push(emit)
+    let text: async f(string): void errors StdoutWriteErrors = emit
+    let mutable writers = [text]
+    writers[0] = emit
+    let extended = append(writers, emit)
+    let inserted = propagate extended.insert(0, emit)
+    await pause()
+    let number = propagate callbacks.at(1)
+    let message = propagate inserted.at(0)
+    propagate await number(6)
+    propagate await message('done')
     return void

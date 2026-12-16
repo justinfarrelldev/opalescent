@@ -18,8 +18,8 @@ use super::helpers::{
 };
 use crate::ast::Expr;
 use crate::codegen::binding_store::{
-    StoreMode, binding_requires_rc_cleanup, hold_managed_initializer, hold_managed_value,
-    release_binding_value_if_needed, value_expr_is_borrowed,
+    Ownership, StoreMode, binding_requires_rc_cleanup, hold_managed_initializer,
+    hold_managed_value, release_binding_value_if_needed, result_ownership,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -275,7 +275,7 @@ fn codegen_array_filled_call<'context>(
         length_value,
         "array_filled",
     )?;
-    if !value_expr_is_borrowed(env, &args[1]) {
+    if result_ownership(codegen_context, env, &args[1], &element_core_type) == Ownership::Owned {
         release_binding_value_if_needed(
             codegen_context,
             &element_core_type,
@@ -981,7 +981,7 @@ fn codegen_array_push_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
-    if !value_expr_is_borrowed(env, &args[0]) {
+    if result_ownership(codegen_context, env, &args[0], &element_core_type) == Ownership::Owned {
         release_binding_value_if_needed(
             codegen_context,
             &element_core_type,
@@ -1822,7 +1822,8 @@ fn codegen_array_reduce_call<'context>(
     // The accumulator owns its current value, including on callback abort.
     // Only the normal exit below transfers it to the caller.
     env.enter_operand_scope();
-    let borrowed = value_expr_is_borrowed(env, &args[0]);
+    let borrowed = result_ownership(codegen_context, env, &args[0], &accumulator_core_type)
+        == Ownership::Borrowed;
     let accumulator_alloca = if let Some(slot) = hold_managed_value(
         codegen_context,
         env,

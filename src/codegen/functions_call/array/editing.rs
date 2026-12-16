@@ -12,7 +12,7 @@ use super::helpers::{
     retain_rc_element_if_needed, set_array_payload_length, validate_array_operation_metadata,
 };
 use crate::ast::Expr;
-use crate::codegen::binding_store::{hold_managed_initializer, value_expr_is_borrowed};
+use crate::codegen::binding_store::{hold_managed_initializer, lower_initializer};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::{
@@ -94,16 +94,7 @@ pub(super) fn codegen_array_insert_call<'context>(
     } = hold_edit_snapshot(codegen_context, env, operation, receiver)?;
     let index_value = codegen_expression(codegen_context, env, &args[0], Some(&CoreType::Int64))?
         .into_int_value();
-    let inserted_value =
-        codegen_expression(codegen_context, env, &args[1], Some(&element_core_type))?;
-    let borrowed = value_expr_is_borrowed(env, &args[1]);
-    hold_managed_initializer(
-        codegen_context,
-        env,
-        &element_core_type,
-        inserted_value,
-        borrowed,
-    )?;
+    let inserted_value = lower_initializer(codegen_context, env, &args[1], &element_core_type)?;
 
     validate_array_operation_metadata(
         codegen_context,
