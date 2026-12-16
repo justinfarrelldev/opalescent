@@ -14,6 +14,12 @@ pub(super) fn active(ctx: &CodegenContext<'_>) -> bool {
         .is_some_and(|function| ctx.native_function_outcome(function).is_some())
 }
 
+/// Inline callbacks need an isolated body for native outcomes or stop unwind.
+pub(super) fn needs_lifting(ctx: &CodegenContext<'_>) -> bool {
+    active(ctx)
+        || super::expressions::current_function(ctx).is_ok_and(super::suspension::can_unwind)
+}
+
 /// Checker already verified the full error set. Codegen annotations can
 /// retain set aliases, so decide thunk creation and share ownership by the
 /// concrete argument ABI, never by comparing those alias spellings.

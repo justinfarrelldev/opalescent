@@ -39,7 +39,7 @@ pub(super) fn redirect<'ctx>(
             ctx.context.struct_type(&[], false).const_zero().into(),
         ));
     }
-    if crate::codegen::native_callable::active(ctx) {
+    if crate::codegen::native_callable::needs_lifting(ctx) {
         let mut target = callee;
         while let Expr::Parenthesized { ref expr, .. } = *target {
             target = expr;
