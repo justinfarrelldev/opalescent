@@ -926,34 +926,29 @@ fn codegen_guard_statement<'context>(
                     }
                 }
 
+                let error_ptr = error_value.into_pointer_value();
+                let using_cleanup_success_flag = prepare_flag(codegen_context, env, expression)?;
+                let is_success = codegen_context
+                    .builder
+                    .build_is_null(error_ptr, env.next_name("guard.is_success").as_str())?;
+                let branch = codegen_context.builder.build_conditional_branch(
+                    is_success,
+                    success_block,
+                    else_block,
+                )?;
+                codegen_context.builder.position_at_end(success_block);
                 let success_binding_name = success_binding.unwrap_or("");
                 let success_alloca = if !uses_multi_bindings && error_field_index > 0 {
-                    let success_value = codegen_context.builder.build_extract_value(
-                        struct_value,
-                        0,
-                        env.next_name("guard.ok").as_str(),
-                    )?;
-                    let success_core_type = upgraded_type.unwrap_or_else(|| {
-                        infer_guard_success_core_type(
+                    let (normalized_success_value, success_core_type) =
+                        super::functions_call::guard_payload(
                             codegen_context,
                             env,
                             expression,
-                            success_value.get_type(),
-                        )
-                    });
-                    let success_value = super::error_abi::single_success(
-                        codegen_context,
-                        struct_value,
-                        success_value,
-                        &success_core_type,
-                    )?;
-                    let normalized_success_value =
-                        super::functions_call::normalize_guard_success_value_for_core_type(
-                            codegen_context,
-                            env,
-                            success_value,
-                            &success_core_type,
+                            struct_value,
+                            upgraded_type,
                         )?;
+                    // Only the zeroed storage must dominate both paths.
+                    codegen_context.builder.position_before(&branch);
                     let alloca = codegen_context
                         .builder
                         .build_alloca(normalized_success_value.get_type(), success_binding_name)?;
@@ -966,17 +961,6 @@ fn codegen_guard_statement<'context>(
                 } else {
                     None
                 };
-
-                let error_ptr = error_value.into_pointer_value();
-                let using_cleanup_success_flag = prepare_flag(codegen_context, env, expression)?;
-                let is_success = codegen_context
-                    .builder
-                    .build_is_null(error_ptr, env.next_name("guard.is_success").as_str())?;
-                let _branch = codegen_context.builder.build_conditional_branch(
-                    is_success,
-                    success_block,
-                    else_block,
-                )?;
 
                 codegen_context.builder.position_at_end(success_block);
                 mark_success(codegen_context, using_cleanup_success_flag)?;

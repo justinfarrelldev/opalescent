@@ -53,7 +53,8 @@ use self::error_propagation::{
     attach_requested_error_cause, is_direct_error_value_expression, lower_error_pointer_expression,
     propagate_error_value_return,
 };
-pub(super) use self::functions_call_helpers::normalize_guard_success_value_for_core_type;
+pub(super) use self::functions_call_helpers::guard_payload;
+use self::functions_call_helpers::normalize_guard_success_value_for_core_type;
 use self::functions_call_helpers::{
     caller_returns_error_aggregate, current_function, expected_argument_core_type,
     lower_array_argument, uses_aggregate_result_dispatch,
@@ -799,11 +800,6 @@ pub fn codegen_guard_expression<'context>(
         let struct_value = value.into_struct_value();
         let field_count = struct_value.get_type().count_fields();
         if field_count >= 2 {
-            let success_value = codegen_context.builder.build_extract_value(
-                struct_value,
-                0,
-                env.next_name("guard.ok").as_str(),
-            )?;
             let error_field_index = crate::codegen::error_abi::error_field_index(field_count);
             let error_value = codegen_context.builder.build_extract_value(
                 struct_value,
@@ -817,28 +813,6 @@ pub fn codegen_guard_expression<'context>(
                     )));
                 };
 
-                let binding_core_type = upgraded_type
-                    .or_else(|| expected_type.cloned())
-                    .unwrap_or_else(|| {
-                        super::statements::infer_guard_success_core_type(
-                            codegen_context,
-                            env,
-                            guarded_expr,
-                            success_value.get_type(),
-                        )
-                    });
-                let success_value = super::error_abi::single_success(
-                    codegen_context,
-                    struct_value,
-                    success_value,
-                    &binding_core_type,
-                )?;
-                let normalized_success_value = normalize_guard_success_value_for_core_type(
-                    codegen_context,
-                    env,
-                    success_value,
-                    &binding_core_type,
-                )?;
                 let current_fn = current_function(codegen_context)?;
                 let success_block = codegen_context
                     .context
@@ -881,6 +855,13 @@ pub fn codegen_guard_expression<'context>(
                 )?;
 
                 codegen_context.builder.position_at_end(success_block);
+                let (normalized_success_value, binding_core_type) = guard_payload(
+                    codegen_context,
+                    env,
+                    guarded_expr,
+                    struct_value,
+                    upgraded_type.or_else(|| expected_type.cloned()),
+                )?;
                 if let Some(flag) = using_cleanup_success_flag {
                     mark_using_cleanup_success(codegen_context, flag)?;
                 }

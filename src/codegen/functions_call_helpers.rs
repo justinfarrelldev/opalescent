@@ -293,6 +293,31 @@ pub(super) fn llvm_metadata_type_to_core_type(
     }
 }
 
+/// Called only on the sentinel's success edge. The failed packet does not
+/// own any of these fields, including the components of inline payloads.
+pub(in crate::codegen) fn guard_payload<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    subject: &Expr,
+    packet: inkwell::values::StructValue<'ctx>,
+    expected: Option<CoreType>,
+) -> Result<(BasicValueEnum<'ctx>, CoreType), CodegenError> {
+    let first = cg
+        .builder
+        .build_extract_value(packet, 0, &env.next_name("guard.ok"))?;
+    let ty = expected.unwrap_or_else(|| {
+        crate::codegen::statements::infer_guard_success_core_type(
+            cg,
+            env,
+            subject,
+            first.get_type(),
+        )
+    });
+    let value = crate::codegen::error_abi::single_success(cg, packet, first, &ty)?;
+    let normalized = normalize_guard_success_value_for_core_type(cg, env, value, &ty)?;
+    Ok((normalized, ty))
+}
+
 #[doc = "Normalize guard expression success values to the semantic binding type."]
 pub(in crate::codegen) fn normalize_guard_success_value_for_core_type<'context>(
     codegen_context: &CodegenContext<'context>,

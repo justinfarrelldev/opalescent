@@ -8,6 +8,38 @@ use inkwell::{
 };
 use std::path::Path;
 
+/// Neither guard form may extract an inactive payload, even if LLVM would
+/// later discard the value. The sentinel is the only valid field on error.
+#[test]
+fn guard_payloads_are_read_only_on_success() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/async-weak-result/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile both guard forms");
+    let mut reads = Vec::new();
+    for function in module.get_functions() {
+        for block in function.get_basic_block_iter() {
+            for instruction in block.get_instructions() {
+                if instruction.get_opcode() == InstructionOpcode::ExtractValue
+                    && instruction
+                        .get_name()
+                        .is_some_and(|name| name.to_bytes().starts_with(b"guard.ok"))
+                {
+                    reads.push(block.get_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    for prefix in ["guard.expr.success", "guard.success"] {
+        assert!(
+            reads.iter().any(|block| block.starts_with(prefix)),
+            "{reads:?}"
+        );
+    }
+}
+
 #[test]
 fn resumed_slots_are_heap_resident_and_inputs_move_once() {
     let context = Context::create();
