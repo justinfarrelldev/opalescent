@@ -131,18 +131,21 @@ fn projected_callback_requires_the_factory_revision_only_when_invoked() {
         (missing, false),
         (provider(), false),
     ] {
-        for invoke in [false, true] {
+        for call in [
+            "",
+            "    invoke()\n",
+            "    let mutable choices = box(invoke)\n    let action = choices.pop()\n    action()\n",
+        ] {
             let mut caller = TypeChecker::new();
             caller.register_module_interface(original.clone());
             let mut alias = view.clone();
             alias.module_path = "./factory".to_owned();
             caller.register_module_interface(alias);
-            let call = if invoke { "    invoke()\n" } else { "" };
             let source = format!(
-                "import identity from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\nlet invoke = preserve(identity(silent))\n\nentry main = async f(): void =>\n{call}    return void\n"
+                "import identity from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\nlet invoke = preserve(identity(silent))\nlet box = f<T>(callback: T): T[] => [callback]\n\nentry main = async f(): void =>\n{call}    return void\n"
             );
             let result = caller.type_check_program(&parse_pipeline(&source));
-            if invoke && !verified {
+            if !call.is_empty() && !verified {
                 let errors = result.expect_err("projected unknown factory");
                 let text = errors.first().expect("diagnostic").to_string();
                 assert!(

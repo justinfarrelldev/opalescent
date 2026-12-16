@@ -866,9 +866,7 @@ impl TypeChecker {
                         });
                     }
                     let expr_type = checker.type_check_expr(expr)?;
-                    if matches!(expr_type, CoreType::Function { .. } | CoreType::Variable(_))
-                        || crate::type_system::async_types::outcome(&expr_type).is_some()
-                    {
+                    if Self::carries_callable(&expr_type) {
                         checker.record_output_return(expr, 0, false);
                     }
                     if !checker.types_compatible(&return_core_types[0], &expr_type) {
