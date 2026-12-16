@@ -39,6 +39,7 @@ reject native-poll-helper test 'poll -> expect eventually' 'make the polling hel
 reject blocking-generic-assign build 'display -> print' 'print_async'
 reject blocking-for build 'display -> print' 'print_async'
 reject blocking-at build 'main -> display -> print' 'print_async'
+reject blocking-grouped build 'main -> display -> print' 'print_async'
 reject blocking-push build 'main -> display -> print' 'print_async'
 reject blocking-borrow-keep build 'keep -> replace -> display -> print' 'print_async'
 reject blocking-borrow-late build 'invoke -> replace -> display -> print' 'print_async'

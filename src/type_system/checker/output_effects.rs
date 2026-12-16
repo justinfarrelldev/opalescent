@@ -624,6 +624,7 @@ impl TypeChecker {
             return self.output_argument(expr);
         }
         if let Expr::Call { callee, args, .. } = expr {
+            let callee = callee.direct_callee();
             if let Some(elements) = self.array_elements(callee, args) {
                 return Some(elements);
             }

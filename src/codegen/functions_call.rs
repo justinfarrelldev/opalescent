@@ -110,7 +110,7 @@ pub fn codegen_call_expression<'context>(
     args: &[Expr],
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let callee = native::direct_callee(callee);
+    let callee = callee.direct_callee();
     if let Some(result) = native::redirect(
         codegen_context,
         env,

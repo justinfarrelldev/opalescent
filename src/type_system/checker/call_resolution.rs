@@ -129,6 +129,7 @@ impl TypeChecker {
     }
 
     pub(super) fn validate_call_preconditions(&self, callee: &Expr) -> Result<(), TypeError> {
+        let callee = callee.direct_callee();
         self.ensure_mutating_member_receiver_is_mutable(callee)?;
 
         if self.current_function_is_pure() {
@@ -309,6 +310,7 @@ impl TypeChecker {
         span: Span,
         handled: bool,
     ) -> Result<ResolvedCallType, TypeError> {
+        let callee = callee.direct_callee();
         self.validate_call_borrows(args)?;
         if let Some(result) = self.check_consumer(callee, generic_args, args, span)? {
             return Ok(ResolvedCallType {

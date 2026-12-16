@@ -1,0 +1,16 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let silent = f(text: string): void =>
+    return void
+
+##
+  Description: Grouped member calls retain their receiver effects.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    let mutable choices = [silent]
+    ((choices.push))(display)
+    let render = propagate choices.at(1)
+    render('blocked')
+    return void

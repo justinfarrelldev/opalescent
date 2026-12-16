@@ -4,7 +4,7 @@ use super::{TypeChecker, parse_pipeline};
 fn rejected(source: &str, expected: &str) {
     let errors = TypeChecker::new()
         .type_check_program(&parse_pipeline(source))
-        .expect_err("borrow cannot cross a by-value boundary");
+        .expect_err("invalid call or value boundary must be rejected");
     assert!(format!("{errors:?}").contains(expected), "{errors:?}");
 }
 
@@ -37,6 +37,34 @@ fn guard_fallback_cannot_export_a_borrowed_parameter() {
     return void
 ",
         "guard fallback",
+    );
+}
+
+#[test]
+fn grouping_preserves_member_writebacks() {
+    let source = include_str!("../../../test-projects/async-blocking-grouped/src/main.op");
+    rejected(source, "display -> print");
+    rejected(
+        &source.replace("choices.at", "(choices.at)"),
+        "display -> print",
+    );
+}
+
+#[test]
+fn grouping_preserves_borrowed_call_preconditions() {
+    rejected(
+        "let noisy = f(ref n: int64): int64 =>
+    print(n)
+    return n + 1
+
+pure caller = f(n: int64): int64 =>
+    return ((noisy))(ref n)
+
+entry main = f(): void =>
+    let _n = caller(2)
+    return void
+",
+        "PurityViolation",
     );
 }
 

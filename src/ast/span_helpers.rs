@@ -1,9 +1,24 @@
-//! Const span and node-id helpers for AST nodes.
+//! Source identity, span and node-id helpers for AST nodes.
 
 use super::{Decl, Expr, NodeId, Program, Stmt};
 use crate::token::Span;
 
 impl Expr {
+    /// Grouping a name preserves its direct ABI, receiver and effect identity.
+    /// Computed expressions still require indirect dispatch and ownership.
+    #[must_use]
+    pub fn direct_callee(&self) -> &Self {
+        let mut inner = self;
+        while let Self::Parenthesized { ref expr, .. } = *inner {
+            inner = expr;
+        }
+        if matches!(*inner, Self::Identifier { .. } | Self::Member { .. }) {
+            inner
+        } else {
+            self
+        }
+    }
+
     /// Retrieve the source span associated with this expression in const contexts.
     #[must_use]
     pub const fn span_const(&self) -> Span {
