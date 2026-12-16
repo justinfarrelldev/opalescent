@@ -92,6 +92,24 @@ fn defer_preserves_one_call_and_its_observation_policy() {
 }
 
 #[test]
+fn explicit_generic_calls_bind_before_scheduler_prefixes() {
+    for prefix in ["await", "start", "start independent", "start propagate"] {
+        let source = format!("{prefix} receive<string[]>(items)");
+        let parsed = parser(&source).parse_expression().expect("generic call");
+        assert!(
+            matches!(parsed, Expr::Unary { ref operand, .. } if matches!(**operand, Expr::Call { generic_args: Some(_), .. })),
+            "{source}: {parsed:?}"
+        );
+    }
+    let comparison = parser("await value() < count")
+        .parse_expression()
+        .expect("comparison");
+    assert!(
+        matches!(comparison, Expr::Binary { ref left, .. } if matches!(**left, Expr::Unary { operator: UnaryOp::Await, .. }))
+    );
+}
+
+#[test]
 fn await_binds_to_call_before_addition() {
     let expression = parser("await read_number(path) + 1").parse_expression();
     assert!(

@@ -13,7 +13,7 @@ let receive = async f<T>(pending: Promise<T>): T =>
 ##
 entry main = async f(): void =>
     defer await receive(identity('saved {42}'))
-    defer await receive(identity(['nested {7}']))
+    defer await receive<string[]>(identity(['nested {7}']))
     await yield_now()
     diagnostic('body')
     return void

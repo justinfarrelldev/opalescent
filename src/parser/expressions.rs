@@ -38,6 +38,14 @@ impl Parser {
                 continue;
             }
 
+            // A complete `<...>(` suffix has call precedence, not comparison
+            // precedence. A failed probe leaves the comparison untouched.
+            if precedence <= Precedence::Call && self.check(&TokenType::Less) {
+                if let Some(types) = self.try_generic_call_types() {
+                    expr = self.parse_call_suffix(expr, Some(types))?;
+                    continue;
+                }
+            }
             let token_precedence = Precedence::from_token(&self.current_token().token_type);
 
             // Break if the current token has lower precedence or is not an infix operator
@@ -698,34 +706,6 @@ impl Parser {
         let token = self.current_token().clone();
 
         match token.token_type {
-            TokenType::Less => {
-                if let Some(generic_call_result) =
-                    self.try_parse_explicit_generic_call(left.clone())
-                {
-                    return generic_call_result;
-                }
-
-                let operator = BinaryOp::try_from(TokenType::Less).map_err(|_original_error| {
-                    ParseError::InvalidSyntax {
-                        message: "Invalid binary operator: <".to_owned(),
-                        span: ParseError::span_from_token(&token),
-                    }
-                })?;
-                let precedence = Precedence::from_token(&TokenType::Less);
-                self.advance();
-                let right = self.parse_precedence(precedence.next())?;
-                let start_span = left.span();
-                let end_span = right.span();
-                let binary_span = Span::new(start_span.start, end_span.end);
-
-                Ok(Expr::Binary {
-                    left: Box::new(left),
-                    operator,
-                    right: Box::new(right),
-                    span: binary_span,
-                    id: self.next_node_id(),
-                })
-            }
             TokenType::Is => {
                 let operator =
                     BinaryOp::try_from(token.token_type.clone()).map_err(|_original_error| {
@@ -745,6 +725,7 @@ impl Parser {
             | TokenType::Divide
             | TokenType::Modulo
             | TokenType::Power
+            | TokenType::Less
             | TokenType::LessEqual
             | TokenType::Greater
             | TokenType::GreaterEqual
@@ -803,41 +784,7 @@ impl Parser {
                     id: self.next_node_id(),
                 })
             }
-            TokenType::LeftParen => {
-                // Function call
-                self.advance();
-                let mut args = Vec::new();
-
-                self.skip_newlines();
-                if !self.check(&TokenType::RightParen) {
-                    loop {
-                        // Parse arguments with Assignment precedence to avoid infinite recursion
-                        args.push(self.parse_precedence(Precedence::Assignment)?);
-                        self.skip_newlines();
-
-                        if self.check(&TokenType::Comma) {
-                            self.advance();
-                            self.skip_newlines();
-                        } else {
-                            break;
-                        }
-                    }
-                }
-
-                self.consume(&TokenType::RightParen, "Expected ')' after arguments")?;
-
-                let start_span = left.span();
-                let end_span = self.previous_token().span;
-                let call_span = Span::new(start_span.start, end_span.end);
-
-                Ok(Expr::Call {
-                    callee: Box::new(left),
-                    generic_args: None,
-                    args,
-                    span: call_span,
-                    id: self.next_node_id(),
-                })
-            }
+            TokenType::LeftParen => self.parse_call_suffix(left, None),
             TokenType::LeftBracket => {
                 self.advance();
                 let index = self.parse_precedence(Precedence::Assignment)?;
@@ -877,12 +824,8 @@ impl Parser {
         }
     }
 
-    /// Try to parse an explicit generic call of the form `callee<T1, T2>(...)`.
-    ///
-    /// Returns `None` when the current token stream does not represent a valid
-    /// explicit generic call after `left`, allowing the caller to treat `<` as
-    /// a normal binary operator instead.
-    fn try_parse_explicit_generic_call(&mut self, left: Expr) -> Option<ParseResult<Expr>> {
+    /// Probe an explicit type list, committing only when a call follows.
+    fn try_generic_call_types(&mut self) -> Option<Vec<crate::ast::Type>> {
         let checkpoint = self.current;
         if !self.check(&TokenType::Less) {
             return None;
@@ -924,16 +867,21 @@ impl Parser {
             self.current = checkpoint;
             return None;
         }
-        self.advance();
+        Some(generic_args)
+    }
 
+    /// Ordinary and explicitly specialized calls have identical arguments.
+    fn parse_call_suffix(
+        &mut self,
+        left: Expr,
+        generic_args: Option<Vec<crate::ast::Type>>,
+    ) -> ParseResult<Expr> {
+        self.advance();
         let mut args = Vec::new();
         self.skip_newlines();
         if !self.check(&TokenType::RightParen) {
             loop {
-                match self.parse_precedence(Precedence::Assignment) {
-                    Ok(argument_expr) => args.push(argument_expr),
-                    Err(parse_error) => return Some(Err(parse_error)),
-                }
+                args.push(self.parse_precedence(Precedence::Assignment)?);
                 self.skip_newlines();
 
                 if self.check(&TokenType::Comma) {
@@ -945,21 +893,13 @@ impl Parser {
             }
         }
 
-        if let Err(parse_error) =
-            self.consume(&TokenType::RightParen, "Expected ')' after arguments")
-        {
-            return Some(Err(parse_error));
-        }
-
-        let start_span = left.span();
-        let end_span = self.previous_token().span;
-        let call_span = Span::new(start_span.start, end_span.end);
-        Some(Ok(Expr::Call {
+        self.consume(&TokenType::RightParen, "Expected ')' after arguments")?;
+        Ok(Expr::Call {
+            span: Span::new(left.span().start, self.previous_token().span.end),
             callee: Box::new(left),
-            generic_args: Some(generic_args),
+            generic_args,
             args,
-            span: call_span,
             id: self.next_node_id(),
-        }))
+        })
     }
 }
