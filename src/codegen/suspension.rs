@@ -44,6 +44,20 @@ pub(super) fn mark_root(cg: &CodegenContext<'_>, function: FunctionValue<'_>) {
     );
 }
 
+/// Only the C wrapper can establish ownership of the argument buffer.
+/// A pointer parameter alone might instead be the borrowed legacy argv.
+const OWNED_ARGV: &str = "opal.async.wrapper.argv";
+
+/// Preserve the wrapper's cleanup obligation when splitting the entry CFG.
+pub(super) fn mark_owned_argv(cg: &CodegenContext<'_>, entry: FunctionValue<'_>) {
+    if needs_frame(entry) {
+        entry.add_attribute(
+            inkwell::attributes::AttributeLoc::Param(0),
+            cg.context.create_string_attribute(OWNED_ARGV, ""),
+        );
+    }
+}
+
 /// A lifted synchronous lambda can inherit the enclosing function's symbol
 /// prefix. Only its own declaration metadata can identify a cold body.
 pub(super) fn mark_cold(cg: &CodegenContext<'_>, function: FunctionValue<'_>, factory: &str) {
@@ -621,12 +635,7 @@ fn emit_driver<'ctx>(
     b.build_call(run, &[task.into()], "")?;
     // Cancellation publishes no application value. A test must unwind via
     // its native failure ABI so the harness still tears down this attempt.
-    if let Some(cg) = native {
-        completed::check_native_root(cg, &b, root, task)?;
-    } else {
-        let check = declare(module, "opal_async_check_entry", action);
-        b.build_call(check, &[task.into()], "")?;
-    }
+    completed::check_root(module, native, &b, root, task)?;
     let result = layout
         .result
         .map(|field| {

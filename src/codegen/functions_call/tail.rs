@@ -565,6 +565,7 @@ pub fn emit_c_main_wrapper<'context>(
             .builder
             .build_call(entry_function, call_args.as_slice(), "entry.call")?;
     if let Some(args) = owned_args_array {
+        crate::codegen::suspension::mark_owned_argv(codegen_context, entry_function);
         crate::codegen::rc_emitter::RcEmitter::new(
             &codegen_context.builder,
             &codegen_context.module,

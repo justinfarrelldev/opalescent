@@ -60,7 +60,8 @@
 
 - [ ] Reproduce and resolve guard and destructuring-loop flow, array extraction/mutation, borrowed callbacks, system waits and imported alias labels. Include fallible obligation guidance in Phase 2.
 - [x] `async-variant` repeated direct tag comparisons leaked two sums and two arrays (RC kinds 12 and 2). Hold the subject until the scalar tag is loaded. Green after extraction of `read_variant_tag`: ASan/UBSan, RC audit, all three injected cancellations.
-- [ ] Array-first forwarding reproduced a pointer-to-length compiler panic; cancelled `async-cold-argument` leaked the wrapper array at edge 1; awaited string `.at` failed receiver inference. Fix these and audit success-only guard extraction.
+- [x] Cancelled `async-cold-argument` leaked one wrapper-owned array and missed module teardown (two independent red audits). Branch on the root tag before accessing a result; explicit argv ownership metadata distinguishes the borrowed legacy ABI. Green: exactly one teardown before activation and after suspension, 14 injected stops across `cold-argument`, `variant`, `start-drain`, `late-stop`, plus both native callback and World cancellation runs.
+- [ ] Array-first forwarding reproduced a pointer-to-length compiler panic; awaited string `.at` failed receiver inference. Fix these and audit success-only guard extraction.
 - [ ] Check synchronous native polling helpers, testing PTY effects, synchronous println parity, test warning delivery and published scheduler controls.
 - [ ] Request fresh independent sign-offs after fixes and verification.
 

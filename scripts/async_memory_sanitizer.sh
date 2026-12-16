@@ -20,7 +20,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '    if [[ -n ${CANCEL_AUDIT:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$CANCEL_AUDIT" >>audit.c' \
     '      if [[ ${CHECK_CAPTURE_TRANSFER:-} == 1 ]]; then args+=(-DCHECK_CAPTURE_TRANSFER); fi' \
-    '      args+=(-Wl,--wrap=opal_async_cancel_requested -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=opal_async_run)'  \
+    '      args+=(-Wl,--wrap=opal_async_cancel_requested -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=opal_async_run -Wl,--wrap=opal_rc_release_module_roots)' \
     '    fi' \
     '    arg=audit.c' \
     '  fi' \
@@ -37,11 +37,12 @@ for project in "$@"; do
     mkdir -p "$tmp/$project"
     cd "$tmp/$project"
     cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
-    unset CANCEL_AUDIT CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT
+    unset CANCEL_AUDIT CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY
     if [[ $project == late-stop || $project == start-drain ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
     case "$project" in
+        cold-argument) export OPAL_TEST_ENTRY=1; edges=2 ;;
         closure-abi|argument-unwind|forward-void|guarded-factory|sync-callback) edges=1 ;;
         break-owners|wait-owners|guard-pair|return-prefix|forward-fallible|recover|await-receiver|short-circuit) edges=2 ;;
         guard-array|short-guard|variant) edges=3 ;;

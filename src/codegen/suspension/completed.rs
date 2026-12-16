@@ -6,16 +6,17 @@ use crate::codegen::{binding_store, error_abi, expressions::current_function};
 use crate::type_system::{async_types, types::CoreType};
 use inkwell::{IntPredicate, values::BasicValueEnum};
 
-/// Return an assertion abort rather than read a cancelled root's empty result.
-pub(super) fn check_native_root<'ctx>(
-    cg: &CodegenContext<'ctx>,
+/// Neither entry ABI may read the result field of a cancelled activation.
+pub(super) fn check_root<'ctx>(
+    module: &inkwell::module::Module<'ctx>,
+    native: Option<&CodegenContext<'ctx>>,
     driver: &inkwell::builder::Builder<'ctx>,
     root: inkwell::values::FunctionValue<'ctx>,
     task: BasicValueEnum<'ctx>,
 ) -> Result<(), CodegenError> {
-    let ctx = cg.context;
+    let ctx = module.get_context();
     let check = declare(
-        &cg.module,
+        module,
         "opal_async_child_cancelled",
         ctx.i32_type().fn_type(&[task.get_type().into()], false),
     );
@@ -34,7 +35,50 @@ pub(super) fn check_native_root<'ctx>(
     let abort = ctx.append_basic_block(root, "root.abort");
     let complete = ctx.append_basic_block(root, "root.completed");
     driver.build_conditional_branch(stopped, abort, complete)?;
-    cg.builder.position_at_end(abort);
+    if let Some(cg) = native {
+        cg.builder.position_at_end(abort);
+        abort_native_root(cg, root, task)?;
+    } else {
+        driver.position_at_end(abort);
+        // The C wrapper owns the original argv array. Its ordinary epilogue
+        // cannot run on this edge; the frame released only the callee share.
+        if root
+            .get_string_attribute(
+                inkwell::attributes::AttributeLoc::Param(0),
+                super::OWNED_ARGV,
+            )
+            .is_some()
+        {
+            let Some(BasicValueEnum::PointerValue(args)) = root.get_first_param() else {
+                return Err(CodegenError::new("invalid owned entry argument"));
+            };
+            crate::codegen::rc_emitter::RcEmitter::new(driver, module).emit_dec(args)?;
+        }
+        let teardown = declare(
+            module,
+            "opal_rc_release_module_roots",
+            ctx.void_type().fn_type(&[], false),
+        );
+        driver.build_call(teardown, &[], "")?;
+        let exit = declare(
+            module,
+            "opal_async_cancel_entry",
+            ctx.void_type().fn_type(&[task.get_type().into()], false),
+        );
+        driver.build_call(exit, &[task.into()], "")?;
+        driver.build_unreachable()?;
+    }
+    driver.position_at_end(complete);
+    Ok(())
+}
+
+/// Return an infrastructure failure so World teardown still runs.
+fn abort_native_root<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    root: inkwell::values::FunctionValue<'ctx>,
+    task: BasicValueEnum<'ctx>,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
     let release = declare(
         &cg.module,
         "opal_async_release",
@@ -58,7 +102,6 @@ pub(super) fn check_native_root<'ctx>(
         .ok_or_else(|| CodegenError::new("missing native root outcome"))?;
     let value = outcome.build_aborted(cg, id)?;
     cg.builder.build_return(Some(&value))?;
-    driver.position_at_end(complete);
     Ok(())
 }
 

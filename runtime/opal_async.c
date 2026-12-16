@@ -776,8 +776,8 @@ void opal_async_dispose(OpalAsyncTask *task) {
 
 /* An interrupted entry has no language result, not even a void success.
  * Its scheduler has already drained all registrations and lexical owners. */
-void opal_async_check_entry(OpalAsyncTask *task) {
-    if (!opal_async_child_cancelled(task)) return;
+void opal_async_cancel_entry(OpalAsyncTask *task) {
+    if (!opal_async_child_cancelled(task)) abort();
     fputs("Opalescent: async entry cancelled\n", stderr);
     OpalAsyncSuppressed *notes = task->suppressed;
     if (notes) {

@@ -5,6 +5,17 @@ static int selected_edge;
 static int visited_edges;
 static OpalAsyncTask *selected_root;
 
+/* The root frame never owns the C wrapper's module registrations. Even an
+ * entry without globals must execute the epilogue once on a cancelled exit. */
+static unsigned teardowns;
+void __wrap_opal_rc_release_module_roots(void) {
+    assert(++teardowns == 1);
+    opal_rc_release_module_roots();
+}
+__attribute__((destructor)) static void check_entry_teardown(void) {
+    assert(teardowns == 1);
+}
+
 int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
     if (getenv("OPAL_TEST_AFTER_WAIT") && ++visited_edges == selected_edge) {
         assert(child->state == OPAL_COMPLETE && !child->waiter);
@@ -49,6 +60,10 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
     selected_root = root;
     const char *edge = getenv("OPAL_TEST_CANCEL_EDGE");
     selected_edge = edge ? atoi(edge) : 0;
+    if (selected_edge && getenv("OPAL_TEST_ENTRY")) {
+        /* Before activation the wrapper is the sole owner of argv. */
+        if (++visited_edges == selected_edge) opal_async_request_stop(root);
+    }
     if (selected_edge && getenv("OPAL_TEST_PARKED")) {
         OpalAsyncQueue q = {0};
         q.virtual_time = 1;
