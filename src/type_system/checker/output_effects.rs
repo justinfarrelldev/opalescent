@@ -680,6 +680,13 @@ impl TypeChecker {
         }
     }
 
+    /// Operands may themselves mutate the receiver. Apply the outer call's
+    /// writes only after every nested call has returned.
+    pub(super) fn finish_output_call(&mut self, callee: &Expr, args: &[Expr]) {
+        self.record_push(callee);
+        self.apply_writebacks(callee, args);
+    }
+
     /// Resolve aliases before choosing a replacement; never infer effects from
     /// a user function whose spelling happens to match a standard export.
     pub(super) fn record_output_call(
@@ -694,9 +701,7 @@ impl TypeChecker {
             .enumerate()
             .filter_map(|(i, arg)| self.output_argument(arg).map(|edge| (i, edge)))
             .collect();
-        self.record_push(callee, &actuals);
         let callback = self.intrinsic_callback(callee, &mut actuals);
-        self.apply_writebacks(callee, args);
         // Module initializers have no caller body, but the result projection
         // still requires the concrete inputs to this factory.
         if !actuals.is_empty() {

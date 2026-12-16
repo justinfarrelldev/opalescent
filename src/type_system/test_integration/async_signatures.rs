@@ -237,6 +237,17 @@ fn array_mapper_receives_the_element_not_itself() {
 }
 
 #[test]
+fn push_observes_the_receiver_after_argument_writebacks() {
+    let source = include_str!("../../../test-projects/async-blocking-push-reset/src/main.op");
+    let error = check(source).err().unwrap_or_default();
+    assert!(error.contains("display -> print"), "{error}");
+    let replaced = source
+        .replace("[silent]", "[display]")
+        .replace("silent, display)", "silent, silent)");
+    accepted(&replaced);
+}
+
+#[test]
 fn array_operations_preserve_selected_callback_effects() {
     let source = include_str!("../../../test-projects/async-blocking-push/src/main.op");
     for (imports, operation) in [

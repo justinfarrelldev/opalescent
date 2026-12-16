@@ -492,6 +492,7 @@ impl TypeChecker {
                 // Later argument expressions can rebind a previously seen
                 // borrow target. Check again after modeling those effects.
                 self.validate_call_borrows(args)?;
+                self.finish_output_call(callee, args);
                 for argument in args {
                     if let Expr::BorrowArgument {
                         ref target,

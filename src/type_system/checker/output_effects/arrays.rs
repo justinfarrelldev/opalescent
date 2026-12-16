@@ -75,11 +75,17 @@ impl TypeChecker {
 
     /// A push is an in-place update. Retain earlier alternatives as well as
     /// the new value, including symbolic formals in mutable-ref helpers.
-    pub(super) fn record_push(&mut self, callee: &Expr, actuals: &Arguments) {
+    pub(super) fn record_push(&mut self, callee: &Expr) {
         let Some((Expr::Identifier { name, .. }, "push")) = self.intrinsic_member(callee) else {
             return;
         };
-        let Some(added) = actuals.get(&0) else {
+        let Some(added) = self
+            .context
+            .output
+            .arguments
+            .get(&callee.node_id().0)
+            .and_then(|args| args.get(&0))
+        else {
             return;
         };
         let Some(symbol) = self.symbol_table.lookup(name) else {

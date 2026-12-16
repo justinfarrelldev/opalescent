@@ -94,7 +94,9 @@
 - [x] Array methods: push/pop fixtures both printed `blocked` before the fix. Mapper invocation and loop-carried reducer tests separately reproduced missing effects. Preserve elements through edits and callback projections; substitute the element for the transform formal and feed prior results into reductions. Shared transform result helper; 32 signature tests and 85 diagnostics passed.
 - [x] Native workspace effects: baseline incorrectly passed the async test with direct creation and aliased removal through a helper. Both now diagnose with synchronous World setup/cleanup guidance, shared for direct and indirect uses. 87 diagnostics and the existing explicit-workspace cleanup/abort test passed.
 - [x] `println_async` control/long-string parity red: raw newline and 312 bytes versus escaped newline and bounded marked line. Reuse the synchronous formatter only, retain checked packet admission and full writes. Keep generic `print_async(string)` uncapped like `puts`, including numeric formatting via the raw path. Independent exact-byte test, six output cases, Windows cross-link and three sanitizer applications passed.
-- [ ] Obtain renewed Phase 1 sign-offs.
+- [x] At `61fb27de`, all nine local gates passed (87 diagnostics, 12 balanced native workers, 446 cancellation injections and 14 weather scenarios). Review `f7f9634e`: language APPROVE, both ownership reviews failed before verdict, output BLOCK on nested receiver writeback order.
+- [x] Reproduced `choices.push(reset(mutable ref choices, silent, display))` compiling and printing `blocked`. Split effect recording from writeback: evaluate nested calls before updating receiver and mutable arguments. Regression now rejects, the inverse safe replacement passes, 33 signature tests and 88 diagnostics passed after refactor.
+- [ ] Obtain renewed Phase 1 output and Perceus sign-offs.
 
 ## 2. Structured lifetimes
 
