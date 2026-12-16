@@ -50,22 +50,30 @@ pub(in crate::codegen) fn finish_return<'ctx>(
         .build_extract_value(packet, index, "outgoing.error")?
         .into_pointer_value();
     joined_abort(cg, Some(error))?;
+    let owned = attach_joined(cg, error)?;
+    let result = cg
+        .builder
+        .build_insert_value(packet, owned, index, "joined.packet")?;
+    Ok(Some(result.into_struct_value().into()))
+}
+
+/// Transfer the staged child notes into a private primary identity. The
+/// runtime consumes the notes, so final publication cannot attach them twice.
+pub(super) fn attach_joined<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    error: PointerValue<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let ptr = error.get_type();
     let finish = declare(
         &cg.module,
         "opal_async_finish_error",
         ptr.fn_type(&[ptr.into()], false),
     );
-    let owned = cg
-        .builder
+    cg.builder
         .build_call(finish, &[error.into()], "joined.error")?
         .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new("missing joined error"))?;
-    let result = cg
-        .builder
-        .build_insert_value(packet, owned, index, "joined.packet")?;
-    Ok(Some(result.into_struct_value().into()))
+        .ok_or_else(|| CodegenError::new("missing joined error"))
 }
 
 /// Consume the joined failure only after all native lexical cleanup. A

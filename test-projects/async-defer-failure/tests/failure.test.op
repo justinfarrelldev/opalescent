@@ -12,7 +12,36 @@ let work = async f(input: string): void errors ParseError =>
     let _n = propagate string_to_int64(input)
     return void
 
+let child = async f(input: string): void errors ParseError =>
+    let _n = propagate string_to_int64(input)
+    return void
+
+let joined = async f(): void errors ParseError =>
+    defer propagate await close('cleanup')
+    let a = start independent child('alpha')
+    let b = start independent child('beta')
+    await yield_now()
+    let _n = propagate string_to_int64('zero')
+    propagate await a
+    propagate await b
+    return void
+
 scenario checked cleanup:
+    it should attach joined children before lexical cleanup:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await joined() else err =>
+                expect '{err}' to be 'invalid digit \'z\' in input'
+                expect error_suppressed_length(err) to be 3
+                let first = propagate error_suppressed_at(err, 0)
+                let second = propagate error_suppressed_at(err, 1)
+                let last = propagate error_suppressed_at(err, 2)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{second}' to be 'invalid digit \'b\' in input'
+                expect '{last}' to be 'invalid digit \'c\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should preserve the body error before both cleanup failures:
         async f(): void errors IndexOutOfBoundsError =>
             guard await work('zero') else err =>

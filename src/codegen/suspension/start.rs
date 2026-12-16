@@ -156,7 +156,10 @@ pub(in crate::codegen) fn emit<'ctx>(
 /// children before joining any; the runtime retains the packet visitor and
 /// its provider until disposal. Do not re-enter ordinary cancellation checks
 /// during this loop: cancellation has already selected the exit.
-pub(in crate::codegen) fn drain(cg: &CodegenContext<'_>) -> Result<(), CodegenError> {
+pub(in crate::codegen) fn drain<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    primary: Option<inkwell::values::PointerValue<'ctx>>,
+) -> Result<(), CodegenError> {
     let ctx = cg.context;
     let b = &cg.builder;
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
@@ -185,5 +188,12 @@ pub(in crate::codegen) fn drain(cg: &CodegenContext<'_>) -> Result<(), CodegenEr
     b.build_call(dispose, &[child.into()], "")?;
     b.build_unconditional_branch(header)?;
     b.position_at_end(done);
+    // Preserve creation order ahead of the first lexical cleanup failure.
+    // Replace the existing share in place, not the slot registration.
+    if let Some(slot) = primary {
+        let error = b.build_load(slot, "body.error")?.into_pointer_value();
+        let owned = super::supervision::attach_joined(cg, error)?;
+        b.build_store(slot, owned)?;
+    }
     Ok(())
 }

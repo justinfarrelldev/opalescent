@@ -45,7 +45,7 @@ OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and aw
 run immediate-ref 0 '1 passed'
 run timeout 0 '2 passed'
 run defer-await 0 '4 passed'
-run defer-failure 0 '2 passed'
+run defer-failure 0 '3 passed'
 run propagate-suppression 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
 run start 0 '3 passed'

@@ -540,7 +540,7 @@ impl<'context> CodegenEnv<'context> {
         if terminal {
             self.retire_abandoned_cold(codegen_context, &transferred_slots)?;
             if self.has_started_bindings() {
-                super::suspension::start::drain(codegen_context)?;
+                super::suspension::start::drain(codegen_context, primary_cleanup_error)?;
             }
         }
         while self.scope_stack.len() > target_depth {
