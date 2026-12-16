@@ -27,7 +27,8 @@ let joined = async f(): void errors ParseError =>
     return void
 
 let caused = async f(prior: ParseError): void errors ParseError =>
-    defer propagate await close('cleanup') cause prior
+    let inputs: string[] = ['cleanup']
+    defer propagate await close((guard inputs.at(0) into prior else 'cleanup')) cause prior
     await yield_now()
     return void
 

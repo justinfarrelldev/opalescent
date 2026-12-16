@@ -315,7 +315,18 @@ impl<'ctx> CodegenEnv<'ctx> {
     ) -> Result<(), CodegenError> {
         let mut action = expr.clone();
         let delayed = match action {
-            Expr::Propagate { ref mut call, .. } => call.as_mut(),
+            Expr::Propagate {
+                ref mut call,
+                ref mut cause,
+                ..
+            } => {
+                // Match ordinary propagation: a guard in the callee or an
+                // argument may publish a new binding with the cause's name.
+                if let Some(prior) = cause.as_deref_mut() {
+                    capture(cg, self, prior, Some(&CoreType::String))?;
+                }
+                call.as_mut()
+            }
             _ => &mut action,
         };
         let call = match *delayed {
@@ -349,15 +360,6 @@ impl<'ctx> CodegenEnv<'ctx> {
                 _ => None,
             };
             cleanup_inputs.extend(capture(cg, self, arg, expected)?);
-        }
-        // The cause is an operand of registration, not a lookup in the
-        // potentially shadowed environment at the eventual failure site.
-        if let Expr::Propagate {
-            cause: Some(ref mut prior),
-            ..
-        } = action
-        {
-            capture(cg, self, prior, Some(&CoreType::String))?;
         }
         let frame = self
             .scope_stack

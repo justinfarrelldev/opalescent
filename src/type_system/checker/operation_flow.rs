@@ -519,10 +519,10 @@ impl Flow<'_> {
             Expr::Parenthesized { expr, .. } => self.expression(expr, consume)?,
             Expr::Call { callee, args, .. } => self.argument_list(callee, args)?,
             Expr::Propagate { call, cause, .. } => {
-                self.expression(call, consume)?;
                 if let Some(cause) = cause {
                     self.expression(cause, false)?;
                 }
+                self.expression(call, consume)?;
             }
             Expr::Guard {
                 expr,
