@@ -33,21 +33,17 @@ const POLLING: &str = "expect eventually";
 
 /// A known blocking export may or may not have an owner-safe counterpart.
 enum Remedy {
-    /// No replacement can safely borrow the terminal.
-    Outside,
+    /// Instructions for work without a scheduler-safe counterpart.
+    Outside(&'static str),
     /// A typed factory in standard.async.
     Factory(&'static str),
 }
 
-impl Remedy {
-    /// Return only actionable import suggestions.
-    const fn replacement(self) -> Option<&'static str> {
-        match self {
-            Self::Factory(name) => Some(name),
-            Self::Outside => None,
-        }
-    }
-}
+/// General advice when a more specific ownership boundary is not known.
+const OUTSIDE: &str = "move the blocking call outside the scheduler";
+/// Terminal operations cannot be moved to an arbitrary worker.
+const TERMINAL: &str =
+    "move the blocking call outside the scheduler; keep terminal handles on their owner";
 
 /// Only registered APIs can be suggested. Terminal calls with no replacement
 /// are still blocking, but transferring the handle is not a valid remedy.
@@ -62,14 +58,17 @@ fn blocking(name: &str) -> Option<Remedy> {
         "writer_write_sync" => Remedy::Factory("writer_write_async"),
         "writer_flush_sync" => Remedy::Factory("writer_flush_async"),
         "sleep_ms_sync" => Remedy::Factory("sleep_ms"),
+        "temporary_directory_create" | "temporary_directory_remove" => Remedy::Outside(
+            "move workspace creation and removal outside the scheduler into synchronous World setup and cleanup",
+        ),
         // PTY launch/stop can wait for a child; both input APIs can poll
         // for writable capacity. Screen queries use nonblocking reads.
         "terminal_process_launch"
         | "terminal_process_stop"
         | "terminal_process_send_text"
-        | "terminal_process_send_key"
-        | "take_input" => Remedy::Outside,
-        _ if name.ends_with("_sync") => Remedy::Outside,
+        | "terminal_process_send_key" => Remedy::Outside(TERMINAL),
+        _ if name.starts_with("terminal_") && name.ends_with("_sync") => Remedy::Outside(TERMINAL),
+        _ if name == "take_input" || name.ends_with("_sync") => Remedy::Outside(OUTSIDE),
         _ => return None,
     })
 }
@@ -403,13 +402,12 @@ impl Graph {
 
 /// At an indirect call the original operands belong to the helper, not the caller.
 fn helper_remedy(sink: &str) -> String {
-    if sink == POLLING {
-        return "make the polling helper async and await it, or move the assertion into the async callback".to_owned();
+    match blocking(sink) {
+        Some(Remedy::Factory(name)) => format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
+        Some(Remedy::Outside(help)) => help.to_owned(),
+        None if sink == POLLING => "make the polling helper async and await it, or move the assertion into the async callback".to_owned(),
+        None => OUTSIDE.to_owned(),
     }
-    blocking(sink).and_then(Remedy::replacement).map_or_else(
-        || "move the blocking call outside the scheduler".to_owned(),
-        |name| format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
-    )
 }
 
 /// Use the same sink name and remedy for direct and transitive effects.
@@ -820,10 +818,7 @@ impl Remedy {
                     "{extra}import `{replacement}` from `standard.async` and use `propagate await {replacement}({operands})`; declare `{family}` or handle locally with `guard await`"
                 )
             }
-            Self::Outside => {
-                "move the blocking call outside the scheduler; keep terminal handles on their owner"
-                    .to_owned()
-            }
+            Self::Outside(help) => help.to_owned(),
         }
     }
 }
