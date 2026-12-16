@@ -19,7 +19,7 @@ pub(super) fn checkpoint<'ctx>(
     env: &mut CodegenEnv<'ctx>,
     child: Option<BasicValueEnum<'ctx>>,
 ) -> Result<(), CodegenError> {
-    emit_checkpoint(cg, env, child, "opal_async_cancel_requested")
+    emit_checkpoint(cg, env, child, "opal_async_cancel_requested", None)
 }
 
 /// The helper retains its ordinary ABI. Only synchronous stack frames need
@@ -62,9 +62,9 @@ pub(in crate::codegen) fn after_helper<'ctx>(
     }
     let function = current_function(cg)?;
     if super::needs_frame(function) {
-        emit_checkpoint(cg, env, None, "opal_async_take_helper_stop")?;
+        emit_checkpoint(cg, env, None, "opal_async_take_helper_stop", None)?;
     } else if is_helper(function) {
-        emit_checkpoint(cg, env, None, "opal_async_helper_stopped")?;
+        emit_checkpoint(cg, env, None, "opal_async_helper_stopped", None)?;
     }
     Ok(())
 }
@@ -75,11 +75,21 @@ pub(in crate::codegen) fn loop_checkpoint<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
 ) -> Result<(), CodegenError> {
+    poll_scope_exit(cg, env, None)
+}
+
+/// A nonterminal cleanup can finish with both a pending stop and a real
+/// failure. Only the continuing edge may propagate the application error.
+pub(in crate::codegen) fn poll_scope_exit<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    failure: Option<inkwell::values::PointerValue<'ctx>>,
+) -> Result<(), CodegenError> {
     let function = current_function(cg)?;
     if super::needs_frame(function) {
-        emit_checkpoint(cg, env, None, "opal_async_loop_stop")?;
+        emit_checkpoint(cg, env, None, "opal_async_loop_stop", failure)?;
     } else if is_helper(function) {
-        emit_checkpoint(cg, env, None, "opal_async_helper_poll")?;
+        emit_checkpoint(cg, env, None, "opal_async_helper_poll", failure)?;
     }
     Ok(())
 }
@@ -90,6 +100,7 @@ fn emit_checkpoint<'ctx>(
     env: &mut CodegenEnv<'ctx>,
     child: Option<BasicValueEnum<'ctx>>,
     poll: &str,
+    failure: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
     let ctx = cg.context;
     let builder = &cg.builder;
@@ -118,6 +129,9 @@ fn emit_checkpoint<'ctx>(
     let resume = ctx.append_basic_block(function, "resume.live");
     builder.build_conditional_branch(stop, unwind, resume)?;
     builder.position_at_end(unwind);
+    if let Some(error) = failure {
+        super::completed::suppress_failure(cg, error)?;
+    }
     if is_helper(function) {
         cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
         // This is neither a success nor an error. Return a defined placeholder

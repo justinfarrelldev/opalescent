@@ -109,6 +109,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         if depth == 0 {
             functions_call::emit_function_default_return(cg, function, Some(error))?;
         } else {
+            suspension::poll_scope_exit(cg, self, Some(error))?;
             functions_call::emit_cleanup_aware_error_return(cg, self, function, Some(error), &[])?;
         }
         cg.builder.position_at_end(success);

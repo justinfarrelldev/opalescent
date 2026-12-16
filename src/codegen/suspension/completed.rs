@@ -193,18 +193,7 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
             );
             b.build_call(record, &[slot.into(), error.into()], "")?;
         } else {
-            let report = declare(
-                &cg.module,
-                "opal_async_suppress",
-                ctx.void_type().fn_type(&[error.get_type().into()], false),
-            );
-            b.build_call(report, &[error.into()], "")?;
-            binding_store::release_binding_value_if_needed(
-                cg,
-                &CoreType::String,
-                error.into(),
-                "interrupted error",
-            )?;
+            suppress_failure(cg, error)?;
         }
         b.build_unconditional_branch(join)?;
         b.position_at_end(succeeded);
@@ -214,6 +203,29 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
     } else {
         drop_success(cg, packet, success, false)?;
     }
+    Ok(())
+}
+
+/// The cancellation report copies the identity; retire the original share
+/// before an enclosing cleanup can suspend or abort.
+pub(super) fn suppress_failure<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    error: PointerValue<'ctx>,
+) -> Result<(), CodegenError> {
+    let report = declare(
+        &cg.module,
+        "opal_async_suppress",
+        cg.context
+            .void_type()
+            .fn_type(&[error.get_type().into()], false),
+    );
+    cg.builder.build_call(report, &[error.into()], "")?;
+    binding_store::release_binding_value_if_needed(
+        cg,
+        &CoreType::String,
+        error.into(),
+        "interrupted error",
+    )?;
     Ok(())
 }
 

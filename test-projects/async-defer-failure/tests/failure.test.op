@@ -1,4 +1,4 @@
-import yield_now from standard.async
+import yield_now, timeout, sleep_ms from standard.async
 import string_to_int64, error_cause, error_suppressed_length, error_suppressed_at from standard
 
 let close = async f(input: string): void errors ParseError =>
@@ -31,7 +31,56 @@ let caused = async f(prior: ParseError): void errors ParseError =>
     await yield_now()
     return void
 
+let interrupted = async f(): void errors InvalidDurationError, ParseError =>
+    defer propagate await close('last')
+    defer propagate await close('first')
+    let job = start independent child('child')
+    propagate await sleep_ms(60000)
+    propagate await job
+    return void
+
+let delayed = async f(): void errors InvalidDurationError, ParseError =>
+    propagate await sleep_ms(50)
+    propagate await close('inner')
+    return void
+
+let staged = async f(): string errors InvalidDurationError, ParseError =>
+    defer propagate await close('outer')
+    let value, suffix = loop =>
+        defer propagate await delayed()
+        break value: 'staged {42}', suffix: 'next {1}'
+    expect false to be true
+    return '{value} {suffix}'
+
 scenario checked cleanup:
+    it should keep both failures when stop arrives during nested break cleanup:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await timeout(staged(), 5) into _reply else err =>
+                expect '{err}' to be 'TimeoutError'
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let last = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'i\' in input'
+                expect '{last}' to be 'invalid digit \'o\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should carry real failures in order without replacing inherited cancellation:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await timeout(interrupted(), 5) else err =>
+                expect '{err}' to be 'TimeoutError'
+                expect error_suppressed_length(err) to be 3
+                let child_error = propagate error_suppressed_at(err, 0)
+                let first = propagate error_suppressed_at(err, 1)
+                let last = propagate error_suppressed_at(err, 2)
+                expect '{child_error}' to be 'invalid digit \'c\' in input'
+                expect '{first}' to be 'invalid digit \'f\' in input'
+                expect '{last}' to be 'invalid digit \'l\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should preserve an explicit cause through registration and cleanup waits:
         async f(): void errors ErrorAttachmentAbsentError =>
             guard await child('prior') else prior =>
