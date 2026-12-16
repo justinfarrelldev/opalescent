@@ -26,20 +26,19 @@ pub(super) fn checkpoint<'ctx>(
 /// to forward the task-local stop bit; async bodies own the terminal edge.
 const HELPER: &str = "opal.async.helper";
 
-/// Check on entry after parameter initialization, including recursive calls.
-pub(in crate::codegen) fn enter_helper<'ctx>(
-    cg: &CodegenContext<'ctx>,
-    env: &mut CodegenEnv<'ctx>,
-) -> Result<(), CodegenError> {
-    current_function(cg)?.add_attribute(
+/// Mark the concrete source declaration, not a similarly named import.
+pub(in crate::codegen) fn mark_helper(
+    cg: &CodegenContext<'_>,
+    function: inkwell::values::FunctionValue<'_>,
+) {
+    function.add_attribute(
         inkwell::attributes::AttributeLoc::Function,
         cg.context.create_string_attribute(HELPER, ""),
     );
-    loop_checkpoint(cg, env)
 }
 
 /// Do not infer this from a symbol prefix shared with lifted functions.
-fn is_helper(function: inkwell::values::FunctionValue<'_>) -> bool {
+pub(in crate::codegen) fn is_helper(function: inkwell::values::FunctionValue<'_>) -> bool {
     function
         .get_string_attribute(inkwell::attributes::AttributeLoc::Function, HELPER)
         .is_some()

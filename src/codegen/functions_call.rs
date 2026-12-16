@@ -558,7 +558,8 @@ pub fn codegen_call_expression<'context>(
     match call_result {
         Ok(value) => {
             cleanup_result?;
-            if matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name))
+            if codegen_context.native_function_outcome(function).is_none()
+                && matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name))
             {
                 super::suspension::after_helper(codegen_context, env)?;
             }

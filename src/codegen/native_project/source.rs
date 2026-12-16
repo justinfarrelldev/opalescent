@@ -26,6 +26,8 @@ pub(super) struct SourceFunction {
     pub signature: CoreType,
     /// Non-callable module values use an attempt-local lazy accessor.
     pub is_value: bool,
+    /// This synchronous source body can execute inside a scheduled callback.
+    pub scheduled: bool,
 }
 
 /// Global canonical field layouts with declaration-order, not map-order, fields.
@@ -48,8 +50,13 @@ pub(super) fn functions(
     project: &NativeTestProject,
     checked: &CheckedNativeProject,
 ) -> Result<Vec<SourceFunction>, CodegenError> {
+    let mut scheduled = BTreeMap::<String, BTreeSet<String>>::new();
+    for module in checked.modules.values() {
+        module.checker.include_scheduler_helpers(&mut scheduled);
+    }
     let mut result = Vec::new();
     for (path, module) in &checked.modules {
+        let helpers = scheduled.get(path.to_string_lossy().as_ref());
         let loaded = project
             .modules
             .get(path)
@@ -109,6 +116,9 @@ pub(super) fn functions(
                     signature
                 };
                 result.push(SourceFunction {
+                    scheduled: !is_value
+                        && !crate::type_system::async_types::is_async_callable(&signature)
+                        && helpers.is_some_and(|names| names.contains(&name)),
                     module: path.clone(),
                     identity: loaded.declaration_identity(&name),
                     parameters,

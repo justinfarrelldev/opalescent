@@ -33,7 +33,7 @@ pub(super) mod supervision;
 #[cfg(test)]
 mod tests;
 mod unwind;
-pub(super) use unwind::{after_helper, can_unwind, enter_helper, loop_checkpoint};
+pub(super) use unwind::{after_helper, can_unwind, is_helper, loop_checkpoint, mark_helper};
 
 /// Roots require a scheduler even without an explicit suspension: diagnostic
 /// admission and child ownership are scoped to that invocation.

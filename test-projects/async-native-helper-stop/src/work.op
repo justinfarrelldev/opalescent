@@ -1,0 +1,9 @@
+##
+  Description: Keep a managed array live until a synchronous loop returns.
+##
+public work = f(text: string): string =>
+    let saved = ['held {text}', text]
+    let mutable i: int64 = 0
+    while i < 10:
+        i = i + 1
+    return '{saved.length} results'

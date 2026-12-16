@@ -616,9 +616,7 @@ pub(super) struct Scheduled(BTreeMap<String, BTreeSet<String>>);
 impl Scheduled {
     /// Merge independent async roots, preserving their canonical providers.
     pub(super) fn include(&mut self, checker: &TypeChecker) {
-        for (module, names) in checker.scheduler_helpers() {
-            self.0.entry(module).or_default().extend(names);
-        }
+        checker.include_scheduler_helpers(&mut self.0);
     }
 
     /// Each discovered module is emitted once.

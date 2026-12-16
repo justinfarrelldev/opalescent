@@ -16,6 +16,10 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > "$OPAL_AUDIT_TMP/runtime.c"' \
     '    arg="$OPAL_AUDIT_TMP/runtime.c"' \
+    '    if [[ -n ${OPAL_HELPER_STOP:-} ]]; then' \
+    '      printf "#include \"%s\"\n" "$OPAL_HELPER_STOP" >> "$arg"' \
+    '      args+=(-Wl,--wrap=opal_async_helper_poll -Wl,--wrap=opal_async_take_helper_stop)' \
+    '    fi' \
     '  fi' \
     '  args+=("$arg")' \
     'done' \
@@ -34,6 +38,7 @@ run() {
     fi
     echo "async-$case: native worker balanced"
 }
+OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run native-helper-stop 0 '1 passed'
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run timeout 0 '2 passed'
 run propagate-suppression 0 '2 passed'

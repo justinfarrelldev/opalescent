@@ -190,6 +190,9 @@ fn unwrap<'ctx>(
         .collect();
     emit_native_abort(codegen, env, branch.failure_identity, &transferred)?;
     codegen.builder.position_at_end(branch.completed);
+    // An assertion abort already took its own edge. Test cooperative stop
+    // before extracting the application field of a placeholder outcome.
+    crate::codegen::suspension::after_helper(codegen, env)?;
     Ok(callee
         .completed_application_value(codegen, result)?
         .unwrap_or_else(|| {

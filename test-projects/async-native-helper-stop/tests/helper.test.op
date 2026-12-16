@@ -1,0 +1,19 @@
+import work as calculate from ../src/work
+import timeout from standard.async
+
+let transform = f(text: string): string =>
+    let computed = calculate('value {text}')
+    expect computed to be '2 results'
+    return 'finished {computed}'
+
+let load = async f(): string =>
+    return transform('input {42}')
+
+scenario local computation:
+    it should either deliver a real result or join after expiry:
+        async f(): void =>
+            guard await timeout(load(), 5) into result else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect result to be 'finished 2 results'
+            return void

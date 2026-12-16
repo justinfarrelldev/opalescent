@@ -177,6 +177,9 @@ fn emit_body<'context>(
     env.enter_function_frame(!error_types.is_empty());
     let previous = bind_parameters(codegen, env, function, parameters, parameter_types)?;
     env.current_function_return_types.push(return_types.clone());
+    if super::suspension::is_helper(function) {
+        super::suspension::loop_checkpoint(codegen, env)?;
+    }
     let result =
         env.with_loop_isolated(|environment| codegen_statement(codegen, environment, body));
     env.current_function_return_types.pop();

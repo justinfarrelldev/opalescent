@@ -188,7 +188,7 @@ pub(super) fn invoke<'ctx>(
         value
     };
     super::super::call_arg_cleanup::cleanup_call_argument_temporaries(ctx, env, depth, &cleanup)?;
-    if !closure {
+    if !closure && outcome.is_none() {
         crate::codegen::suspension::after_helper(ctx, env)?;
     }
     Ok(completed)

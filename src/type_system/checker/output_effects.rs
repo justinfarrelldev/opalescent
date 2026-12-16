@@ -185,14 +185,27 @@ impl TypeChecker {
     /// blocking witness may stop traversal early only in rejected programs.
     #[must_use]
     pub fn scheduler_helpers(&self) -> BTreeMap<String, BTreeSet<String>> {
-        let mut helpers = self.context.output.scheduled.clone();
-        if let Some(local) = helpers.remove("") {
-            helpers
-                .entry(self.current_module_path.clone())
-                .or_default()
-                .extend(local);
-        }
+        let mut helpers = BTreeMap::new();
+        self.include_scheduler_helpers(&mut helpers);
         helpers
+    }
+
+    /// Resolve the linker's local key before unioning application or test roots.
+    pub(crate) fn include_scheduler_helpers(
+        &self,
+        helpers: &mut BTreeMap<String, BTreeSet<String>>,
+    ) {
+        for (module, names) in &self.context.output.scheduled {
+            let provider = if module.is_empty() {
+                &self.current_module_path
+            } else {
+                module
+            };
+            helpers
+                .entry(provider.clone())
+                .or_default()
+                .extend(names.iter().cloned());
+        }
     }
 }
 

@@ -52,12 +52,15 @@ pub fn emit_checked_project<'context>(
         if super::native_generics::is_template(&function.signature) {
             continue;
         }
-        super::native_declarations::declare_source_function(
+        let declared = super::native_declarations::declare_source_function(
             codegen,
             &symbol("source", &function.identity)?,
             &function.parameters,
             &function.signature,
         )?;
+        if function.scheduled {
+            super::suspension::mark_helper(codegen, declared);
+        }
     }
     for function in &functions {
         if super::native_generics::is_template(&function.signature) {
@@ -170,6 +173,13 @@ fn emit_specializations(
             .ok_or_else(|| CodegenError::new("native specialization has no source template"))?;
         let mut env = layouts.environment(codegen, project, checked, &source.module, functions)?;
         env.native_type_arguments.extend(value.arguments);
+        if source.scheduled {
+            let declared = codegen
+                .module
+                .get_function(&name)
+                .ok_or_else(|| CodegenError::new("missing native helper specialization"))?;
+            super::suspension::mark_helper(codegen, declared);
+        }
         super::native_declarations::emit_source_function(
             codegen,
             &mut env,

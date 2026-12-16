@@ -93,15 +93,15 @@ fn invoke_callback<'ctx>(
     name: &str,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     suspension::loop_checkpoint(ctx, env)?;
-    let result = if ctx.native_function_outcome(function).is_some() {
-        super::super::native::lower_native_call(ctx, env, function, args, &[])?
-    } else {
-        ctx.builder
-            .build_call(function, args, &env.next_name(name))?
-            .try_as_basic_value()
-            .basic()
-            .ok_or_else(|| CodegenError::new("array callback must return a value"))?
-    };
+    if ctx.native_function_outcome(function).is_some() {
+        return super::super::native::lower_native_call(ctx, env, function, args, &[]);
+    }
+    let result = ctx
+        .builder
+        .build_call(function, args, &env.next_name(name))?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("array callback must return a value"))?;
     suspension::after_helper(ctx, env)?;
     Ok(result)
 }
