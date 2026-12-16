@@ -40,6 +40,9 @@ pub fn emit_native_abort<'context>(
     if has_cleanup_errors {
         record_secondary_cleanup_error(codegen, failure, cleanup_error)?;
     }
+    if super::suspension::needs_frame(current) {
+        let _secondary = super::suspension::supervision::take_joined_failure(codegen, true)?;
+    }
     let aborted = outcome.build_aborted(codegen, failure)?;
     codegen.builder.build_return(Some(&aborted))?;
     Ok(())

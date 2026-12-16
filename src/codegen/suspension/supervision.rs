@@ -49,6 +49,7 @@ pub(in crate::codegen) fn finish_return<'ctx>(
         .builder
         .build_extract_value(packet, index, "outgoing.error")?
         .into_pointer_value();
+    joined_abort(cg, Some(error))?;
     let ptr = error.get_type();
     let finish = declare(
         &cg.module,
@@ -65,6 +66,61 @@ pub(in crate::codegen) fn finish_return<'ctx>(
         .builder
         .build_insert_value(packet, owned, index, "joined.packet")?;
     Ok(Some(result.into_struct_value().into()))
+}
+
+/// Consume the joined failure only after all native lexical cleanup. A
+/// directly observed assertion already owns the outgoing failure channel.
+pub(in crate::codegen) fn take_joined_failure<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    already_aborted: bool,
+) -> Result<inkwell::values::IntValue<'ctx>, CodegenError> {
+    let ctx = cg.context;
+    let take = declare(
+        &cg.module,
+        "opal_async_take_joined_failure",
+        ctx.i64_type().fn_type(&[ctx.i32_type().into()], false),
+    );
+    let flag = ctx.i32_type().const_int(u64::from(already_aborted), false);
+    Ok(cg
+        .builder
+        .build_call(take, &[flag.into()], "joined.assertion")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing joined assertion status"))?
+        .into_int_value())
+}
+
+/// A disposed started child can have failed a native assertion while its
+/// owner was unwinding. Publish only the native abort, never a simultaneous
+/// cancellation or an application result. Normal success has no unread jobs.
+pub(super) fn joined_abort<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    outgoing: Option<PointerValue<'ctx>>,
+) -> Result<(), CodegenError> {
+    let function = current_function(cg)?;
+    let Some(outcome) = cg.native_function_outcome(function) else {
+        return Ok(());
+    };
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let failure = take_joined_failure(cg, false)?;
+    let abort = ctx.append_basic_block(function, "joined.abort");
+    let resume = ctx.append_basic_block(function, "joined.normal");
+    let ok = b.build_int_compare(
+        inkwell::IntPredicate::EQ,
+        failure,
+        ctx.i64_type().const_zero(),
+        "joined.ok",
+    )?;
+    b.build_conditional_branch(ok, resume, abort)?;
+    b.position_at_end(abort);
+    if let Some(error) = outgoing {
+        crate::codegen::string_ownership::emit_string_release_pointer(cg, error, "joined.discard")?;
+    }
+    let aborted = outcome.build_aborted(cg, failure)?;
+    b.build_return(Some(&aborted))?;
+    b.position_at_end(resume);
+    Ok(())
 }
 
 /// Record a source location without copying argument literals into reports.

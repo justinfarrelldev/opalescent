@@ -872,6 +872,24 @@ void opal_async_cancel_entry(OpalAsyncTask *task) {
     exit(EXIT_FAILURE);
 }
 
+/* Only generated native terminal paths consume this channel. The first
+ * joined assertion wins after all children and lexical actions have drained.
+ * A competing supervised error must not remain in the discarded frame. */
+uint64_t opal_async_take_joined_failure(int32_t already_aborted) {
+    OpalAsyncTask *owner = opal_current_task;
+    if (!owner || owner->first_child || owner->child) abort();
+    uint64_t failure = owner->test_failure;
+    owner->test_failure = 0;
+    if ((already_aborted || failure) && owner->supervised_error) {
+        opal_async_suppress(owner->supervised_error);
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+        opal_string_release(owner->supervised_error);
+#endif
+        owner->supervised_error = NULL;
+    }
+    return failure;
+}
+
 uint64_t opal_async_test_failure(OpalAsyncTask *task) {
     if (task->state != OPAL_COMPLETE) abort();
     uint64_t failure = task->test_failure;

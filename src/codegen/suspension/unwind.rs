@@ -149,6 +149,7 @@ pub(super) fn cancel<'ctx>(
         builder.build_call(release, &[task.into()], "")?;
     }
     cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
+    super::supervision::joined_abort(cg, None)?;
     super::supervision::deliver(cg, env)?;
     let marker = declare(&cg.module, CANCEL_EXIT, ctx.void_type().fn_type(&[], false));
     builder.build_call(marker, &[], "")?;

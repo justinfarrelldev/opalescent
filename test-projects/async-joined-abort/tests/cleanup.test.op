@@ -1,0 +1,60 @@
+import sleep_ms, timeout, yield_now from standard.async
+import string_to_int64 from standard
+
+let fail = async f(): void =>
+    await yield_now()
+    expect 'joined cleanup' to be 'deliberate failure'
+    return void
+
+let child = async f(): void errors InvalidDurationError =>
+    defer await fail()
+    propagate await sleep_ms(60000)
+    return void
+
+let parent = async f(): void errors InvalidDurationError =>
+    let pending = start independent child()
+    propagate await sleep_ms(60000)
+    propagate await pending
+    return void
+
+let propagate_body = async f(): void errors ParseError, InvalidDurationError =>
+    let pending = start independent child()
+    await yield_now()
+    let _number = propagate string_to_int64('bad')
+    propagate await pending
+    return void
+
+let reject = async f(): int64 errors ParseError =>
+    return propagate string_to_int64('bad')
+
+let supervised = async f(): void errors ParseError, InvalidDurationError =>
+    let pending = start independent child()
+    let failed = start propagate reject()
+    propagate await pending
+    let _number = await failed
+    return void
+
+scenario assertion while joining:
+    it should release a competing supervised error:
+        async f(): void =>
+            guard await supervised() else err =>
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should preserve the child assertion after body propagation:
+        async f(): void =>
+            guard await propagate_body() else err =>
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should preserve the child assertion after timeout starts cancellation:
+        async f(): void =>
+            guard await timeout(parent(), 5) else err =>
+                expect false to be true
+                return void
+            expect false to be true
+            return void
