@@ -1,0 +1,8 @@
+##
+  Description: An ordinary caller owns the inferred string returned by a borrowing lambda.
+##
+entry main = f(): void =>
+    let n: int64 = 7
+    let text = (f(ref value: int64): string => 'number {value}')(ref n)
+    print(text)
+    return void

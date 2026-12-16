@@ -43,15 +43,9 @@ pub(super) fn redirect<'ctx>(
     while let Expr::Parenthesized { ref expr, .. } = *literal {
         literal = expr;
     }
-    if let Expr::Lambda { ref params, .. } = *literal {
-        if crate::codegen::native_callable::needs_lifting(ctx)
-            || params
-                .iter()
-                .any(|p| p.borrow_kind != crate::ast::BorrowKind::Owned)
-        {
-            return crate::codegen::native_callable::immediate(ctx, env, literal, args, expected)
-                .map(Some);
-        }
+    if crate::codegen::native_callable::lift_immediate(ctx, literal) {
+        return crate::codegen::native_callable::immediate(ctx, env, literal, args, expected)
+            .map(Some);
     }
     let Expr::Identifier { ref name, span, id } = *callee else {
         if matches!(*callee, Expr::Call { .. } | Expr::Parenthesized { .. }) {

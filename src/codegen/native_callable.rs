@@ -20,6 +20,12 @@ pub(super) fn needs_lifting(ctx: &CodegenContext<'_>) -> bool {
         || super::expressions::current_function(ctx).is_ok_and(super::suspension::can_unwind)
 }
 
+/// Borrowed literals require the source ABI even in a synchronous caller.
+/// Inference and dispatch must agree so the caller selects the right drop.
+pub(super) fn lift_immediate(ctx: &CodegenContext<'_>, expr: &Expr) -> bool {
+    matches!(*expr, Expr::Lambda { ref params, .. } if needs_lifting(ctx) || params.iter().any(|param| param.borrow_kind != crate::ast::BorrowKind::Owned))
+}
+
 /// Checker already verified the full error set. Codegen annotations can
 /// retain set aliases, so decide thunk creation and share ownership by the
 /// concrete argument ABI, never by comparing those alias spellings.
