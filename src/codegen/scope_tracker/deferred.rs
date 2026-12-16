@@ -130,6 +130,66 @@ impl<'ctx> CodegenEnv<'ctx> {
         result
     }
 
+    /// Keep direct dispatch (including test doubles) without manufacturing a closure.
+    fn deferred_alias(&mut self, name: &str) -> String {
+        let alias = self.next_name("defer.direct");
+        let symbol = self
+            .imported_functions
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_owned());
+        self.imported_functions.insert(alias.clone(), symbol);
+        if let Some(signature) = self.imported_signatures.get(name).cloned() {
+            self.imported_signatures.insert(alias.clone(), signature);
+        }
+        if let Some(modes) = self.source_borrow_modes.get(name).cloned() {
+            self.source_borrow_modes.insert(alias.clone(), modes);
+        }
+        if let Some(target) = self.native_double_calls.get(name).cloned() {
+            self.native_double_calls.insert(alias.clone(), target);
+        }
+        alias
+    }
+
+    /// Freeze source identity before a later declaration can shadow it.
+    /// Calls through stored or computed values need an owned snapshot;
+    /// direct functions only need a private alias retaining their source ABI.
+    fn defer_callee(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        callee: &mut Expr,
+        generics: &mut Option<Vec<crate::ast::Type>>,
+        args: &[Expr],
+    ) -> Result<CoreType, CodegenError> {
+        if let Expr::Identifier { ref mut name, .. } = *callee {
+            if !self.variables.contains_key(name) && !self.value_accessors.contains_key(name) {
+                // Specialize before replacing nested calls with hidden slots.
+                if let Some(alias) = crate::codegen::native_generics::call_alias(
+                    cg,
+                    self,
+                    name,
+                    generics.as_deref(),
+                    args,
+                    None,
+                )? {
+                    *name = alias;
+                    *generics = None;
+                } else {
+                    *name = self.deferred_alias(name);
+                }
+                return Ok(infer_core_type_from_expr(cg, self, callee));
+            }
+        }
+        let signature = infer_core_type_from_expr(cg, self, callee);
+        if !matches!(signature, CoreType::Function { .. }) {
+            return Err(CodegenError::new(
+                "deferred callee has no concrete callable ABI",
+            ));
+        }
+        capture(cg, self, callee, Some(&signature))?;
+        Ok(signature)
+    }
+
     /// Capture call operands without executing the call itself.
     pub(in crate::codegen) fn register_defer(
         &mut self,
@@ -154,27 +214,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         else {
             return Err(CodegenError::new("expected infallible cleanup call"));
         };
-        let Expr::Identifier { ref mut name, .. } = **callee else {
-            return Err(CodegenError::new("expected named cleanup function"));
-        };
-        // Infer before replacing nested calls with hidden slots. The declared
-        // Promise<T> is a pattern, never a concrete owner or destructor ABI.
-        if let Some(alias) = crate::codegen::native_generics::call_alias(
-            cg,
-            self,
-            name,
-            generic_args.as_deref(),
-            args,
-            None,
-        )? {
-            *name = alias;
-            *generic_args = None;
-        }
-        let local = self.variables.contains_key(name);
-        let signature = infer_core_type_from_expr(cg, self, callee);
-        if local {
-            capture(cg, self, callee, Some(&signature))?;
-        }
+        let signature = self.defer_callee(cg, callee, generic_args, args)?;
         for (index, arg) in args.iter_mut().enumerate() {
             if matches!(*arg, Expr::BorrowArgument { .. }) {
                 return Err(CodegenError::new("defer requires owned arguments"));

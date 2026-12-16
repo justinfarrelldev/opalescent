@@ -1,0 +1,28 @@
+import yield_now as tick, diagnostic from standard.async
+
+let actual = async f(): void =>
+    diagnostic('actual')
+    return void
+
+let choose = async f(): async f(): void =>
+    defer await tick()
+    let tick = actual
+    return tick
+
+let make = f(prefix: string): async f(string): void =>
+    diagnostic('factory')
+    let action = async f(message: string): void =>
+        await tick()
+        diagnostic('{prefix}: {message}')
+        return void
+    return action
+
+##
+  Description: Resolve the deferred callee before capturing its operands.
+##
+entry main = async f(): void =>
+    let chosen = await choose()
+    await chosen()
+    defer await make('saved {1}')('message {2}')
+    diagnostic('body')
+    return void
