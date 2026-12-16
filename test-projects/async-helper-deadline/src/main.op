@@ -1,10 +1,15 @@
 import timeout from standard.async
-import calculate as work from ./work
+import calculate as work, spin_empty from ./work
 import exit_process from process
 
 let combine = f(before: string, after: string): string =>
     exit_process(6)
     return '{before} {after}'
+
+let empty = async f(): void =>
+    spin_empty<int64>()
+    exit_process(8)
+    return void
 
 let compute = async f(text: string): string errors ParseError =>
     return combine('before {text}', propagate work('input {text}'))
@@ -14,6 +19,9 @@ let compute = async f(text: string): string errors ParseError =>
 ##
 entry main = async f(): void =>
     guard await timeout(compute('sample {42}'), 5) into _reply else _failure =>
+        guard await timeout(empty(), 5) else _stopped =>
+            return void
+        exit_process(9)
         return void
     exit_process(2)
     return void

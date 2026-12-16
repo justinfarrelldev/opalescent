@@ -1,5 +1,15 @@
 import exit_process from process
 
+##
+  Description: A generic zero-argument call still has a source helper stop edge.
+##
+public spin_empty = f<T>(): void =>
+    let mutable turn: int64 = 0
+    while turn < 1000000000000000:
+        turn = turn + 1
+    exit_process(7)
+    return void
+
 let spin = f(ref message: string): string errors ParseError =>
     let values = ['first {message}', 'retained {message}']
     let mutable turn: int64 = 0

@@ -175,14 +175,14 @@ pub(super) fn call_alias<'ctx>(
         let modes = env
             .source_borrow_modes
             .get(local)
-            .map_or(&[][..], Vec::as_slice);
+            .cloned()
+            .unwrap_or_default();
         let symbol = ctx
             .cold_requests
-            .import(ctx, origin, specialization, modes)?;
-        if !modes.is_empty() {
-            env.source_borrow_modes
-                .insert(alias.clone(), modes.to_vec());
-        }
+            .import(ctx, origin, specialization, &modes)?;
+        // Presence marks a source call for post-helper stop delivery, even
+        // when the concrete helper takes no arguments.
+        env.source_borrow_modes.insert(alias.clone(), modes);
         env.imported_signatures.insert(alias.clone(), signature);
         env.imported_functions.insert(alias.clone(), symbol);
         return Ok(Some(alias));
