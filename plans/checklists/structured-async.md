@@ -99,7 +99,8 @@
 - [x] Related sibling-operand regression: `invoke(replace(mutable ref render), render)` compiled and printed `blocked` at `027df1ab`. Snapshot each callback input in evaluation order. The later read now rejects; replacing with a safe value and reading before the write both pass. After refactoring push to consume those snapshots directly, 34 signature tests and 89 diagnostics passed.
 - [x] `461b6d2b`: ownership dataflow/emission and capture/result/operand balance separately APPROVED (inspected compiler sources unchanged from `7371ec1b`). Output BLOCK on stale borrowed sibling substitution; by-value order and nested push fixes confirmed.
 - [x] `461b6d2b` lifetime reviewer BLOCK: audited `builtin-values` leaked two specialized closure owners on push/append; adding index assignment and insert raised kind 12 to allocated 9, freed 5. Classify each operand against the concrete element destination; share `lower_initializer` between literal, replacement and insert. Green: balanced specialization owners, calls after suspension, all nine local gates (`aggregate55.log`).
-- [ ] Resolve borrowed sibling effects; obtain remaining Phase 1 sign-offs.
+- [x] Borrowed sibling red: both mutable no-op writeback and read-only callback invocation compiled and printed `blocked` at `faee593c`. Defer pointee substitution to callee entry; still snapshot ordinary arguments in evaluation order. Both inverse safe cases passed alongside 35 signature tests and 91 diagnostics after refactor.
+- [ ] Obtain remaining Phase 1 sign-offs for lifetime and output.
 
 ## 2. Structured lifetimes
 

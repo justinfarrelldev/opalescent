@@ -1,0 +1,22 @@
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+let silent = f(message: string): void =>
+    return void
+
+let replace = f(mutable ref render: f(string): void): boolean =>
+    render = display
+    return true
+
+let keep = f(mutable ref callback: f(string): void, enabled: boolean): void =>
+    return void
+
+##
+  Description: An unchanged mutable borrow preserves a later argument's write.
+##
+entry main = async f(): void =>
+    let mutable render = silent
+    keep(mutable ref render, replace(mutable ref render))
+    render('blocked')
+    return void

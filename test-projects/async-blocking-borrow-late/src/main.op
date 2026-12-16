@@ -1,0 +1,23 @@
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+let silent = f(message: string): void =>
+    return void
+
+let replace = f(mutable ref render: f(string): void): boolean =>
+    render = display
+    return true
+
+let invoke = f(ref callback: f(string): void, enabled: boolean): void =>
+    if enabled:
+        callback('blocked')
+    return void
+
+##
+  Description: A borrowed callback reads the slot changed by a later argument.
+##
+entry main = async f(): void =>
+    let mutable render = silent
+    invoke(ref render, replace(mutable ref render))
+    return void

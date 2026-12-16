@@ -687,6 +687,9 @@ impl TypeChecker {
     /// Capture each operand before evaluating the next: a later argument can
     /// replace a binding, but cannot retroactively change an earlier value.
     pub(super) fn snapshot_input(&self, inputs: &mut CallInputs, index: usize, expr: &Expr) {
+        if matches!(expr, Expr::BorrowArgument { .. }) {
+            return;
+        }
         if let Some(edge) = self.output_argument(expr) {
             inputs.0.insert(index, edge);
         }
@@ -698,8 +701,16 @@ impl TypeChecker {
         &mut self,
         callee: &Expr,
         args: &[Expr],
-        CallInputs(mut actuals): CallInputs,
+        mut inputs: CallInputs,
     ) {
+        // Ref arguments pass storage, not values. Read their pointees at
+        // callee entry, after any writes from evaluating later arguments.
+        for (index, arg) in args.iter().enumerate() {
+            if let Expr::BorrowArgument { target, .. } = arg {
+                self.snapshot_input(&mut inputs, index, target);
+            }
+        }
+        let CallInputs(mut actuals) = inputs;
         let site = callee.node_id().0;
         if let Some(callback) = self.intrinsic_callback(callee, &mut actuals) {
             if let Some(owner) = self.symbol_table.current_function_span() {

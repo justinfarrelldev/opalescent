@@ -237,6 +237,21 @@ fn array_mapper_receives_the_element_not_itself() {
 }
 
 #[test]
+fn borrowed_callbacks_read_the_slot_at_callee_entry() {
+    for source in [
+        include_str!("../../../test-projects/async-blocking-borrow-keep/src/main.op"),
+        include_str!("../../../test-projects/async-blocking-borrow-late/src/main.op"),
+    ] {
+        let error = check(source).err().unwrap_or_default();
+        assert!(error.contains("replace -> display -> print"), "{error}");
+        let cleared = source
+            .replace("render = display", "render = silent")
+            .replace("mutable render = silent", "mutable render = display");
+        accepted(&cleared);
+    }
+}
+
+#[test]
 fn callback_arguments_observe_only_preceding_writes() {
     let source = include_str!("../../../test-projects/async-blocking-later-argument/src/main.op");
     let error = check(source).err().unwrap_or_default();
