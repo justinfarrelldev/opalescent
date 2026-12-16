@@ -80,11 +80,38 @@ fn invoke_cleanup<'ctx>(
     action: &Expr,
     primary: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
-    if let Expr::Propagate { ref call, .. } = *action {
+    if let Expr::Propagate {
+        ref call,
+        ref cause,
+        ..
+    } = *action
+    {
         let results = cleanup_results(cg, env, call)
             .unwrap_or_else(|| vec![infer_core_type_from_expr(cg, env, call)]);
         let packet = codegen_expression(cg, env, call, None)?;
-        return suspension::completed::discard_outcome(cg, packet, &results, true, primary);
+        return suspension::completed::discard_outcome(
+            cg,
+            packet,
+            &results,
+            true,
+            primary,
+            |failure| {
+                let prior = cause
+                    .as_deref()
+                    .map(|expr| {
+                        crate::codegen::functions_call::lower_error_pointer_expression(
+                            cg,
+                            env,
+                            expr,
+                            "deferred cause",
+                        )
+                    })
+                    .transpose()?;
+                crate::codegen::functions_call::attach_requested_error_cause(
+                    cg, env, failure, prior,
+                )
+            },
+        );
     }
     if let Some(results) = cleanup_results(cg, env, action).filter(|fields| fields.len() > 1) {
         let packet = codegen_expression(cg, env, action, None)?;
@@ -322,6 +349,15 @@ impl<'ctx> CodegenEnv<'ctx> {
                 _ => None,
             };
             cleanup_inputs.extend(capture(cg, self, arg, expected)?);
+        }
+        // The cause is an operand of registration, not a lookup in the
+        // potentially shadowed environment at the eventual failure site.
+        if let Expr::Propagate {
+            cause: Some(ref mut prior),
+            ..
+        } = action
+        {
+            capture(cg, self, prior, Some(&CoreType::String))?;
         }
         let frame = self
             .scope_stack

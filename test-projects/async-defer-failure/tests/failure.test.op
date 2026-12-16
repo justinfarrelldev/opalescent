@@ -1,5 +1,5 @@
 import yield_now from standard.async
-import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+import string_to_int64, error_cause, error_suppressed_length, error_suppressed_at from standard
 
 let close = async f(input: string): void errors ParseError =>
     await yield_now()
@@ -26,7 +26,25 @@ let joined = async f(): void errors ParseError =>
     propagate await b
     return void
 
+let caused = async f(prior: ParseError): void errors ParseError =>
+    defer propagate await close('cleanup') cause prior
+    await yield_now()
+    return void
+
 scenario checked cleanup:
+    it should preserve an explicit cause through registration and cleanup waits:
+        async f(): void errors ErrorAttachmentAbsentError =>
+            guard await child('prior') else prior =>
+                guard await caused(prior) else err =>
+                    expect '{err}' to be 'invalid digit \'c\' in input'
+                    let detail = propagate error_cause(err)
+                    expect '{detail}' to be 'invalid digit \'p\' in input'
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
     it should attach joined children before lexical cleanup:
         async f(): void errors IndexOutOfBoundsError =>
             guard await joined() else err =>

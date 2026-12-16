@@ -48,10 +48,10 @@ use self::array::{
     codegen_array_intrinsic_call, codegen_array_member_call, is_array_intrinsic_name,
 };
 use self::call_arg_cleanup::{cleanup_call_argument_temporaries, lower_call_argument};
-use self::error_propagation::{
-    attach_requested_error_cause, is_direct_error_value_expression, lower_error_pointer_expression,
-    propagate_error_value_return,
+pub(super) use self::error_propagation::{
+    attach_requested_error_cause, lower_error_pointer_expression,
 };
+use self::error_propagation::{is_direct_error_value_expression, propagate_error_value_return};
 use self::functions_call_helpers::normalize_guard_success_value_for_core_type;
 use self::functions_call_helpers::{
     caller_returns_error_aggregate, current_function, expected_argument_core_type,

@@ -4,7 +4,10 @@
 use super::{CodegenContext, CodegenEnv, CodegenError, captures, declare, index, unwind};
 use crate::codegen::{binding_store, error_abi, expressions::current_function};
 use crate::type_system::{async_types, types::CoreType};
-use inkwell::{IntPredicate, values::BasicValueEnum};
+use inkwell::{
+    IntPredicate,
+    values::{BasicValueEnum, PointerValue},
+};
 
 /// Neither entry ABI may read the result field of a cancelled activation.
 pub(super) fn check_root<'ctx>(
@@ -153,7 +156,7 @@ pub(super) fn dispose_packet<'ctx>(
     success: &[CoreType],
     fallible: bool,
 ) -> Result<(), CodegenError> {
-    discard_outcome(cg, packet, success, fallible, None)
+    discard_outcome(cg, packet, success, fallible, None, Ok)
 }
 
 /// A checked cleanup transfers the error share into the lexical accumulator.
@@ -163,7 +166,8 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],
     fallible: bool,
-    primary: Option<inkwell::values::PointerValue<'ctx>>,
+    primary: Option<PointerValue<'ctx>>,
+    map_failure: impl FnOnce(PointerValue<'ctx>) -> Result<PointerValue<'ctx>, CodegenError>,
 ) -> Result<(), CodegenError> {
     let ctx = cg.context;
     let b = &cg.builder;
@@ -179,6 +183,7 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
         let join = ctx.append_basic_block(function, "cancel.released");
         b.build_conditional_branch(b.build_is_null(error, "completed.ok")?, succeeded, failed)?;
         b.position_at_end(failed);
+        let error = map_failure(error)?;
         if let Some(slot) = primary {
             let record = declare(
                 &cg.module,

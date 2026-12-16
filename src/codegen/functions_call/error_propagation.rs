@@ -10,7 +10,7 @@ use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
 /// Lower an expression that must produce an error pointer.
-pub(super) fn lower_error_pointer_expression<'context>(
+pub(in crate::codegen) fn lower_error_pointer_expression<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
@@ -68,7 +68,7 @@ pub(super) fn propagate_error_value_return<'context>(
 }
 
 /// Attach an optional cause to a primary error pointer.
-pub(super) fn attach_requested_error_cause<'context>(
+pub(in crate::codegen) fn attach_requested_error_cause<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     primary: PointerValue<'context>,
