@@ -32,6 +32,11 @@ impl Parser {
     /// # Errors
     /// Returns a parse error if the statement syntax is invalid.
     pub(super) fn parse_statement(&mut self) -> ParseResult<Stmt> {
+        self.parse_statement_in_block(false)
+    }
+
+    /// Only an enclosing statement list can supply a declaration's suffix.
+    pub(super) fn parse_statement_in_block(&mut self, allow_suffix: bool) -> ParseResult<Stmt> {
         self.skip_newlines();
 
         match self.current_token().token_type {
@@ -63,7 +68,7 @@ impl Parser {
                             matches!(token.token_type, TokenType::Identifier(_))
                         }) =>
             {
-                self.parse_using_statement()
+                self.parse_using_statement(allow_suffix)
             }
             TokenType::Identifier(ref name)
                 if name == "defer"
@@ -178,7 +183,7 @@ impl Parser {
     }
 
     /// Parse `using name = acquisition():` as a scoped block with a leading binding.
-    fn parse_using_statement(&mut self) -> ParseResult<Stmt> {
+    fn parse_using_statement(&mut self, allow_suffix: bool) -> ParseResult<Stmt> {
         let start_span = self.current_token().span;
         self.advance();
 
@@ -205,16 +210,26 @@ impl Parser {
         self.consume(&TokenType::Assign, "Expected '=' after using binding")?;
         self.skip_newlines_and_comments();
         let acquisition = self.parse_expression()?;
-        self.consume(&TokenType::Colon, "Expected ':' after using acquisition")?;
-        self.skip_newlines();
-        let body = self.parse_indented_body_with_leading_comments(
-            "indentation block after using acquisition ':'",
-        )?;
+        let implicit_body = allow_suffix && self.check(&TokenType::Newline);
+        let body = if implicit_body {
+            Box::new(Stmt::Block {
+                statements: Vec::new(),
+                span: self.current_token().span,
+                id: self.next_node_id(),
+            })
+        } else {
+            self.consume(&TokenType::Colon, "Expected ':' after using acquisition")?;
+            self.skip_newlines();
+            self.parse_indented_body_with_leading_comments(
+                "indentation block after using acquisition ':'",
+            )?
+        };
         let body_end = body.span().end;
 
         let binding = self.create_let_binding(name, None, name_span, None, false);
 
         Ok(Stmt::Using {
+            implicit_body,
             binding,
             acquisition,
             body,

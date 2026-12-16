@@ -5,6 +5,42 @@ use crate::ast::{AstNode, Stmt};
 use crate::parser::{ParseError, ParseResult, Parser};
 use crate::token::{Span, TokenType};
 
+/// Fold from the end so consecutive declarations nest without recursive
+/// parsing or copying the remaining statements. The dedent belongs to the
+/// surrounding block, never to a synthetic resource body.
+fn scope_using_declarations(mut input: Vec<Stmt>, block: Span) -> Vec<Stmt> {
+    for index in (0..input.len()).rev() {
+        if !matches!(
+            input.get(index),
+            Some(&Stmt::Using {
+                implicit_body: true,
+                ..
+            })
+        ) {
+            continue;
+        }
+        let suffix = input.split_off(index.saturating_add(1));
+        if let Some(&mut Stmt::Using {
+            ref mut body,
+            ref mut span,
+            ..
+        }) = input.last_mut()
+        {
+            if let Stmt::Block {
+                ref mut statements,
+                span: ref mut body_span,
+                ..
+            } = **body
+            {
+                *statements = suffix;
+                body_span.end = block.end;
+                span.end = block.end;
+            }
+        }
+    }
+    input
+}
+
 impl Parser {
     /// Parse a block delimited by `Indent` and `Dedent` tokens.
     pub(super) fn parse_indent_block(&mut self) -> ParseResult<Stmt> {
@@ -63,7 +99,7 @@ impl Parser {
                 continue;
             }
 
-            match self.parse_statement() {
+            match self.parse_statement_in_block(true) {
                 Ok(stmt) => statements.push(stmt),
                 Err(error) => {
                     self.errors.push(error);
@@ -81,6 +117,7 @@ impl Parser {
 
         let end_span = self.previous_token().span;
         let span = Span::new(start_span.start, end_span.end);
+        let statements = scope_using_declarations(statements, span);
 
         Ok(Stmt::Block {
             statements,

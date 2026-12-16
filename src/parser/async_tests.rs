@@ -57,6 +57,62 @@ fn start_policies_are_single_prefixes_not_early_propagation() {
 }
 
 #[test]
+fn using_declarations_own_the_remainder_of_their_block() {
+    use crate::ast::Stmt;
+    let formatter = crate::formatter::printer::Formatter::with_defaults();
+    let source = "entry main = async f(): void =>
+    if true:
+        using first = propagate await open_reader(source)
+        using second = propagate await open_writer(output)
+        await yield_now()
+    return void
+";
+    let printed = formatter
+        .format_source(source)
+        .expect("scoped acquisitions");
+    assert_eq!(printed.trim(), source.trim());
+    let Decl::Function { body, .. } = parser(source).parse_declaration().expect("entry") else {
+        unreachable!()
+    };
+    let Stmt::Block {
+        statements: outer, ..
+    } = body
+    else {
+        unreachable!()
+    };
+    let &[
+        Stmt::If {
+            ref then_branch, ..
+        },
+        Stmt::Return { .. },
+    ] = outer.as_slice()
+    else {
+        unreachable!()
+    };
+    let mut scope = then_branch.as_ref();
+    for expected in ["first", "second"] {
+        let &Stmt::Block { ref statements, .. } = scope else {
+            unreachable!()
+        };
+        let &[
+            Stmt::Using {
+                ref binding,
+                body: ref inner,
+                ..
+            },
+        ] = statements.as_slice()
+        else {
+            unreachable!()
+        };
+        assert_eq!(binding.name, expected);
+        scope = inner;
+    }
+    assert!(
+        matches!(*scope, Stmt::Block { ref statements, .. } if matches!(statements.as_slice(), &[Stmt::Expression { .. }]))
+    );
+}
+
+#[test]
 fn defer_preserves_one_call_and_its_observation_policy() {
     let formatter = crate::formatter::printer::Formatter::with_defaults();
     for action in [

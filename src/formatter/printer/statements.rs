@@ -255,6 +255,7 @@ impl FormatterStatementPrinter for Formatter {
                 format!("{indent}loop =>\n{body_str}")
             }
             Stmt::Using {
+                implicit_body,
                 ref binding,
                 ref acquisition,
                 ref body,
@@ -268,6 +269,13 @@ impl FormatterStatementPrinter for Formatter {
                     .saturating_add(" = ".chars().count());
                 let acquisition_str =
                     self.print_expr_with_prefix_width(acquisition, depth, acquisition_prefix_width);
+                if implicit_body {
+                    let suffix = self.print_block_body_indented(body, depth);
+                    return format!(
+                        "{indent}using {} = {acquisition_str}\n{suffix}",
+                        binding.name
+                    );
+                }
                 let body_str = self.print_block_body_indented(body, depth.saturating_add(1));
                 format!(
                     "{indent}using {} = {acquisition_str}:\n{body_str}",

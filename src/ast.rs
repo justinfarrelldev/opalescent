@@ -646,6 +646,8 @@ pub enum Stmt {
         binding: LetBinding,
         /// Acquisition expression evaluated exactly once.
         acquisition: Expr,
+        /// A declaration scopes over the rest of its surrounding block.
+        implicit_body: bool,
         /// Lexically scoped body guarded by the owner obligation.
         body: Box<Stmt>,
         /// Source code location of this using statement.
