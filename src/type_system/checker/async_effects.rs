@@ -1,9 +1,17 @@
 //! Check the execution context separately from promise construction. A nested
 //! synchronous function must never inherit its creator's suspension permission.
-use super::{FallibleCallShape, TypeChecker, TypeError};
+use super::{FallibleCallShape, TypeChecker, TypeError, output_effects::branches::LabelRead};
 use crate::ast::{AstNode, BorrowKind, Expr, Parameter};
 use crate::token::Span;
 use crate::type_system::{async_types, types::CoreType};
+
+/// Capturing the producer does not imply its result will be inspected.
+pub(super) struct Producer {
+    /// Label order at construction, before evaluating later operands.
+    labels: Vec<String>,
+    /// Symbolic dependency needed only if this result is observed.
+    read: Option<LabelRead>,
+}
 
 /// Keep diagnostics at the rejected operation or parameter, not its owner.
 pub(super) fn invalid(span: Span, reason: &str) -> TypeError {
@@ -194,61 +202,74 @@ impl TypeChecker {
     /// Snapshot the producer before arguments can reassign it. The original
     /// symbolic read, not the wrapper name, participates in loop checks.
     pub(super) fn snapshot_producer(&mut self, callee: &Expr, source: &Expr) {
-        let labels = self.read_labels(source);
+        let producer = self.producer(source);
         self.context
             .operations
             .call_labels
-            .insert(callee.direct_callee().node_id().0, labels);
+            .insert(callee.direct_callee().node_id().0, producer);
     }
 
     /// Retrieve only the snapshot for this invocation, never an earlier alias.
-    fn producer_snapshot(&self, callee: &Expr) -> Option<&Vec<String>> {
+    fn producer_snapshot(&self, callee: &Expr) -> Option<&Producer> {
         self.context
             .operations
             .call_labels
             .get(&callee.direct_callee().node_id().0)
     }
 
-    /// Preserve the original read, including copies into local operation
-    /// aliases. A loop backedge must agree with every first-trip use.
-    fn read_labels(&mut self, expr: &Expr) -> Vec<String> {
+    /// Unlabeled results have no ordering dependency to carry around a loop.
+    fn producer(&self, expr: &Expr) -> Producer {
         let labels = self.eventual_labels(expr);
-        if !labels.is_empty() {
-            let mut target = expr;
-            while let Expr::Parenthesized {
-                expr: ref inner, ..
-            } = *target
-            {
-                target = inner;
+        let read = if labels.is_empty() {
+            None
+        } else {
+            self.producer_read(expr)
+        };
+        Producer { labels, read }
+    }
+
+    /// Follow moves and starts back to the snapshot, never the producer's
+    /// current value. A discard needs no particular success label order.
+    fn producer_read(&self, expr: &Expr) -> Option<LabelRead> {
+        match *expr {
+            Expr::Parenthesized { ref expr, .. }
+            | Expr::Unary {
+                operator: crate::ast::UnaryOp::Start(_),
+                operand: ref expr,
+                ..
+            } => self.producer_read(expr),
+            Expr::Call { ref callee, .. } => self.producer_snapshot(callee).map_or_else(
+                || self.producer_read(callee),
+                |snapshot| snapshot.read.clone(),
+            ),
+            Expr::Identifier { ref name, .. } => {
+                let slot = self.symbol_table.lookup(name)?.source_location.start.offset;
+                Some(
+                    self.context
+                        .operations
+                        .bound_reads
+                        .get(&slot)
+                        .cloned()
+                        .unwrap_or_else(|| self.context.output.label_read(slot, expr.span())),
+                )
             }
-            if let Expr::Call { ref callee, .. } = *target {
-                if self.producer_snapshot(callee).is_some() {
-                    return labels;
-                }
-                target = callee.direct_callee();
-            }
-            if let Expr::Identifier { ref name, .. } = *target {
-                if let Some(symbol) = self.symbol_table.lookup(name) {
-                    let read = self
-                        .context
-                        .output
-                        .label_read(symbol.source_location.start.offset, target.span());
-                    self.context.operations.label_reads.push(read);
-                }
-            }
+            _ => None,
         }
-        labels
     }
 
     /// Attach eventual labels to the new lexical owner.
     pub(super) fn bind_labels(&mut self, span: Span, expr: &Expr, operation: bool) {
         // A callback copy is not a call. Its symbolic edge is available at
         // the actual invocation, unless an intervening assignment kills it.
-        let labels = if operation {
-            self.read_labels(expr)
-        } else {
-            self.eventual_labels(expr)
-        };
+        let labels = self.eventual_labels(expr);
+        if operation && !labels.is_empty() {
+            if let Some(read) = self.producer_read(expr) {
+                self.context
+                    .operations
+                    .bound_reads
+                    .insert(span.start.offset, read);
+            }
+        }
         self.context
             .operations
             .labels
@@ -313,8 +334,8 @@ impl TypeChecker {
                 ref args,
                 ..
             } => {
-                if let Some(labels) = self.producer_snapshot(callee) {
-                    return labels.clone();
+                if let Some(snapshot) = self.producer_snapshot(callee) {
+                    return snapshot.labels.clone();
                 }
                 if matches!(
                     self.consumer(callee),
@@ -410,7 +431,8 @@ impl TypeChecker {
         Ok(FallibleCallShape {
             success_types: results.to_vec(),
             return_labels: {
-                let labels = self.read_labels(operand);
+                let Producer { labels, read } = self.producer(operand);
+                self.context.operations.label_reads.extend(read);
                 if results.len() > 1 && labels.len() != results.len() {
                     return Err(invalid(
                         operand.span(),

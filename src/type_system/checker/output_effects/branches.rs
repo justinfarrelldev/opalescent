@@ -16,6 +16,7 @@ pub(in crate::type_system::checker) struct State {
 }
 
 /// A later assignment cannot change the producer used by an earlier await.
+#[derive(Clone)]
 pub(in crate::type_system::checker) struct LabelRead {
     /// Lexical origin for direct operations without a symbolic alias.
     slot: usize,

@@ -68,6 +68,26 @@ fn grouped_timeout_observes_wrapped_loop_reads() {
 }
 
 #[test]
+fn discarded_operations_need_no_result_label_order() {
+    let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
+    let source = format!("import discard_promise, timeout from standard.async\n{source}");
+    let observe = "let first: a, second: b = await selected()";
+    for discard in [
+        "discard_promise(selected())",
+        "let job = selected()\n        discard_promise(job)",
+        "discard_promise(timeout(selected(), 5))",
+    ] {
+        accepted(&source.replace(observe, discard));
+    }
+    for observed in [
+        "let job = selected()\n        let moved = job\n        let first: a, second: b = await moved",
+        "let job = start selected()\n        let first: a, second: b = await job",
+    ] {
+        ambiguous(&source.replace(observe, observed));
+    }
+}
+
+#[test]
 fn captured_invocations_keep_enclosing_loop_reads() {
     let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
     let captured = source.replace(
