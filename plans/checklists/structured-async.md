@@ -152,7 +152,8 @@
 - [x] Interim c1062c27 reviewer 71e1174c APPROVE infallible defer registration, callee snapshot, specialization and pre-join cold retirement (before multi-result extension).
 - [x] c1062c27 47f4e7c5 APPROVE with notes on infallible cleanup shields, joined failures and provisional success/error ownership.
 - [ ] Extend assertion displacement coverage to explicit error construction and guard-wrapper returns where accepted by source grammar.
-- [ ] c1062c27 06662323 BLOCK: exclude terminating paths from loop header equations without losing post-break assignments. f53dde09 BLOCK: borrowed callback aliases.
+- [ ] c1062c27 06662323 BLOCK: exclude terminating paths from loop header equations without losing post-break assignments. f53dde09 corrections below await re-review.
+- [x] Borrowed callback aliases: red `let alias = increment` erased its `ref` mode before array use. Reject converting a borrowing declaration to an owned-only callable at the value boundary, retaining direct invocation. Named, grouped and grouped-lambda aliases reject. 539 type-system tests passed (four ignored).
 - [x] Implicit return escape: red an expression-bodied literal returned its borrowed parameter. Use the explicit-return escape check before effect projection. Direct, grouped and block returns reject both borrow modes; 44 signature cases passed.
 - [x] Synchronous immediate borrow result: RC audit reported kind 1 allocated=1 freed=0. Dispatch and result inference now share `lift_immediate`; three sanitizer cases passed with exact `number 7` output and no live shares.
 - [x] f53dde09 exact borrowed storage types: red `int32` accepted as `ref int64`. Pass the actual pointee to unification without value coercion. Both modes now reject different widths and signedness while ordinary by-value widening remains valid. 18 borrow tests passed.

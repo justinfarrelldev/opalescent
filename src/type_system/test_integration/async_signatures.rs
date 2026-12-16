@@ -33,6 +33,21 @@ fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
 }
 
 #[test]
+fn aliases_cannot_erase_borrowed_callback_modes() {
+    for source_value in [
+        "increment",
+        "(increment)",
+        "(f(ref n: int64): int64 => n + 1)",
+    ] {
+        let source = format!(
+            "let increment = f(ref n: int64): int64 => n + 1\n\nentry main = async f(): void =>\n    let alias = {source_value}\n    let numbers: int64[] = [1, 2]\n    let _result = numbers.map(alias)\n    return void\n"
+        );
+        let error = check(&source).expect_err("borrow mode erased through an alias");
+        assert!(error.contains("borrowed parameters"), "{source}: {error}");
+    }
+}
+
+#[test]
 fn implicit_returns_cannot_export_an_immediate_borrow() {
     for mode in ["ref", "mutable ref"] {
         for body in ["value", "(value)", "\n        return value\n    "] {

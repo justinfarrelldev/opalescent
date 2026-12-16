@@ -322,6 +322,7 @@ impl TypeChecker {
         }
 
         let argument_type = self.type_check_expr(argument)?;
+        self.validate_callback_value(argument, &argument_type)?;
         self.validate_native_owned_world_argument(&argument_type, argument.span())?;
         if !self.core_type_contains_affine_resource(&argument_type) {
             return Ok(argument_type);
@@ -345,6 +346,23 @@ impl TypeChecker {
         self.check_affine_or_borrow_escape(expr, context_description)
     }
 
+    /// Structural function values have only owned parameter slots. A direct
+    /// declaration keeps its borrow metadata, but an alias would erase it.
+    fn validate_callback_value(&self, expr: &Expr, ty: &CoreType) -> Result<(), TypeError> {
+        if let CoreType::Function { ref parameters, .. } = *ty {
+            if (0..parameters.len()).any(|index| {
+                self.expected_borrow_kind_for_call(expr, index)
+                    .is_some_and(|mode| mode != BorrowKind::Owned)
+            }) {
+                return Err(super::async_effects::invalid(
+                    expr.span(),
+                    "a function with borrowed parameters cannot become a by-value callback; call it directly or wrap it in an owned-parameter helper",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Reject typed value escapes, optionally allowing fresh owner-producing calls for `let`.
     pub(super) fn check_value_escape(
         &self,
@@ -353,6 +371,9 @@ impl TypeChecker {
         context_description: &str,
         allow_new_owner_call: bool,
     ) -> Result<(), TypeError> {
+        if !(allow_new_owner_call && matches!(*expr, Expr::Lambda { .. })) {
+            self.validate_callback_value(expr, value_type)?;
+        }
         if self.core_type_contains_affine_resource(value_type) {
             if allow_new_owner_call && self.is_fresh_owner_binding_result(expr, value_type) {
                 return Ok(());
