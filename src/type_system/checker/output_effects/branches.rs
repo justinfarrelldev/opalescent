@@ -45,6 +45,7 @@ impl Graph {
     fn ambiguous_header(&self, edge: &Edge, site: usize, ambiguous: &BTreeSet<usize>) -> bool {
         let mut pending = vec![edge];
         let mut seen = BTreeSet::new();
+        let mut projections = BTreeSet::new();
         while let Some(next) = pending.pop() {
             match *next {
                 Edge::Header(header, slot) if seen.insert((header, slot)) => {
@@ -54,6 +55,9 @@ impl Graph {
                     pending.extend(self.backedges.get(&(header, slot)));
                 }
                 Edge::ResultOf(ref factory, call, Output::Writeback(index)) => {
+                    if !projections.insert((call, index)) {
+                        continue;
+                    }
                     if let Some(args) = self.arguments.get(&call) {
                         if let Some(sources) = self.writeback_sources(factory, index) {
                             pending.extend(sources.iter().filter_map(|i| args.get(i)));

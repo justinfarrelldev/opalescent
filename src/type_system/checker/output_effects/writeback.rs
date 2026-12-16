@@ -4,6 +4,10 @@ use super::super::operation_flow::AMBIGUOUS;
 use super::{BTreeMap, BTreeSet, Edge, Graph, Output, TypeChecker};
 use crate::ast::{AstNode, BorrowKind, Expr};
 
+/// A missing key is unvisited. None marks a query in progress or one
+/// without a provable source. Restrict the cache to one graph snapshot.
+type Projections = BTreeMap<(usize, usize), Option<BTreeSet<usize>>>;
+
 impl Graph {
     /// Preserve the actual positions of every formal reaching a mutable
     /// exit. Resolve the callee, but never expand the caller's loop headers
@@ -13,7 +17,7 @@ impl Graph {
         factory: &Edge,
         index: usize,
     ) -> Option<BTreeSet<usize>> {
-        self.project_writeback(factory, index, &mut BTreeSet::new())
+        self.project_writeback(factory, index, &mut Projections::new())
     }
 
     /// Compose nested helper outputs with their actual arguments, stopping
@@ -23,14 +27,28 @@ impl Graph {
         &self,
         factory: &Edge,
         index: usize,
-        active: &mut BTreeSet<(usize, usize)>,
+        cache: &mut Projections,
     ) -> Option<BTreeSet<usize>> {
         let Edge::Local(body) = factory.resolve(self, &BTreeMap::new())? else {
             return None;
         };
-        if !active.insert((body, index)) {
-            return None;
+        if let Some(result) = cache.get(&(body, index)) {
+            return result.clone();
         }
+        cache.insert((body, index), None);
+        let result = self.reaching_formals(body, index, cache);
+        cache.insert((body, index), result.clone());
+        result
+    }
+
+    /// Within a single helper, both parameters can refer to the same earlier
+    /// writeback. Traverse that shared predecessor only once, not once per path.
+    fn reaching_formals(
+        &self,
+        body: usize,
+        index: usize,
+        cache: &mut Projections,
+    ) -> Option<BTreeSet<usize>> {
         let formals = self.formals.get(&body)?;
         let mut pending: Vec<_> = self
             .returned
@@ -38,6 +56,7 @@ impl Graph {
             .iter()
             .collect();
         let mut headers = BTreeSet::new();
+        let mut projected = BTreeSet::new();
         let mut sources = BTreeSet::new();
         while let Some(edge) = pending.pop() {
             match *edge {
@@ -48,8 +67,11 @@ impl Graph {
                     }
                 }
                 Edge::ResultOf(ref callee, call, Output::Writeback(position)) => {
+                    if !projected.insert((call, position)) {
+                        continue;
+                    }
                     let arguments = self.arguments.get(&call)?;
-                    for source in self.project_writeback(callee, position, active)? {
+                    for source in self.project_writeback(callee, position, cache)? {
                         pending.push(arguments.get(&source)?);
                     }
                 }
@@ -62,7 +84,6 @@ impl Graph {
                 _ => return None,
             }
         }
-        active.remove(&(body, index));
         (!sources.is_empty()).then_some(sources)
     }
 }

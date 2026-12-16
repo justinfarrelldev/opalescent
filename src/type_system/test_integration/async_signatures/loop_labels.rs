@@ -155,6 +155,33 @@ fn definite_writebacks_follow_the_supplied_callback_not_the_old_pointee() {
 }
 
 #[test]
+fn repeated_identical_writeback_inputs_share_predecessors() {
+    let body = SOURCE
+        .split("    let mutable turn")
+        .next()
+        .expect("producers");
+    let calls = "    keep(mutable ref copy, copy)\n".repeat(32);
+    let source = format!(
+        "let keep = f<T>(mutable ref dst: T, src: T): void =>
+    if true:
+        dst = src
+    return void
+
+let update = f<T>(mutable ref dst: T, src: T): void =>
+    let mutable copy = src
+{calls}    dst = copy
+    return void
+
+{body}    update(mutable ref selected, replacement)
+    let left: a, right: b = await selected()
+    return void
+"
+    );
+    accepted(&source);
+    assert!(check(&source.replace("left: a, right: b", "first: a, second: b")).is_err());
+}
+
+#[test]
 fn condition_writebacks_reach_both_the_body_and_the_false_exit() {
     let body = SOURCE
         .split("    let mutable turn")
