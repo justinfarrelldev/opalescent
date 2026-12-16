@@ -62,6 +62,9 @@ impl Graph {
                 continue;
             };
             match target {
+                // No remaining projection can prove which callable an
+                // unchecked factory returned. Keep its original boundary.
+                Edge::Unverified(_) => results.push((target, state.environment, state.witness)),
                 Edge::Alternatives(options) => {
                     state.sites.push(site);
                     pending.extend(options.into_iter().map(|edge| state.with_target(edge)));

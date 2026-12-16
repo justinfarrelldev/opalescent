@@ -111,6 +111,52 @@ fn missing_provider_effects_cannot_authorize_scheduler_execution() {
 }
 
 #[test]
+fn projected_callback_requires_the_factory_revision_only_when_invoked() {
+    let provider = || {
+        let mut checker = TypeChecker::new();
+        checker.set_current_module_path("pkg/factory.op".to_owned());
+        let library = "public identity = f(callback: f(): void): f(): void => callback\n\nentry main = f(): void =>\n    return void\n";
+        checker
+            .type_check_program(&parse_pipeline(library))
+            .expect("factory");
+        checker
+            .module_interface("pkg/factory.op")
+            .expect("interface")
+    };
+    let original = provider();
+    let mut missing = original.clone();
+    missing.effects = None;
+    for (view, verified) in [
+        (original.clone(), true),
+        (missing, false),
+        (provider(), false),
+    ] {
+        for invoke in [false, true] {
+            let mut caller = TypeChecker::new();
+            caller.register_module_interface(original.clone());
+            let mut alias = view.clone();
+            alias.module_path = "./factory".to_owned();
+            caller.register_module_interface(alias);
+            let call = if invoke { "    invoke()\n" } else { "" };
+            let source = format!(
+                "import identity from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\nlet invoke = preserve(identity(silent))\n\nentry main = async f(): void =>\n{call}    return void\n"
+            );
+            let result = caller.type_check_program(&parse_pipeline(&source));
+            if invoke && !verified {
+                let errors = result.expect_err("projected unknown factory");
+                let text = errors.first().expect("diagnostic").to_string();
+                assert!(
+                    text.contains("unverified scheduler") && text.contains("::identity"),
+                    "{text}"
+                );
+            } else {
+                result.expect("verified or never invoked");
+            }
+        }
+    }
+}
+
+#[test]
 fn changed_provider_requires_rechecking_transitive_scheduler_callers() {
     let provider = |value: i64| {
         let mut checker = TypeChecker::new();
