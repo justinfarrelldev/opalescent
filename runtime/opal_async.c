@@ -40,7 +40,7 @@ typedef struct {
 /* Allocate only on exceptional paths. Copy identities before releasing
  * the child frame, its string registry entries or its code provider. */
 typedef struct {
-    size_t count, omitted;
+    size_t count, omitted, children;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
     char *names[OPAL_ERROR_MAX_SUPPRESSED];
 #else
@@ -356,7 +356,7 @@ int32_t opal_async_stop_after_wait(void) {
     return opal_async_cancel_requested();
 }
 
-void opal_async_suppress(const char *error) {
+static void opal_async_stage_note(const char *error, int cleanup) {
     OpalAsyncTask *task = opal_current_task;
     if (!task || !error) abort();
     /* Stage on the disposing task. Its owner might not observe this result
@@ -366,25 +366,47 @@ void opal_async_suppress(const char *error) {
         if (!task->suppressed) abort();
     }
     OpalAsyncSuppressed *notes = task->suppressed;
-    if (notes->count == sizeof(notes->names) / sizeof(notes->names[0])) {
+    /* A helper or lexical break can observe stop before the async owner
+     * joins its siblings. Keep a stable child prefix and cleanup suffix,
+     * evicting only the last cleanup if a child needs the final slot. */
+    size_t capacity = sizeof(notes->names) / sizeof(notes->names[0]);
+    size_t index = cleanup ? notes->count : notes->children;
+    if (notes->count == capacity) {
         ++notes->omitted;
-        return;
+        if (index == capacity) return;
+        --notes->count;
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+        opal_string_release(notes->names[notes->count]);
+#endif
     }
+    if (index < notes->count)
+        memmove(&notes->names[index + 1], &notes->names[index],
+            (notes->count - index) * sizeof(notes->names[0]));
+    ++notes->count;
+    if (!cleanup) ++notes->children;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
     OpalErrorMeta *metadata = NULL;
     char *copy = opal_error_clone_identity(error, &metadata);
     if (!copy) abort();
-    notes->names[notes->count++] = copy;
+    notes->names[index] = copy;
 #else
-    char *slot = notes->names[notes->count++];
+    char *slot = notes->names[index];
     snprintf(slot, sizeof(notes->names[0]), "%s", error);
 #endif
 }
 
+void opal_async_suppress(const char *error) {
+    opal_async_stage_note(error, 0);
+}
+
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
+void opal_async_suppress_cleanup(const char *error) {
+    opal_async_stage_note(error, 1);
+}
+
 /* Consume a failed nonterminal accumulator when a stop wins the race. */
 void opal_async_cancel_cleanup(char *error) {
-    opal_error_report_cleanup(error, opal_async_suppress);
+    opal_error_report_cleanup(error, opal_async_suppress_cleanup);
     opal_string_release(error);
 }
 

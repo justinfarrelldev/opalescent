@@ -156,53 +156,68 @@ pub(super) fn dispose_packet<'ctx>(
     success: &[CoreType],
     fallible: bool,
 ) -> Result<(), CodegenError> {
-    discard_outcome(cg, packet, success, fallible, None, Ok)
+    if !fallible {
+        return drop_success(cg, packet, success, false);
+    }
+    discard_outcome(cg, packet, success, |error| {
+        suppress_failure(cg, error, "opal_async_suppress")
+    })
 }
 
 /// A checked cleanup transfers the error share into the lexical accumulator.
 /// Packetless cancellation instead reports a private copy on the owning task.
-pub(in crate::codegen) fn discard_outcome<'ctx>(
+pub(in crate::codegen) fn discard_cleanup<'ctx>(
     cg: &CodegenContext<'ctx>,
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],
-    fallible: bool,
     primary: Option<PointerValue<'ctx>>,
     map_failure: impl FnOnce(PointerValue<'ctx>) -> Result<PointerValue<'ctx>, CodegenError>,
 ) -> Result<(), CodegenError> {
-    let ctx = cg.context;
-    let b = &cg.builder;
-    let function = current_function(cg)?;
-    if fallible {
-        let aggregate = packet.into_struct_value();
-        let last = error_abi::error_field_index(aggregate.get_type().count_fields());
-        let error = b
-            .build_extract_value(aggregate, last, "completed.error")?
-            .into_pointer_value();
-        let failed = ctx.append_basic_block(function, "cancel.failure");
-        let succeeded = ctx.append_basic_block(function, "cancel.success");
-        let join = ctx.append_basic_block(function, "cancel.released");
-        b.build_conditional_branch(b.build_is_null(error, "completed.ok")?, succeeded, failed)?;
-        b.position_at_end(failed);
+    discard_outcome(cg, packet, success, |error| {
         let error = map_failure(error)?;
         if let Some(slot) = primary {
             let record = declare(
                 &cg.module,
                 "opal_error_record_cleanup",
-                ctx.void_type()
+                cg.context
+                    .void_type()
                     .fn_type(&[slot.get_type().into(), error.get_type().into()], false),
             );
-            b.build_call(record, &[slot.into(), error.into()], "")?;
+            cg.builder
+                .build_call(record, &[slot.into(), error.into()], "")?;
+            Ok(())
         } else {
-            suppress_failure(cg, error)?;
+            suppress_failure(cg, error, "opal_async_suppress_cleanup")
         }
-        b.build_unconditional_branch(join)?;
-        b.position_at_end(succeeded);
-        drop_success(cg, packet, success, true)?;
-        b.build_unconditional_branch(join)?;
-        b.position_at_end(join);
-    } else {
-        drop_success(cg, packet, success, false)?;
-    }
+    })
+}
+
+/// The error sentinel decides which payload was initialized.
+fn discard_outcome<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    packet: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    failure: impl FnOnce(PointerValue<'ctx>) -> Result<(), CodegenError>,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let function = current_function(cg)?;
+    let aggregate = packet.into_struct_value();
+    let last = error_abi::error_field_index(aggregate.get_type().count_fields());
+    let error = b
+        .build_extract_value(aggregate, last, "completed.error")?
+        .into_pointer_value();
+    let failed = ctx.append_basic_block(function, "cancel.failure");
+    let succeeded = ctx.append_basic_block(function, "cancel.success");
+    let join = ctx.append_basic_block(function, "cancel.released");
+    b.build_conditional_branch(b.build_is_null(error, "completed.ok")?, succeeded, failed)?;
+    b.position_at_end(failed);
+    failure(error)?;
+    b.build_unconditional_branch(join)?;
+    b.position_at_end(succeeded);
+    drop_success(cg, packet, success, true)?;
+    b.build_unconditional_branch(join)?;
+    b.position_at_end(join);
     Ok(())
 }
 
@@ -211,10 +226,11 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
 fn suppress_failure<'ctx>(
     cg: &CodegenContext<'ctx>,
     error: PointerValue<'ctx>,
+    reporter: &str,
 ) -> Result<(), CodegenError> {
     let report = declare(
         &cg.module,
-        "opal_async_suppress",
+        reporter,
         cg.context
             .void_type()
             .fn_type(&[error.get_type().into()], false),

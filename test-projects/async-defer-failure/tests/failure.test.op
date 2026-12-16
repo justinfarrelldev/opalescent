@@ -47,10 +47,13 @@ let delayed = async f(): void errors InvalidDurationError, ParseError =>
 
 let staged = async f(): string errors InvalidDurationError, ParseError =>
     defer propagate await close('outer')
+    let job = start independent child('child')
+    await yield_now()
     let value, suffix = loop =>
         defer propagate await close('middle')
         defer propagate await delayed()
         break value: 'staged {42}', suffix: 'next {1}'
+    propagate await job
     expect false to be true
     return '{value} {suffix}'
 
@@ -89,10 +92,12 @@ scenario checked cleanup:
         async f(): void errors IndexOutOfBoundsError =>
             guard await timeout(staged(), 5) into _reply else err =>
                 expect '{err}' to be 'TimeoutError'
-                expect error_suppressed_length(err) to be 3
-                let first = propagate error_suppressed_at(err, 0)
-                let middle = propagate error_suppressed_at(err, 1)
-                let last = propagate error_suppressed_at(err, 2)
+                expect error_suppressed_length(err) to be 4
+                let joined_error = propagate error_suppressed_at(err, 0)
+                let first = propagate error_suppressed_at(err, 1)
+                let middle = propagate error_suppressed_at(err, 2)
+                let last = propagate error_suppressed_at(err, 3)
+                expect '{joined_error}' to be 'invalid digit \'c\' in input'
                 expect '{first}' to be 'invalid digit \'i\' in input'
                 expect '{middle}' to be 'invalid digit \'m\' in input'
                 expect '{last}' to be 'invalid digit \'o\' in input'

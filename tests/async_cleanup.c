@@ -3,6 +3,27 @@
 #define _GNU_SOURCE
 #include <assert.h>
 #include "../runtime/opal_error.c"
+#include "../runtime/opal_async.c"
+
+static void child_priority_at_capacity(void) {
+    OpalAsyncTask owner = {0};
+    opal_current_task = &owner;
+    for (int i = 0; i < OPAL_ERROR_MAX_SUPPRESSED; ++i)
+        opal_async_suppress_cleanup(i ? "later" : "first");
+    opal_async_suppress("child-a");
+    opal_async_suppress("child-b");
+    opal_async_suppress_cleanup("discarded");
+    assert(owner.suppressed->omitted == 3);
+    char *primary = opal_async_finish_error(opal_error_new("timeout"));
+    const OpalErrorMeta *meta = opal_error_find_meta(primary);
+    assert(meta->truncation.suppressed_count && meta->suppressed_count == OPAL_ERROR_MAX_SUPPRESSED);
+    assert(!strcmp(meta->suppressed[0], "child-a"));
+    assert(!strcmp(meta->suppressed[1], "child-b"));
+    assert(!strcmp(meta->suppressed[2], "first"));
+    assert(!owner.suppressed);
+    opal_string_release(primary);
+    opal_current_task = NULL;
+}
 
 static int reported;
 static void report(const char *failure) {
@@ -46,5 +67,6 @@ int main(void) {
     opal_string_release(second.value);
     opal_string_release(third.value);
     opal_string_release(alias);
+    child_priority_at_capacity();
     assert(!opal_runtime_live_heap_bytes());
 }
