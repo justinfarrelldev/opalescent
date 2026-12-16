@@ -261,11 +261,7 @@ impl Graph {
     /// edge. Following these edges to a fixed point handles multiple trips.
     pub(super) fn begin_loop(&mut self, site: usize) {
         for (&slot, edge) in &mut self.aliases {
-            // A while condition already opened this header before the
-            // body. Never replace its seed with a self-reference.
-            self.backedges
-                .entry((site, slot))
-                .or_insert_with(|| edge.clone());
+            self.backedges.insert((site, slot), edge.clone());
             *edge = Edge::Header(site, slot);
         }
     }

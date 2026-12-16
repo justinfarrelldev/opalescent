@@ -135,6 +135,44 @@ fn definite_writebacks_follow_the_supplied_callback_not_the_old_pointee() {
 }
 
 #[test]
+fn condition_writebacks_reach_both_the_body_and_the_false_exit() {
+    let body = SOURCE
+        .split("    let mutable turn")
+        .next()
+        .expect("producers");
+    for invoke in [
+        "update(mutable ref selected, replacement)",
+        "while install(mutable ref selected, replacement):
+        let left: x, right: y = await selected()
+        break",
+        "while install(mutable ref selected, replacement):
+        selected = original
+        continue",
+    ] {
+        let source = format!(
+            "let update = f<T>(mutable ref dst: T, src: T): void =>
+    while install(mutable ref dst, src):
+        break
+    return void
+
+let install = f<T>(mutable ref dst: T, src: T): boolean =>
+    dst = src
+    return false
+
+{body}    {invoke}
+    let left: a, right: b = await selected()
+    return void
+"
+        );
+        assert!(
+            check(&source.replace("left: a, right: b", "first: a, second: b")).is_err(),
+            "stale labels: {source}"
+        );
+        accepted(&source);
+    }
+}
+
+#[test]
 fn helper_local_loops_preserve_identity_writebacks() {
     let body = SOURCE
         .split("    let mutable turn")

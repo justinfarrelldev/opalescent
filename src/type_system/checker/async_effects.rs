@@ -136,6 +136,7 @@ impl TypeChecker {
         body: &crate::ast::Stmt,
         expected: Option<&[CoreType]>,
         unbounded: Option<Span>,
+        condition: Option<&Expr>,
     ) -> Result<(), TypeError> {
         let before = self.context.operations.progress_points;
         let outer = core::mem::take(&mut self.context.operations.break_seen);
@@ -148,12 +149,30 @@ impl TypeChecker {
         // Keep the header seed, then join only explicit continue states.
         let header = Self::branch_exits(body).then(|| self.binding_state());
         self.context.output.loop_sites.push(site);
-        let result = self.type_check_stmt_with_return(body, expected);
+        // Both successors of a while test see its writes. The false edge
+        // exits directly; only the body can feed the next pre-test header.
+        let mut tested = None;
+        let result = (|| {
+            if let Some(test) = condition {
+                let ty = self.type_check_expr(test)?;
+                super::helpers::ensure_boolean_type(&ty, test.span(), "while condition")?;
+                if unbounded.is_none() {
+                    tested = Some(self.binding_state());
+                }
+                // Guard bindings in the condition belong to the surrounding
+                // scope, unlike declarations inside the repeated body.
+                return self.within_new_scope(|checker| {
+                    checker.type_check_stmt_with_return(body, expected)
+                });
+            }
+            self.type_check_stmt_with_return(body, expected)
+        })();
         self.context.output.loop_sites.pop();
         if let Some(seed) = header {
             self.swap_bindings(seed);
         }
         let mut breaks = self.close_jumps(first_jump);
+        breaks.extend(tested);
         self.context.output.end_loop(site);
         self.context.operations.join_labels(&labels);
         let ambiguous = self.close_header_labels(site, &mut breaks, first_read);
@@ -165,7 +184,7 @@ impl TypeChecker {
                 "ambiguous awaited result labels across a loop backedge",
             ));
         }
-        self.merge_loop_exits(breaks, unbounded.is_some());
+        self.merge_loop_exits(breaks, unbounded.is_some() || condition.is_some());
         if let Some(span) = unbounded.filter(|_| !exited) {
             self.check_async_progress(before, span);
         }

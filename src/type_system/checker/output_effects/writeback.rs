@@ -13,9 +13,24 @@ impl Graph {
         factory: &Edge,
         index: usize,
     ) -> Option<BTreeSet<usize>> {
+        self.project_writeback(factory, index, &mut BTreeSet::new())
+    }
+
+    /// Compose nested helper outputs with their actual arguments, stopping
+    /// at each function boundary. Recursive summaries without a resolved
+    /// source cannot prove an exact field order.
+    fn project_writeback(
+        &self,
+        factory: &Edge,
+        index: usize,
+        active: &mut BTreeSet<(usize, usize)>,
+    ) -> Option<BTreeSet<usize>> {
         let Edge::Local(body) = factory.resolve(self, &BTreeMap::new())? else {
             return None;
         };
+        if !active.insert((body, index)) {
+            return None;
+        }
         let formals = self.formals.get(&body)?;
         let mut pending: Vec<_> = self
             .returned
@@ -32,6 +47,12 @@ impl Graph {
                         pending.push(self.backedges.get(&(site, slot))?);
                     }
                 }
+                Edge::ResultOf(ref callee, call, Output::Writeback(position)) => {
+                    let arguments = self.arguments.get(&call)?;
+                    for source in self.project_writeback(callee, position, active)? {
+                        pending.push(arguments.get(&source)?);
+                    }
+                }
                 Edge::Formal(id) => {
                     let position = formals
                         .iter()
@@ -41,6 +62,7 @@ impl Graph {
                 _ => return None,
             }
         }
+        active.remove(&(body, index));
         (!sources.is_empty()).then_some(sources)
     }
 }

@@ -158,7 +158,7 @@ impl TypeChecker {
                             read_count: 0,
                             is_pure: false,
                         });
-                        checker.check_loop_progress(body, expected_return, None)
+                        checker.check_loop_progress(body, expected_return, None, None)
                     })
                 } else {
                     Err(invalid_operation_error(
@@ -174,9 +174,6 @@ impl TypeChecker {
                 ..
             } => {
                 self.forget_rc_origins_at_backedge();
-                self.context.output.begin_loop(body.span().start.offset);
-                let condition_type = self.type_check_expr(condition)?;
-                ensure_boolean_type(&condition_type, condition.span(), "while condition")?;
                 let unbounded = matches!(
                     *condition,
                     Expr::Literal {
@@ -184,13 +181,12 @@ impl TypeChecker {
                         ..
                     }
                 );
-                self.within_new_scope(|checker| {
-                    checker.check_loop_progress(
-                        body,
-                        expected_return,
-                        unbounded.then_some(stmt.span()),
-                    )
-                })
+                self.check_loop_progress(
+                    body,
+                    expected_return,
+                    unbounded.then_some(stmt.span()),
+                    Some(condition),
+                )
             }
             Stmt::Guard {
                 ref expression,
@@ -244,7 +240,8 @@ impl TypeChecker {
             Stmt::Loop { ref body, .. } => self.within_new_scope(|checker| {
                 checker.forget_rc_origins_at_backedge();
                 checker.context.loop_break_type_stack.push(None);
-                let result = checker.check_loop_progress(body, expected_return, Some(stmt.span()));
+                let result =
+                    checker.check_loop_progress(body, expected_return, Some(stmt.span()), None);
                 checker.context.loop_break_type_stack.pop();
                 result
             }),
@@ -447,7 +444,7 @@ impl TypeChecker {
         if let Expr::Loop { ref body, .. } = *initializer {
             self.forget_rc_origins_at_backedge();
             self.context.loop_break_type_stack.push(None);
-            let result = self.check_loop_progress(body, None, Some(initializer.span()));
+            let result = self.check_loop_progress(body, None, Some(initializer.span()), None);
             let return_types = result.and_then(|()| self.infer_loop_break_types(body, span));
             self.context.loop_break_type_stack.pop();
             let return_types = return_types?;

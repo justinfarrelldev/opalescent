@@ -221,15 +221,15 @@ impl TypeChecker {
             })
     }
 
-    /// An unconditional loop has no zero-trip successor. Its first break
-    /// supplies the post-loop state, not the symbolic header.
+    /// Only a collection loop has an implicit zero-trip header exit.
+    /// Otherwise use the explicit break and post-condition snapshots.
     pub(in crate::type_system::checker) fn merge_loop_exits(
         &mut self,
         breaks: Vec<State>,
-        unconditional: bool,
+        explicit_exits_only: bool,
     ) {
         let mut exits = breaks.into_iter();
-        if unconditional {
+        if explicit_exits_only {
             if let Some(first) = exits.next() {
                 self.swap_bindings(first);
             }

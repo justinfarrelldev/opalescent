@@ -264,7 +264,7 @@ impl TypeChecker {
             Expr::Loop { ref body, span, .. } => {
                 self.forget_rc_origins_at_backedge();
                 self.context.loop_break_type_stack.push(None);
-                let result = self.check_loop_progress(body, None, Some(span));
+                let result = self.check_loop_progress(body, None, Some(span), None);
                 let break_types = self.context.loop_break_type_stack.pop();
                 result?;
                 match break_types {
