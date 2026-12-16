@@ -126,15 +126,25 @@ pub(super) fn emit_application_lambda<'ctx>(
         ..
     } = continuation
     else {
-        return Err(CodegenError::new("missing async lambda signature"));
+        return Err(CodegenError::new("missing lifted lambda signature"));
     };
     let inputs = types
         .iter()
         .map(|ty| core_type_to_llvm(cg.context, ty).into())
         .collect::<Vec<_>>();
     let linkage = Some(inkwell::module::Linkage::Internal);
-    let factory = super::suspension::cold::constructor(cg, name, &inputs, types, linkage)?;
     let ty = build_function_type(cg, &inputs, return_types, error_types)?;
+    if !crate::type_system::async_types::is_async_callable(signature) {
+        // The invoking function, not the presence of lexical captures,
+        // determines whether a lifted synchronous body needs checkpoints.
+        let parent = super::expressions::current_function(cg)?;
+        let function = cg.module.add_function(name, ty, linkage);
+        if super::suspension::can_unwind(parent) {
+            super::suspension::mark_helper(cg, function);
+        }
+        return emit_body(cg, env, function, parameters, signature, body);
+    }
+    let factory = super::suspension::cold::constructor(cg, name, &inputs, types, linkage)?;
     let resumer = cg.module.add_function(
         &format!("{}{name}", super::suspension::cold::BODY),
         ty,

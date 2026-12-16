@@ -1,0 +1,25 @@
+import timeout from standard.async
+import exit_process from process
+
+let compute = async f(): void =>
+    let numbers: int64[] = [1, 2, 3]
+    let prefix = 'item {42}'
+    let _lines = numbers.map(f(n: int64): string =>
+        let value = 'rendered {n}'
+        if n is 2:
+            let mutable i: int64 = 0
+            while i < 1000000000000000:
+                i = i + 1
+        return '{prefix}: {value}'
+    )
+    exit_process(3)
+    return void
+
+##
+  Description: A lifted callback must forward stop before reading the absent result.
+##
+entry main = async f(): void =>
+    guard await timeout(compute(), 5) else _err =>
+        return void
+    exit_process(2)
+    return void

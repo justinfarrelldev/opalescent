@@ -397,6 +397,13 @@ fn emit_lambda<'ctx>(
     let mut nested = module_environment(env);
     let body = super::native_project::source::lambda_body(body, span);
     let result = if active(ctx) {
+        if super::suspension::can_unwind(parent)
+            && !crate::type_system::async_types::is_async_callable(signature)
+        {
+            let function =
+                super::native_declarations::declare_source_function(ctx, &name, params, signature)?;
+            super::suspension::mark_helper(ctx, function);
+        }
         super::native_declarations::emit_source_function(
             ctx,
             &mut nested,

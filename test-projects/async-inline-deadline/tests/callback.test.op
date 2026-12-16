@@ -1,0 +1,23 @@
+import timeout from standard.async
+
+let capture = async f(prefix: string): string[] =>
+    let numbers: int64[] = [1, 2]
+    let lines = numbers.map(f(n: int64): string =>
+        let text = '{prefix} {n}'
+        if n is 2:
+            let mutable i: int64 = 0
+            while i < 10:
+                i = i + 1
+        return text
+    )
+    return lines
+
+scenario interruption of a lifted callback:
+    it should own the first result until the second callback finishes or stops:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await timeout(capture('held {42}'), 5) into lines else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            let last = propagate lines.at(1)
+            expect last to be 'held 42 2'
+            return void

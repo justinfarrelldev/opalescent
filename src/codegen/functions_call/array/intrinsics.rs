@@ -54,7 +54,9 @@ fn resolve_callback<'ctx>(
         ..
     } = *expr
     {
-        if crate::codegen::native_callable::active(ctx) {
+        if crate::codegen::native_callable::active(ctx)
+            || suspension::can_unwind(current_function(ctx)?)
+        {
             let (function, _, captures) = crate::codegen::native_callable::lift(ctx, env, expr)?;
             return Ok((function, captures));
         }
