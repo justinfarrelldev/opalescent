@@ -1,0 +1,12 @@
+import println_async, println_async as line from standard.async
+import type StdoutWriteErrors from standard.errors
+
+##
+  Description: Check the awaited replacements for the synchronous line-output fixture.
+##
+entry main = async f(): void errors StdoutWriteErrors =>
+    propagate await println_async('first {42}')
+    propagate await line('')
+    let write_line = line
+    propagate await write_line('café')
+    return void

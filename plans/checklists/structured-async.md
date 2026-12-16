@@ -2,6 +2,10 @@
 
 - [x] Isolate branch `async` at 002c243b. Follow [proposal](../../docs/design/language-proposals/structured-async/proposal.md) including all acceptance rows and project scenarios. Use one low-priority build job; clean this worktree's Cargo target before every sixth build.
 
+## Phase 1 review follow-up after integration speedup
+
+- [x] Native synchronous `println`: direct, imported alias and function value all failed to link (`undefined reference to println`). Register the export and reuse the synchronous `print_string` implementation and its terminal rules. Compare executable output, excluding the CLI path banner, with explicit bytes and the independent checked `println_async` project (interpolation, empty line, UTF-8). Output parity and async diagnostics passed after refactoring.
+
 ## Recovery and combined checkpoint
 
 - [x] After four isolated commits, restore the remaining work together as requested. Verified that all 450 paths from stash `21b4ac72` and its untracked parent are present in the index. Kept the later verifier, narrow weather viewport tests, and reconstructed compiler fixes. Earlier `/tmp` paths below are historical run labels, not durable artifacts.

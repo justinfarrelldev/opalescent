@@ -1,0 +1,11 @@
+import println, println as line from standard
+
+##
+  Description: Direct, aliased and first-class line output each terminate one line.
+##
+entry main = f(): void =>
+    println('first {42}')
+    line('')
+    let write_line = line
+    write_line('café')
+    return void

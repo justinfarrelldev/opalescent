@@ -144,7 +144,7 @@ pub fn declare_stdlib_function<'context>(
             let ft = pointer_error_result_type.fn_type(&[], false);
             Some(module.add_function("take_input", ft, None))
         }),
-        "print_string" => void_fn!("print_string", i8_ptr),
+        "println" | "print_string" => void_fn!("print_string", i8_ptr),
         "print_int8" => void_fn!("print_int8", i8_type),
         "print_int16" => void_fn!("print_int16", i16_type),
         "print_int32" => void_fn!("print_int32", i32_type),
@@ -924,6 +924,7 @@ pub const STDLIB_NAMES: &[&str] = &[
     "print",
     "printf",
     "take_input",
+    "println",
     "print_string",
     "print_int8",
     "print_int16",
