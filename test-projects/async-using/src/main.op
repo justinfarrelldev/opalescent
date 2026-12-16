@@ -1,0 +1,13 @@
+import yield_now from standard.async
+import cancellation_source_new, cancellation_request, system_wait_set_new, monotonic_timer_new from standard.system
+
+##
+  Description: Keep system resources alive across suspension.
+##
+entry main = async f(): void errors AllocationFailureError =>
+    using _waits = propagate system_wait_set_new()
+    using _timer = propagate monotonic_timer_new()
+    using source = propagate cancellation_source_new()
+    await yield_now()
+    cancellation_request(mutable ref source)
+    return void

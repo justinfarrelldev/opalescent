@@ -1093,3 +1093,16 @@ void cancellation_source_drop(void *source_ptr) {
   OpalCancellationSource *source = (OpalCancellationSource *)source_ptr;
   free(source);
 }
+
+/* Generated lexical cleanup passes the acquired handle, not a ref slot. */
+void __opal_using_cleanup_cancellation_source_drop(void *source) {
+  cancellation_source_drop(source);
+}
+
+void __opal_using_cleanup_system_wait_set_drop(void *set) {
+  system_wait_set_drop(set);
+}
+
+void __opal_using_cleanup_monotonic_timer_drop(void *timer) {
+  monotonic_timer_drop(timer);
+}
