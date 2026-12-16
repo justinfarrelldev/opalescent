@@ -24,15 +24,12 @@ impl TypeChecker {
                         ref generic_args,
                         ref args,
                         ..
-                    } => {
-                        self.validate_call_preconditions(callee)?;
-                        Some(self.resolve_call_type(
-                            callee,
-                            generic_args.as_deref(),
-                            args,
-                            value.value.span(),
-                        )?)
-                    }
+                    } => Some(self.resolve_call_type(
+                        callee,
+                        generic_args.as_deref(),
+                        args,
+                        value.value.span(),
+                    )?),
                     Expr::Unary {
                         operator: UnaryOp::Await,
                         ref operand,

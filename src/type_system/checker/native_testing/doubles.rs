@@ -290,11 +290,9 @@ impl TypeChecker {
                 ref args,
                 span,
                 ..
-            } => {
-                self.validate_call_preconditions(callee)?;
-                self.resolve_call_type(callee, generic_args.as_deref(), args, span)
-                    .map(|resolved| resolved.return_types)
-            }
+            } => self
+                .resolve_call_type(callee, generic_args.as_deref(), args, span)
+                .map(|resolved| resolved.return_types),
             Expr::Propagate {
                 ref call,
                 ref cause,

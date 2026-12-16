@@ -88,6 +88,24 @@ entry main = f(): void =>
 }
 
 #[test]
+fn destructured_calls_require_the_same_purity_as_scalar_calls() {
+    let source = "let noisy = f(ref n: int64): left: int64, right: int64 =>
+    print(n)
+    return left: n + 1, right: n + 2
+
+pure caller = f(n: int64): int64 =>
+    let left: x, right: y = ((noisy))(ref n)
+    return x + y
+
+entry main = f(): void =>
+    let _n = caller(2)
+    return void
+";
+    rejected(source, "PurityViolation");
+    rejected(&source.replace("((noisy))", "noisy"), "PurityViolation");
+}
+
+#[test]
 fn function_cast_cannot_erase_callback_modes() {
     rejected(
         "let increment = f(ref n: int64): int64 => n + 1

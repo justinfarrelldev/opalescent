@@ -177,8 +177,6 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<CoreType, TypeError> {
-        self.validate_call_preconditions(callee)?;
-
         let resolved = self.resolve_call_type(callee, generic_args, args, span)?;
         if resolved.return_types.len() != 1 {
             return Err(Self::scalar_context_multi_return_error(
@@ -247,6 +245,7 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<ResolvedCallType, TypeError> {
+        self.validate_call_preconditions(callee)?;
         self.resolve_call_with_handling(callee, generic_args, args, span, false)
     }
 

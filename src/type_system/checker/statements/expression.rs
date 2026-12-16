@@ -42,11 +42,9 @@ impl TypeChecker {
                 ref generic_args,
                 span,
                 ..
-            } => {
-                self.validate_call_preconditions(callee)?;
-                self.resolve_call_type(callee, generic_args.as_deref(), args, span)
-                    .map(|call| call.return_types)
-            }
+            } => self
+                .resolve_call_type(callee, generic_args.as_deref(), args, span)
+                .map(|call| call.return_types),
             Expr::Unary {
                 operator: crate::ast::UnaryOp::Await,
                 ref operand,
