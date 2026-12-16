@@ -9,8 +9,10 @@ static void opal_scope_attach(OpalAsyncTask *parent, OpalAsyncTask *child) {
     if (!parent || parent == child || parent->state != OPAL_RUNNING ||
         child->state != OPAL_COLD || child->owner || child->waiter) abort();
     child->owner = parent;
-    child->deadline_owner = parent->deadline_owner;
-    child->expires_at = parent->expires_at;
+    if (!parent->shield_depth) {
+        child->deadline_owner = parent->deadline_owner;
+        child->expires_at = parent->expires_at;
+    }
     child->previous_sibling = parent->last_child;
     if (parent->last_child) parent->last_child->next_sibling = child;
     else parent->first_child = child;
@@ -31,11 +33,27 @@ static void opal_scope_unlink(OpalAsyncTask *child) {
     parent->child = NULL;
 }
 
+/* Registration and cleanup mask delivery, never the stop bit itself.
+ * Synchronous-only callers may share generated cleanup with helpers. */
+void opal_async_shield_enter(void) {
+    OpalAsyncTask *owner = opal_current_task;
+    if (!owner) return;
+    if (owner->state != OPAL_RUNNING || owner->child || owner->shield_depth == UINT32_MAX) abort();
+    ++owner->shield_depth;
+}
+
+void opal_async_shield_leave(void) {
+    OpalAsyncTask *owner = opal_current_task;
+    if (!owner) return;
+    if (owner->state != OPAL_RUNNING || owner->child || !owner->shield_depth) abort();
+    --owner->shield_depth;
+}
+
 /* Iterative preorder avoids native recursion even when every child is
  * suspended on a deeper direct await. Compute the next link BEFORE a
  * cancellation callback: timer disarm may immediately unlink the leaf. */
-static OpalAsyncTask *opal_scope_next(OpalAsyncTask *root, OpalAsyncTask *node) {
-    if (node->first_child) return node->first_child;
+static OpalAsyncTask *opal_scope_next(OpalAsyncTask *root, OpalAsyncTask *node, int descend) {
+    if (descend && node->first_child) return node->first_child;
     while (node != root) {
         if (node->next_sibling) return node->next_sibling;
         node = node->owner;
@@ -45,8 +63,11 @@ static OpalAsyncTask *opal_scope_next(OpalAsyncTask *root, OpalAsyncTask *node) 
 
 void opal_async_request_stop(OpalAsyncTask *root) {
     for (OpalAsyncTask *node = root, *next; node; node = next) {
-        next = opal_scope_next(root, node);
-        if (node->state == OPAL_COMPLETE || node->stop_requested) continue;
+        /* Skip only the cleanup wait subtree. Existing siblings must still
+         * stop, and a cleanup-local timeout may stop its own child. */
+        int protected_wait = node != root && node->owner->shield_depth && node->owner->child == node;
+        next = opal_scope_next(root, node, !protected_wait);
+        if (protected_wait || node->state == OPAL_COMPLETE || node->stop_requested) continue;
         node->stop_requested = 1;
         if (node->cancel_wait) {
             if (!node->wait_queue || node->child) abort();
@@ -60,7 +81,7 @@ static void opal_async_schedule(OpalAsyncQueue *, OpalAsyncTask *);
 /* Scheduling is not a suspension. Only the dispatcher enters a child. */
 void opal_async_start(OpalAsyncTask *child) {
     OpalAsyncTask *parent = opal_current_task;
-    if (!opal_running_queue || !parent || parent->joining) abort();
+    if (!opal_running_queue || !parent || parent->joining || parent->shield_depth) abort();
     opal_scope_attach(parent, child);
     if (parent->stop_requested) opal_async_request_stop(child);
     opal_async_schedule(opal_running_queue, child);

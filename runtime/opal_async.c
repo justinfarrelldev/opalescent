@@ -81,6 +81,7 @@ struct OpalAsyncTask {
     OpalAsyncState state;
     int stop_requested;
     int helper_unwinding;
+    uint32_t shield_depth;
     int activated;
     int cancelled;
     /* Borrow the earliest enclosing alarm. The wrapper joins this entire
@@ -320,6 +321,7 @@ static void opal_deadline_poll(OpalAsyncTask *task);
 /* Distinguish non-suspending polls from resumption checks in traces. */
 int32_t opal_async_loop_stop(void) {
     if (!opal_current_task || opal_current_task->state != OPAL_RUNNING) abort();
+    if (opal_current_task->shield_depth) return 0;
     if (!opal_current_task->stop_requested && opal_current_task->deadline_owner)
         opal_deadline_poll(opal_current_task);
     return opal_current_task->stop_requested;
@@ -335,7 +337,7 @@ int32_t opal_async_helper_poll(void) {
 }
 
 int32_t opal_async_helper_stopped(void) {
-    return opal_current_task && opal_current_task->helper_unwinding;
+    return opal_current_task && !opal_current_task->shield_depth && opal_current_task->helper_unwinding;
 }
 
 int32_t opal_async_take_helper_stop(void) {
@@ -409,10 +411,10 @@ void opal_async_wait(void *frame, OpalAsyncTask *child) {
     OpalAsyncTask *parent = opal_async_owner(frame);
     if (parent->state != OPAL_RUNNING || parent->child || child->waiter) abort();
     if (child->state == OPAL_COLD) opal_scope_attach(parent, child);
-    else if (child->owner != parent) abort();
+    else if (child->owner != parent || parent->shield_depth) abort();
     parent->child = child;
     child->waiter = parent;
-    if (parent->stop_requested) opal_async_request_stop(child);
+    if (parent->stop_requested && !parent->shield_depth) opal_async_request_stop(child);
 }
 
 void opal_async_publish(void *frame, void *result) {
@@ -721,6 +723,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         opal_current_task = task;
         int64_t start = queue->slow_ms ? opal_turn_now() : 0;
         int32_t action = opal_async_dispatch(task);
+        if (task->shield_depth && action != OPAL_ASYNC_WAIT) abort();
         if (queue->slow_ms) opal_record_turn(queue, start);
         opal_current_task = saved;
         switch (action) {
