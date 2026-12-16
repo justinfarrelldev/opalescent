@@ -1,0 +1,24 @@
+import timeout from standard.async
+import exit_process from process
+
+let render = f(n: int64): string =>
+    if n is 2:
+        let mutable i: int64 = 0
+        while i < 1000000000000000:
+            i = i + 1
+    return 'rendered {n}'
+
+let compute = async f(): void =>
+    let numbers: int64[] = [1, 2, 3]
+    let _lines = numbers.map(render)
+    exit_process(3)
+    return void
+
+##
+  Description: Cancel during a callback without installing the absent second result.
+##
+entry main = async f(): void =>
+    guard await timeout(compute(), 5) else _err =>
+        return void
+    exit_process(2)
+    return void

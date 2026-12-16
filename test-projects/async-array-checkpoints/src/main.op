@@ -1,0 +1,22 @@
+import exit_process from process
+
+let render = f(n: int64): string =>
+    return 'v{n}'
+
+let keep = f(text: string): boolean =>
+    return text is not 'v2'
+
+let join = f(before: string, text: string): string =>
+    return '{before}:{text}'
+
+##
+  Description: Interrupted callback loops own exactly their completed prefix.
+##
+entry main = async f(): void =>
+    let numbers: int64[] = [1, 2, 3]
+    let lines = numbers.map(render)
+    let selected = lines.filter(keep)
+    let joined = selected.reduce('seed {0}', join)
+    if joined is not 'seed 0:v1:v3':
+        exit_process(3)
+    return void

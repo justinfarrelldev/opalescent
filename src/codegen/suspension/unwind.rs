@@ -45,6 +45,11 @@ fn is_helper(function: inkwell::values::FunctionValue<'_>) -> bool {
         .is_some()
 }
 
+/// Compiler-generated loops need the same provisional ownership as user loops.
+pub(in crate::codegen) fn can_unwind(function: inkwell::values::FunctionValue<'_>) -> bool {
+    super::needs_frame(function) || is_helper(function)
+}
+
 /// Check only the callee's decision. Polling the clock here could abandon
 /// a real returned value before it has been registered with its caller.
 pub(in crate::codegen) fn after_helper<'ctx>(

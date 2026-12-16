@@ -28,6 +28,7 @@ use crate::codegen::expressions_array::{
     infer_expression_core_type, load_array_payload_ptr_from_binding,
 };
 use crate::codegen::rc_emitter::RcEmitter;
+use crate::codegen::suspension;
 use crate::type_system::types::CoreType;
 use alloc::format;
 use alloc::string::String;
@@ -82,7 +83,8 @@ fn append_captures<'ctx>(
     Ok(())
 }
 
-/// Compiler-driven higher-order operations must test abort before loading a callback value.
+/// Only the completed prefix is owned here. Never install a callback's
+/// placeholder into an array or accumulator on a cancellation path.
 fn invoke_callback<'ctx>(
     ctx: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
@@ -90,14 +92,18 @@ fn invoke_callback<'ctx>(
     args: &[BasicMetadataValueEnum<'ctx>],
     name: &str,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    if ctx.native_function_outcome(function).is_some() {
-        return super::super::native::lower_native_call(ctx, env, function, args, &[]);
-    }
-    ctx.builder
-        .build_call(function, args, &env.next_name(name))?
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new("array callback must return a value"))
+    suspension::loop_checkpoint(ctx, env)?;
+    let result = if ctx.native_function_outcome(function).is_some() {
+        super::super::native::lower_native_call(ctx, env, function, args, &[])?
+    } else {
+        ctx.builder
+            .build_call(function, args, &env.next_name(name))?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("array callback must return a value"))?
+    };
+    suspension::after_helper(ctx, env)?;
+    Ok(result)
 }
 
 pub(super) fn is_array_intrinsic_name(name: &str) -> bool {
@@ -1291,7 +1297,8 @@ fn release_array_live_elements_if_needed<'context>(
     Ok(())
 }
 
-/// Give an unpublished array result an ordinary lexical owner during a fallible callback loop.
+/// A native abort or a cooperative stop must release exactly the published
+/// prefix. Non-cancellable application loops need no provisional slot.
 fn protect_partial_result<'ctx>(
     ctx: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
@@ -1300,7 +1307,9 @@ fn protect_partial_result<'ctx>(
     array: PointerValue<'ctx>,
     element: &CoreType,
 ) -> Result<bool, CodegenError> {
-    if ctx.native_function_outcome(callback).is_none() {
+    if ctx.native_function_outcome(callback).is_none()
+        && !suspension::can_unwind(current_function(ctx)?)
+    {
         return Ok(false);
     }
     env.enter_operand_scope();

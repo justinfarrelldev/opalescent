@@ -28,6 +28,23 @@ int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
     return opal_async_child_cancelled(child);
 }
 
+/* Caller-side iteration and callee-side entry are separate legal stop
+ * points. Do not count the runtime's internal deadline checks as calls. */
+static void inject_checkpoint(void) {
+    if (getenv("OPAL_TEST_CHECKPOINT") && ++visited_edges == selected_edge)
+        opal_async_request_stop(selected_root);
+}
+
+int32_t __wrap_opal_async_loop_stop(void) {
+    inject_checkpoint();
+    return opal_async_loop_stop();
+}
+
+int32_t __wrap_opal_async_helper_poll(void) {
+    inject_checkpoint();
+    return opal_async_helper_poll();
+}
+
 int32_t __wrap_opal_async_cancel_requested(void) {
 #ifdef CHECK_CAPTURE_TRANSFER
     /* The only yielding child in cancel-prefix is delayed(text: string).
