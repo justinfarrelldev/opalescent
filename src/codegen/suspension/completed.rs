@@ -182,39 +182,39 @@ pub(in crate::codegen) fn commit_cleanup<'ctx>(
 
 /// A checked cleanup transfers the error share into the lexical accumulator.
 /// Packetless cancellation instead reports a private copy on the owning task.
-pub(in crate::codegen) fn discard_cleanup<'ctx>(
+pub(in crate::codegen) fn record_cleanup<'ctx>(
     cg: &CodegenContext<'ctx>,
-    packet: BasicValueEnum<'ctx>,
-    success: &[CoreType],
+    env: &CodegenEnv<'ctx>,
     primary: Option<PointerValue<'ctx>>,
-    pending: bool,
-    map_failure: impl FnOnce(PointerValue<'ctx>) -> Result<PointerValue<'ctx>, CodegenError>,
+    error: PointerValue<'ctx>,
 ) -> Result<(), CodegenError> {
-    discard_outcome(cg, packet, success, |error| {
-        let error = map_failure(error)?;
-        if let Some(slot) = primary {
-            let record = declare(
-                &cg.module,
-                if pending {
-                    "opal_error_stage_cleanup"
-                } else {
-                    "opal_error_record_cleanup"
-                },
-                cg.context
-                    .void_type()
-                    .fn_type(&[slot.get_type().into(), error.get_type().into()], false),
-            );
-            cg.builder
-                .build_call(record, &[slot.into(), error.into()], "")?;
-            Ok(())
-        } else {
-            suppress_failure(cg, error, "opal_async_suppress_cleanup")
-        }
-    })
+    if let Some(slot) = primary {
+        let pending = env
+            .scope_stack
+            .iter()
+            .rev()
+            .any(|frame| frame.pending_cleanup == Some(slot));
+        let record = declare(
+            &cg.module,
+            if pending {
+                "opal_error_stage_cleanup"
+            } else {
+                "opal_error_record_cleanup"
+            },
+            cg.context
+                .void_type()
+                .fn_type(&[slot.get_type().into(), error.get_type().into()], false),
+        );
+        cg.builder
+            .build_call(record, &[slot.into(), error.into()], "")?;
+        Ok(())
+    } else {
+        suppress_failure(cg, error, "opal_async_suppress_cleanup")
+    }
 }
 
 /// The error sentinel decides which payload was initialized.
-fn discard_outcome<'ctx>(
+pub(in crate::codegen) fn discard_outcome<'ctx>(
     cg: &CodegenContext<'ctx>,
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],

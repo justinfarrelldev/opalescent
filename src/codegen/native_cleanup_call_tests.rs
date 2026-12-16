@@ -32,6 +32,10 @@ void opal_string_release(char *value) {
     if (value == cleanup_error && opal_test_failure_count() == 2) ++released_after_copy;
     value[0] = '!';
 }
+void opal_error_record_cleanup(char **slot, char *failure) {
+    if (*slot || failure != cleanup_error) __builtin_trap();
+    *slot = failure;
+}
 const char *__opal_using_cleanup_fixture(void *resource) {
     (void)resource;
     ++cleanup_count;

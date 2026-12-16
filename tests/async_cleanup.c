@@ -63,7 +63,24 @@ static void report(const char *failure) {
     ++reported;
 }
 
+/* A using adapter can return a static identity. A later deferred
+ * failure must never treat its literal storage as mutable metadata. */
+static void mixed_cleanup(void (*record)(char **, char *)) {
+    char *mixed = NULL;
+    record(&mixed, "TerminalSessionRestoreError");
+    record(&mixed, NULL);
+    record(&mixed, opal_error_new("Later"));
+    opal_error_commit_cleanup(mixed);
+    assert(!strcmp(mixed, "TerminalSessionRestoreError"));
+    assert(error_suppressed_length(mixed) == 1);
+    assert(!strcmp(opal_error_find_meta(mixed)->suppressed[0], "Later"));
+    opal_string_release(mixed);
+    assert(!opal_runtime_live_heap_bytes());
+}
+
 int main(void) {
+    mixed_cleanup(opal_error_record_cleanup);
+    mixed_cleanup(opal_error_stage_cleanup);
     char *nested = opal_error_new("Nested");
     opal_error_record_cleanup(&nested, opal_error_new("Descendant"));
     char *scope = NULL;

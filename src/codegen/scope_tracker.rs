@@ -39,7 +39,7 @@ pub struct OwnershipFrame<'context> {
     /// Deferred actions paired with the owner prefix at registration.
     deferred: Vec<(usize, Expr)>,
     /// Accumulator whose sibling destinations depend on a pending stop poll.
-    pending_cleanup: Option<inkwell::values::PointerValue<'context>>,
+    pub(super) pending_cleanup: Option<inkwell::values::PointerValue<'context>>,
     /// Cold operands committed to cleanup, not abandoned body work.
     cleanup_inputs: Vec<inkwell::values::PointerValue<'context>>,
     /// Already retired before joining. Keep lexical positions for action order.
@@ -364,36 +364,13 @@ impl<'context> CodegenEnv<'context> {
                     ))
                 })?
                 .into_pointer_value();
-            if let Some(error_slot) = primary_cleanup_error {
-                let current_error = codegen_context
-                    .builder
-                    .build_load(
-                        error_slot,
-                        self.next_name("using.cleanup.primary.load").as_str(),
-                    )?
-                    .into_pointer_value();
-                let no_primary_error = codegen_context.builder.build_is_null(
-                    current_error,
-                    self.next_name("using.cleanup.primary.empty").as_str(),
-                )?;
-                let cleanup_failed = codegen_context.builder.build_is_not_null(
+            if primary_cleanup_error.is_some() {
+                super::suspension::completed::record_cleanup(
+                    codegen_context,
+                    self,
+                    primary_cleanup_error,
                     cleanup_error,
-                    self.next_name("using.cleanup.failed").as_str(),
                 )?;
-                let take_cleanup_error = codegen_context.builder.build_and(
-                    no_primary_error,
-                    cleanup_failed,
-                    self.next_name("using.cleanup.take").as_str(),
-                )?;
-                let selected_error = codegen_context.builder.build_select(
-                    take_cleanup_error,
-                    cleanup_error,
-                    current_error,
-                    self.next_name("using.cleanup.primary.select").as_str(),
-                )?;
-                codegen_context
-                    .builder
-                    .build_store(error_slot, selected_error)?;
             }
         }
         if let Some(merge_block) = cleanup_merge {

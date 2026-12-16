@@ -5603,6 +5603,41 @@ fn using_cleanup_guard_expression_close_uses_success_flag_for_lexical_cleanup() 
 }
 
 #[test]
+fn using_failure_before_defer_enters_the_pending_accumulator() {
+    let context = Context::create();
+    let cg = CodegenContext::new(&context, "pending_using");
+    let _function = create_codegen_function(&cg, "pending_using_fn");
+    let mut env = CodegenEnv::new(false);
+    let _outer = env.enter_scope();
+    let ptr = context.i8_type().ptr_type(AddressSpace::default());
+    let slot = cg.builder.build_alloca(ptr, "primary").expect("slot");
+    cg.builder
+        .build_store(slot, ptr.const_null())
+        .expect("initialize");
+    env.scope_stack
+        .last_mut()
+        .expect("outer frame")
+        .pending_cleanup = Some(slot);
+    let _inner = env.enter_scope();
+    seed_using_cleanup_resource(
+        &context,
+        &cg,
+        &mut env,
+        "session",
+        "terminal_session_close_sync",
+        &["TerminalSessionRestoreError"],
+        None,
+    );
+    env.cleanup_scopes_to_depth_with_error_slot(&cg, 1, &[], Some(slot))
+        .expect("pending close");
+    let ir = cg.module.print_to_string().to_string();
+    assert!(
+        ir.contains("call void @opal_error_stage_cleanup"),
+        "a static close failure cannot be used as a private sibling accumulator: {ir}"
+    );
+}
+
+#[test]
 fn using_cleanup_error_result_is_observed_as_primary_candidate() {
     let context = Context::create();
     let codegen_context = CodegenContext::new(&context, "using_cleanup_error_observed");
@@ -5637,11 +5672,7 @@ fn using_cleanup_error_result_is_observed_as_primary_candidate() {
         "fallible cleanup result must be stored as a primary cleanup-error candidate: {ir}"
     );
     assert!(
-        ir.contains("using.cleanup.failed"),
-        "fallible cleanup result must be tested instead of ignored: {ir}"
-    );
-    assert!(
-        ir.contains("using.cleanup.primary.select"),
-        "first cleanup failure should win primary cleanup-error ordering: {ir}"
+        ir.contains("call void @opal_error_record_cleanup"),
+        "use the owned accumulator so later failures don't displace the first: {ir}"
     );
 }
