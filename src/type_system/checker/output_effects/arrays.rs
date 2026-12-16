@@ -1,0 +1,109 @@
+//! Collection provenance is a set of possible elements. Reading or storing a
+//! callback is not a call; only an eventual invocation should report its sink.
+use super::{Arguments, Edge, Output, TypeChecker};
+use crate::ast::{AstNode, Expr};
+
+impl TypeChecker {
+    /// Persistent edits return a new collection. Do not mutate the source
+    /// binding, which can still be used independently after the edit.
+    pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {
+        let (existing, added) = if let Some((object, method)) = self.intrinsic_member(callee) {
+            match method {
+                "at" | "pop" | "filter" | "remove_at" => (Some(object), None),
+                "insert" => (Some(object), args.get(1)),
+                "map" | "reduce" => {
+                    let callback = self.output_argument(args.last()?)?;
+                    let initial = if method == "reduce" {
+                        self.output_argument(args.first()?)
+                    } else {
+                        None
+                    };
+                    return Some(transform_result(callee, callback, initial));
+                }
+                _ => return None,
+            }
+        } else {
+            let key = Self::output_name(callee)?;
+            let symbol = self.symbol_table.lookup(key.as_ref())?;
+            if self
+                .context
+                .output
+                .aliases
+                .contains_key(&symbol.source_location.start.offset)
+            {
+                return None;
+            }
+            match self.output_export(&key, symbol.source_location)? {
+                "append" => (args.first(), args.get(1)),
+                "array_filled" => (None, args.get(1)),
+                "reserve" => (args.first(), None),
+                _ => return None,
+            }
+        };
+        Some(Edge::alternatives(
+            existing
+                .into_iter()
+                .chain(added)
+                .filter_map(|expr| self.output_argument(expr)),
+        ))
+    }
+
+    /// Substitute the callback's actual inputs, not those of the array
+    /// method. At each reduction step the accumulator may be the seed or
+    /// the preceding result. The call-site identity closes that recurrence.
+    pub(super) fn intrinsic_callback(
+        &self,
+        callee: &Expr,
+        actuals: &mut Arguments,
+    ) -> Option<Edge> {
+        let (receiver, method) = self.intrinsic_member(callee)?;
+        let index = match method {
+            "map" | "filter" => 0,
+            "reduce" => 1,
+            _ => return None,
+        };
+        let callback = actuals.remove(&index)?;
+        if method == "reduce" {
+            let initial = actuals.remove(&0);
+            actuals.insert(0, transform_result(callee, callback.clone(), initial));
+        }
+        if let Some(element) = self.output_argument(receiver) {
+            actuals.insert(index, element);
+        }
+        Some(callback)
+    }
+
+    /// A push is an in-place update. Retain earlier alternatives as well as
+    /// the new value, including symbolic formals in mutable-ref helpers.
+    pub(super) fn record_push(&mut self, callee: &Expr, actuals: &Arguments) {
+        let Some((Expr::Identifier { name, .. }, "push")) = self.intrinsic_member(callee) else {
+            return;
+        };
+        let Some(added) = actuals.get(&0) else {
+            return;
+        };
+        let Some(symbol) = self.symbol_table.lookup(name) else {
+            return;
+        };
+        if !Self::carries_callable(&symbol.core_type) {
+            return;
+        }
+        let aliases = &mut self.context.output.aliases;
+        let slot = symbol.source_location.start.offset;
+        let previous = aliases.remove(&slot);
+        aliases.insert(
+            slot,
+            Edge::alternatives(previous.into_iter().chain([added.clone()])),
+        );
+    }
+}
+
+/// Maps return only callback results. Empty reductions return the seed.
+fn transform_result(callee: &Expr, callback: Edge, initial: Option<Edge>) -> Edge {
+    let result = Edge::ResultOf(Box::new(callback), callee.node_id().0, Output::Result(0));
+    if let Some(seed) = initial {
+        Edge::alternatives([seed, result])
+    } else {
+        result
+    }
+}

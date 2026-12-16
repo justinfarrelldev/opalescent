@@ -199,6 +199,79 @@ fn mutable_callback_effects_are_projected_at_exits_not_every_store() {
 }
 
 #[test]
+fn reduction_carries_callback_results_to_the_next_iteration() {
+    let source = include_str!("../../../test-projects/async-blocking-reduce/src/main.op");
+    let error = check(source).err().unwrap_or_default();
+    assert!(error.contains("display -> print"), "{error}");
+    accepted(&source.replace("return next", "return previous"));
+}
+
+#[test]
+fn array_mapper_receives_the_element_not_itself() {
+    let source = include_str!("../../../test-projects/async-blocking-pop/src/main.op");
+    let mapped = source.replace(
+        "let render = choices.pop()\n    render('blocked')",
+        "let mapped = choices.map(invoke)",
+    );
+    let invoke = "let invoke = f(render: f(string): void): boolean =>\n    render('blocked')\n    return true\n\n";
+    let error = check(&format!("{invoke}{mapped}"))
+        .err()
+        .unwrap_or_default();
+    assert!(
+        error.contains("main -> invoke -> display -> print"),
+        "{error}"
+    );
+    let identity =
+        "let identity = f(render: f(string): void): f(string): void =>\n    return render\n\n";
+    let selected = source.replace(
+        "let render = choices.pop()",
+        "let mutable mapped = choices.map(identity)\n    let render = mapped.pop()",
+    );
+    let returned = check(&format!("{identity}{selected}"))
+        .err()
+        .unwrap_or_default();
+    assert!(
+        returned.contains("identity -> display -> print"),
+        "{returned}"
+    );
+}
+
+#[test]
+fn array_operations_preserve_selected_callback_effects() {
+    let source = include_str!("../../../test-projects/async-blocking-push/src/main.op");
+    for (imports, operation) in [
+        ("", "choices.push(display)"),
+        (
+            "import append as grow from standard\n",
+            "choices = grow(choices, display)",
+        ),
+        (
+            "import array_filled as fill from standard\n",
+            "choices = fill(2, display)",
+        ),
+        (
+            "import reserve from standard\n",
+            "choices = reserve([display, display], 4)",
+        ),
+        ("", "choices = propagate choices.insert(1, display)"),
+    ] {
+        let program = format!(
+            "{imports}{}",
+            source.replace("choices.push(display)", operation).replace(
+                "errors IndexOutOfBoundsError",
+                "errors IndexOutOfBoundsError, AllocationFailureError"
+            )
+        );
+        let error = check(&program).err().unwrap_or_default();
+        assert!(
+            error.contains("main -> display -> print"),
+            "{operation}: {error}"
+        );
+        accepted(&program.replace("render('blocked')", "let unused = render"));
+    }
+}
+
+#[test]
 fn callback_reads_are_not_invocations_or_whole_array_replacements() {
     let array = include_str!("../../../test-projects/async-blocking-at-write/src/main.op");
     accepted(&array.replace("render('blocked')", "let unused = render"));

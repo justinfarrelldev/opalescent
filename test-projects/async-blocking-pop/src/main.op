@@ -1,0 +1,12 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: A popped callback still has its original effects.
+##
+entry main = async f(): void =>
+    let mutable choices = [display]
+    let render = choices.pop()
+    render('blocked')
+    return void

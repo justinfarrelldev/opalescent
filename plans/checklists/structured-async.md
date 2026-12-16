@@ -91,7 +91,8 @@
 - [x] Execution ABI approved. Scheduler/timers, backpressure machinery and weather component approved individually, not the whole phase.
 - [ ] Finish language and Perceus reviews in focused scopes: provider failed for language and ownership review was incomplete, not approvals.
 - [x] Skipped short-circuit writeback red: `false and replace(mutable ref render)` compiled and printed `blocked`. Join callback facts after the unconditional left operand with the evaluated right side. Both operators, evaluated write and definite left replacement covered. Extracted optional operand handling; 29 signature tests, 83 diagnostics and five injected cancellations passed.
-- [ ] Resolve collection method callback provenance, native workspace effects, and control/long-string output parity; obtain renewed sign-offs.
+- [x] Array methods: push/pop fixtures both printed `blocked` before the fix. Mapper invocation and loop-carried reducer tests separately reproduced missing effects. Preserve elements through edits and callback projections; substitute the element for the transform formal and feed prior results into reductions. Shared transform result helper; 32 signature tests and 85 diagnostics passed.
+- [ ] Resolve native workspace effects and control/long-string output parity; obtain renewed sign-offs.
 
 ## 2. Structured lifetimes
 

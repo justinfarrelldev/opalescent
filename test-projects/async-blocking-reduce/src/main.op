@@ -1,0 +1,18 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let silent = f(text: string): void =>
+    return void
+
+let step = f(previous: f(string): void, next: f(string): void): f(string): void =>
+    previous('blocked')
+    return next
+
+##
+  Description: The second iteration invokes the first iteration's callback result.
+##
+entry main = async f(): void =>
+    let choices = [display, silent]
+    let unused = choices.reduce(silent, step)
+    return void

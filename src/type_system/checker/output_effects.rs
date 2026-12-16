@@ -10,6 +10,7 @@ use crate::ast::{AstNode, Decl, Expr, Program};
 use crate::formatter::printer::Formatter;
 use crate::token::Span;
 use crate::type_system::module_resolver::ModuleResolver;
+mod arrays;
 mod branches;
 mod linking;
 extern crate alloc;
@@ -490,8 +491,8 @@ impl TypeChecker {
             return self.output_argument(expr);
         }
         if let Expr::Call { callee, args, .. } = expr {
-            if let Some((receiver, "at")) = self.intrinsic_member(callee) {
-                return self.output_argument(receiver);
+            if let Some(elements) = self.array_elements(callee, args) {
+                return Some(elements);
             }
             if matches!(
                 self.consumer(callee),
@@ -591,10 +592,7 @@ impl TypeChecker {
         position: usize,
         ty: &crate::type_system::types::CoreType,
     ) {
-        use crate::type_system::types::CoreType;
-        if !matches!(ty, CoreType::Function { .. } | CoreType::Variable(_))
-            && crate::type_system::async_types::outcome(ty).is_none()
-        {
+        if !Self::carries_callable(ty) {
             return;
         }
         self.context
@@ -670,16 +668,6 @@ impl TypeChecker {
         Some((object, member))
     }
 
-    /// The element lookup itself never invokes the returned callable.
-    fn intrinsic_callback(&self, callee: &Expr, actuals: &Arguments) -> Option<Edge> {
-        let index = match self.intrinsic_member(callee)?.1 {
-            "map" | "filter" => 0,
-            "reduce" => 1,
-            _ => return None,
-        };
-        actuals.get(&index).cloned()
-    }
-
     /// Direct async assertions already suspend via the scheduler. Only the
     /// synchronous lowering needs to be traced through helper calls.
     pub(super) fn record_polling_effect(&mut self) {
@@ -703,12 +691,13 @@ impl TypeChecker {
     ) -> Result<(), TypeError> {
         let span = callee.span();
         let site = callee.node_id().0;
-        let actuals: Arguments = args
+        let mut actuals: Arguments = args
             .iter()
             .enumerate()
             .filter_map(|(i, arg)| self.output_argument(arg).map(|edge| (i, edge)))
             .collect();
-        let callback = self.intrinsic_callback(callee, &actuals);
+        self.record_push(callee, &actuals);
+        let callback = self.intrinsic_callback(callee, &mut actuals);
         self.apply_writebacks(callee, args);
         // Module initializers have no caller body, but the result projection
         // still requires the concrete inputs to this factory.
