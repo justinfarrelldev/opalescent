@@ -266,6 +266,7 @@ impl TypeChecker {
             });
         }
         let callee_type = self.type_check_expr(callee)?;
+        self.validate_array_callback_modes(callee, args)?;
         self.record_output_call(callee, args)?;
         let cold_factory = crate::type_system::async_types::is_async_callable(&callee_type);
         match callee_type {

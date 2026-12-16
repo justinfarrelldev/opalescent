@@ -1,0 +1,7 @@
+##
+  Description: Array callbacks receive elements by value, not by address.
+##
+entry main = async f(): void =>
+    let numbers: int64[] = [1, 2]
+    let _mapped = numbers.map(f(ref n: int64): int64 => n + 1)
+    return void

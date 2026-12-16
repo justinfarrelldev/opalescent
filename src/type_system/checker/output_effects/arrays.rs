@@ -48,6 +48,20 @@ impl TypeChecker {
         ))
     }
 
+    /// The reducer takes an accumulator before the element; the callback
+    /// occupies the position after the initial accumulator argument.
+    pub(in crate::type_system::checker) fn array_callback_slot<'ast>(
+        &self,
+        callee: &'ast Expr,
+    ) -> Option<(&'ast Expr, usize)> {
+        let (receiver, method) = self.intrinsic_member(callee)?;
+        match method {
+            "map" | "filter" => Some((receiver, 0)),
+            "reduce" => Some((receiver, 1)),
+            _ => None,
+        }
+    }
+
     /// Substitute the callback's actual inputs, not those of the array
     /// method. At each reduction step the accumulator may be the seed or
     /// the preceding result. The call-site identity closes that recurrence.
@@ -56,14 +70,9 @@ impl TypeChecker {
         callee: &Expr,
         actuals: &mut Arguments,
     ) -> Option<Edge> {
-        let (receiver, method) = self.intrinsic_member(callee)?;
-        let index = match method {
-            "map" | "filter" => 0,
-            "reduce" => 1,
-            _ => return None,
-        };
+        let (receiver, index) = self.array_callback_slot(callee)?;
         let callback = actuals.remove(&index)?;
-        if method == "reduce" {
+        if index == 1 {
             let initial = actuals.remove(&0);
             actuals.insert(0, transform_result(callee, callback.clone(), initial));
         }

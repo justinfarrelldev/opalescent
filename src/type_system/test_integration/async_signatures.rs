@@ -14,6 +14,25 @@ fn accepted(source: &str) {
 }
 
 #[test]
+fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
+    for call in [
+        "map(f(ref n: int64): int64 => n + 1)",
+        "filter((f(mutable ref n: int64): bool => n > 0))",
+        "reduce(0, f(total: int64, ref n: int64): int64 => total + n)",
+        "map(increment)",
+    ] {
+        let source = format!(
+            "let increment = f(ref n: int64): int64 => n + 1\n\nentry main = async f(): void =>\n    let numbers: int64[] = [1, 2]\n    let _result = numbers.{call}\n    return void\n"
+        );
+        let error = check(&source).expect_err("by-value callback cannot provide an address");
+        assert!(
+            error.contains("array callbacks require owned parameters"),
+            "{call}: {error}"
+        );
+    }
+}
+
+#[test]
 fn immediate_callback_borrows_require_the_declared_mode() {
     for (parameter, argument, allowed) in [
         ("ref", "ref n", true),

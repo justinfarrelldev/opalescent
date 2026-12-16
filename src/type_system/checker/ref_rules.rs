@@ -403,6 +403,30 @@ impl TypeChecker {
     pub(super) fn is_affine_resource_type_name(&self, name: &str) -> bool {
         self.ownership.affine_resource_types.contains(name)
     }
+    /// Intrinsics pass owned values, never addresses into array storage.
+    pub(super) fn validate_array_callback_modes(
+        &self,
+        callee: &Expr,
+        args: &[Expr],
+    ) -> Result<(), TypeError> {
+        let Some((_, index)) = self.array_callback_slot(callee) else {
+            return Ok(());
+        };
+        let Some(callback) = args.get(index) else {
+            return Ok(());
+        };
+        if (0..=index).any(|position| {
+            self.expected_borrow_kind_for_call(callback, position)
+                .is_some_and(|mode| mode != BorrowKind::Owned)
+        }) {
+            return Err(super::async_effects::invalid(
+                callback.span(),
+                "array callbacks require owned parameters; remove `ref` or `mutable ref`, or call a borrowing helper from a by-value callback",
+            ));
+        }
+        Ok(())
+    }
+
     /// Return the expected borrow kind for a call argument.
     pub(super) fn expected_borrow_kind_for_call(
         &self,

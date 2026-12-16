@@ -58,6 +58,7 @@ reject label-destructure-loop build 'ambiguous awaited result labels across a lo
 reject label-iteration build 'ambiguous awaited result labels'
 reject label-continue build 'ambiguous awaited result labels'
 reject poll-move test 'polling retry'
+reject array-ref build 'array callbacks require owned parameters' 'by-value callback'
 reject defer-unchecked build 'defer propagate' 'ParseError' 'cleanup helper'
 reject defer-unchecked-await build 'defer propagate await' 'InvalidDurationError' 'cleanup helper'
 reject defer-running build 'defer cannot cancel a started handle after join' 'await cancel_operation directly'
