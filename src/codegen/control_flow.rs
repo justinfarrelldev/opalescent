@@ -716,7 +716,12 @@ fn codegen_error_aware_return_statement<'context>(
                     error_ptr,
                 )?
             };
-            cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+            env.cleanup_error(
+                codegen_context,
+                error_ptr,
+                &[],
+                cleanup_return_scopes_preserving_codegen_env,
+            )?;
             let _ret =
                 codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
             return Ok(());
@@ -742,7 +747,12 @@ fn codegen_error_aware_return_statement<'context>(
                         error_ptr,
                     )?
                 };
-                cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+                env.cleanup_error(
+                    codegen_context,
+                    error_ptr,
+                    &[],
+                    cleanup_return_scopes_preserving_codegen_env,
+                )?;
                 let _ret = codegen_context
                     .emit_application_return(Some(aggregate.as_basic_value_enum()))?;
                 return Ok(());

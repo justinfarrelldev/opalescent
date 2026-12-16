@@ -216,11 +216,12 @@ pub fn emit_cleanup_aware_error_return<'context>(
     body_error: Option<PointerValue<'context>>,
     transferred_names: &[String],
 ) -> Result<(), CodegenError> {
-    let cleanup_error = cleanup_return_scopes_preserving_codegen_env_with_error(
-        codegen_context,
-        env,
-        transferred_names,
-    )?;
+    let drain = cleanup_return_scopes_preserving_codegen_env_with_error;
+    let cleanup_error = if let Some(error) = body_error {
+        env.cleanup_error(codegen_context, error, transferred_names, drain)?
+    } else {
+        drain(codegen_context, env, transferred_names)?
+    };
     if let Some(body_error_ptr) = body_error {
         let current_block = codegen_context
             .builder

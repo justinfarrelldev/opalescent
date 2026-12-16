@@ -51,7 +51,7 @@ run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
-awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 6}' "$tmp/log"
+awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 8}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '1 passed'
 run callback 0 '2 passed'

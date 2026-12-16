@@ -90,13 +90,50 @@ impl<'ctx> CodegenEnv<'ctx> {
                     .any(|name| self.scope_stack.iter().any(|frame| frame.contains(name)));
             crate::codegen::binding_store::hold_managed_initializer(cg, self, ty, field, local)?;
         }
+        self.drain_staged(cg, &[], super::cleanup_return_scopes_preserving_codegen_env)
+    }
+
+    /// An outgoing error owns one string share, including when it is a
+    /// retained guard error. A native assertion can displace it before
+    /// publication, independently of the success packet.
+    pub(in crate::codegen) fn cleanup_error<R>(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        error: inkwell::values::PointerValue<'ctx>,
+        transfers: &[String],
+        drain: impl FnOnce(&CodegenContext<'ctx>, &mut Self, &[String]) -> Result<R, CodegenError>,
+    ) -> Result<R, CodegenError> {
+        if !self.has_deferred_since(0) {
+            return drain(cg, self, transfers);
+        }
+        self.enter_operand_scope();
+        crate::codegen::binding_store::hold_managed_initializer(
+            cg,
+            self,
+            &CoreType::String,
+            error.into(),
+            false,
+        )?;
+        self.drain_staged(cg, transfers, drain)
+    }
+
+    /// Move the provisional frame outside all lexical actions. Nested abort
+    /// exits see it as owned; only this normal exit transfers its fields.
+    fn drain_staged<R>(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        transfers: &[String],
+        drain: impl FnOnce(&CodegenContext<'ctx>, &mut Self, &[String]) -> Result<R, CodegenError>,
+    ) -> Result<R, CodegenError> {
         let staged = self
             .scope_stack
             .pop()
             .ok_or_else(|| CodegenError::new("missing staged return"))?;
         let owners = staged.transfers.clone();
         self.scope_stack.insert(0, staged);
-        let result = super::cleanup_return_scopes_preserving_codegen_env(cg, self, &owners);
+        let mut outgoing = transfers.to_vec();
+        outgoing.extend_from_slice(&owners);
+        let result = drain(cg, self, &outgoing);
         self.scope_stack.remove(0);
         for name in owners {
             self.variables.remove(&name);

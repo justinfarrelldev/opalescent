@@ -44,11 +44,35 @@ let make_local = async f(): string errors ParseError =>
     let local = 'held {number}'
     return local
 
+let outgoing = async f(): string errors ParseError =>
+    defer await fail()
+    let number = propagate string_to_int64('bad')
+    return 'held {number}'
+
+let forwarded = async f(): void errors ParseError =>
+    defer await fail()
+    guard await reject() else err =>
+        await yield_now()
+        propagate err
+    return void
+
 let make_pair = async f(): name: string, items: string[] =>
     defer await fail()
     return name: 'not returned {1}', items: ['also held {2}']
 
 scenario assertion while joining:
+    it should release a propagated application error on cleanup abort:
+        async f(): void errors ParseError =>
+            let _reply = propagate await outgoing()
+            expect false to be true
+            return void
+
+    it should release an error forwarded from a guard on cleanup abort:
+        async f(): void errors ParseError =>
+            propagate await forwarded()
+            expect false to be true
+            return void
+
     it should drop a fresh managed return displaced by an assertion:
         async f(): void =>
             let _reply = await make_reply()

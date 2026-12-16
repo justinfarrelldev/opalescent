@@ -1202,7 +1202,12 @@ fn codegen_guard_error_propagation_statement<'context>(
         error_slot,
         loaded_error.into_pointer_value().get_type().const_null(),
     )?;
-    cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+    env.cleanup_error(
+        codegen_context,
+        loaded_error.into_pointer_value(),
+        &[],
+        cleanup_return_scopes_preserving_codegen_env,
+    )?;
     let _ret = codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
     Ok(())
 }
