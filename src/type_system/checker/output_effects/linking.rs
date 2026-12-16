@@ -1,4 +1,4 @@
-//! Link the symbolic invocation graph only for scheduler diagnostics. An
+//! Link the symbolic invocation graph for diagnostics and helper reachability. An
 //! imported body and each of its call sites keep separate identities even
 //! when two sources have identical offsets. Never copy a dependency's roots:
 //! callers only reach private helpers through exported values.
@@ -129,8 +129,16 @@ impl Linker {
 }
 
 impl Graph {
-    /// Include a shared provider once, even for diamond imports.
-    pub(super) fn linked(&self, resolver: &ModuleResolver) -> Self {
+    /// Diagnose only roots in this module, including shared providers once.
+    /// Translate the reached body IDs back while the linker's mapping lives.
+    pub(in crate::type_system::checker) fn diagnostics(
+        &mut self,
+        resolver: &ModuleResolver,
+    ) -> Vec<super::TypeError> {
+        self.scheduled.clear();
+        if self.roots.is_empty() {
+            return Vec::new();
+        }
         let mut linker = Linker::default();
         let mut graph = Self::default();
         linker.include(resolver, "", self, &mut graph);
@@ -145,6 +153,18 @@ impl Graph {
                 }
             }
         }
-        graph
+        let mut reached = BTreeSet::new();
+        let errors = graph.root_diagnostics(&mut reached);
+        for (module, ids) in linker.ids {
+            let names = ids
+                .into_values()
+                .filter(|id| reached.contains(id))
+                .filter_map(|id| graph.names.remove(&id))
+                .collect::<BTreeSet<_>>();
+            if !names.is_empty() {
+                self.scheduled.insert(module, names);
+            }
+        }
+        errors
     }
 }

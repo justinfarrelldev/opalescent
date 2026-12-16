@@ -176,6 +176,24 @@ pub(in crate::type_system) struct Graph {
     sinks: BTreeMap<usize, String>,
     /// Bodies that execute on the local scheduler.
     roots: BTreeSet<usize>,
+    /// Scheduler-reachable bodies by canonical provider, never by import alias.
+    scheduled: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl TypeChecker {
+    /// After a successful check every reachable call has been visited. A
+    /// blocking witness may stop traversal early only in rejected programs.
+    #[must_use]
+    pub fn scheduler_helpers(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let mut helpers = self.context.output.scheduled.clone();
+        if let Some(local) = helpers.remove("") {
+            helpers
+                .entry(self.current_module_path.clone())
+                .or_default()
+                .extend(local);
+        }
+        helpers
+    }
 }
 
 impl Graph {
@@ -266,6 +284,8 @@ impl Graph {
         interface: &mut crate::type_system::module_resolver::ModuleInterface,
     ) {
         let mut graph = self.clone();
+        // Reachability is local to this compilation, not a property of the export.
+        graph.scheduled.clear();
         graph.provider.clone_from(&interface.module_path);
         interface.effects = Some(crate::type_system::module_resolver::ModuleEffects(
             alloc::sync::Arc::new(graph),
@@ -298,7 +318,12 @@ impl Graph {
     /// Specialize the traversal, not the function. A recursive helper can
     /// visit the same declaration with a different concrete callback. When
     /// searching, stop at the first concrete witness in breadth-first order.
-    fn witness(&self, from: Edge, args: Arguments) -> Option<Vec<String>> {
+    fn witness(
+        &self,
+        from: Edge,
+        args: Arguments,
+        reached: &mut BTreeSet<usize>,
+    ) -> Option<Vec<String>> {
         let mut seen = BTreeSet::new();
         let mut queue = VecDeque::from([(from, args, Arguments::new(), Vec::new())]);
         while let Some((edge, arguments, mut environment, mut path)) = queue.pop_front() {
@@ -334,6 +359,7 @@ impl Graph {
                     }
                 }
                 Edge::Local(node) => {
+                    reached.insert(node);
                     self.bind_formals(node, &arguments, &mut environment);
                     path.push(
                         self.names
@@ -362,16 +388,8 @@ impl Graph {
         None
     }
 
-    /// Diagnose only roots in this module; dependencies have their own roots.
-    pub(super) fn diagnostics(&self, resolver: &ModuleResolver) -> Vec<TypeError> {
-        if self.roots.is_empty() {
-            return Vec::new();
-        }
-        self.linked(resolver).root_diagnostics()
-    }
-
     /// Diagnose the scheduler-facing call, not every synchronous use.
-    fn root_diagnostics(&self) -> Vec<TypeError> {
+    fn root_diagnostics(&self, reached: &mut BTreeSet<usize>) -> Vec<TypeError> {
         let mut errors = Vec::new();
         for root in &self.roots {
             let Some(edges) = self.calls.get(root) else {
@@ -379,7 +397,7 @@ impl Graph {
             };
             for (&site, (target, span)) in edges {
                 let args = self.actuals(site, &Arguments::new());
-                let Some(mut path) = self.witness(target.clone(), args) else {
+                let Some(mut path) = self.witness(target.clone(), args, reached) else {
                     continue;
                 };
                 let Some(sink) = path.last().cloned() else {
