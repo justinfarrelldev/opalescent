@@ -3,12 +3,13 @@
 extern crate alloc;
 
 use crate::ast::Expr;
+use crate::codegen::binding_store::lower_held_operand;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
-use crate::codegen::expressions::{CodegenEnv, codegen_expression};
+use crate::codegen::expressions::CodegenEnv;
 use crate::codegen::types::integer_literal_bits;
 use alloc::string::String;
-use inkwell::values::{BasicValue, BasicValueEnum};
+use inkwell::values::{BasicValue, BasicValueEnum, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 fn variant_type_expression_parts(expr: &Expr) -> Option<(&str, &str)> {
@@ -39,7 +40,35 @@ pub(super) fn codegen_variant_tag_compare<'context>(
         return Ok(None);
     };
 
-    let value = codegen_expression(codegen_context, env, value_expr, None)?;
+    let tag_value = read_variant_tag(codegen_context, env, value_expr)?;
+    let expected_bits =
+        integer_literal_bits(variant_tag).map_err(|error| CodegenError::new(error.to_string()))?;
+    let predicate = if invert {
+        IntPredicate::NE
+    } else {
+        IntPredicate::EQ
+    };
+    let comparison = codegen_context.builder.build_int_compare(
+        predicate,
+        tag_value,
+        codegen_context
+            .context
+            .i64_type()
+            .const_int(expected_bits, true),
+        &env.next_name("variant.test"),
+    )?;
+    Ok(Some(comparison.as_basic_value_enum()))
+}
+
+/// Only the scalar tag escapes this scope. A directly awaited sum owns its
+/// payload even when no refinement binding is introduced.
+fn read_variant_tag<'context>(
+    codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    value_expr: &Expr,
+) -> Result<IntValue<'context>, CodegenError> {
+    env.enter_operand_scope();
+    let value = lower_held_operand(codegen_context, env, value_expr, None)?;
     let i64_type = codegen_context.context.i64_type();
     let tag_value = if value.is_pointer_value() {
         let tagged_type = codegen_context.context.struct_type(
@@ -84,18 +113,6 @@ pub(super) fn codegen_variant_tag_compare<'context>(
         )));
     };
 
-    let expected_bits =
-        integer_literal_bits(variant_tag).map_err(|error| CodegenError::new(error.to_string()))?;
-    let predicate = if invert {
-        IntPredicate::NE
-    } else {
-        IntPredicate::EQ
-    };
-    let comparison = codegen_context.builder.build_int_compare(
-        predicate,
-        tag_value,
-        i64_type.const_int(expected_bits, true),
-        &env.next_name("variant.test"),
-    )?;
-    Ok(Some(comparison.as_basic_value_enum()))
+    env.exit_scope_cleanup(codegen_context, &[])?;
+    Ok(tag_value)
 }

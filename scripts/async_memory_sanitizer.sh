@@ -42,9 +42,9 @@ for project in "$@"; do
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
     case "$project" in
-        closure-abi|argument-unwind|variant|forward-void|guarded-factory|sync-callback) edges=1 ;;
+        closure-abi|argument-unwind|forward-void|guarded-factory|sync-callback) edges=1 ;;
         break-owners|wait-owners|guard-pair|return-prefix|forward-fallible|recover|await-receiver|short-circuit) edges=2 ;;
-        guard-array|short-guard) edges=3 ;;
+        guard-array|short-guard|variant) edges=3 ;;
         weak-result|start-drain) edges=4 ;;
         closure) edges=7 ;;
         repeat-guard|generic-continuation) edges=2 ;;

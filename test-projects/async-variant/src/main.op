@@ -2,6 +2,12 @@ import type ArrayResult from ./holder.types
 import yield_now from standard.async
 import exit_process from process
 
+let make_result = async f(): ArrayResult =>
+    let items: int64[] = [3, 4]
+    await yield_now()
+    return new ArrayResult.Present:
+        items: items
+
 ##
   Description: A refined payload remains an owner across an async turn.
 ##
@@ -13,4 +19,9 @@ entry main = async f(): void =>
         await yield_now()
         if present.items.length is not 2:
             exit_process(1)
+    if (await make_result()) is not ArrayResult.Present:
+        exit_process(2)
+    if (await make_result()) is ArrayResult.Present:
+        return void
+    exit_process(3)
     return void
