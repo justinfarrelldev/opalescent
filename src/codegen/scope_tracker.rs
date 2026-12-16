@@ -6,6 +6,7 @@
 )]
 
 extern crate alloc;
+mod deferred;
 #[cfg(test)]
 mod identity_tests;
 mod operands;
@@ -32,6 +33,8 @@ pub(crate) const MALLOC_STRING_CLEANUP_VALUE: &str = "malloc_string";
 pub struct OwnershipFrame<'context> {
     /// Lowered storage identity is stable even when a shadow changes its name.
     bindings: Vec<(String, Option<inkwell::values::PointerValue<'context>>)>,
+    /// Deferred actions paired with the owner prefix at registration.
+    deferred: Vec<(usize, Expr)>,
     /// Synthetic frames protect temporaries but never introduce lexical names.
     operand_frame: bool,
     /// Initial jump into a repeated expression, before its first evaluation.
@@ -443,7 +446,7 @@ impl<'context> CodegenEnv<'context> {
             return Ok(());
         };
 
-        if let Some(repeat) = frame.repetition {
+        if let Some(ref repeat) = frame.repetition {
             let block = codegen_context
                 .builder
                 .get_insert_block()
@@ -453,28 +456,12 @@ impl<'context> CodegenEnv<'context> {
                 previous: block.get_last_instruction(),
             });
         }
-        for (binding_name, expected) in frame.bindings.into_iter().rev() {
-            if expected.is_none()
-                || self.variables.get(&binding_name).map(|owner| owner.alloca) != expected
-            {
-                return Err(CodegenError::new(format!(
-                    "missing or replaced cleanup slot: {binding_name}"
-                )));
-            }
-            self.release_using_cleanup_obligation(
-                codegen_context,
-                binding_name.as_str(),
-                transferred_names,
-                primary_cleanup_error,
-            )?;
-            self.release_scope_binding_value(
-                codegen_context,
-                binding_name.as_str(),
-                transferred_names,
-            )?;
-        }
-        self.restore_frame_shadows(frame.shadows);
-        Ok(())
+        self.retire_frame(
+            codegen_context,
+            frame,
+            transferred_names,
+            primary_cleanup_error,
+        )
     }
 
     pub fn cleanup_all_scopes_for_return(

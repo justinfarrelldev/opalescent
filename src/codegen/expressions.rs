@@ -124,12 +124,11 @@ pub struct CodegenEnv<'context> {
     pub variable_field_indices: BTreeMap<String, BTreeMap<String, u32>>,
     pub variable_field_aliases: BTreeMap<String, BTreeMap<String, String>>,
     pub emitted_specializations: BTreeMap<(String, Vec<String>), FunctionValue<'context>>,
-    /// Lexical ownership scopes for bindings inserted into `variables`.
-    ///
-    /// Every lexical `let`, destructure, or guard binding inserted into `variables` must also be
-    /// registered here via `register_scope_binding`, unless the entry is explicitly a
-    /// function/global/non-owned binding that should not participate in scope-exit cleanup.
+    /// Register every owned lexical variable (including guards and destructures)
+    /// via `register_scope_binding`. Globals, function symbols and borrows are exempt.
     pub scope_stack: Vec<crate::codegen::scope_tracker::OwnershipFrame<'context>>,
+    /// Only true while emitting the invocation of a shielded cleanup.
+    pub shielded_cleanup: bool,
     pub using_cleanup_obligations: Vec<UsingCleanupObligation<'context>>,
     pub loop_stack: Vec<LoopContext<'context>>,
     pub current_function_return_types: Vec<Vec<CoreType>>,
@@ -166,6 +165,7 @@ impl<'context> CodegenEnv<'context> {
             variable_field_aliases: BTreeMap::new(),
             emitted_specializations: BTreeMap::new(),
             scope_stack: Vec::new(),
+            shielded_cleanup: false,
             using_cleanup_obligations: Vec::new(),
             loop_stack: Vec::new(),
             current_function_return_types: Vec::new(),

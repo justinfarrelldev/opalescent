@@ -35,6 +35,18 @@ mod tests;
 mod unwind;
 pub(super) use unwind::{after_helper, can_unwind, is_helper, loop_checkpoint, mark_helper};
 
+/// Mask cancellation only while invoking a registered cleanup action.
+pub(super) fn shield(cg: &CodegenContext<'_>, enter: bool) -> Result<(), CodegenError> {
+    let name = if enter {
+        "opal_async_shield_enter"
+    } else {
+        "opal_async_shield_leave"
+    };
+    let function = declare(&cg.module, name, cg.context.void_type().fn_type(&[], false));
+    cg.builder.build_call(function, &[], "")?;
+    Ok(())
+}
+
 /// Roots require a scheduler even without an explicit suspension: diagnostic
 /// admission and child ownership are scoped to that invocation.
 pub(super) fn mark_root(cg: &CodegenContext<'_>, function: FunctionValue<'_>) {

@@ -1,0 +1,16 @@
+import print from standard
+
+let release = f(value: string): void =>
+    print(value)
+    return void
+
+##
+  Description: Cleanup arguments are captured now and invoked in reverse order.
+##
+entry main = f(): void =>
+    let mutable label = 'first {1}'
+    defer release(label)
+    label = 'second {2}'
+    defer release(label)
+    print('body')
+    return void

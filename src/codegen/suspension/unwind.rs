@@ -55,6 +55,11 @@ pub(in crate::codegen) fn after_helper<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
 ) -> Result<(), CodegenError> {
+    // A shield masks every helper stop, including an inherited pending
+    // unwind. Forking here would recursively duplicate the remaining actions.
+    if env.shielded_cleanup {
+        return Ok(());
+    }
     let function = current_function(cg)?;
     if super::needs_frame(function) {
         emit_checkpoint(cg, env, None, "opal_async_take_helper_stop")?;

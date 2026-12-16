@@ -26,6 +26,11 @@ pub fn emit_native_abort<'context>(
             "native test abort cannot propagate through an uninstrumented source call boundary",
         )
     })?;
+    // The abort branch bypasses the normal end of this action. Later
+    // registrations establish their own shields as the prefix unwinds.
+    if env.shielded_cleanup {
+        super::suspension::shield(codegen, false)?;
+    }
     let has_cleanup_errors = env
         .using_cleanup_obligations
         .iter()

@@ -129,6 +129,25 @@ fn retirement_metadata_cannot_substitute_for_clearing_the_owner() {
 }
 
 #[test]
+fn shielded_cleanup_does_not_recursively_emit_impossible_stop_edges() {
+    let context = Context::create();
+    let source = format!(
+        "let release = f(): void =>\n    return void\n\n##\n  Description: Drain six cleanups in order.\n##\nentry main = async f(): void =>\n{}    return void\n",
+        "    defer release()\n".repeat(6)
+    );
+    let module = compile_to_module(&context, Path::new("main.op"), &source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile cleanup sequence");
+    let ir = module.print_to_string().to_string();
+    for marker in [
+        "call void @opal_async_shield_enter(",
+        "call void @opal_async_shield_leave(",
+    ] {
+        assert_eq!(ir.matches(marker).count(), 6, "{marker}");
+    }
+}
+
+#[test]
 fn windows_exports_the_callable_factory() {
     use crate::build_system::targets::parse_target_triple;
     let context = Context::create();

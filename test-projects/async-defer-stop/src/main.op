@@ -1,0 +1,26 @@
+import diagnostic, timeout, sleep_ms, yield_now from standard.async
+import exit_process from process
+
+let release = f(label: string): void =>
+    diagnostic(label)
+    return void
+
+let worker = async f(): void errors InvalidDurationError =>
+    let mutable label = 'saved {1}'
+    defer release(label)
+    label = 'next {2}'
+    defer release(label)
+    await yield_now()
+    propagate await sleep_ms(60000)
+    exit_process(3)
+    return void
+
+##
+  Description: A stopped helper must enter both cleanups before timeout returns.
+##
+entry main = async f(): void =>
+    guard await timeout(worker(), 20) else _err =>
+        diagnostic('joined')
+        return void
+    exit_process(2)
+    return void

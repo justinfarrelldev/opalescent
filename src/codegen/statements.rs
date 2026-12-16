@@ -251,7 +251,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
             }
             Ok(())
         }
-        Stmt::Defer { .. } => Err(CodegenError::new("deferred cleanup lowering unavailable")),
+        Stmt::Defer { ref expr, .. } => env.register_defer(codegen_context, expr),
         Stmt::Expression { ref expr, .. } => {
             codegen_discarded_expression(codegen_context, env, expr)
         }
@@ -272,7 +272,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
 }
 
 /// Expression statements own fresh results until the statement discards them.
-fn codegen_discarded_expression<'context>(
+pub(super) fn codegen_discarded_expression<'context>(
     codegen: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
