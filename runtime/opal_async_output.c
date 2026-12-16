@@ -112,13 +112,18 @@ static OpalAsyncTask *opal_output_new(OpalStdoutWriter *writer, const char *valu
 }
 
 OpalAsyncTask *opal_async_println_async(const char *text) {
-    return opal_output_new(NULL, text ? text : "", 1);
+    /* Match the synchronous print_string formatter, not its diagnostic
+     * transport. The complete formatted line is still a checked write. */
+    char line[OPAL_DIAGNOSTIC_BUFFER_CAP];
+    (void)diagnostic_sanitize(text, line);
+    return opal_output_new(NULL, line, 1);
 }
 OpalAsyncTask *opal_async_print_string(const char *text) {
-    return opal_async_println_async(text);
+    /* Generic print(string) uses puts, with no escaping or length cap. */
+    return opal_output_new(NULL, text ? text : "", 1);
 }
 OpalAsyncTask *opal_async_print_bool(_Bool value) {
-    return opal_async_println_async(value ? "true" : "false");
+    return opal_async_print_string(value ? "true" : "false");
 }
 
 /* Six fractional digits match the existing synchronous runtime. Even DBL_MAX
@@ -128,7 +133,7 @@ OpalAsyncTask *opal_async_print_bool(_Bool value) {
         char text[384]; \
         int length = snprintf(text, sizeof(text), specifier, value); \
         if (length < 0 || (size_t)length >= sizeof(text)) abort(); \
-        return opal_async_println_async(text); \
+        return opal_async_print_string(text); \
     } \
     void opal_async_diagnostic_##suffix(type value) { \
         char text[384]; \

@@ -8,4 +8,10 @@ entry main = f(): void =>
     line('')
     let write_line = line
     write_line('café')
+    let block = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    let long = '{block}{block}{block}{block}{block}{block}'
+    line('a\nb')
+    println(long)
+    print('a\nb')
+    print(long)
     return void

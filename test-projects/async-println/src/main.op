@@ -1,4 +1,4 @@
-import println_async, println_async as line from standard.async
+import print_async, println_async, println_async as line from standard.async
 import type StdoutWriteErrors from standard.errors
 
 ##
@@ -9,4 +9,10 @@ entry main = async f(): void errors StdoutWriteErrors =>
     propagate await line('')
     let write_line = line
     propagate await write_line('café')
+    let block = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    let long = '{block}{block}{block}{block}{block}{block}'
+    propagate await line('a\nb')
+    propagate await println_async(long)
+    propagate await print_async('a\nb')
+    propagate await print_async(long)
     return void
