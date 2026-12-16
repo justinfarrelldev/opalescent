@@ -3,8 +3,9 @@
 #include "opal_testing_runtime.h"
 
 /* Simple C boundary for compiler-generated typed wrappers. Aborted callbacks
- * never populate an application value or an application error. World slots
- * point to a typed single-state-field value; nominal World references borrow a
+ * never populate an application value or an application error. Application
+ * errors transfer one string share to the lifecycle for copy and release.
+ * World slots point to a typed single-state-field value. World references borrow a
  * handle to that slot, while cleanup references borrow its state field directly.
  * The example pointer addresses its constructed typed value, not a name map. */
 enum {

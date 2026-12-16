@@ -1,6 +1,7 @@
 /* Deterministic invocation boundaries for compiled native test descriptors. */
 #include "opal_portability.h"
 #include "opal_testing_lifecycle.h"
+#include "opal_runtime.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,6 +41,7 @@ static int invoke_inner(const OpalTestCallback *callback,
         if (!error || failure) return infrastructure_failure("invalid completed application error callback result");
         opal_test_record_failure(OPAL_TEST_FAILURE_APPLICATION_ERROR, error,
             callback->file, callback->offset, callback->length);
+        opal_string_release((char *)error);
         return 0;
     }
     if (status == OPAL_TEST_CALLBACK_ABORTED) {

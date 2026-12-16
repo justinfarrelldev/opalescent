@@ -61,7 +61,10 @@ static char log_text[64];
 static size_t log_count;
 static int scenario;
 static int token;
-static int dropped_values;
+static int dropped_values, released_errors;
+void opal_string_release(char *error) {
+    if (!strcmp(error, "ApplicationError")) ++released_errors;
+}
 static void drop_value(void *value) { if (value == &token) ++dropped_values; }
 static int event(char name, void **created, uint64_t *failure, const char **error) {
     log_text[log_count++] = name;
@@ -113,6 +116,8 @@ int main(int argc, char **argv) {
         if (opal_test_failure_at(2)->phase != OPAL_TEST_PHASE_WORLD_CLEANUP) return 11;
         if (opal_test_failure_at(2)->primary_failure_id != first->id) return 12;
     }
+    int expected_releases = scenario == 8 ? 2 : (expected_failure && scenario != 5);
+    if (released_errors != expected_releases) return 15;
     size_t old_count = log_count;
     if (!opal_test_run_case(&descriptor, &result) || log_count != old_count) return 14;
     opal_test_attempt_end();

@@ -52,6 +52,8 @@ run start 0 '3 passed'
 run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"
+run unhandled-cleanup 1 "invalid digit 'c' in input"
+awk '/phase 4 application_error duration_ms=/{n++} END{exit n != 1}' "$tmp/log"
 run abort-cleanup 1 "actual='original', expected string='deliberate failure'"
 awk '/invalid digit .c. in input/{order=order "c"}
      /invalid digit .l. in input/{order=order "l"}

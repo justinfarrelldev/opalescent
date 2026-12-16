@@ -1,0 +1,13 @@
+import string_to_int64 from standard
+import yield_now from standard.async
+
+let close = async f(text: string): void errors ParseError =>
+    await yield_now()
+    let _n = propagate string_to_int64(text)
+    return void
+
+scenario checked cleanup crossing the callback boundary:
+    it should transfer its managed error to the lifecycle:
+        async f(): void errors ParseError =>
+            defer propagate await close('cleanup')
+            return void
