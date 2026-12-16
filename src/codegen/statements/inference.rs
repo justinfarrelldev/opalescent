@@ -88,7 +88,8 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
                 .unwrap_or(CoreType::Unit)
         }
         Expr::Lambda { ref metadata, .. }
-            if metadata.is_async || crate::codegen::native_callable::active(codegen_context) =>
+            if metadata.is_async
+                || crate::codegen::native_callable::needs_lifting(codegen_context) =>
         {
             crate::codegen::native_callable::signature(env, expr).unwrap_or(CoreType::Int64)
         }

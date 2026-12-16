@@ -314,6 +314,17 @@ pub(super) fn immediate<'ctx>(
         id: NodeId(0),
     }));
     let alias = env.next_name("__native_immediate_lambda");
+    // This is still a source call: retain its array ABI and stop check.
+    // Lifted captures are owned parameters after the explicit inputs.
+    let Expr::Lambda { ref params, .. } = *expr else {
+        return Err(CodegenError::new("expected immediate lambda"));
+    };
+    let mut modes = params
+        .iter()
+        .map(|param| param.borrow_kind)
+        .collect::<Vec<_>>();
+    modes.resize(inputs.len(), crate::ast::BorrowKind::Owned);
+    env.source_borrow_modes.insert(alias.clone(), modes);
     env.imported_functions.insert(
         alias.clone(),
         function.get_name().to_string_lossy().into_owned(),

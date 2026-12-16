@@ -2,18 +2,26 @@ import timeout from standard.async
 import exit_process from process
 
 let compute = async f(prefix: string, limit: int64): string =>
-    return (f(text: string): string =>
+    let value: string = (f(text: string): string =>
         let held = '{prefix} {text}'
         let mutable i: int64 = 0
         while i < limit:
             i = i + 1
         return held
     )('value {42}')
+    if limit > 3:
+        exit_process(7)
+    return value
 
 ##
   Description: An immediate lambda unwinds before returning a managed value.
 ##
 entry main = async f(): void =>
+    let _inferred = (f(): string => 'owned {23}')()
+    let more = ['captured {8}']
+    let size = (f(items: string[]): int64 => items.length + more.length)(['one {1}', 'two {2}'])
+    if size is not 3:
+        exit_process(8)
     let ready = await compute('item {1}', 3)
     if ready is not 'item 1 value 42':
         exit_process(1)
