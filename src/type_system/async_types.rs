@@ -121,6 +121,26 @@ pub enum Consumer {
 }
 
 impl Consumer {
+    /// Checking and lowering must resolve the same lexical key before
+    /// testing a private marker. A computed callback is not a consumer.
+    pub fn lexical_key(callee: &crate::ast::Expr) -> Option<String> {
+        use crate::ast::Expr;
+        match *callee.direct_callee() {
+            Expr::Identifier { ref name, .. } => Some(name.clone()),
+            Expr::Member {
+                ref object,
+                ref member,
+                ..
+            } => {
+                let Expr::Identifier { ref name, .. } = **object else {
+                    return None;
+                };
+                Some(format!("{name}.{member}"))
+            }
+            _ => None,
+        }
+    }
+
     /// Private nominal names cannot be forged by a source declaration.
     pub fn from_type(ty: &CoreType) -> Option<Self> {
         let CoreType::Generic { name, .. } = ty else {

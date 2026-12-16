@@ -12,20 +12,7 @@ use crate::type_system::{
 impl TypeChecker {
     /// Return the lexical key and the intrinsic it denotes, if any.
     pub(super) fn consumer(&self, callee: &Expr) -> Option<(String, Consumer)> {
-        let name = match *callee {
-            Expr::Identifier { ref name, .. } => name.clone(),
-            Expr::Member {
-                ref object,
-                ref member,
-                ..
-            } => {
-                let Expr::Identifier { ref name, .. } = **object else {
-                    return None;
-                };
-                format!("{name}.{member}")
-            }
-            _ => return None,
-        };
+        let name = Consumer::lexical_key(callee)?;
         let kind = Consumer::from_type(&self.symbol_table.lookup(&name)?.core_type)?;
         Some((name, kind))
     }

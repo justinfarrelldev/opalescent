@@ -140,20 +140,7 @@ pub(super) fn consumer(
     env: &CodegenEnv<'_>,
     callee: &Expr,
 ) -> Option<crate::type_system::async_types::Consumer> {
-    let name = match *callee {
-        Expr::Identifier { ref name, .. } => name.clone(),
-        Expr::Member {
-            ref object,
-            ref member,
-            ..
-        } => {
-            let Expr::Identifier { ref name, .. } = **object else {
-                return None;
-            };
-            format!("{name}.{member}")
-        }
-        _ => return None,
-    };
+    let name = crate::type_system::async_types::Consumer::lexical_key(callee)?;
     if env.variables.contains_key(&name) {
         return None;
     }

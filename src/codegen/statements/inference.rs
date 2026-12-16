@@ -316,13 +316,14 @@ pub(super) fn producer_types<'ctx>(
             generic_args,
             ..
         } => {
+            let callee = callee.direct_callee();
             if crate::codegen::suspension::consumer(env, callee)
                 == Some(crate::type_system::async_types::Consumer::Timeout)
             {
                 let ty = infer_core_type_from_expr(cg, env, args.first()?);
                 return Some(vec![crate::type_system::async_types::deadline(ty)?]);
             }
-            if let Expr::Identifier { name, .. } = callee.as_ref() {
+            if let Expr::Identifier { name, .. } = callee {
                 if let Ok(Some(concrete)) = crate::codegen::native_generics::specialize(
                     cg,
                     env,
@@ -360,6 +361,7 @@ pub(super) fn infer_call_return_types<'context>(
     callee: &Expr,
     args: &[Expr],
 ) -> Option<Vec<CoreType>> {
+    let callee = callee.direct_callee();
     if let Expr::Member {
         ref object,
         ref member,

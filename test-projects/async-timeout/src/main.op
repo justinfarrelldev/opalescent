@@ -10,6 +10,10 @@ let pair = async f(text: string): name: string, data: string[] =>
 ##
 entry main = async f(): void errors TimeoutError, InvalidDurationError =>
     let text = 'hello {1}'
+    propagate await (deadline)(yield_now(), 5000)
+    let name: label, data: rows = propagate await ((deadline))(pair(text), 5000)
+    if label is not 'item hello 1' or rows.length is not 2:
+        exit_process(3)
     let abandoned = deadline(pair(text), 500)
     discard_promise(abandoned)
     let running = start independent deadline(pair(text), 5000)
