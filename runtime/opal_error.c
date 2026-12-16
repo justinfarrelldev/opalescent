@@ -333,6 +333,28 @@ void opal_error_suppress_owned(char *primary, char *secondary) {
     opal_string_release(secondary);
 }
 
+/* Materialize module literals and keep published error graphs immutable. */
+static char *opal_cleanup_private_identity(char *error) {
+    OpalErrorMeta *meta = NULL;
+    char *owned = opal_error_clone_identity(error, &meta);
+    if (!owned) opal_runtime_error("out of memory preserving cleanup error");
+    opal_string_release(error);
+    return owned;
+}
+
+/* Consume a cleanup result into a lexical slot that owns its primary. */
+void opal_error_record_cleanup(char **outgoing, char *failure) {
+    if (!failure) return;
+    if (!outgoing) abort();
+    char *owned = opal_cleanup_private_identity(failure);
+    if (!*outgoing) {
+        *outgoing = owned;
+        return;
+    }
+    *outgoing = opal_cleanup_private_identity(*outgoing);
+    opal_error_suppress_owned(*outgoing, owned);
+}
+
 /* Consume the application's original error share and return a private
  * identity with the same variant, cause and bounded suppression metadata. */
 char *opal_error_supervised(char *error, const char *origin, const char *site, const char *wait) {
