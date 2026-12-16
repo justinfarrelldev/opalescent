@@ -128,6 +128,7 @@ pub(super) fn emit_application_lambda<'ctx>(
     parameters: &[Parameter],
     signature: &CoreType,
     body: &Stmt,
+    scheduled: bool,
 ) -> Result<FunctionValue<'ctx>, CodegenError> {
     let continuation = crate::type_system::async_types::root_signature(signature.clone());
     let CoreType::Function {
@@ -143,11 +144,10 @@ pub(super) fn emit_application_lambda<'ctx>(
     let linkage = Some(inkwell::module::Linkage::Internal);
     let ty = build_function_type(cg, &inputs, return_types, error_types)?;
     if !crate::type_system::async_types::is_async_callable(signature) {
-        // The invoking function, not the presence of lexical captures,
-        // determines whether a lifted synchronous body needs checkpoints.
-        let parent = super::expressions::current_function(cg)?;
+        // A provider can be emitted without a current caller. Use the
+        // scheduler demand from the checker, not the builder's last block.
         let function = cg.module.add_function(name, ty, linkage);
-        if super::suspension::can_unwind(parent) {
+        if scheduled {
             super::suspension::mark_helper(cg, function);
         }
         return emit_body(cg, env, function, parameters, signature, body);

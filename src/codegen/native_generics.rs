@@ -171,10 +171,17 @@ pub(super) fn call_alias<'ctx>(
     };
     if let Some(origin) = ctx.cold_origins.get(local) {
         let signature = specialization.signature.clone();
-        let symbol = ctx.cold_requests.import(ctx, origin, specialization)?;
         let alias = env.next_name("__imported_cold");
-        if let Some(modes) = env.source_borrow_modes.get(local).cloned() {
-            env.source_borrow_modes.insert(alias.clone(), modes);
+        let modes = env
+            .source_borrow_modes
+            .get(local)
+            .map_or(&[][..], Vec::as_slice);
+        let symbol = ctx
+            .cold_requests
+            .import(ctx, origin, specialization, modes)?;
+        if !modes.is_empty() {
+            env.source_borrow_modes
+                .insert(alias.clone(), modes.to_vec());
         }
         env.imported_signatures.insert(alias.clone(), signature);
         env.imported_functions.insert(alias.clone(), symbol);
@@ -211,6 +218,7 @@ pub(super) fn call_alias<'ctx>(
                 parameters,
                 signature,
                 body,
+                true,
             );
             ctx.builder.position_at_end(block);
             result?;

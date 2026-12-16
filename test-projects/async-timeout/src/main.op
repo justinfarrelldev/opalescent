@@ -1,9 +1,18 @@
 import timeout as deadline, yield_now, sleep_ms, discard_promise from standard.async
 import exit_process from process
+import replace from './update'
 
 let pair = async f(text: string): name: string, data: string[] =>
     await yield_now()
     return name: 'item {text}', data: [text, 'next {text}']
+
+let alternate = async f(text: string): title: string, rows: string[] =>
+    return title: 'other {text}', rows: [text]
+
+let install = f<T>(mutable ref dst: T, src: T): int32 =>
+    dst = src
+    let duration: int32 = 5000
+    return duration
 
 ##
   Description: Deadline wrappers preserve labeled results, cold ownership and deferred errors.
@@ -14,6 +23,14 @@ entry main = async f(): void errors TimeoutError, InvalidDurationError =>
     let name: label, data: rows = propagate await ((deadline))(pair(text), 5000)
     if label is not 'item hello 1' or rows.length is not 2:
         exit_process(3)
+    let mutable selected = pair
+    let name: before, data: items = propagate await deadline(selected(text), install(mutable ref selected, alternate))
+    let title: after, rows: updated = await selected(text)
+    if before is not label or items.length is not 2 or after is not 'other hello 1' or updated.length is not 1:
+        exit_process(4)
+    let mutable saved = yield_now
+    replace(mutable ref saved, yield_now)
+    await saved()
     let abandoned = deadline(pair(text), 500)
     discard_promise(abandoned)
     let running = start independent deadline(pair(text), 5000)

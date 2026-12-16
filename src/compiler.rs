@@ -972,7 +972,7 @@ fn compile_project_with_linker(
     let weak_free = parsed_programs
         .values()
         .all(compiler_helpers::excludes_weak_construction);
-    let requests = crate::codegen::cold_templates::Requests::default();
+    let requests = scheduled.requests();
     // Importers request concrete cold factories before providers emit them.
     for (index, module_path) in discovered_module_paths.iter().enumerate().rev() {
         if is_types_file(module_path) {

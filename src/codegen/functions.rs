@@ -24,7 +24,7 @@ use inkwell::values::FunctionValue;
 
 use crate::codegen::functions_call::declare_external_imported_function;
 
-/// Retain a checked generic async declaration for demand-driven emission.
+/// Retain generic async declarations and scheduler helpers for concrete emission.
 /// An erased fallback would have the wrong parameter, return and drop ABI.
 pub(crate) fn emit_checked_function<'ctx>(
     cg: &mut CodegenContext<'ctx>,
@@ -42,10 +42,10 @@ pub(crate) fn emit_checked_function<'ctx>(
     else {
         return Err(CodegenError::new("expected checked function declaration"));
     };
-    let Some(ty) = signatures
-        .get(name)
-        .filter(|ty| metadata.is_async && super::native_generics::is_template(ty))
-    else {
+    let Some(ty) = signatures.get(name).filter(|ty| {
+        (metadata.is_async || cg.scheduler_helpers.contains(name))
+            && super::native_generics::is_template(ty)
+    }) else {
         return codegen_function_declaration(cg, env, declaration).map(|_| ());
     };
     env.imported_functions.insert(name.clone(), name.clone());
@@ -545,7 +545,7 @@ pub fn codegen_import_declaration<'context>(
 }
 
 /// Compute identical source parameter layouts for definitions and import declarations.
-fn source_parameter_types<'context>(
+pub(super) fn source_parameter_types<'context>(
     codegen: &CodegenContext<'context>,
     parameters: &[CoreType],
     modes: &[BorrowKind],

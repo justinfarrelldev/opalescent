@@ -619,6 +619,11 @@ impl Scheduled {
         checker.include_scheduler_helpers(&mut self.0);
     }
 
+    /// Importers need the same template decision as the defining module.
+    pub(super) fn requests(&self) -> crate::codegen::cold_templates::Requests {
+        crate::codegen::cold_templates::Requests::new(self.0.clone())
+    }
+
     /// Each discovered module is emitted once.
     pub(super) fn take(&mut self, module: &Path) -> BTreeSet<String> {
         self.0

@@ -1,0 +1,6 @@
+##
+  Description: Replace a borrowed callback slot with the supplied owned callback.
+##
+public replace = f<T>(mutable ref dst: T, src: T): void =>
+    dst = src
+    return void

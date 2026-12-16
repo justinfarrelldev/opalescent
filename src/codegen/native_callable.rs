@@ -443,6 +443,7 @@ fn emit_lambda<'ctx>(
             params,
             signature,
             &body,
+            super::suspension::can_unwind(super::expressions::current_function(ctx)?),
         )
     };
     ctx.builder.position_at_end(caller);
