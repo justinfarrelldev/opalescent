@@ -54,13 +54,21 @@ impl<'ctx> CodegenEnv<'ctx> {
         expr: &Expr,
     ) -> Result<(), CodegenError> {
         let mut action = expr.clone();
+        let call = match action {
+            Expr::Unary {
+                operator: crate::ast::UnaryOp::Await,
+                ref mut operand,
+                ..
+            } => operand.as_mut(),
+            _ => &mut action,
+        };
         let Expr::Call {
             ref mut callee,
             ref mut args,
             ..
-        } = action
+        } = *call
         else {
-            return Err(CodegenError::new("expected synchronous infallible cleanup"));
+            return Err(CodegenError::new("expected infallible cleanup call"));
         };
         let Expr::Identifier { ref name, .. } = **callee else {
             return Err(CodegenError::new("expected named cleanup function"));

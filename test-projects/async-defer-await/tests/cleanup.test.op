@@ -1,0 +1,29 @@
+import timeout, sleep_ms from standard.async
+
+let finish = async f(label: string): void =>
+    guard await sleep_ms(60000) else err =>
+        expect false to be true
+        return void
+    expect label to be 'saved 42'
+    return void
+
+let send = async f(): string =>
+    let mutable label = 'saved {42}'
+    defer await finish(label)
+    label = 'changed {7}'
+    return 'reply {label}'
+
+scenario cleanup before publication:
+    it should observe expiry during a shielded cleanup and dispose the result:
+        async f(): void =>
+            guard await timeout(send(), 5) into reply else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void
+
+    it should still publish a managed result when the deadline permits cleanup:
+        async f(): void errors TimeoutError, InvalidDurationError =>
+            let reply = propagate await timeout(send(), 60001)
+            expect reply to be 'reply changed 7'
+            return void

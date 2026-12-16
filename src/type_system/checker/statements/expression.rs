@@ -4,6 +4,41 @@ use super::{
 };
 
 impl TypeChecker {
+    /// A cleanup wait creates a new scoped child after earlier work has
+    /// joined. It cannot consume a handle that was already drained.
+    pub(super) fn type_check_defer(&mut self, expr: &Expr) -> Result<(), TypeError> {
+        use crate::ast::AstNode;
+        use crate::type_system::async_types::Consumer;
+        let Some(&Expr::Call {
+            ref callee,
+            ref args,
+            ..
+        }) = crate::ast::deferred_call(expr)
+        else {
+            return Err(super::super::async_effects::invalid(
+                expr.span(),
+                "defer requires one call",
+            ));
+        };
+        if matches!(self.consumer(callee), Some((_, Consumer::Cancel))) {
+            return Err(super::super::async_effects::invalid(
+                expr.span(),
+                "defer cannot cancel a started handle after join; await cancel_operation directly before scope exit",
+            ));
+        }
+        if let Some(arg) = args
+            .iter()
+            .find(|arg| matches!(**arg, Expr::BorrowArgument { .. }))
+        {
+            return Err(super::super::async_effects::invalid(
+                arg.span(),
+                "defer captures owned arguments; a borrow cannot outlive the registration call",
+            ));
+        }
+        self.type_check_expr(expr)?;
+        Ok(())
+    }
+
     /// Check an ordinary expression or a guard used in statement position.
     pub(super) fn type_check_expression_statement(
         &mut self,

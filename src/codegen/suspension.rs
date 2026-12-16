@@ -229,6 +229,8 @@ pub(super) fn emit_await<'ctx>(
                 .get(name)
                 .is_some_and(|target| target == YIELD_FACTORY)
                 && !env.variables.contains_key(name)
+                // Keep even a cleanup yield on the shielded child wait path.
+                && !env.shielded_cleanup
                 && args.is_empty()
             {
                 let marker = declare(

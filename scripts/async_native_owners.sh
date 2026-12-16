@@ -43,6 +43,7 @@ for fixture in native-helper-stop inline-deadline; do
 done
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run timeout 0 '2 passed'
+run defer-await 0 '2 passed'
 run propagate-suppression 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
 run start 0 '3 passed'

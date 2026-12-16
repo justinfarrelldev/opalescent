@@ -62,8 +62,7 @@ impl TypeChecker {
         self.finish_affine_aggregate_statement_sequence()
     }
 
-    /// Type check a single statement, validating it within the context of an
-    /// optional expected return type.
+    /// Check a statement in its enclosing return context.
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive statement-typechecking dispatch across all Stmt variants"
@@ -106,7 +105,8 @@ impl TypeChecker {
             } => self
                 .type_check_return(values.as_slice(), expected_return, span)
                 .map(|()| self.record_writebacks()),
-            Stmt::Defer { ref expr, .. } | Stmt::Expression { ref expr, .. } => {
+            Stmt::Defer { ref expr, .. } => self.type_check_defer(expr),
+            Stmt::Expression { ref expr, .. } => {
                 self.type_check_expression_statement(expr, expected_return)
             }
             Stmt::Block { ref statements, .. } => self.within_new_scope(|checker| {

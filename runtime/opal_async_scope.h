@@ -23,6 +23,9 @@ static void opal_scope_unlink(OpalAsyncTask *child) {
     OpalAsyncTask *parent = child->owner;
     if (!parent || parent->child != child || child->waiter != parent ||
         child->state != OPAL_COMPLETE) abort();
+    /* Shielded waits cannot produce packetless cancellation. Check this
+     * before the resumer is allowed to read any application storage. */
+    if (parent->shield_depth && child->cancelled) abort();
     if (child->previous_sibling) child->previous_sibling->next_sibling = child->next_sibling;
     else parent->first_child = child->next_sibling;
     if (child->next_sibling) child->next_sibling->previous_sibling = child->previous_sibling;

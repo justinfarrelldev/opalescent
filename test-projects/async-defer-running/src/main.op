@@ -1,0 +1,9 @@
+import yield_now, cancel_operation as stop from standard.async
+
+##
+  Description: Cleanup cannot adopt a running sibling as its shielded child.
+##
+entry main = async f(): void =>
+    let job = start yield_now()
+    defer await stop(job)
+    return void

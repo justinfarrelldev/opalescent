@@ -1,0 +1,28 @@
+import diagnostic, sleep_ms, timeout, yield_now from standard.async
+import exit_process from process
+
+let finish = async f(message: string): void =>
+    await yield_now()
+    diagnostic(message)
+    return void
+
+let worker = async f(): void errors InvalidDurationError =>
+    let mutable label = 'old {42}'
+    defer await finish(label)
+    label = 'new {7}'
+    defer await yield_now()
+    defer await finish(label)
+    propagate await sleep_ms(60000)
+    exit_process(3)
+    return void
+
+##
+  Description: A stopped parent awaits each cleanup with its original arguments.
+##
+entry main = async f(): void =>
+    defer await finish('root')
+    guard await timeout(worker(), 20) else _err =>
+        diagnostic('joined')
+        return void
+    exit_process(2)
+    return void

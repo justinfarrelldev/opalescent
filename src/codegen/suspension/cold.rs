@@ -156,7 +156,9 @@ pub(super) fn observe<'ctx>(
     b.build_call(marker, &[task.into()], "")?;
     b.build_unconditional_branch(continuation)?;
     b.position_at_end(continuation);
-    if cancellation.is_none() {
+    // A shield only admits a new cleanup child. Its observation cannot be
+    // cancelled by the parent, but still checks independent native aborts.
+    if cancellation.is_none() && !env.shielded_cleanup {
         super::unwind::checkpoint(cg, env, Some(task))?;
     }
     if cg.native_function_outcome(function).is_some() {
@@ -201,7 +203,9 @@ pub(super) fn observe<'ctx>(
     } else {
         success
     };
-    super::completed::observe_stop(cg, env, task, result, observed, !errors.is_empty())?;
+    if !env.shielded_cleanup {
+        super::completed::observe_stop(cg, env, task, result, observed, !errors.is_empty())?;
+    }
     let release = declare(&cg.module, "opal_async_release", action);
     b.build_call(release, &[task.into()], "")?;
     Ok(result)
