@@ -34,6 +34,7 @@ impl Linker {
         match edge {
             Edge::Local(node) => Edge::Local(self.id(module, *node)),
             Edge::Formal(slot) => Edge::Formal(self.id(module, *slot)),
+            Edge::Forward(slot) => Edge::Forward(self.id(module, *slot)),
             Edge::Header(site, slot) => {
                 Edge::Header(self.id(module, *site), self.id(module, *slot))
             }
@@ -96,6 +97,11 @@ impl Linker {
                 .map(|(&index, &slot)| (index, self.id(module, slot)))
                 .collect();
             target.formals.insert(self.id(module, node), formals);
+        }
+        for (&slot, edge) in &source.initializers {
+            target
+                .initializers
+                .insert(self.id(module, slot), self.edge(resolver, module, edge));
         }
         for (&(site, slot), edge) in &source.backedges {
             target.backedges.insert(

@@ -92,6 +92,8 @@ enum Edge {
     Formal(usize),
     /// A loop header slot is resolved after the whole body is known.
     Header(usize, usize),
+    /// The callable header was visible before its initializer was checked.
+    Forward(usize),
     /// Any assignment reaching a mutable callback may supply the invoked body.
     Alternatives(BTreeSet<Self>),
 }
@@ -128,9 +130,15 @@ impl Edge {
     fn resolve(&self, graph: &Graph, environment: &Arguments) -> Option<Self> {
         let mut pending = vec![self];
         let mut visited = BTreeSet::new();
+        let mut forwarded = BTreeSet::new();
         let mut resolved = BTreeSet::new();
         while let Some(edge) = pending.pop() {
             match edge {
+                Self::Forward(slot) => {
+                    if forwarded.insert(*slot) {
+                        pending.extend(graph.initializers.get(slot));
+                    }
+                }
                 Self::Header(site, slot) => {
                     if visited.insert((*site, *slot)) {
                         pending.extend(graph.backedges.get(&(*site, *slot)));
@@ -198,6 +206,8 @@ pub(in crate::type_system) struct Graph {
     bindings: BTreeMap<usize, usize>,
     /// Callback parameters and local aliases by declaration offset.
     aliases: BTreeMap<usize, Edge>,
+    /// Module-level initializer equations, independent of later assignments.
+    initializers: BTreeMap<usize, Edge>,
     /// Cyclic alias equations, indexed by loop and lexical binding.
     backedges: BTreeMap<(usize, usize), Edge>,
     /// Possible callable results keyed by the body returning them.
@@ -286,6 +296,11 @@ impl Graph {
                     initializer: Expr::Lambda { span, params, .. },
                     ..
                 } => (&binding.name, &binding.span, span, params),
+                Decl::Let { binding, .. } if binding.type_annotation.is_some() => {
+                    let slot = binding.span.start.offset;
+                    graph.aliases.insert(slot, Edge::Forward(slot));
+                    continue;
+                }
                 _ => continue,
             };
             graph.parameters(*body, params);
@@ -390,7 +405,7 @@ impl Graph {
                         ));
                     }
                 }
-                Edge::Header(..) => {
+                Edge::Header(..) | Edge::Forward(_) => {
                     if let Some(next) = edge.resolve(self, &environment) {
                         queue.push_back((next, arguments, environment, path));
                     }
@@ -746,10 +761,15 @@ impl TypeChecker {
         let initial = self
             .output_argument(expr)
             .unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()));
-        self.context
-            .output
-            .aliases
-            .insert(binding.span.start.offset, initial);
+        let slot = binding.span.start.offset;
+        if self.symbol_table.current_function_span().is_none() && binding.type_annotation.is_some()
+        {
+            self.context
+                .output
+                .initializers
+                .insert(slot, initial.clone());
+        }
+        self.context.output.aliases.insert(slot, initial);
     }
 
     /// A definite whole-binding assignment replaces the previous value.
