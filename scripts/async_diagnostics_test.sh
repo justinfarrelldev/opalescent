@@ -31,6 +31,8 @@ reject double-await build "'pending' already consumed at line 8; created at line
 reject blocking-transitive build 'display -> print' 'print_async'
 reject blocking-offset build 'render -> display -> print' 'print_async'
 reject blocking-process build 'current_working_directory_sync' 'outside the scheduler'
+reject blocking-system build 'observe -> block -> system_wait_set_wait_sync' 'outside the scheduler'
+reject native-pty test 'finish -> close -> terminal_process_stop' 'outside the scheduler'
 reject blocking-generic-assign build 'display -> print' 'print_async'
 reject blocking-for build 'display -> print' 'print_async'
 reject blocking-handler build 'main -> display -> print' 'print_async'

@@ -689,12 +689,15 @@ impl ModuleResolver {
             .map(|shared| shared.0.as_ref())
     }
 
-    /// Canonical session and process API for scheduler effect checks. Keep this separate
-    /// from root-standard intrinsic selection and its calling conventions.
-    pub(super) fn terminal_export(&self, module: &str, local: &str) -> Option<&str> {
+    /// Resolve scheduler effects without granting non-root imports the calling
+    /// conventions or intrinsic lowering of the root standard module.
+    pub(super) fn scheduler_effect_export(&self, module: &str, local: &str) -> Option<&str> {
         let origin = self.import_name_bindings.get(module)?.get(local)?;
-        matches!(origin.module.as_str(), "standard.terminal" | "process")
-            .then_some(origin.export.as_str())
+        matches!(
+            origin.module.as_str(),
+            "standard" | "standard.terminal" | "standard.system" | "standard.testing" | "process"
+        )
+        .then_some(origin.export.as_str())
     }
 
     /// Resolve explicitly imported standard functions, including local aliases.

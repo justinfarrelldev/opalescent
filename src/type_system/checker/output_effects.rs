@@ -47,7 +47,13 @@ fn blocking(name: &str) -> Option<Remedy> {
         "writer_write_sync" => Remedy::Factory("writer_write_async"),
         "writer_flush_sync" => Remedy::Factory("writer_flush_async"),
         "sleep_ms_sync" => Remedy::Factory("sleep_ms"),
-        "frame_clock_wait_next_sync" | "take_input" => Remedy::Outside,
+        // PTY launch/stop can wait for a child; both input APIs can poll
+        // for writable capacity. Screen queries use nonblocking reads.
+        "terminal_process_launch"
+        | "terminal_process_stop"
+        | "terminal_process_send_text"
+        | "terminal_process_send_key"
+        | "take_input" => Remedy::Outside,
         _ if name.ends_with("_sync") => Remedy::Outside,
         _ => return None,
     })
@@ -394,11 +400,7 @@ impl TypeChecker {
     /// Resolve the origin before interpreting a spelling as a prelude API.
     fn output_export<'name>(&'name self, name: &'name str, origin: Span) -> Option<&'name str> {
         self.module_resolver
-            .standard_export(&self.current_module_path, name)
-            .or_else(|| {
-                self.module_resolver
-                    .terminal_export(&self.current_module_path, name)
-            })
+            .scheduler_effect_export(&self.current_module_path, name)
             .or_else(|| {
                 (origin == Span::single(crate::token::Position::start())
                     && self.environment.lookup_builtin(name).is_some())

@@ -1,0 +1,14 @@
+import system_wait_set_wait_sync as wait from standard.system
+import type SystemWaitSet, CancellationToken, SystemWaitWake from standard.system
+
+let block = f(set: SystemWaitSet, token: CancellationToken): SystemWaitWake errors SystemWaitSetError =>
+    return propagate wait(mutable ref set, token)
+
+let observe = async f(set: SystemWaitSet, token: CancellationToken): SystemWaitWake errors SystemWaitSetError =>
+    return propagate block(set, token)
+
+##
+  Description: An aliased system wait remains blocking through a helper.
+##
+entry main = async f(): void =>
+    return void

@@ -1,0 +1,16 @@
+import terminal_process_stop as stop from standard.testing
+import type TerminalProcess from standard.testing
+
+let close = f(mutable ref process: TerminalProcess): void errors DeleteFailureError =>
+    propagate stop(mutable ref process)
+    return void
+
+let finish = async f(process: TerminalProcess): void errors DeleteFailureError =>
+    propagate close(mutable ref process)
+    return void
+
+scenario scheduler restrictions:
+    it should check all async helpers:
+        async f(): void =>
+            expect true to be true
+            return void
