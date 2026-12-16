@@ -137,7 +137,9 @@ impl TypeChecker {
         let first_copy = self.context.operations.label_copies.len();
         self.context.output.begin_loop(site);
         let first_jump = self.first_jump();
+        self.context.output.loop_sites.push(site);
         let result = self.type_check_stmt_with_return(body, expected);
+        self.context.output.loop_sites.pop();
         let breaks = self.close_jumps(first_jump);
         self.context.output.end_loop(site);
         self.context.operations.join_labels(&labels);

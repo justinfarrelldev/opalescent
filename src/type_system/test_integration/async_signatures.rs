@@ -131,10 +131,29 @@ fn projected_callback_requires_the_factory_revision_only_when_invoked() {
         (missing, false),
         (provider(), false),
     ] {
-        for call in [
-            "",
-            "    invoke()\n",
-            "    let mutable choices = box(invoke)\n    let action = choices.pop()\n    action()\n",
+        for (call, invokes_factory_result) in [
+            ("", false),
+            ("    invoke()\n", true),
+            (
+                "    let mutable choices = box(invoke)\n    let action = choices.pop()\n    action()\n",
+                true,
+            ),
+            (
+                "    let safe, action = loop =>\n        break safe: silent, action: invoke\n    action()\n",
+                true,
+            ),
+            (
+                "    let safe, action = loop =>\n        break safe: silent, action: invoke\n    safe()\n",
+                false,
+            ),
+            (
+                "    let action = loop =>\n        if true:\n            break action: invoke\n        break action: silent\n    action()\n",
+                true,
+            ),
+            (
+                "    let action = loop =>\n        let inner = loop =>\n            break inner: invoke\n        break action: silent\n    action()\n",
+                false,
+            ),
         ] {
             let mut caller = TypeChecker::new();
             caller.register_module_interface(original.clone());
@@ -145,7 +164,7 @@ fn projected_callback_requires_the_factory_revision_only_when_invoked() {
                 "import identity from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\nlet invoke = preserve(identity(silent))\nlet box = f<T>(callback: T): T[] => [callback]\n\nentry main = async f(): void =>\n{call}    return void\n"
             );
             let result = caller.type_check_program(&parse_pipeline(&source));
-            if !call.is_empty() && !verified {
+            if invokes_factory_result && !verified {
                 let errors = result.expect_err("projected unknown factory");
                 let text = errors.first().expect("diagnostic").to_string();
                 assert!(

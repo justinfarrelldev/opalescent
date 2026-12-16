@@ -251,14 +251,14 @@ impl TypeChecker {
             Stmt::Break {
                 ref values, span, ..
             } => {
-                self.note_jump(true);
                 let mut current_types = alloc::vec::Vec::new();
-                for value in values {
+                for (index, value) in values.iter().enumerate() {
                     let value_type = self.type_check_expr(&value.value)?;
                     self.check_value_escape_in(&value.value, &value_type, "escape through break")?;
+                    self.record_break_result(index, &value.value);
                     current_types.push(value_type);
                 }
-
+                self.note_jump(true);
                 let existing_break_types =
                     self.context.loop_break_type_stack.last().cloned().flatten();
 

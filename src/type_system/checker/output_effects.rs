@@ -186,6 +186,10 @@ pub(in crate::type_system) struct Graph {
     pub(in crate::type_system) provider: String,
     /// Abrupt control-flow edges saved before checking later statements.
     jumps: Vec<(bool, branches::State)>,
+    /// Innermost break target, distinct from outer expression loops.
+    pub(super) loop_sites: Vec<usize>,
+    /// Effects of each positional break result across all exiting paths.
+    break_results: BTreeMap<(usize, usize), BTreeSet<Edge>>,
     /// Callable body to display name.
     names: BTreeMap<usize, String>,
     /// Body offset to (parameter index, binding offset).
@@ -551,8 +555,37 @@ impl TypeChecker {
         }
     }
 
+    /// Snapshot each break operand before subsequent operands can mutate it.
+    pub(super) fn record_break_result(&mut self, position: usize, expr: &Expr) {
+        if let (Some(&site), Some(edge)) = (
+            self.context.output.loop_sites.last(),
+            self.output_argument(expr),
+        ) {
+            self.context
+                .output
+                .break_results
+                .entry((site, position))
+                .or_default()
+                .insert(edge);
+        }
+    }
+
+    /// The ordinal selects a break operand, not a field of the call that
+    /// may have produced that operand.
+    fn break_result(&self, body: &crate::ast::Stmt, position: usize) -> Option<Edge> {
+        let edges = self
+            .context
+            .output
+            .break_results
+            .get(&(body.span().start.offset, position))?;
+        Some(Edge::alternatives(edges.iter().cloned()))
+    }
+
     /// Preserve effects when an API is passed as a value instead of called.
     fn output_argument(&self, expr: &Expr) -> Option<Edge> {
+        if let Expr::Loop { body, .. } = expr {
+            return self.break_result(body, 0);
+        }
         if let Expr::Array { elements, .. } = expr {
             let options = elements
                 .iter()
@@ -684,10 +717,17 @@ impl TypeChecker {
             .operations
             .labels
             .insert(span.start.offset, Vec::new());
-        if let Some(mut edge) = self.output_argument(expr) {
-            if let Edge::ResultOf(_, _, Output::Result(index)) = &mut edge {
-                *index = position;
-            }
+        let projected = if let Expr::Loop { body, .. } = expr {
+            self.break_result(body, position)
+        } else {
+            self.output_argument(expr).map(|mut edge| {
+                if let Edge::ResultOf(_, _, Output::Result(index)) = &mut edge {
+                    *index = position;
+                }
+                edge
+            })
+        };
+        if let Some(edge) = projected {
             self.context.output.aliases.insert(span.start.offset, edge);
         }
     }
