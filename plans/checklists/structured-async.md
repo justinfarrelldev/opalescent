@@ -4,6 +4,8 @@
 
 ## Phase 1 review follow-up after integration speedup
 
+- [x] Measured native long turns: baseline 12 ms helper at a 1 ms threshold produced no warning; deterministic observer probe failed to link. Send one bounded attachment per slow root after draining, without blocking scheduler turns or retaining frame pointers. Shared message, fake-clock exact threshold/count/disabled controls, imported helper, 12 balanced native workers and scheduler suite green. Published configuration and replay in `docs/native-testing.md`; documented seed 19 example passed 3/3.
+
 - [x] Exported producer aliases: initial rejection as ambiguous, then missing `alias` and `forwarded` link symbols. Publish immutable label provenance and distinguish function-valued accessors from direct factories, including the first symbol in a re-exporting module. Invoke via the existing typed closure path so provisional ownership covers arguments and unwind. Check both suspended calls and both post-wait boundaries without counting a cancelled child's parent unwind as another injection. Refactored accessor declaration, 16 cancellation injections and five sanitizer/counter fixtures passed.
 
 - [x] Mutable callback writeback: baseline linked both direct replacement and a transitive imported helper. Record symbolic mutable outputs at returns, fallthrough and escaping errors. Reuse projection and graph relocation with distinct result/parameter ordinals. Controls cover identity, early return and overwritten transient writes. 27 async signature tests, 81 expected diagnostics including `main -> update -> install -> display -> print`.

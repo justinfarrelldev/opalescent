@@ -25,6 +25,7 @@ fn write(source_file: &Path, dir: &Path) -> std::io::Result<()> {
     for (name, contents) in [
         header!("opal_portability.h"),
         header!("opal_async_worker.h"),
+        header!("opal_async_observer.h"),
         header!("opal_async_scope.h"),
         header!("opal_async_deadline.h"),
         header!("opal_module_pin.h"),

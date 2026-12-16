@@ -64,7 +64,34 @@ static void check_batch(void) {
     }
 }
 
+static unsigned reports;
+static void report_turn(uint64_t count, int64_t longest, void *context) {
+    assert(context == &reports && !opal_running_queue && !opal_current_task);
+    assert(count == 2 && longest == 25);
+    ++reports;
+}
+
+static int32_t slow(void *frame) {
+    int *step = frame;
+    measured += *step ? 25 : 10;
+    return (*step)++ ? OPAL_ASYNC_DONE : OPAL_ASYNC_YIELD;
+}
+
+static void check_reporting(void) {
+    opal_async_set_turn_observer(report_turn, &reports);
+    const char *thresholds[] = {"10", "0", "26"};
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(!setenv("OPAL_ASYNC_LONG_TURN_MS", thresholds[i], 1));
+        OpalAsyncTask *task = opal_async_new(sizeof(int), slow);
+        opal_async_run_virtual(task);
+        opal_async_release(task);
+        assert(reports == 1);
+    }
+    opal_async_set_turn_observer(NULL, NULL);
+}
+
 int main(void) {
+    check_reporting();
     check_batch();
     unsigned baseline = simulate(0);
     int varied = 0;

@@ -1,0 +1,7 @@
+import count from ../src/work
+
+scenario scheduler measurements:
+    it should report a long turn inside a synchronous helper:
+        async f(): void =>
+            expect count(20000000) to be 20000000
+            return void

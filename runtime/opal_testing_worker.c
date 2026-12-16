@@ -1,5 +1,6 @@
 /* One reusable native artifact, one fresh process per selected case attempt. */
 #include "opal_testing_worker.h"
+#include "opal_async_observer.h"
 #include "opal_rc.h"
 #include "opal_testing_doubles.h"
 #include "opal_testing_attachments.h"
@@ -69,6 +70,17 @@ static void attachment_event(const OpalTestAttachment *attachment, void *context
     if (ferror(stream) || fflush(stream)) transport->failed = 1;
 }
 
+/* The worker captures stderr to a regular file, which the best-effort
+ * diagnostic sink intentionally rejects. Send one bounded report instead. */
+static void slow_turn_event(uint64_t count, int64_t longest_ms, void *context) {
+    char message[192];
+    snprintf(message, sizeof(message),
+        OPAL_SLOW_TURN_MESSAGE " (slow turns: %" PRIu64 ")",
+        longest_ms, count);
+    const OpalTestAttachment warning = {"async scheduler warning", message};
+    attachment_event(&warning, context);
+}
+
 static void failure_record(FILE *stream, const OpalTestFailure *failure) {
     fprintf(stream, "{\"id\":%" PRIu64 ",\"primary_failure_id\":%" PRIu64
         ",\"parent_failure_id\":%" PRIu64 ",\"kind\":%d,\"phase\":%d,\"message\":",
@@ -132,7 +144,9 @@ int main(int argc, char **argv) {
     opal_test_set_phase_observer(phase_event, &transport);
     phase_event(OPAL_TEST_PHASE_STARTUP, &transport);
     OpalTestLifecycleResult result;
+    opal_async_set_turn_observer(slow_turn_event, &transport);
     int failed = opal_test_run_case(descriptor, &result);
+    opal_async_set_turn_observer(NULL, NULL);
     int status = finish_result(&transport, failed, &result);
     opal_test_set_phase_observer(NULL, NULL);
     opal_test_set_callback_observer(NULL, NULL);

@@ -34,6 +34,7 @@ run() {
     fi
     echo "async-$case: native worker balanced"
 }
+OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run timeout 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
 run start 0 '3 passed'

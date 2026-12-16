@@ -1,0 +1,8 @@
+##
+  Description: Keep one synchronous helper on its caller's scheduler turn.
+##
+public let count = f(limit: int64): int64 =>
+    let mutable index: int64 = 0
+    while index < limit:
+        index = index + 1
+    return index

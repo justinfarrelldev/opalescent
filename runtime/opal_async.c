@@ -2,6 +2,7 @@
  * are non-owning: lifetime belongs to the root or its structured owner. */
 #include "opal_portability.h"
 #include "opal_module_pin.h"
+#include "opal_async_observer.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -608,16 +609,23 @@ static int64_t opal_turn_now(void) {
     return now;
 }
 
+static OPAL_THREAD_LOCAL OpalTurnObserver opal_turn_observer;
+static OPAL_THREAD_LOCAL void *opal_turn_context;
+
+void opal_async_set_turn_observer(OpalTurnObserver observer, void *context) {
+    opal_turn_observer = observer;
+    opal_turn_context = context;
+}
+
 static void opal_record_turn(OpalAsyncQueue *q, int64_t start) {
     int64_t elapsed = opal_turn_now() - start;
     if (elapsed > q->longest_ms) q->longest_ms = elapsed;
     if (elapsed < q->slow_ms) return;
     ++q->slow_turns;
+    if (opal_turn_observer) return;
 #ifdef OPAL_ASYNC_OUTPUT
     char message[192];
-    snprintf(message, sizeof(message),
-        "async worker ran for %lld ms without suspension; split work and await yield_now() between chunks",
-        (long long)elapsed);
+    snprintf(message, sizeof(message), OPAL_SLOW_TURN_MESSAGE, elapsed);
     opal_async_diagnostic_string(message);
 #endif
 }
@@ -725,6 +733,8 @@ static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);
     if (root->state != OPAL_COMPLETE) abort();
+    if (queue.slow_turns && opal_turn_observer)
+        opal_turn_observer(queue.slow_turns, queue.longest_ms, opal_turn_context);
 }
 
 void opal_async_run(OpalAsyncTask *root) { opal_async_drive(root, 0); }

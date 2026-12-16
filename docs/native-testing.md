@@ -158,7 +158,9 @@ operand types; comparisons are typed, not based on printed text or pointers.
 | `to be the Variant variant of Type` | Check the nominal variant without comparing its payload. |
 
 `expect eventually observation to ... within duration seconds` samples an
-observation synchronously against a monotonic deadline. The deadline and expected
+observation against a monotonic deadline in synchronous code. In an async callback,
+retries suspend on the scheduler clock instead. A synchronous polling helper
+would block that scheduler: make it async and await it. The deadline and expected
 operands are captured once; only mismatches retry. Application errors escape
 immediately. Keep actions such as sending input outside the polling assertion so
 only the observation is repeated. Diagnostics use the last captured observation
@@ -174,6 +176,32 @@ parameter. The runner supplies `context.failed`, `context.case_id`, and
 `context.attempt`. Import `attach_text` from `standard.testing` and call
 `attach_text(mutable ref context, name, text)` to keep diagnostic text in the
 [report](native-testing-reports.md).
+
+## Replaying an async test
+
+Use `async f()` for a test body that awaits work. Each async root starts with a
+fresh virtual clock. A timer can advance that clock without a wall-clock sleep.
+To reproduce a scheduling choice, rerun the same case with the same seed,
+budgets and inputs. For example, from the repository root:
+
+```sh
+OPAL_ASYNC_SEED=19 OPAL_ASYNC_READY_BUDGET=8 OPAL_ASYNC_TIMER_BATCH=4 \
+    opal test --root test-projects/async-start
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPAL_ASYNC_READY_BUDGET` | 32 | Maximum ready turns before polling (1–4096). |
+| `OPAL_ASYNC_TIMER_BATCH` | 32 | Maximum expired timers dispatched per poll (1–4096). |
+| `OPAL_ASYNC_SEED` | 0 | Unsigned 64-bit seed. Nonzero varies the polling boundary within the ready budget in virtual time only; FIFO order is preserved. |
+| `OPAL_ASYNC_LONG_TURN_MS` | 100 in debug builds, 0 otherwise | Measured turn threshold in milliseconds (1–2147483647); 0 disables measurement. |
+
+Use decimal integers. Invalid or out-of-range values fall back to defaults,
+including zero for either budget. A seed cannot replay external I/O timing.
+The `async scheduler warning` attachment reports the longest measured turn and
+slow-turn count after the root drains. Measurement includes synchronous helpers,
+not jumps of the virtual clock. For long scans, end borrows and `await yield_now()`
+between bounded chunks. A loop that never returns cannot report its duration.
 
 ## Typed doubles
 
