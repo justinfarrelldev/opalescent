@@ -54,15 +54,8 @@ int main(int argc, char** argv) {
         .map_err(|e| format!("t27 harness source should be written: {e}"))?;
 
     let mut compile_command = Command::new("cc");
-    compile_command
-        .arg("-std=gnu11")
-        .arg("-I.")
-        .arg("runtime/opal_string.c")
-        .arg("runtime/opal_rc.c")
-        .arg("runtime/opal_fs.c")
-        .arg(&harness_c)
-        .arg("-o")
-        .arg(&harness_bin);
+    let _runtime = super::runtime_objects::filesystem(&mut compile_command)?;
+    compile_command.arg(&harness_c).arg("-o").arg(&harness_bin);
     let compile = run_command_output_with_timeout(
         &mut compile_command,
         std::time::Duration::from_secs(10),

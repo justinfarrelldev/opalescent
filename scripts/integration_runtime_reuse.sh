@@ -4,20 +4,43 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 exe=${1:?expected the integration_e2e test executable}
-export REAL_CC=$(command -v cc)
+REAL_CC=$(command -v cc)
+export REAL_CC
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export CALLS="$tmp/calls" FAIL_ONCE="$tmp/fail-once"
-printf '%s\n' '#!/usr/bin/env bash' 'set -eu' \
-    'for arg in "$@"; do' \
-    '  case "$arg" in' \
-    '    */opal_runtime.c)' \
-    '      echo runtime >> "$CALLS"' \
-    '      if [[ -e $FAIL_ONCE ]]; then rm "$FAIL_ONCE"; echo runtime-probe >&2; exit 17; fi ;;' \
-    '    */program.o) echo fixture >> "$CALLS" ;;' \
-    '  esac' \
-    'done' \
-    'exec "$REAL_CC" "$@"' >"$tmp/cc"
+tee "$tmp/cc" >/dev/null <<'DRIVER'
+#!/usr/bin/env bash
+set -eu
+for arg in "$@"; do
+    case "$arg" in
+        */opal_runtime.c)
+            echo runtime >> "$CALLS"
+            if [[ -e $FAIL_ONCE ]]; then
+                rm "$FAIL_ONCE"
+                echo runtime-probe >&2
+                exit 17
+            fi ;;
+        */program.o) echo fixture >> "$CALLS" ;;
+        */opal_fs.c|*/opal_fs.o)
+            case " $* " in
+                *" -fsanitize=address,leak "*) mode=sanitized ;;
+                *" -DOPAL_ENABLE_INTERNAL_TESTING "*) mode=counter ;;
+                *) mode=filesystem ;;
+            esac
+            if [[ $arg == *.o ]]; then
+                symbols=$(nm -u "$arg")
+                if [[ $mode == sanitized ]]; then
+                    [[ $symbols == *__asan_* ]]
+                else
+                    [[ $symbols != *__asan_* ]]
+                fi
+            fi
+            echo "$mode ${arg##*.}" >> "$CALLS" ;;
+    esac
+done
+exec "$REAL_CC" "$@"
+DRIVER
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 # Each process starts cold. The four different programs must still be linked
@@ -39,3 +62,14 @@ fi
 awk '/runtime-probe/ {diagnostic=1} /3 passed; 1 failed/ {retried=1}
      END {exit !(diagnostic && retried)}' "$tmp/retry" || { head -40 "$tmp/retry"; exit 1; }
 awk '$1=="runtime" {r++} $1=="fixture" {f++} END {exit !(r==2 && f==3)}' "$CALLS"
+
+# opal_fs.c is present in all three standalone harness profiles. Never share
+# its object between those profiles or skip the sanitizer flags at link time.
+: > "$CALLS"
+"$exe" --test-threads=1 read_file_to_lines_lf read_file_to_lines_crlf \
+    scope_leak_block_exit perceus_exported_function_preserves_host_observers \
+    call_temp_owned_arg_freed_on_return call_temp_owned_arg_freed_on_propagate
+for mode in filesystem counter sanitized; do
+    awk -v mode="$mode" '$1==mode && $2=="c" {c++} $1==mode && $2=="o" {o++}
+        END {print mode, c+0, "compiles,", o+0, "links"; exit !(c==1 && o==2)}' "$CALLS"
+done

@@ -81,21 +81,9 @@ fn compile_scope_leak_binary(
     let repo_root = repo_root();
 
     let mut compile_command = Command::new("cc");
+    let _runtime =
+        super::runtime_objects::counters(&mut compile_command, SCOPE_LEAK_HARNESS_TIMEOUT)?;
     compile_command
-        .arg("-std=gnu11")
-        .arg("-DOPAL_ENABLE_INTERNAL_TESTING")
-        .arg("-no-pie")
-        .arg("-I.")
-        .arg("runtime/opal_runtime.c")
-        .arg("runtime/opal_error.c")
-        .arg("runtime/opal_io.c")
-        .arg("runtime/opal_print.c")
-        .arg("runtime/opal_rng.c")
-        .arg("runtime/opal_parse.c")
-        .arg("runtime/opal_string.c")
-        .arg("runtime/opal_bytes.c")
-        .arg("runtime/opal_rc.c")
-        .arg("runtime/opal_fs.c")
         .arg(&object_path)
         .arg(&harness_source_path)
         .arg("-o")

@@ -41,21 +41,9 @@ fn link_rc_counter_harness(
     if fixture_name == "perceus_host_observer.op" {
         compile_command.arg("tests/integration_e2e/fixtures/perceus_host_observer.c");
     }
+    let _runtime =
+        super::runtime_objects::counters(&mut compile_command, RC_STORE_HARNESS_TIMEOUT)?;
     compile_command
-        .arg("-std=gnu11")
-        .arg("-DOPAL_ENABLE_INTERNAL_TESTING")
-        .arg("-no-pie")
-        .arg("-I.")
-        .arg("runtime/opal_runtime.c")
-        .arg("runtime/opal_error.c")
-        .arg("runtime/opal_io.c")
-        .arg("runtime/opal_print.c")
-        .arg("runtime/opal_rng.c")
-        .arg("runtime/opal_parse.c")
-        .arg("runtime/opal_string.c")
-        .arg("runtime/opal_bytes.c")
-        .arg("runtime/opal_rc.c")
-        .arg("runtime/opal_fs.c")
         .args(object_paths)
         .arg(&fixture_path)
         .arg("-o")

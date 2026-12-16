@@ -45,6 +45,7 @@ mod fs_rename_path;
 mod fs_write_file_bytes;
 mod fs_write_file_string;
 mod fs_write_text_atomic;
+mod runtime_objects;
 // The following integration test modules are planned but their files do not
 // yet exist; they are commented out so `cargo fmt` can resolve the module
 // tree. Re-enable each `mod` line when the corresponding `.rs` file is added.
