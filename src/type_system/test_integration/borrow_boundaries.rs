@@ -26,16 +26,18 @@ entry main = async f(): void =>
 
 #[test]
 fn guard_fallback_cannot_export_a_borrowed_parameter() {
-    rejected(
-        "entry main = async f(): void =>
+    let source = "entry main = async f(): void =>
     let numbers: int64[] = [1]
     let n: int64 = 3
     let fallback = f(ref value: int64): int64 =>
-        let saved = guard numbers.at(9) into selected else value
+        let saved = guard numbers.at(9) into value else value
         return saved
     let _answer = fallback(ref n)
     return void
-",
+";
+    rejected(source, "guard fallback");
+    rejected(
+        &source.replace("into value", "into selected"),
         "guard fallback",
     );
 }

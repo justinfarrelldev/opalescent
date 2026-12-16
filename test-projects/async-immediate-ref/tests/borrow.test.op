@@ -4,7 +4,21 @@ let adjust = f(mutable ref n: int64): void =>
     n = n + 3
     return void
 
+let fallback = f(ref value: int64): int64 =>
+    let numbers: int64[] = [1]
+    let _first = guard numbers.at(0) into value else 2
+    let saved = guard numbers.at(9) into selected else value
+    return saved
+
 scenario immediate callback borrows:
+    it should use an owned guard result instead of the shadowed parameter:
+        async f(): void =>
+            let n: int64 = 99
+            let answer = fallback(ref n)
+            expect answer to be 1
+            expect n to be 99
+            return void
+
     it should preserve direct dispatch through grouping:
         async f(): void =>
             let mutable n: int64 = 9
