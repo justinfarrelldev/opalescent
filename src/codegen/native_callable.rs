@@ -418,6 +418,15 @@ fn emit_lambda<'ctx>(
         env.next_name("source.lambda")
     );
     let mut nested = module_environment(env);
+    // Static captures are names, never caller allocas. Only lexical lambdas
+    // inherit these; a specialized module definition has its own namespace.
+    let mut lexical = super::scope_tracker::OwnershipFrame::default();
+    for frame in &env.scope_stack {
+        lexical.templates.extend(frame.templates.clone());
+    }
+    if !lexical.templates.is_empty() {
+        nested.scope_stack.push(lexical);
+    }
     let body = super::native_project::source::lambda_body(body, span);
     let result = if active(ctx) {
         if super::suspension::can_unwind(parent)

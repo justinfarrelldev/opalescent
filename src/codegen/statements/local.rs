@@ -36,6 +36,11 @@ pub(super) fn codegen_let_statement<'context>(
             expression,
         );
     }
+    if initializer.is_some_and(|expr| {
+        crate::codegen::native_generics::bind_template(codegen, env, binding, expr)
+    }) {
+        return Ok(());
+    }
     let declared_type = match (binding.type_annotation.as_ref(), initializer) {
         (Some(annotation), _) => lower_let_annotation(env, annotation)?,
         (None, Some(expr)) => infer_core_type_from_expr(codegen, env, expr),

@@ -8,3 +8,13 @@ scenario specialized packets:
             await yield_now()
             expect text to be 'native 42'
             return void
+
+    it should specialize a lexical alias for both managed and scalar packets:
+        async f(): void =>
+            let copy = identity
+            let text = await copy('native {42}')
+            let number = await copy(42)
+            expect number to be 42
+            await yield_now()
+            expect text to be 'native 42'
+            return void

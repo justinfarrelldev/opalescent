@@ -1,5 +1,11 @@
 import yield_now from standard.async
 
+##
+  Description: A synchronous generic alias still demands concrete provider bodies.
+##
+public echo = f<T>(value: T): T =>
+    return value
+
 let private_suffix = f(): string =>
     return 'provider'
 

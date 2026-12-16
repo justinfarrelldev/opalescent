@@ -23,6 +23,48 @@ pub(super) fn is_template(signature: &CoreType) -> bool {
     matches!(*signature,CoreType::Function {ref generic_params,..} if !generic_params.is_empty())
 }
 
+/// An immutable name can stand for multiple concrete ABIs in the same
+/// scope. Flatten chains at binding time, before any later shadowing.
+fn template_name<'scope>(env: &'scope CodegenEnv<'_>, local: &'scope str) -> &'scope str {
+    env.scope_stack
+        .iter()
+        .rev()
+        .find_map(|frame| frame.templates.get(local))
+        .map_or(local, String::as_str)
+}
+
+/// Do not manufacture a pointer to a template that has no executable body.
+/// Calls resolve the original checked declaration and demand a concrete ABI.
+pub(super) fn bind_template(
+    ctx: &CodegenContext<'_>,
+    env: &mut CodegenEnv<'_>,
+    binding: &crate::ast::LetBinding,
+    expr: &Expr,
+) -> bool {
+    let Expr::Identifier { ref name, .. } = *expr.direct_callee() else {
+        return false;
+    };
+    if binding.is_mutable || binding.type_annotation.is_some() || env.variables.contains_key(name) {
+        return false;
+    }
+    let origin = template_name(env, name);
+    if !ctx.cold_origins.contains_key(origin)
+        && !env
+            .imported_functions
+            .get(origin)
+            .is_some_and(|symbol| env.native_generic_parameters.contains_key(symbol))
+    {
+        return false;
+    }
+    let origin = origin.to_owned();
+    env.prepare_binding_shadow(&binding.name);
+    let Some(frame) = env.scope_stack.last_mut() else {
+        return false;
+    };
+    frame.templates.insert(binding.name.clone(), origin);
+    true
+}
+
 /// Normalize explicit and inferred operands before crossing a module boundary.
 /// A caller's spelling is not a provider's destructor identity.
 fn resolve(env: &CodegenEnv<'_>, mapped: CoreType) -> CoreType {
@@ -80,6 +122,7 @@ pub(super) fn specialize<'ctx>(
     if env.variables.contains_key(local) {
         return Ok(None);
     }
+    let local = template_name(env, local);
     let Some(base) = env.imported_functions.get(local).cloned() else {
         return Ok(None);
     };
@@ -169,14 +212,15 @@ pub(super) fn call_alias<'ctx>(
     let Some(specialization) = specialize(ctx, env, local, explicit, args, expected)? else {
         return Ok(None);
     };
-    if let Some(origin) = ctx.cold_origins.get(local) {
+    let origin_name = template_name(env, local);
+    if let Some(origin) = ctx.cold_origins.get(origin_name) {
         let signature = specialization.signature.clone();
-        let alias = env.next_name("__imported_cold");
         let modes = env
             .source_borrow_modes
-            .get(local)
+            .get(origin_name)
             .cloned()
             .unwrap_or_default();
+        let alias = env.next_name("__imported_cold");
         let symbol = ctx
             .cold_requests
             .import(ctx, origin, specialization, &modes)?;

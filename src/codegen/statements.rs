@@ -168,7 +168,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
                 if env
                     .scope_stack
                     .last()
-                    .is_none_or(|frame| frame.cleanup_count() < step.unwind)
+                    .is_none_or(|frame| frame.declaration_count() < step.unwind)
                 {
                     return Err(CodegenError::new(
                         "missing cleanup registration on exceptional edge",
@@ -189,11 +189,9 @@ pub(super) fn codegen_statement_on_edge<'context>(
                         initializer.as_ref(),
                         candidates,
                     )?;
-                    if !env
-                        .scope_stack
-                        .last()
-                        .is_some_and(|frame| frame.contains(&binding.name))
-                    {
+                    if !env.scope_stack.last().is_some_and(|frame| {
+                        frame.contains(&binding.name) || frame.templates.contains_key(&binding.name)
+                    }) {
                         return Err(CodegenError::new("unregistered local cleanup slot"));
                     }
                 } else if let &Stmt::Return { ref values, .. } = statement {

@@ -8,6 +8,14 @@ use crate::type_system::types::CoreType;
 use inkwell::basic_block::BasicBlock;
 use inkwell::values::{BasicValueEnum, InstructionValue};
 
+impl OwnershipFrame<'_> {
+    /// The lexical plan counts all declarations. A template is accounted
+    /// for by its compile-time identity, never by a fake managed slot.
+    pub fn declaration_count(&self) -> usize {
+        self.bindings.len().saturating_add(self.templates.len())
+    }
+}
+
 /// Preserve the cleanup cursor, not just the terminator: cancellation has
 /// its own terminal marker before the LLVM unreachable instruction.
 #[derive(Debug)]

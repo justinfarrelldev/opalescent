@@ -34,6 +34,8 @@ pub(crate) const MALLOC_STRING_CLEANUP_VALUE: &str = "malloc_string";
 pub struct OwnershipFrame<'context> {
     /// Lowered storage identity is stable even when a shadow changes its name.
     bindings: Vec<(String, Option<inkwell::values::PointerValue<'context>>)>,
+    /// Lexical template aliases require no runtime slot or cleanup.
+    pub(super) templates: BTreeMap<String, String>,
     /// Deferred actions paired with the owner prefix at registration.
     deferred: Vec<(usize, Expr)>,
     /// Accumulator whose sibling destinations depend on a pending stop poll.
@@ -71,11 +73,6 @@ struct ShadowedSlot<'context> {
 }
 
 impl OwnershipFrame<'_> {
-    /// Includes compiler temporaries and conservatively retained shadow slots.
-    pub fn cleanup_count(&self) -> usize {
-        self.bindings.len()
-    }
-
     /// Test whether this frame owns the visible binding name.
     pub fn contains(&self, name: &str) -> bool {
         self.bindings.iter().any(|owner| owner.0 == name)

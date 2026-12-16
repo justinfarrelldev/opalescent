@@ -1,7 +1,10 @@
-import forward as receive from ./adapter
+import forward as receive, echo from ./adapter
 import exit_process from process
 import type User as Account from ./models.types
 import discard_promise from standard.async
+
+let identity = f<T>(value: T): T =>
+    return value
 
 let prepare = f(): Promise<Account> =>
     let bob: Account = new Account:
@@ -13,6 +16,20 @@ let prepare = f(): Promise<Account> =>
   Description: Import two concrete packet ABIs through one alias.
 ##
 entry main = async f(): void =>
+    let local = identity
+    let remote = echo
+    let again = remote
+    if true:
+        let remote = identity
+        let nested = async f(): string =>
+            return again(remote('nested {7}'))
+        let message = await nested()
+        if message is not 'nested 7':
+            exit_process(9)
+    let original = local('alias {42}')
+    let copied = again(original)
+    if copied is not 'alias 42' or remote(7) is not 7:
+        exit_process(8)
     let abandoned = prepare()
     discard_promise(abandoned)
     let saved = prepare()
