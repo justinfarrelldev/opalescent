@@ -97,7 +97,8 @@
 - [x] At `61fb27de`, all nine local gates passed (87 diagnostics, 12 balanced native workers, 446 cancellation injections and 14 weather scenarios). Review `f7f9634e`: language APPROVE, both ownership reviews failed before verdict, output BLOCK on nested receiver writeback order.
 - [x] Reproduced `choices.push(reset(mutable ref choices, silent, display))` compiling and printing `blocked`. Split effect recording from writeback: evaluate nested calls before updating receiver and mutable arguments. Regression now rejects, the inverse safe replacement passes, 33 signature tests and 88 diagnostics passed after refactor.
 - [x] Related sibling-operand regression: `invoke(replace(mutable ref render), render)` compiled and printed `blocked` at `027df1ab`. Snapshot each callback input in evaluation order. The later read now rejects; replacing with a safe value and reading before the write both pass. After refactoring push to consume those snapshots directly, 34 signature tests and 89 diagnostics passed.
-- [ ] Obtain renewed Phase 1 output and Perceus sign-offs.
+- [x] `461b6d2b`: ownership dataflow/emission and capture/result/operand balance separately APPROVED (inspected compiler sources unchanged from `7371ec1b`). Output BLOCK on stale borrowed sibling substitution; by-value order and nested push fixes confirmed.
+- [ ] Resolve borrowed sibling effects; obtain remaining Phase 1 sign-offs.
 
 ## 2. Structured lifetimes
 
@@ -146,6 +147,7 @@ Row numbers refer to the original acceptance table; check off only with direct e
 
 - [ ] 818–821 Cold argument/body timing, two overlapping reads, missing policy and uncovered leaves.
 - [ ] 822–824 Supervision versus independence, interrupted wait vs no stale wait, three exact source sites.
+- [x] Explicit cancellation fallback: `async-cancel-report` returned success silently despite two unread descendant errors. Report both in order after root drain, preserving exit success. Supervision watchdog, four sanitizer projects and nine injected cancellation edges passed after shared report formatting. Outgoing identity attachment and cross-subtree ordering still require separate coverage.
 - [ ] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.
 - [ ] 827–829 Settled reads, early break obligation and 100 operations with eight permits.
 - [ ] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.

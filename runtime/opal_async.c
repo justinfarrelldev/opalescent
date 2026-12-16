@@ -718,6 +718,16 @@ static uint64_t opal_async_setting(const char *name, uint64_t fallback, uint64_t
     return value;
 }
 
+/* Only a root without an enclosing error needs the diagnostic fallback.
+ * Emit after draining: stderr may block, and must never stall a sibling. */
+static void opal_async_report_notes(const char *heading, const OpalAsyncSuppressed *notes) {
+    fputs(heading, stderr);
+    if (!notes) return;
+    for (size_t i = 0; i < notes->count; ++i)
+        fprintf(stderr, "  Suppressed: %s\n", notes->names[i]);
+    if (notes->omitted) fprintf(stderr, "  %zu more suppressed\n", notes->omitted);
+}
+
 /* A fresh queue per root prevents virtual clock state crossing test cases. */
 static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     OpalAsyncQueue queue = {0};
@@ -733,6 +743,8 @@ static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);
     if (root->state != OPAL_COMPLETE) abort();
+    if (root->suppressed && !root->cancelled)
+        opal_async_report_notes("Opalescent: async cancellation report\n", root->suppressed);
     if (queue.slow_turns && opal_turn_observer)
         opal_turn_observer(queue.slow_turns, queue.longest_ms, opal_turn_context);
 }
@@ -788,13 +800,7 @@ void opal_async_dispose(OpalAsyncTask *task) {
  * Its scheduler has already drained all registrations and lexical owners. */
 void opal_async_cancel_entry(OpalAsyncTask *task) {
     if (!opal_async_child_cancelled(task)) abort();
-    fputs("Opalescent: async entry cancelled\n", stderr);
-    OpalAsyncSuppressed *notes = task->suppressed;
-    if (notes) {
-        for (size_t i = 0; i < notes->count; ++i)
-            fprintf(stderr, "  Suppressed: %s\n", notes->names[i]);
-        if (notes->omitted) fprintf(stderr, "  %zu more suppressed\n", notes->omitted);
-    }
+    opal_async_report_notes("Opalescent: async entry cancelled\n", task->suppressed);
     opal_async_release(task);
     exit(EXIT_FAILURE);
 }

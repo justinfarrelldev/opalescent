@@ -37,3 +37,19 @@ awk '
     END {exit !(NR==5 && primary && origin && site && first && second)}
 ' report || { head -20 report; exit 1; }
 echo 'supervision: ordered suppressions, no stale wait'
+
+# A successful cancellation must not silently drop an interrupted worker's
+# unread failures, nor invent checked errors on its caller.
+mkdir "$tmp/cancellation"
+cd "$tmp/cancellation"
+cp -r "$root/test-projects/async-cancel-report/"{opal.toml,src} .
+timeout 20 "$compiler" build >build.log 2>&1 || { head -30 build.log; exit 1; }
+timeout 4 target/program >output 2>report
+[[ ! -s output ]]
+awk '
+    NR==1 && /^Opalescent: async cancellation report$/ {header=1}
+    NR==2 && /Suppressed: invalid digit .a./ {first=1}
+    NR==3 && /Suppressed: invalid digit .b./ {second=1}
+    END {exit !(NR==3 && header && first && second)}
+' report || { head -20 report; exit 1; }
+echo 'cancellation: reported unread failures once, without failing the caller'

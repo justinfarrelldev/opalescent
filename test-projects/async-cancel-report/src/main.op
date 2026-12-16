@@ -1,0 +1,27 @@
+import cancel_operation, sleep_ms, yield_now from standard.async
+import string_to_int64 from standard
+
+let fail = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+let worker = async f(): void errors InvalidDurationError =>
+    let first = start independent fail('alpha')
+    let second = start independent fail('beta')
+    propagate await sleep_ms(60000)
+    guard await first into _value else _err =>
+        guard await cancel_operation(second) else _other_error =>
+            return void
+        return void
+    guard await second into _other else _err =>
+        return void
+    return void
+
+##
+  Description: A cooperative stop must report a real unobserved descendant failure.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let running = start independent worker()
+    await yield_now()
+    await yield_now()
+    propagate await cancel_operation(running)
+    return void
