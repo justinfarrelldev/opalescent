@@ -23,6 +23,7 @@ extern crate alloc;
 use crate::token::Span;
 use alloc::string::String;
 
+pub use self::helpers::deferred_call;
 pub use self::operators::{BinaryOp, StartPolicy, UnaryOp};
 pub use self::types::{
     BorrowKind, DeclarationAnnotation, Field, Parameter, PassingMode, Type, TypeConstraint,
@@ -626,6 +627,16 @@ pub enum Stmt {
         error_binding: String,
         else_body: Box<Stmt>,
         span: Span,
+        id: NodeId,
+    },
+
+    /// Register a single cleanup call, capturing its arguments at this point.
+    Defer {
+        /// Call with optional propagation and await wrappers.
+        expr: Expr,
+        /// Entire registration, including the contextual keyword.
+        span: Span,
+        /// Identity of the registration, distinct from the call.
         id: NodeId,
     },
 

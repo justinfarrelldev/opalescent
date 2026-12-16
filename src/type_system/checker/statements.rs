@@ -106,7 +106,7 @@ impl TypeChecker {
             } => self
                 .type_check_return(values.as_slice(), expected_return, span)
                 .map(|()| self.record_writebacks()),
-            Stmt::Expression { ref expr, .. } => {
+            Stmt::Defer { ref expr, .. } | Stmt::Expression { ref expr, .. } => {
                 self.type_check_expression_statement(expr, expected_return)
             }
             Stmt::Block { ref statements, .. } => self.within_new_scope(|checker| {
@@ -723,6 +723,7 @@ impl TypeChecker {
                 | Stmt::LetDestructure { .. }
                 | Stmt::Assignment { .. }
                 | Stmt::Return { .. }
+                | Stmt::Defer { .. }
                 | Stmt::Expression { .. }
                 | Stmt::Continue { .. }
                 | Stmt::Comment { .. } => {}

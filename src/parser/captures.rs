@@ -191,7 +191,7 @@ fn collect_identifiers_in_stmt(
                 collect_identifiers_in_expr(&lv.value, param_names, seen, captures);
             }
         }
-        Stmt::Expression { expr, .. } => {
+        Stmt::Defer { expr, .. } | Stmt::Expression { expr, .. } => {
             collect_identifiers_in_expr(expr, param_names, seen, captures);
         }
         Stmt::Block { statements, .. } => {

@@ -270,6 +270,7 @@ fn stmt_contains_feature(stmt: &Stmt, feature: AstFeature) -> bool {
             initializer: Some(expr),
             ..
         }
+        | Stmt::Defer { expr, .. }
         | Stmt::Expression { expr, .. } => expr_contains_feature(expr, feature),
         Stmt::Return { values, .. } => values
             .iter()
@@ -5411,6 +5412,12 @@ let mutate_session = f(mutable ref session: TerminalSession): void errors Termin
 
 #[test]
 fn test_terminal_proposal_refinement_and_using_rejections() {
+    // Structured async admits the call syntax. Resource pairing is checked
+    // after name resolution, not by the statement parser.
+    assert!(matches!(
+        parse_statement_from_string("defer close(session)"),
+        Ok(Stmt::Defer { .. })
+    ));
     let invalid_sources = [
         (
             "into after equality",
@@ -5432,7 +5439,7 @@ fn test_terminal_proposal_refinement_and_using_rejections() {
             "match alternative",
             "match value:\n    Family.Variant into payload => handle(payload)",
         ),
-        ("defer alternative", "defer close(session)"),
+        ("defer block", "defer:\n    close(session)"),
         (
             "malformed using",
             "using resource = acquire()\n    return void",

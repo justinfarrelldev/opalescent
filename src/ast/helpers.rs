@@ -5,10 +5,29 @@
 
 extern crate alloc;
 use crate::ast::{
-    BorrowKind, Field, HotReloadMetadata, ImportItem, LetBinding, Parameter, Pattern, Variant,
+    BorrowKind, Expr, Field, HotReloadMetadata, ImportItem, LetBinding, Parameter, Pattern,
+    UnaryOp, Variant,
 };
 use crate::token::Span;
 use alloc::string::String;
+
+/// Only the outer call is delayed. Its `propagate` and `await` policies
+/// apply when cleanup runs; its operands are evaluated at registration.
+#[must_use]
+pub fn deferred_call(mut action: &Expr) -> Option<&Expr> {
+    if let Expr::Propagate { ref call, .. } = *action {
+        action = call;
+    }
+    if let Expr::Unary {
+        operator: UnaryOp::Await,
+        ref operand,
+        ..
+    } = *action
+    {
+        action = operand;
+    }
+    matches!(*action, Expr::Call { .. }).then_some(action)
+}
 
 impl Parameter {
     /// Retrieve the source span associated with this parameter in const contexts.

@@ -57,6 +57,41 @@ fn start_policies_are_single_prefixes_not_early_propagation() {
 }
 
 #[test]
+fn defer_preserves_one_call_and_its_observation_policy() {
+    let formatter = crate::formatter::printer::Formatter::with_defaults();
+    for action in [
+        "release(lease)",
+        "sender.close()",
+        "await finish()",
+        "propagate close()",
+        "propagate await remove(path)",
+    ] {
+        let source =
+            format!("entry main = async f(): void =>\n    defer {action}\n    return void\n");
+        let printed = formatter.format_source(&source).expect("deferred call");
+        assert!(
+            printed.contains(&format!("    defer {action}\n")),
+            "{printed}"
+        );
+    }
+    for invalid in [
+        "defer value",
+        "defer close() + 1",
+        "defer await pending",
+        "defer start close()",
+    ] {
+        assert!(parser(invalid).parse_statement().is_err(), "{invalid}");
+    }
+    assert!(matches!(
+        parser("defer(value)").parse_statement(),
+        Ok(crate::ast::Stmt::Expression {
+            expr: Expr::Call { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
 fn await_binds_to_call_before_addition() {
     let expression = parser("await read_number(path) + 1").parse_expression();
     assert!(

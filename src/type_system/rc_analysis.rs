@@ -281,6 +281,7 @@ fn visit_statement<'ast>(
         Stmt::LetDestructure {
             initializer: expr, ..
         }
+        | Stmt::Defer { expr, .. }
         | Stmt::Expression { expr, .. } => {
             visit_expression(expr, closure, visit);
         }

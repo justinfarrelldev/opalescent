@@ -144,6 +144,9 @@ impl FormatterStatementPrinter for Formatter {
                 self.format_prefixed_expression(&prefix, value, depth, true)
             }
             Stmt::Return { ref values, .. } => self.print_labeled_values("return", values, depth),
+            Stmt::Defer { ref expr, .. } => {
+                self.format_prefixed_expression(&format!("{indent}defer "), expr, depth, false)
+            }
             Stmt::Expression { ref expr, .. } => {
                 self.format_prefixed_expression(&indent, expr, depth, false)
             }

@@ -73,7 +73,9 @@ impl TypeChecker {
             Stmt::LetDestructure {
                 ref initializer, ..
             } => self.capture_expr(initializer, locals)?,
-            Stmt::Expression { ref expr, .. } => self.capture_expr(expr, locals)?,
+            Stmt::Defer { ref expr, .. } | Stmt::Expression { ref expr, .. } => {
+                self.capture_expr(expr, locals)?;
+            }
             Stmt::Assignment {
                 ref target,
                 ref value,

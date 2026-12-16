@@ -361,7 +361,9 @@ impl Flow<'_> {
                 }
             }
             Stmt::Let { .. } | Stmt::Comment { .. } => {}
-            Stmt::Expression { expr, .. } => self.expression(expr, false)?,
+            Stmt::Defer { expr, .. } | Stmt::Expression { expr, .. } => {
+                self.expression(expr, false)?;
+            }
             Stmt::LetDestructure {
                 bindings,
                 initializer,

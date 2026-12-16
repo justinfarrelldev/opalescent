@@ -251,6 +251,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
             }
             Ok(())
         }
+        Stmt::Defer { .. } => Err(CodegenError::new("deferred cleanup lowering unavailable")),
         Stmt::Expression { ref expr, .. } => {
             codegen_discarded_expression(codegen_context, env, expr)
         }

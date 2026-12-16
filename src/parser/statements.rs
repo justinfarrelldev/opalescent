@@ -65,6 +65,20 @@ impl Parser {
             {
                 self.parse_using_statement()
             }
+            TokenType::Identifier(ref name)
+                if name == "defer"
+                    && self
+                        .tokens
+                        .get(self.current.saturating_add(1))
+                        .is_some_and(|token| {
+                            matches!(
+                                token.token_type,
+                                TokenType::Identifier(_) | TokenType::Propagate
+                            )
+                        }) =>
+            {
+                self.parse_defer_statement()
+            }
             TokenType::Let => self.parse_let_statement(),
             TokenType::Return => self.parse_return_statement(),
             TokenType::LeftBrace => self.parse_block_statement(),
@@ -83,6 +97,25 @@ impl Parser {
             TokenType::Continue => self.parse_continue_statement(),
             _ => self.parse_expression_statement(),
         }
+    }
+
+    /// Keep observation wrappers on the call: they apply at cleanup, not registration.
+    fn parse_defer_statement(&mut self) -> ParseResult<Stmt> {
+        let start = self.advance().span.start;
+        let expr = self.parse_expression()?;
+        let span = Span::new(start, expr.span().end);
+        if crate::ast::deferred_call(&expr).is_none() {
+            return Err(ParseError::InvalidSyntax {
+                message: "defer requires one call; use a named helper for multiple actions"
+                    .to_owned(),
+                span: LexError::span_from_span(span),
+            });
+        }
+        Ok(Stmt::Defer {
+            expr,
+            span,
+            id: self.next_node_id(),
+        })
     }
 
     /// Return true when the current `guard` token uses statement-form syntax.

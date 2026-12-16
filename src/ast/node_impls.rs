@@ -96,6 +96,7 @@ impl AstNode for Stmt {
             | Self::For { span, .. }
             | Self::While { span, .. }
             | Self::Guard { span, .. }
+            | Self::Defer { span, .. }
             | Self::Using { span, .. }
             | Self::Testing { span, .. }
             | Self::PropagateGuardError { span, .. }
@@ -118,6 +119,7 @@ impl AstNode for Stmt {
             | Self::For { id, .. }
             | Self::While { id, .. }
             | Self::Guard { id, .. }
+            | Self::Defer { id, .. }
             | Self::Using { id, .. }
             | Self::Testing { id, .. }
             | Self::PropagateGuardError { id, .. }

@@ -809,7 +809,9 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Stmt::Expression { ref expr, .. } => self.check_expr_for_ref_capture(expr, expr.span()),
+            Stmt::Defer { ref expr, .. } | Stmt::Expression { ref expr, .. } => {
+                self.check_expr_for_ref_capture(expr, expr.span())
+            }
             Stmt::Block { ref statements, .. } => {
                 for statement in statements {
                     self.check_stmt_for_ref_capture(statement, statement.span())?;

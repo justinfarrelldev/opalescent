@@ -219,7 +219,9 @@ fn check_stmt(stmt: &Stmt, violations: &mut Vec<NamingViolation>) {
                 check_expr(&lv.value, violations);
             }
         }
-        Stmt::Expression { ref expr, .. } => check_expr(expr, violations),
+        Stmt::Defer { ref expr, .. } | Stmt::Expression { ref expr, .. } => {
+            check_expr(expr, violations);
+        }
         Stmt::Assignment {
             ref target,
             ref value,
