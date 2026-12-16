@@ -43,6 +43,23 @@ fn guard_fallback_cannot_export_a_borrowed_parameter() {
 }
 
 #[test]
+fn inner_guard_shadow_cannot_erase_an_outer_borrow() {
+    rejected(
+        "let escape = f(ref value: int64): int64 =>
+    let numbers: int64[] = [1]
+    let _n = guard numbers.at(0) into outer else (guard numbers.at(1) into value else 2)
+    return value
+
+entry main = f(): void =>
+    let n: int64 = 7
+    let _copy = escape(ref n)
+    return void
+",
+        "second-class borrow 'value'",
+    );
+}
+
+#[test]
 fn grouping_preserves_member_writebacks() {
     let source = include_str!("../../../test-projects/async-blocking-grouped/src/main.op");
     rejected(source, "display -> print");

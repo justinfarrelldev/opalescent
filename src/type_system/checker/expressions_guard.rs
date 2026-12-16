@@ -212,6 +212,13 @@ impl TypeChecker {
         &mut self,
         request: GuardElseScopeRequest<'_, '_, '_, '_>,
     ) -> Result<GuardElseOutcome, TypeError> {
+        self.within_new_scope(|checker| checker.check_guard_fallback(request))
+    }
+
+    fn check_guard_fallback(
+        &mut self,
+        request: GuardElseScopeRequest<'_, '_, '_, '_>,
+    ) -> Result<GuardElseOutcome, TypeError> {
         let GuardElseScopeRequest {
             callee_error_types,
             else_branch,
@@ -224,7 +231,6 @@ impl TypeChecker {
             success_type,
             expected_return,
         } = request;
-        self.symbol_table.enter_scope();
         self.context.guard_else_depth = self.context.guard_else_depth.saturating_add(1);
         self.context
             .guard_error_stack
@@ -244,6 +250,7 @@ impl TypeChecker {
                     type_args: callee_error_types.to_vec(),
                 }
             };
+            self.clear_binding_ownership(error_binding_name);
             self.symbol_table.register(SymbolInfo {
                 name: error_binding_name.to_owned(),
                 symbol_type: SymbolType::Constant,
@@ -313,7 +320,6 @@ impl TypeChecker {
             "guard_else_depth should be positive when exiting guard else scope"
         );
         self.context.guard_else_depth = self.context.guard_else_depth.saturating_sub(1);
-        self.symbol_table.exit_scope();
         self.merge_continuing_bindings(success, false, exits);
         else_result
     }
@@ -557,14 +563,14 @@ impl TypeChecker {
             Stmt::Block {
                 statements, span, ..
             } => {
-                self.symbol_table.enter_scope();
-                let nested_validation = self.type_check_guard_error_clause_statements(
-                    statements.as_slice(),
-                    expected_return,
-                    *span,
-                    false,
-                );
-                self.symbol_table.exit_scope();
+                let nested_validation = self.within_new_scope(|checker| {
+                    checker.type_check_guard_error_clause_statements(
+                        statements,
+                        expected_return,
+                        *span,
+                        false,
+                    )
+                });
 
                 match nested_validation {
                     Err(
@@ -667,17 +673,14 @@ impl TypeChecker {
             }
             Stmt::Block {
                 statements, span, ..
-            } => {
-                self.symbol_table.enter_scope();
-                let result = self.type_check_guard_error_clause_statements(
-                    statements.as_slice(),
+            } => self.within_new_scope(|checker| {
+                checker.type_check_guard_error_clause_statements(
+                    statements,
                     expected_return,
                     *span,
                     false,
-                );
-                self.symbol_table.exit_scope();
-                result
-            }
+                )
+            }),
             Stmt::Continue { .. } | Stmt::Break { .. } => {
                 self.type_check_stmt_with_return(statement, expected_return)?;
                 Ok(())
