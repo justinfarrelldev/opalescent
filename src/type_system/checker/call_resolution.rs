@@ -249,6 +249,57 @@ impl TypeChecker {
         self.resolve_call_with_handling(callee, generic_args, args, span, false)
     }
 
+    /// Inferring a promise for an unrestricted type variable could silently
+    /// duplicate or discard the handle, including via a generic callback.
+    fn validate_operation_parameter(
+        parameter: &CoreType,
+        argument: &CoreType,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::async_types::{contains_operation, outcome};
+        if outcome(argument).is_some() && outcome(parameter).is_none() {
+            return Err(super::async_effects::invalid(
+                span,
+                "a single-use promise requires an explicit Promise parameter; await it before passing the result to a generic function",
+            ));
+        }
+        if let (
+            &CoreType::Function {
+                return_types: ref expected,
+                ..
+            },
+            &CoreType::Function {
+                return_types: ref actual,
+                ..
+            },
+        ) = (parameter, argument)
+        {
+            if expected.iter().zip(actual).any(|(slot, supplied)| {
+                matches!(*slot, CoreType::Variable(_)) && contains_operation(supplied)
+            }) {
+                return Err(super::async_effects::invalid(
+                    span,
+                    "a generic callback cannot produce a single-use promise for a copyable result; await each operation explicitly",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Only by-value arguments can be converted to the constrained target.
+    fn constrained_argument(
+        &self,
+        target: &CoreType,
+        argument: CoreType,
+        expr: &Expr,
+    ) -> Result<CoreType, TypeError> {
+        if self.types_compatible(target, &argument) {
+            return Ok(argument);
+        }
+        coerce_literal_to_expected(target, expr, &argument)
+            .ok_or_else(|| type_mismatch_error(target, None, &argument, expr.span()))
+    }
+
     /// Handling belongs to this call only, never to nested argument expressions.
     pub(super) fn resolve_call_with_handling(
         &mut self,
@@ -378,38 +429,11 @@ impl TypeChecker {
                         arg_expr,
                         &param_type,
                     )?;
-                    // Only a declaration checked with an operation parameter
-                    // proves consumption. Inferring T = Promise here would let
-                    // unrestricted code duplicate or silently drop the handle.
-                    if crate::type_system::async_types::outcome(&arg_type).is_some()
-                        && crate::type_system::async_types::outcome(&parameters[index]).is_none()
-                    {
-                        return Err(super::async_effects::invalid(
-                            arg_expr.span(),
-                            "a single-use promise requires an explicit Promise parameter; await it before passing the result to a generic function",
-                        ));
-                    }
-                    if let (
-                        &CoreType::Function {
-                            return_types: ref expected,
-                            ..
-                        },
-                        &CoreType::Function {
-                            return_types: ref actual,
-                            ..
-                        },
-                    ) = (&parameters[index], &arg_type)
-                    {
-                        if expected.iter().zip(actual).any(|(slot, supplied)| {
-                            matches!(*slot, CoreType::Variable(_))
-                                && crate::type_system::async_types::contains_operation(supplied)
-                        }) {
-                            return Err(super::async_effects::invalid(
-                                arg_expr.span(),
-                                "a generic callback cannot produce a single-use promise for a copyable result; await each operation explicitly",
-                            ));
-                        }
-                    }
+                    Self::validate_operation_parameter(
+                        &parameters[index],
+                        &arg_type,
+                        arg_expr.span(),
+                    )?;
                     if checked_integers && !integer_argument_fits(&param_type, &arg_type, arg_expr)
                     {
                         return Err(type_mismatch_error(
@@ -425,26 +449,18 @@ impl TypeChecker {
                         instantiated_generic_variables.as_slice(),
                     );
 
-                    let reconciled_type = if crate::type_system::async_types::specialize_print(
+                    // A borrow passes the original storage address. Unify its
+                    // actual pointee directly; value coercions (including
+                    // integer widening) cannot change the referenced slot.
+                    let reconciled_type = if matches!(*arg_expr, Expr::BorrowArgument { .. }) {
+                        arg_type
+                    } else if crate::type_system::async_types::specialize_print(
                         &arg_type,
                         &param_type,
                     ) {
                         param_type.clone()
                     } else if let Some(target_type) = constrained_target {
-                        if self.types_compatible(&target_type, &arg_type) {
-                            arg_type
-                        } else if let Some(adjusted) =
-                            coerce_literal_to_expected(&target_type, arg_expr, &arg_type)
-                        {
-                            adjusted
-                        } else {
-                            return Err(type_mismatch_error(
-                                &target_type,
-                                None,
-                                &arg_type,
-                                arg_expr.span(),
-                            ));
-                        }
+                        self.constrained_argument(&target_type, arg_type, arg_expr)?
                     } else if matches!(param_type, CoreType::Variable(_))
                         || self.types_compatible(&param_type, &arg_type)
                         || Self::core_type_contains_variable(&param_type)

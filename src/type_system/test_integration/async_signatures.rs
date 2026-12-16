@@ -33,6 +33,22 @@ fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
 }
 
 #[test]
+fn borrowed_integer_slots_do_not_undergo_value_coercions() {
+    for mode in ["ref", "mutable ref"] {
+        for ty in ["int32", "uint64", "int64"] {
+            let source = format!(
+                "entry main = async f(): void =>\n    let mutable n: {ty} = 7\n    let _result = (f({mode} value: int64): int64 => value + 1)({mode} n)\n    return void\n"
+            );
+            let result = check(&source);
+            assert_eq!(result.is_ok(), ty == "int64", "{source}: {result:?}");
+        }
+    }
+    accepted(
+        "let add = f(value: int64): int64 => value + 1\n\nentry main = async f(): void =>\n    let n: int32 = 7\n    let _result = add(n)\n    return void\n",
+    );
+}
+
+#[test]
 fn immediate_callback_borrows_require_the_declared_mode() {
     for (parameter, argument, allowed) in [
         ("ref", "ref n", true),

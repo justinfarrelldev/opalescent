@@ -152,7 +152,8 @@
 - [x] Interim c1062c27 reviewer 71e1174c APPROVE infallible defer registration, callee snapshot, specialization and pre-join cold retirement (before multi-result extension).
 - [x] c1062c27 47f4e7c5 APPROVE with notes on infallible cleanup shields, joined failures and provisional success/error ownership.
 - [ ] Extend assertion displacement coverage to explicit error construction and guard-wrapper returns where accepted by source grammar.
-- [ ] c1062c27 06662323 BLOCK: exclude terminating paths from loop header equations without losing post-break assignments. f53dde09 BLOCK: exact borrow storage widths, synchronous immediate result inference, borrowed callback aliases and implicit return escape checks.
+- [ ] c1062c27 06662323 BLOCK: exclude terminating paths from loop header equations without losing post-break assignments. f53dde09 BLOCK: synchronous immediate result inference, borrowed callback aliases and implicit return escape checks.
+- [x] f53dde09 exact borrowed storage types: red `int32` accepted as `ref int64`. Pass the actual pointee to unification without value coercion. Both modes now reject different widths and signedness while ordinary by-value widening remains valid. 18 borrow tests passed.
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
