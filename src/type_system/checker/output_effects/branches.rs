@@ -1,6 +1,7 @@
 //! Binding facts at control-flow edges. A successor can never recover the
 //! original outgoing state from the last statement visited by the checker.
-use super::{BTreeMap, Edge, TypeChecker};
+use super::super::operation_flow::AMBIGUOUS;
+use super::{BTreeMap, BTreeSet, Edge, Graph, TypeChecker};
 use crate::ast::Stmt;
 use crate::type_system::{async_types, types::CoreType};
 
@@ -12,6 +13,31 @@ pub(in crate::type_system::checker) struct State {
     aliases: BTreeMap<usize, Edge>,
     /// Known or ambiguous label orders.
     labels: BTreeMap<usize, Vec<String>>,
+}
+
+impl Graph {
+    /// A break snapshot predates the fixed point. Follow only the symbolic
+    /// headers it actually read; a definite replacement has its own source.
+    fn ambiguous_header(&self, edge: &Edge, site: usize, ambiguous: &BTreeSet<usize>) -> bool {
+        if ambiguous.is_empty() {
+            return false;
+        }
+        let mut pending = vec![edge];
+        let mut seen = BTreeSet::new();
+        while let Some(next) = pending.pop() {
+            match *next {
+                Edge::Header(header, slot) if seen.insert((header, slot)) => {
+                    if header == site && ambiguous.contains(&slot) {
+                        return true;
+                    }
+                    pending.extend(self.backedges.get(&(header, slot)));
+                }
+                Edge::Alternatives(ref options) => pending.extend(options),
+                _ => {}
+            }
+        }
+        false
+    }
 }
 
 impl TypeChecker {
@@ -117,9 +143,31 @@ impl TypeChecker {
     /// supplies the post-loop state, not the symbolic header.
     pub(in crate::type_system::checker) fn merge_loop_exits(
         &mut self,
-        breaks: Vec<State>,
+        mut breaks: Vec<State>,
         unconditional: bool,
+        site: usize,
     ) {
+        let ambiguous = self
+            .context
+            .operations
+            .labels
+            .iter()
+            .filter_map(|(&slot, names)| {
+                names
+                    .first()
+                    .is_some_and(|name| name == AMBIGUOUS)
+                    .then_some(slot)
+            })
+            .collect();
+        for state in &mut breaks {
+            for (slot, names) in &mut state.labels {
+                if state.aliases.get(slot).is_some_and(|edge| {
+                    self.context.output.ambiguous_header(edge, site, &ambiguous)
+                }) {
+                    *names = vec![AMBIGUOUS.to_owned()];
+                }
+            }
+        }
         let mut exits = breaks.into_iter();
         if unconditional {
             if let Some(first) = exits.next() {

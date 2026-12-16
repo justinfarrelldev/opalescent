@@ -163,7 +163,7 @@ impl TypeChecker {
                 ));
             }
         }
-        self.merge_loop_exits(breaks, unbounded.is_some());
+        self.merge_loop_exits(breaks, unbounded.is_some(), site);
         if let Some(span) = unbounded.filter(|_| !exited) {
             self.check_async_progress(before, span);
         }

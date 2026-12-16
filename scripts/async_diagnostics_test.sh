@@ -56,6 +56,7 @@ reject label-handler build "expected label 'first'"
 reject blocking-destructure-loop build 'main -> display -> print' 'print_async'
 reject label-destructure-loop build 'ambiguous awaited result labels across a loop backedge'
 reject label-iteration build 'ambiguous awaited result labels'
+reject label-after-break build 'ambiguous awaited result labels'
 reject label-continue build 'ambiguous awaited result labels'
 reject poll-move test 'polling retry'
 reject array-ref build 'array callbacks require owned parameters' 'by-value callback'

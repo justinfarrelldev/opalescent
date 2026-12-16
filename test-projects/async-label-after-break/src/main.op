@@ -1,0 +1,20 @@
+let original = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+let replacement = async f(): left: int64, right: int64 =>
+    return left: 3, right: 4
+
+##
+  Description: A break can observe a callback assigned by an earlier continue.
+##
+entry main = async f(): void =>
+    let mutable selected = original
+    let mutable turn: int64 = 0
+    loop =>
+        if turn is 0:
+            selected = replacement
+            turn = 1
+            continue
+        break
+    let first: a, second: b = await selected()
+    return void

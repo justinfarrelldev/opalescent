@@ -33,6 +33,17 @@ fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
 }
 
 #[test]
+fn break_labels_distinguish_header_reads_from_definite_writes() {
+    let source = include_str!("../../../test-projects/async-label-after-break/src/main.op");
+    let error = check(source).expect_err("a continue changed the producer");
+    assert!(error.contains("ambiguous awaited result labels"), "{error}");
+    accepted(&source.replace(
+        "        break",
+        "        selected = original\n        break",
+    ));
+}
+
+#[test]
 fn aliases_cannot_erase_borrowed_callback_modes() {
     for source_value in [
         "increment",
@@ -214,6 +225,10 @@ fn projected_callback_requires_the_factory_revision_only_when_invoked() {
         for (call, invokes_factory_result) in [
             ("", false),
             ("    invoke()\n", true),
+            (
+                "    let mutable selected = silent\n    let mutable turn: int64 = 0\n    loop =>\n        if turn is 0:\n            selected = invoke\n            turn = 1\n            continue\n        break\n    selected()\n",
+                true,
+            ),
             (
                 "    let mutable selected = silent\n    let safe, action = loop =>\n        let previous = selected\n        selected = invoke\n        break safe: previous, action: selected\n    safe()\n",
                 false,
