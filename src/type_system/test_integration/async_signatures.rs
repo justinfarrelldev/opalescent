@@ -237,6 +237,28 @@ fn array_mapper_receives_the_element_not_itself() {
 }
 
 #[test]
+fn callback_arguments_observe_only_preceding_writes() {
+    let source = include_str!("../../../test-projects/async-blocking-later-argument/src/main.op");
+    let error = check(source).err().unwrap_or_default();
+    assert!(error.contains("display -> print"), "{error}");
+    accepted(
+        &source
+            .replace("render = display", "render = silent")
+            .replace("mutable render = silent", "mutable render = display"),
+    );
+    let reversed = source
+        .replace(
+            "enabled: boolean, callback: f(string): void",
+            "callback: f(string): void, enabled: boolean",
+        )
+        .replace(
+            "replace(mutable ref render), render",
+            "render, replace(mutable ref render)",
+        );
+    accepted(&reversed);
+}
+
+#[test]
 fn push_observes_the_receiver_after_argument_writebacks() {
     let source = include_str!("../../../test-projects/async-blocking-push-reset/src/main.op");
     let error = check(source).err().unwrap_or_default();

@@ -367,7 +367,9 @@ impl TypeChecker {
                 let checked_integers = matches!(*callee, Expr::Identifier { ref name, .. }
                     if self.module_resolver.standard_export(&self.current_module_path, name)
                         .and_then(crate::standard_helpers::lookup).is_some());
+                let mut inputs = super::output_effects::CallInputs::default();
                 for (index, arg_expr) in args.iter().enumerate() {
+                    self.snapshot_input(&mut inputs, index, arg_expr);
                     let param_type = instantiated_parameters[index].clone();
                     let arg_type = self.type_check_call_argument_for_param(
                         callee,
@@ -492,7 +494,7 @@ impl TypeChecker {
                 // Later argument expressions can rebind a previously seen
                 // borrow target. Check again after modeling those effects.
                 self.validate_call_borrows(args)?;
-                self.finish_output_call(callee, args);
+                self.finish_output_call(callee, args, inputs);
                 for argument in args {
                     if let Expr::BorrowArgument {
                         ref target,

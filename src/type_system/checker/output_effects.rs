@@ -97,6 +97,10 @@ enum Edge {
 /// Function-valued arguments keyed by parameter index.
 type Arguments = BTreeMap<usize, Edge>;
 
+/// Per-call snapshots, isolated from recursively checked operands.
+#[derive(Default)]
+pub(super) struct CallInputs(Arguments);
+
 impl Edge {
     /// Keep recursive substitutions finite even when a parameter itself
     /// resolves to multiple branch alternatives.
@@ -680,10 +684,38 @@ impl TypeChecker {
         }
     }
 
+    /// Capture each operand before evaluating the next: a later argument can
+    /// replace a binding, but cannot retroactively change an earlier value.
+    pub(super) fn snapshot_input(&self, inputs: &mut CallInputs, index: usize, expr: &Expr) {
+        if let Some(edge) = self.output_argument(expr) {
+            inputs.0.insert(index, edge);
+        }
+    }
+
     /// Operands may themselves mutate the receiver. Apply the outer call's
     /// writes only after every nested call has returned.
-    pub(super) fn finish_output_call(&mut self, callee: &Expr, args: &[Expr]) {
-        self.record_push(callee);
+    pub(super) fn finish_output_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        CallInputs(mut actuals): CallInputs,
+    ) {
+        let site = callee.node_id().0;
+        if let Some(callback) = self.intrinsic_callback(callee, &mut actuals) {
+            if let Some(owner) = self.symbol_table.current_function_span() {
+                self.context
+                    .output
+                    .calls
+                    .entry(owner.start.offset)
+                    .or_default()
+                    .insert(site, (callback, callee.span()));
+            }
+        }
+        self.record_push(callee, &actuals);
+        // Even ownerless module initializers need factory substitutions.
+        if !actuals.is_empty() {
+            self.context.output.arguments.insert(site, actuals);
+        }
         self.apply_writebacks(callee, args);
     }
 
@@ -696,17 +728,6 @@ impl TypeChecker {
     ) -> Result<(), TypeError> {
         let span = callee.span();
         let site = callee.node_id().0;
-        let mut actuals: Arguments = args
-            .iter()
-            .enumerate()
-            .filter_map(|(i, arg)| self.output_argument(arg).map(|edge| (i, edge)))
-            .collect();
-        let callback = self.intrinsic_callback(callee, &mut actuals);
-        // Module initializers have no caller body, but the result projection
-        // still requires the concrete inputs to this factory.
-        if !actuals.is_empty() {
-            self.context.output.arguments.insert(site, actuals);
-        }
         let Some(owner) = self.symbol_table.current_function_span() else {
             return Ok(());
         };
@@ -719,14 +740,6 @@ impl TypeChecker {
         let graph = &mut self.context.output;
         if self.context.is_async {
             graph.roots.insert(id);
-        }
-        if let Some(callback) = callback {
-            graph
-                .calls
-                .entry(id)
-                .or_default()
-                .insert(site, (callback, span));
-            return Ok(());
         }
         let Some(key) = Self::output_name(callee) else {
             if let Some(edge) = indirect {

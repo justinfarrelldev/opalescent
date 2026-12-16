@@ -96,6 +96,7 @@
 - [x] `println_async` control/long-string parity red: raw newline and 312 bytes versus escaped newline and bounded marked line. Reuse the synchronous formatter only, retain checked packet admission and full writes. Keep generic `print_async(string)` uncapped like `puts`, including numeric formatting via the raw path. Independent exact-byte test, six output cases, Windows cross-link and three sanitizer applications passed.
 - [x] At `61fb27de`, all nine local gates passed (87 diagnostics, 12 balanced native workers, 446 cancellation injections and 14 weather scenarios). Review `f7f9634e`: language APPROVE, both ownership reviews failed before verdict, output BLOCK on nested receiver writeback order.
 - [x] Reproduced `choices.push(reset(mutable ref choices, silent, display))` compiling and printing `blocked`. Split effect recording from writeback: evaluate nested calls before updating receiver and mutable arguments. Regression now rejects, the inverse safe replacement passes, 33 signature tests and 88 diagnostics passed after refactor.
+- [x] Related sibling-operand regression: `invoke(replace(mutable ref render), render)` compiled and printed `blocked` at `027df1ab`. Snapshot each callback input in evaluation order. The later read now rejects; replacing with a safe value and reading before the write both pass. After refactoring push to consume those snapshots directly, 34 signature tests and 89 diagnostics passed.
 - [ ] Obtain renewed Phase 1 output and Perceus sign-offs.
 
 ## 2. Structured lifetimes
