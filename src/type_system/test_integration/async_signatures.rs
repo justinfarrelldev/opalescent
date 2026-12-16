@@ -123,6 +123,23 @@ fn blocking_console_instantiates_only_executed_callbacks() {
 }
 
 #[test]
+fn callback_reads_are_not_invocations_or_whole_array_replacements() {
+    let array = include_str!("../../../test-projects/async-blocking-at-write/src/main.op");
+    accepted(&array.replace("render('blocked')", "let unused = render"));
+    accepted(&array.replace(
+        "choices[0] = display",
+        "choices[0] = display\n    choices = [silent]",
+    ));
+    let sibling = array
+        .replace("[silent]", "[display, silent]")
+        .replace("choices[0] = display", "choices[1] = silent");
+    let error = check(&sibling).err().unwrap_or_default();
+    assert!(error.contains("main -> display -> print"), "{error}");
+    let borrowed = include_str!("../../../test-projects/async-blocking-ref/src/main.op");
+    accepted(&borrowed.replace("    render('blocked')\n", ""));
+}
+
+#[test]
 fn blocking_callback_captures_and_alternatives() {
     let captured = include_str!("../../../test-projects/async-blocking-capture/src/main.op");
     let captured_error = check(captured).err().unwrap_or_default();

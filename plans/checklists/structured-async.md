@@ -4,6 +4,8 @@
 
 ## Phase 1 review follow-up after integration speedup
 
+- [x] Baseline accepted blocking calls through `.at`, an indexed replacement and a `ref` callback. Preserve receiver and borrow provenance, union possible array members on indexed writes, replace on definite whole-array assignment. Share intrinsic member lookup with higher-order array methods. Positive controls for unused callbacks and negative sibling retention: 26 async signature tests and 79 expected diagnostics passed. Mutable-ref writeback is separate.
+
 - [x] Native synchronous `expect eventually` reached from async: baseline exceeded a four-second watchdog on a ten-second wait. Record a synchronous helper effect and suggest moving the assertion or awaiting an async helper. Refactored indirect-call advice; 76 expected diagnostics and 11 sanitizer/counter-balanced workers including direct virtual retry passed.
 
 - [x] Blocking system and PTY calls: baseline built the aliased system wait and passed the native scenario containing an async helper calling `terminal_process_stop`. Resolve scheduler exports separately from root intrinsics, including `standard.system` and `standard.testing`; trace blocking launch, send and stop calls. Consolidated origin lookup, 75 expected diagnostics passed including both full helper chains.

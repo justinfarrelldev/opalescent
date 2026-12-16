@@ -1,0 +1,16 @@
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+let silent = f(message: string): void =>
+    return void
+
+##
+  Description: A newly assigned array member can block when selected.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    let mutable choices = [silent]
+    choices[0] = display
+    let render = propagate choices.at(0)
+    render('blocked')
+    return void

@@ -1,0 +1,12 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: Array lookup preserves the effect of invoking its element.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    let choices = [display]
+    let render = propagate choices.at(0)
+    render('blocked')
+    return void

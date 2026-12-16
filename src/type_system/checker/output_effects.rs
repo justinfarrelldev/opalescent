@@ -455,7 +455,7 @@ impl TypeChecker {
                 .filter_map(|item| self.output_argument(item));
             return Some(Edge::alternatives(options));
         }
-        if let Expr::Index { object, .. } = expr {
+        if let Expr::Index { object, .. } | Expr::BorrowArgument { target: object, .. } = expr {
             return self.output_argument(object);
         }
         if let Expr::Lambda { span, .. } = *expr {
@@ -472,6 +472,9 @@ impl TypeChecker {
             return self.output_argument(expr);
         }
         if let Expr::Call { callee, args, .. } = expr {
+            if let Some((receiver, "at")) = self.intrinsic_member(callee) {
+                return self.output_argument(receiver);
+            }
             if matches!(
                 self.consumer(callee),
                 Some((_, crate::type_system::async_types::Consumer::Timeout))
@@ -608,10 +611,13 @@ impl TypeChecker {
             .insert(binding.span.start.offset, initial);
     }
 
-    /// A definite assignment replaces the old value. Only real control-flow
-    /// joins and loop headers union alternatives.
+    /// A definite whole-binding assignment replaces the previous value.
     pub(super) fn record_output_assignment(&mut self, target: &Expr, value: &Expr) {
-        let Expr::Identifier { name, .. } = target else {
+        let mut root = target;
+        while let Expr::Index { object, .. } = root {
+            root = object;
+        }
+        let Expr::Identifier { name, .. } = root else {
             return;
         };
         let Some(binding) = self
@@ -621,28 +627,38 @@ impl TypeChecker {
         else {
             return;
         };
-        let edge = self
-            .output_argument(value)
-            .unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()));
+        // An indexed write replaces one element, not the whole array. Other
+        // indices may still contain any of the earlier callable values.
+        let replacement = self.output_argument(value);
+        let edge = if matches!(target, Expr::Index { .. }) {
+            Edge::alternatives(self.output_argument(root).into_iter().chain(replacement))
+        } else {
+            replacement.unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()))
+        };
         self.context.output.aliases.insert(binding, edge);
     }
 
     /// Array methods are resolved against `[t]`, not the receiver spelling.
     /// A real imported function with the same name has its own summary.
-    fn intrinsic_callback(&self, callee: &Expr, actuals: &Arguments) -> Option<Edge> {
-        let Expr::Member { member, .. } = callee else {
+    fn intrinsic_member<'ast>(&self, callee: &'ast Expr) -> Option<(&'ast Expr, &'ast str)> {
+        let Expr::Member { object, member, .. } = callee else {
             return None;
-        };
-        let index = match member.as_str() {
-            "map" | "filter" => 0,
-            "reduce" => 1,
-            _ => return None,
         };
         if Self::output_name(callee)
             .is_some_and(|key| self.symbol_table.lookup(key.as_ref()).is_some())
         {
             return None;
         }
+        Some((object, member))
+    }
+
+    /// The element lookup itself never invokes the returned callable.
+    fn intrinsic_callback(&self, callee: &Expr, actuals: &Arguments) -> Option<Edge> {
+        let index = match self.intrinsic_member(callee)?.1 {
+            "map" | "filter" => 0,
+            "reduce" => 1,
+            _ => return None,
+        };
         actuals.get(&index).cloned()
     }
 

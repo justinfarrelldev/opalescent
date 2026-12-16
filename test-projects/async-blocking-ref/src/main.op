@@ -1,0 +1,15 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let invoke = f(ref render: f(string): void): void =>
+    render('blocked')
+    return void
+
+##
+  Description: Borrowing a callback does not erase its effect.
+##
+entry main = async f(): void =>
+    let mutable selected = display
+    invoke(ref selected)
+    return void

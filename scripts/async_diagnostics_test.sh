@@ -36,6 +36,9 @@ reject native-pty test 'finish -> close -> terminal_process_stop' 'outside the s
 reject native-poll-helper test 'poll -> expect eventually' 'make the polling helper async'
 reject blocking-generic-assign build 'display -> print' 'print_async'
 reject blocking-for build 'display -> print' 'print_async'
+reject blocking-at build 'main -> display -> print' 'print_async'
+reject blocking-at-write build 'main -> display -> print' 'print_async'
+reject blocking-ref build 'main -> invoke -> display -> print' 'print_async'
 reject blocking-handler build 'main -> display -> print' 'print_async'
 reject label-handler build "expected label 'first'"
 reject blocking-destructure-loop build 'main -> display -> print' 'print_async'
