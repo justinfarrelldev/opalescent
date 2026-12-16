@@ -13,7 +13,37 @@ let send = async f(): string =>
     label = 'changed {7}'
     return 'reply {label}'
 
+let nested = async f(): void =>
+    defer await finish('saved {42}')
+    if true:
+        defer await finish('saved {42}')
+    expect 'continued' to be 'stopped'
+    return void
+
+let staged = async f(): string =>
+    let value, suffix = loop =>
+        defer await finish('saved {42}')
+        break value: 'staged {42}', suffix: 'next {1}'
+    expect 'continued' to be 'stopped'
+    return '{value} {suffix}'
+
 scenario cleanup before publication:
+    it should retire a staged break result when cleanup observes stop:
+        async f(): void =>
+            guard await timeout(staged(), 5) into _reply else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void
+
+    it should deliver pending stop before ordinary code resumes:
+        async f(): void =>
+            guard await timeout(nested(), 5) else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void
+
     it should observe expiry during a shielded cleanup and dispose the result:
         async f(): void =>
             guard await timeout(send(), 5) into reply else err =>

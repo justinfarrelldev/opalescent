@@ -47,6 +47,41 @@ fn capture<'ctx>(
 }
 
 impl<'ctx> CodegenEnv<'ctx> {
+    /// Does the exiting prefix invoke any user cleanup?
+    pub(in crate::codegen) fn has_deferred_since(&self, depth: usize) -> bool {
+        self.scope_stack
+            .iter()
+            .skip(depth)
+            .any(|frame| !frame.deferred.is_empty())
+    }
+
+    /// A break's destinations are initialized but not yet visible in the
+    /// outer scope. Give them temporary lexical identities on this edge only.
+    pub(in crate::codegen) fn cleanup_staged_break(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        depth: usize,
+        staged: Vec<VariableBinding<'ctx>>,
+    ) -> Result<(), CodegenError> {
+        let mut owners = OwnershipFrame::default();
+        for binding in staged {
+            let name = self.next_name("break.staged");
+            owners.bindings.push((name.clone(), Some(binding.alloca)));
+            self.variables.insert(name, binding);
+        }
+        self.scope_stack.insert(depth, owners);
+        let result = super::cleanup_scopes_to_depth_preserving_codegen_env(
+            cg,
+            self,
+            depth.saturating_add(1),
+            &[],
+        );
+        for (name, _) in self.scope_stack.remove(depth).bindings {
+            self.variables.remove(&name);
+        }
+        result
+    }
+
     /// Capture call operands without executing the call itself.
     pub(in crate::codegen) fn register_defer(
         &mut self,

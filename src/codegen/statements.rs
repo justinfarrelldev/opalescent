@@ -452,19 +452,23 @@ fn codegen_break_statement<'context>(
         .current_loop()
         .cloned()
         .ok_or_else(|| CodegenError::new(String::from("break used outside of loop body")))?;
-    store_break_values_into_slots(
+    let staged = store_break_values_into_slots(
         codegen_context,
         env,
         values,
         loop_context.break_slots.as_slice(),
         loop_context.break_labels.as_slice(),
     )?;
-    cleanup_scopes_to_depth_preserving_codegen_env(
-        codegen_context,
-        env,
-        loop_context.scope_depth,
-        &[],
-    )?;
+    if !staged.is_empty() && env.has_deferred_since(loop_context.scope_depth) {
+        env.cleanup_staged_break(codegen_context, loop_context.scope_depth, staged)?;
+    } else {
+        cleanup_scopes_to_depth_preserving_codegen_env(
+            codegen_context,
+            env,
+            loop_context.scope_depth,
+            &[],
+        )?;
+    }
     let _branch = codegen_context
         .builder
         .build_unconditional_branch(loop_context.break_target)?;
@@ -514,9 +518,9 @@ fn store_break_values_into_slots<'context>(
     values: &[LabeledValue],
     break_slots: &[inkwell::values::PointerValue<'context>],
     break_labels: &[String],
-) -> Result<(), CodegenError> {
+) -> Result<Vec<VariableBinding<'context>>, CodegenError> {
     if break_slots.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     // Each result needs an independent share. Keep previous results rooted
@@ -541,11 +545,20 @@ fn store_break_values_into_slots<'context>(
     // The destination slots belong to the enclosing scope only after the
     // entire operand prefix has succeeded. Every break must publish the same
     // identities before joining the continuation after the loop.
+    let mut staged = Vec::with_capacity(results.len());
     for (slot, result, ty) in results {
         let store = codegen_context.builder.build_store(slot, result)?;
         super::suspension::ownership::publish(codegen_context, &ty, store)?;
+        staged.push(VariableBinding {
+            alloca: slot,
+            core_type: ty,
+            length: None,
+            capacity: None,
+            is_mutable: false,
+        });
     }
-    env.finish_construction(codegen_context)
+    env.finish_construction(codegen_context)?;
+    Ok(staged)
 }
 
 fn infer_loop_break_binding_type<'context>(

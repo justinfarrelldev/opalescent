@@ -478,12 +478,19 @@ impl<'context> CodegenEnv<'context> {
         target_depth: usize,
         transferred_names: &[String],
     ) -> Result<(), CodegenError> {
+        // A nonterminal cleanup may have suspended with a pending stop.
+        // Retire the entire exiting prefix before polling the remaining one.
+        let resume = target_depth != 0 && self.has_deferred_since(target_depth);
         self.cleanup_scopes_to_depth_with_error_slot(
             codegen_context,
             target_depth,
             transferred_names,
             None,
-        )
+        )?;
+        if resume {
+            super::suspension::loop_checkpoint(codegen_context, self)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn cleanup_scopes_to_depth_with_error_slot(
