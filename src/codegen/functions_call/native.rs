@@ -181,14 +181,14 @@ fn unwrap<'ctx>(
     result: StructValue<'ctx>,
     cleanup_records: &[CallArgCleanupRecord],
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    for record in cleanup_records {
+        if record.disposition == CallArgCleanupDisposition::Transferred {
+            env.commit_call_transfer(codegen, &record.binding_name)?;
+        }
+    }
     let branch = callee.branch_after_call(codegen, result)?;
     codegen.builder.position_at_end(branch.aborted);
-    let transferred: Vec<_> = cleanup_records
-        .iter()
-        .filter(|record| record.disposition == CallArgCleanupDisposition::Transferred)
-        .map(|record| record.binding_name.clone())
-        .collect();
-    emit_native_abort(codegen, env, branch.failure_identity, &transferred)?;
+    emit_native_abort(codegen, env, branch.failure_identity, &[])?;
     codegen.builder.position_at_end(branch.completed);
     // An assertion abort already took its own edge. Test cooperative stop
     // before extracting the application field of a placeholder outcome.

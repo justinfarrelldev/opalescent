@@ -41,6 +41,31 @@ impl<'ctx> CodegenEnv<'ctx> {
             })
     }
 
+    /// The callee has taken this operand. Retire the caller registration
+    /// before any outgoing edge (abort, helper stop, or normal completion).
+    pub(in crate::codegen) fn commit_call_transfer(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        name: &str,
+    ) -> Result<(), CodegenError> {
+        let binding = self
+            .variables
+            .remove(name)
+            .ok_or_else(|| CodegenError::new("missing provisional call argument"))?;
+        let frame = self
+            .scope_stack
+            .last_mut()
+            .filter(|frame| frame.operand_frame)
+            .ok_or_else(|| CodegenError::new("call transfer outside operand scope"))?;
+        let index = frame
+            .bindings
+            .iter()
+            .position(|&(ref key, slot)| key == name && slot == Some(binding.alloca))
+            .ok_or_else(|| CodegenError::new("call argument is not in current operand scope"))?;
+        frame.bindings.remove(index);
+        crate::codegen::suspension::ownership::clear(cg, &binding, true)
+    }
+
     /// Temporaries unwind on failure, but lexical declarations made while
     /// evaluating operands belong to the nearest real source scope.
     pub fn enter_operand_scope(&mut self) {

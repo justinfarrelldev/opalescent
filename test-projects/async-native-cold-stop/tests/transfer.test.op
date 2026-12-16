@@ -1,0 +1,20 @@
+import timeout, yield_now, discard_promise from standard.async
+
+let compute = async f(): int64 =>
+    let result = (f(operation: Promise<void>): int64 =>
+        let mutable n: int64 = 0
+        while n < 10:
+            n = n + 1
+        discard_promise(operation)
+        return n
+    )(yield_now())
+    return result
+
+scenario cancellation of a callback holding a transferred operation:
+    it should drop only the callee share on cancellation:
+        async f(): void =>
+            guard await timeout(compute(), 5) into result else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect result to be 10
+            return void
