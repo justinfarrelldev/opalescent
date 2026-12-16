@@ -336,6 +336,11 @@ impl TypeChecker {
                 let handler_type = self.type_check_expr(expr)?;
                 match usage {
                     GuardUsage::Expression => {
+                        self.check_value_escape_in(
+                            expr,
+                            &handler_type,
+                            "escape through a guard fallback",
+                        )?;
                         let fallback_type = if self.types_compatible(success_type, &handler_type) {
                             handler_type
                         } else if let Some(adjusted) =

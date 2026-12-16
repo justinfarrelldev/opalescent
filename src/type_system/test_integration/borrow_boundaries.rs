@@ -1,0 +1,55 @@
+//! Expression boundaries cannot silently convert borrows into owned values.
+use super::{TypeChecker, parse_pipeline};
+
+fn rejected(source: &str, expected: &str) {
+    let errors = TypeChecker::new()
+        .type_check_program(&parse_pipeline(source))
+        .expect_err("borrow cannot cross a by-value boundary");
+    assert!(format!("{errors:?}").contains(expected), "{errors:?}");
+}
+
+#[test]
+fn guard_fallback_cannot_erase_callback_modes() {
+    rejected(
+        "let increment = f(ref n: int64): int64 => n + 1
+let owned = f(n: int64): int64 => n + 1
+
+entry main = async f(): void =>
+    let callbacks = [owned]
+    let alias = guard callbacks.at(0) into selected else increment
+    let _answer = alias(7)
+    return void
+",
+        "borrowed parameters",
+    );
+}
+
+#[test]
+fn guard_fallback_cannot_export_a_borrowed_parameter() {
+    rejected(
+        "entry main = async f(): void =>
+    let numbers: int64[] = [1]
+    let n: int64 = 3
+    let fallback = f(ref value: int64): int64 =>
+        let saved = guard numbers.at(9) into selected else value
+        return saved
+    let _answer = fallback(ref n)
+    return void
+",
+        "guard fallback",
+    );
+}
+
+#[test]
+fn function_cast_cannot_erase_callback_modes() {
+    rejected(
+        "let increment = f(ref n: int64): int64 => n + 1
+
+entry main = async f(): void =>
+    let alias = increment as f(int64): int64
+    let _answer = alias(7)
+    return void
+",
+        "InvalidCast",
+    );
+}

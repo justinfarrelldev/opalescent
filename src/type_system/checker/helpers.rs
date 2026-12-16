@@ -544,7 +544,11 @@ pub(super) fn is_safe_cast(from: &CoreType, to: &CoreType) -> bool {
 /// - Signed <-> unsigned conversions
 /// - Float narrowing (float64 -> float32)
 pub(super) fn is_valid_cast(from: &CoreType, to: &CoreType) -> bool {
-    // Identity casts are valid
+    // Structural function equality does not include borrow modes. The
+    // callback ABI has no conversion from address parameters to values.
+    if matches!(*to, CoreType::Function { .. }) {
+        return false;
+    }
     if from == to {
         return true;
     }

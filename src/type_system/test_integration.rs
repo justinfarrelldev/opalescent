@@ -27,6 +27,7 @@ use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::type_system::checker::TypeChecker;
 mod async_signatures;
+mod borrow_boundaries;
 use crate::type_system::errors::TypeError;
 
 /// Inject required doc comments for public/entry functions in inline test sources.

@@ -161,7 +161,8 @@
 - [x] Joined errors precede lexical cleanup: red suppressed index zero was `c` instead of `a`. Consume joined notes into the registered primary before cleanup; final publication cannot append them twice. Native test verifies exact `z` → `a,b,c` order. All 20 worker audits, four report cases and three sanitizer projects passed.
 - [ ] Verify and complete inherited stop reporting, checked nested scope exits and native secondary cleanup failure ownership.
 - [x] db2b11a1 reviewer 36d0350c: `async-label-after-break` incorrectly compiled with an earlier continue changing the callback. Resolve symbolic break sources against closed header ambiguity, retaining definite writes. All 46 signature tests passed, including an explicit continue provider matrix and definite-write control. Re-review pending.
-- [ ] db2b11a1 interim re-review: 7774339d BLOCK for guard fallback escapes, function casts and parenthesized direct borrow calls. Original reported defects confirmed corrected, neither review is approval.
+- [x] 7774339d value boundaries: red guard fallbacks erased borrowing callable modes and allowed a second-class borrow into a saved value; identity casts also erased callable modes. Check fallback escapes and reject unsupported function casts. All three regressions passed among 543 type-system tests (four ignored).
+- [ ] db2b11a1 interim re-review: 7774339d BLOCK for parenthesized direct borrow calls. Original reported defects confirmed corrected, neither review is approval.
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
