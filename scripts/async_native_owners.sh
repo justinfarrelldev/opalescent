@@ -37,7 +37,7 @@ run() {
 run timeout 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
 run start 0 '3 passed'
-run cancel 0 '2 passed'
+run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"
 run closure 0 '3 passed'

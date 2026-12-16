@@ -76,6 +76,7 @@ struct OpalAsyncTask {
     int joining;
     OpalAsyncState state;
     int stop_requested;
+    int activated;
     int cancelled;
     /* Borrow the earliest enclosing alarm. The wrapper joins this entire
      * subtree before retiring its alarm, never the other way around. */
@@ -276,12 +277,19 @@ static void opal_async_free_frame(OpalAsyncTask *task) {
     free(task);
 }
 
-void opal_async_drop_cold(OpalAsyncTask *task) {
-    if (!task) return; /* The slot was moved on this path. */
-    if (task->state != OPAL_COLD || task->waiter || task->child) abort();
+/* Before activation only the capture prefix is initialized. Clear its
+ * registration before destruction, keeping the provider pinned throughout. */
+static void opal_async_drop_prefix(OpalAsyncTask *task) {
+    if (task->activated) abort();
     void (*drop)(void *) = task->drop_captures;
     task->drop_captures = NULL;
     if (drop) drop(task->frame);
+}
+
+void opal_async_drop_cold(OpalAsyncTask *task) {
+    if (!task) return; /* The slot was moved on this path. */
+    if (task->state != OPAL_COLD || task->waiter || task->child) abort();
+    opal_async_drop_prefix(task);
     opal_async_free_frame(task);
 }
 
@@ -402,7 +410,6 @@ static OpalAsyncTask *opal_async_take_ready(OpalAsyncQueue *queue) {
     queue->head = task->next;
     if (!queue->head) queue->tail = NULL;
     task->next = NULL;
-    task->drop_captures = NULL;
     task->state = OPAL_RUNNING;
     return task;
 }
@@ -615,6 +622,21 @@ static void opal_record_turn(OpalAsyncQueue *q, int64_t start) {
 #endif
 }
 
+/* Admission does not transfer captures to lexical owners. Only first
+ * dispatch does. Later turns must resume even under stop so generated
+ * unwind drains all live owners, including provisional operands. */
+static int32_t opal_async_dispatch(OpalAsyncTask *task) {
+    if (!task->activated) {
+        if (task->stop_requested) {
+            opal_async_drop_prefix(task);
+            return OPAL_ASYNC_CANCELLED;
+        }
+        task->activated = 1;
+        task->drop_captures = NULL;
+    }
+    return task->resume(task->frame);
+}
+
 static void opal_async_drain(OpalAsyncQueue *queue) {
     OpalAsyncQueue *previous = opal_running_queue;
     opal_running_queue = queue;
@@ -634,7 +656,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         OpalAsyncTask *saved = opal_current_task;
         opal_current_task = task;
         int64_t start = queue->slow_ms ? opal_turn_now() : 0;
-        int32_t action = task->resume(task->frame);
+        int32_t action = opal_async_dispatch(task);
         if (queue->slow_ms) opal_record_turn(queue, start);
         opal_current_task = saved;
         switch (action) {

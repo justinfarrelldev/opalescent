@@ -42,7 +42,40 @@ static int32_t main_step(void *data) {
         return OPAL_ASYNC_CANCELLED;
     }
 }
+static int drops, resumes;
+static void drop_prefix(void *data) {
+    assert(!*(int *)data);
+    ++drops;
+}
+static int32_t yielding(void *data) {
+    ++resumes;
+    if (!(*(int *)data)++) {
+        opal_async_request_stop(opal_current_task);
+        return OPAL_ASYNC_YIELD;
+    }
+    assert(opal_async_cancel_requested());
+    return OPAL_ASYNC_CANCELLED;
+}
+
+/* A stopped first turn drops only the capture prefix. A stopped subsequent
+ * turn must enter generated unwind even if no captures needed a destructor. */
+static void stop_at_dispatch(int managed, int before_first_turn) {
+    drops = resumes = 0;
+    OpalAsyncTask *job = opal_async_new(sizeof(int), yielding);
+    if (managed) opal_async_set_cold_drop(job, drop_prefix);
+    if (before_first_turn) opal_async_request_stop(job);
+    opal_async_run_virtual(job);
+    assert(job->cancelled && !job->result && !job->drop_captures);
+    assert(drops == (managed && before_first_turn));
+    assert(resumes == (before_first_turn ? 0 : 2));
+    opal_async_release(job);
+}
+
 int main(void) {
+    for (int managed = 0; managed <= 1; ++managed) {
+        stop_at_dispatch(managed, 1);
+        stop_at_dispatch(managed, 0);
+    }
     OpalAsyncQueue queue = {.virtual_time = 1};
     parent = opal_async_new(sizeof(Scope), main_step);
     OpalAsyncTask *peer = opal_async_new(1, stop);

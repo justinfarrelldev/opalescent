@@ -56,7 +56,16 @@
 - [x] Wave `2b05721f`: both BLOCK. Reproduced accepted transitive/offset-colliding imports, forwarded position 1, generic reassignment, array callbacks, process cwd, aliased native factory, continue/iteration labels and native polling retry. `/tmp/opal30b.log`: 68 negative cases green. Linked canonical provider paths, import-site lexical identity, projected forwarding, definite assignments with branch and abrupt-edge joins. Polling now uses a scheduler timer and a checked retry backedge; 10s virtual mismatch formerly hit a 4s watchdog; now an exact assertion failure in 1ms, balanced native worker. Parenthesized variant source is rejected by `parser/affine_syntax.rs` (not an executable double release); codegen also normalizes synthesized parentheses. `/tmp/opal30bmore.log`: unsigned high-bit direct await, variant + cancellation, and timeout pass sanitizers. Imported generic Account alias red ASan UAF, continuation red missing T; canonicalize nested inferred types and specialize nested calls before unifying function components. `/tmp/opal30c.log`: 6 cancellation injections, 11 native worker audits; Cfc 573 passes. Full Rust and strict lint recheck in progress.
 - [ ] Phase 1 multi-reviewer wave and sign-off.
 
+### Phase 1 review 12a089a3 at 46cfda74 — three BLOCK verdicts (weather seam alone approved)
+
+- [ ] Reproduce and resolve guard and destructuring-loop flow, array extraction/mutation, borrowed callbacks, system waits and imported alias labels. Include fallible obligation guidance in Phase 2.
+- [ ] Audit direct variant tests, forwarded array-first packets, cancelled entry teardown, awaited string access and success-only guard extraction.
+- [ ] Check synchronous native polling helpers, testing PTY effects, synchronous println parity, test warning delivery and published scheduler controls.
+- [ ] Request fresh independent sign-offs after fixes and verification.
+
 ## 2. Structured lifetimes
+
+- [x] First dispatch cancellation: native `async-cancel` red entered a stopped child and asserted on `queued 42`; C scope red counted an unexpected resume. Separate activation from admission and share capture-prefix destruction with cold discard. Green: all three native scenarios, C scope matrix (managed/scalar × first/resumed), scheduler, sanitizer `cancel start-drain cancel-prefix timeout`, native balance and output suites.
 
 - [x] Early cold-handle safety gate needed before further execution: old checker accepted double await and discarded yield; path checker now rejects discard, move reuse, repeated await, unmatched branches and consumed backedges. Seven signature tests green; shared branch analysis refactored, 496 type tests passed, 4 ignored (cycle 4 builds 1–3).
 - [x] Phase 2 boundary decisions: deadline addition saturates at the monotonic clock ceiling (never wraps); duration validation precedes child admission and expiry compares `now >= deadline` on the owner. No `timeout(open(...), ...)` loophole: a resource-producing acquisition may occur only as the direct `using` subject. Put the entire scoped helper under the deadline. A bounded mapper acquires a permit **before** constructing work; when full wait for a released permit or cancellation, never buffer extra cold jobs. No capacity release before child cleanup.

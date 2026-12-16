@@ -12,6 +12,14 @@ scenario explicit disposal:
             expect true to be true
             return void
 
+    it should release queued captures without entering the stopped body:
+        async f(): void =>
+            let text = 'queued {42}'
+            let running = start never(text)
+            await cancel_operation(running)
+            expect text to be 'queued 42'
+            return void
+
     it should disarm an admitted timer and join its owner:
         async f(): void errors InvalidDurationError =>
             let running = start independent sleep_ms(60000)
