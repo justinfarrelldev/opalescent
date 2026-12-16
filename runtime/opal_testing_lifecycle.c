@@ -63,7 +63,10 @@ static int invoke(const OpalTestCallback *callback, OpalTestPhase phase,
     int status = 0;
     if (!passed) {
         const OpalTestFailure *failure = opal_test_failure_count() ? opal_test_failure_at(opal_test_failure_count()-1) : NULL;
-        status = failure && failure->kind == OPAL_TEST_FAILURE_APPLICATION_ERROR ? 1 :
+        /* Cleanup diagnostics are appended after the originating assertion.
+         * They do not change the callback's abort channel into application failure. */
+        status = failure && failure->kind == OPAL_TEST_FAILURE_APPLICATION_ERROR &&
+            !failure->parent_failure_id ? OPAL_TEST_CALLBACK_APPLICATION_ERROR :
             (failure && failure->kind != OPAL_TEST_FAILURE_INFRASTRUCTURE ? 2 : 3);
     }
     if (callback_observer) callback_observer(1, callback, phase, world, status, passed,

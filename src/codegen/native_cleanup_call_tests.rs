@@ -26,11 +26,16 @@ fn native_abort_runs_declared_lexical_cleanup_and_retains_primary_failure() {
         &driver,
         r#"
 #include "opal_testing_runtime.h"
-static int cleanup_count;
+static int cleanup_count, released_after_copy;
+static char cleanup_error[] = "CleanupError";
+void opal_string_release(char *value) {
+    if (value == cleanup_error && opal_test_failure_count() == 2) ++released_after_copy;
+    value[0] = '!';
+}
 const char *__opal_using_cleanup_fixture(void *resource) {
     (void)resource;
     ++cleanup_count;
-    return "CleanupError";
+    return cleanup_error;
 }
 int run_fixture(void);
 int main(void) {
@@ -42,6 +47,7 @@ int main(void) {
     const OpalTestFailure *second = opal_test_failure_at(1);
     if (first->kind != OPAL_TEST_FAILURE_ASSERTION) return 4;
     if (second->kind != OPAL_TEST_FAILURE_APPLICATION_ERROR) return 5;
+    if (released_after_copy != 1 || second->message[0] != 'C') return 7;
     if (second->primary_failure_id != first->id || second->parent_failure_id != first->id) return 6;
     opal_test_attempt_end();
     return 0;

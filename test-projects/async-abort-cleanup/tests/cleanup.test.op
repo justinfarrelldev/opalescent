@@ -1,0 +1,18 @@
+import string_to_int64 from standard
+import yield_now from standard.async
+
+let close = async f(text: string): void errors ParseError =>
+    await yield_now()
+    let _n = propagate string_to_int64(text)
+    return void
+
+let work = async f(): void errors ParseError =>
+    defer propagate await close('cleanup')
+    expect 'original' to be 'deliberate failure'
+    return void
+
+scenario failing cleanup during an assertion:
+    it should preserve the originating assertion:
+        async f(): void errors ParseError =>
+            propagate await work()
+            return void

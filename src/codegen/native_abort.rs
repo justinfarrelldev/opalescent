@@ -31,12 +31,17 @@ pub fn emit_native_abort<'context>(
     if env.shielded_cleanup {
         super::suspension::shield(codegen, false)?;
     }
-    let has_cleanup_errors = env
-        .using_cleanup_obligations
-        .iter()
-        .any(|obligation| !obligation.consumed);
-    let cleanup_error =
-        cleanup_return_scopes_preserving_codegen_env_with_error(codegen, env, transferred)?;
+    let checked = env.has_checked_cleanup(0);
+    let has_cleanup_errors = checked
+        || env
+            .using_cleanup_obligations
+            .iter()
+            .any(|obligation| !obligation.consumed);
+    let cleanup_error = if checked {
+        env.checked_return(codegen, transferred, None)?
+    } else {
+        cleanup_return_scopes_preserving_codegen_env_with_error(codegen, env, transferred)?
+    };
     if has_cleanup_errors {
         record_secondary_cleanup_error(codegen, failure, cleanup_error)?;
     }
@@ -119,6 +124,8 @@ fn record_secondary_cleanup_error<'context>(
     codegen
         .builder
         .build_call(record, &[failure.into(), error.into()], "")?;
+    // The worker copies its diagnostic; it never takes the lexical share.
+    super::string_ownership::emit_string_release_pointer(codegen, error, "cleanup.secondary")?;
     codegen.builder.build_unconditional_branch(continuation)?;
     codegen.builder.position_at_end(continuation);
     Ok(())
