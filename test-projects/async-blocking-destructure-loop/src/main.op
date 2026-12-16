@@ -1,0 +1,20 @@
+let silent = f(text: string): void =>
+    return void
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: Check callback assignments returning to a destructuring loop header.
+##
+entry main = async f(): void =>
+    let mutable selected = silent
+    let mutable turn: int64 = 0
+    let first, second = loop =>
+        selected('blocked')
+        if turn is 1:
+            break first: 1, second: 2
+        selected = display
+        turn = turn + 1
+    return void

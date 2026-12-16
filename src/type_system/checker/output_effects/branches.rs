@@ -1,6 +1,7 @@
 //! Binding facts at control-flow edges. A successor can never recover the
 //! original outgoing state from the last statement visited by the checker.
 use super::{BTreeMap, Edge, TypeChecker};
+use crate::ast::Stmt;
 use crate::type_system::{async_types, types::CoreType};
 
 /// These two tables refer to the same lexical declaration offsets. Keep the
@@ -21,6 +22,41 @@ impl TypeChecker {
             CoreType::Function { .. } | CoreType::Variable(_) => true,
             CoreType::Array(ref element) => Self::carries_callable(element),
             _ => async_types::outcome(ty).is_some(),
+        }
+    }
+
+    /// Abrupt transfers still contribute their own calls and loop jumps, but
+    /// their assignments cannot reach a subsequent normal use.
+    pub(in crate::type_system::checker) fn branch_exits(stmt: &Stmt) -> bool {
+        match *stmt {
+            Stmt::Return { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::PropagateGuardError { .. } => true,
+            Stmt::Block { ref statements, .. } => statements.iter().any(Self::branch_exits),
+            Stmt::If {
+                ref then_branch,
+                ref else_branch,
+                ..
+            } => {
+                Self::branch_exits(then_branch)
+                    && else_branch.as_deref().is_some_and(Self::branch_exits)
+            }
+            _ => false,
+        }
+    }
+
+    /// At a guard the saved edge is success. At an if it is the then arm.
+    pub(in crate::type_system::checker) fn merge_continuing_bindings(
+        &mut self,
+        saved: State,
+        saved_exits: bool,
+        current_exits: bool,
+    ) {
+        if current_exits {
+            self.swap_bindings(saved);
+        } else if !saved_exits {
+            self.join_bindings(saved);
         }
     }
 

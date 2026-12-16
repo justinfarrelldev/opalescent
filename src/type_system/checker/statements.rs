@@ -129,7 +129,8 @@ impl TypeChecker {
                         checker.type_check_stmt_with_return(else_branch_stmt, expected_return)
                     })?;
                 }
-                self.join_bindings(taken);
+                let exits = else_branch.as_deref().is_some_and(Self::branch_exits);
+                self.merge_continuing_bindings(taken, Self::branch_exits(then_branch), exits);
                 Ok(())
             }
             Stmt::For {
@@ -444,9 +445,10 @@ impl TypeChecker {
         if let Expr::Loop { ref body, .. } = *initializer {
             self.forget_rc_origins_at_backedge();
             self.context.loop_break_type_stack.push(None);
-            self.type_check_stmt_with_return(body.as_ref(), None)?;
-            let return_types = self.infer_loop_break_types(body.as_ref(), span)?;
+            let result = self.check_loop_progress(body, None, Some(initializer.span()));
+            let return_types = result.and_then(|()| self.infer_loop_break_types(body, span));
             self.context.loop_break_type_stack.pop();
+            let return_types = return_types?;
             self.validate_destructure_bindings(
                 bindings,
                 return_types.as_slice(),

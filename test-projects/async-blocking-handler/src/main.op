@@ -1,0 +1,19 @@
+import sleep_ms from standard.async
+
+let silent = f(text: string): void =>
+    return void
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: An error-only assignment cannot replace the success target.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let mutable selected = display
+    guard await sleep_ms(0) else err =>
+        selected = silent
+        propagate err
+    selected('blocked')
+    return void

@@ -59,23 +59,6 @@ struct GuardElseScopeRequest<'types, 'branch, 'binding, 'expected> {
     expected_return: Option<&'expected [CoreType]>,
 }
 
-/// A statement guard cannot continue with an uninitialized strong result.
-fn weak_failure_exits(stmt: &Stmt) -> bool {
-    match *stmt {
-        Stmt::Return { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => true,
-        Stmt::Block { ref statements, .. } => statements.iter().any(weak_failure_exits),
-        Stmt::If {
-            ref then_branch,
-            ref else_branch,
-            ..
-        } => {
-            weak_failure_exits(then_branch)
-                && else_branch.as_deref().is_some_and(weak_failure_exits)
-        }
-        _ => false,
-    }
-}
-
 impl TypeChecker {
     /// Type-check a `guard` expression.
     ///
@@ -275,8 +258,10 @@ impl TypeChecker {
                 });
         }
 
+        let success = self.binding_state();
+        let exits = Self::branch_exits(else_branch);
         let else_result = if weak_upgrade && usage == GuardUsage::Statement {
-            if weak_failure_exits(else_branch) {
+            if exits {
                 self.type_check_stmt_with_return(else_branch, expected_return)
                     .map(|()| GuardElseOutcome::ControlFlow)
             } else {
@@ -323,7 +308,7 @@ impl TypeChecker {
         );
         self.context.guard_else_depth = self.context.guard_else_depth.saturating_sub(1);
         self.symbol_table.exit_scope();
-
+        self.merge_continuing_bindings(success, false, exits);
         else_result
     }
 

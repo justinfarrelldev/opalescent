@@ -1,0 +1,29 @@
+import sleep_ms from standard.async
+import exit_process from process
+
+let original = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+let alternate = async f(): left: int64, right: int64 =>
+    return left: 3, right: 4
+
+let check = async f(stop: boolean): void errors InvalidDurationError =>
+    let mutable selected = original
+    if stop:
+        selected = alternate
+        return void
+    guard await sleep_ms(0) else err =>
+        selected = alternate
+        propagate err
+    let first: a, second: b = await selected()
+    if a is not 1 or b is not 2:
+        exit_process(1)
+    return void
+
+##
+  Description: Only continuing branches determine the awaited label order.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    propagate await check(true)
+    propagate await check(false)
+    return void

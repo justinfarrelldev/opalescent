@@ -58,7 +58,8 @@
 
 ### Phase 1 review 12a089a3 at 46cfda74 — three BLOCK verdicts (weather seam alone approved)
 
-- [ ] Reproduce and resolve guard and destructuring-loop flow, array extraction/mutation, borrowed callbacks, system waits and imported alias labels. Include fallible obligation guidance in Phase 2.
+- [x] Guard/loop bindings: both handler and destructuring-loop repro pairs compiled incorrectly; positive `branch-labels` hit false ambiguity on a returning arm. Merge only continuing guard and conditional edges; use loop analysis for destructuring. 73 expected diagnostics and `branch-labels`, `break-owners` sanitizer runs green.
+- [ ] Resolve array extraction/mutation, borrowed callbacks, system waits and imported alias labels. Include fallible obligation guidance in Phase 2.
 - [x] `async-variant` repeated direct tag comparisons leaked two sums and two arrays (RC kinds 12 and 2). Hold the subject until the scalar tag is loaded. Green after extraction of `read_variant_tag`: ASan/UBSan, RC audit, all three injected cancellations.
 - [x] Cancelled `async-cold-argument` leaked one wrapper-owned array and missed module teardown (two independent red audits). Branch on the root tag before accessing a result; explicit argv ownership metadata distinguishes the borrowed legacy ABI. Green: exactly one teardown before activation and after suspension, 14 injected stops across `cold-argument`, `variant`, `start-drain`, `late-stop`, plus both native callback and World cancellation runs.
 - [x] Guard payload reads: `async_guard` red found both extractions in `completed.live` / `resume.live19` before the sentinel branch. Share `guard_payload` on success edges only; only zeroed storage dominates both paths. Green IR check and 14 ASan/UBSan cancellation injections across five guard projects.

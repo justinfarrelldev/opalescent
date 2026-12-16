@@ -1,0 +1,18 @@
+import sleep_ms from standard.async
+
+let original = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+let replacement = async f(): left: int64, right: int64 =>
+    return left: 3, right: 4
+
+##
+  Description: A terminated guard handler cannot rename the success labels.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let mutable selected = original
+    guard await sleep_ms(0) else err =>
+        selected = replacement
+        propagate err
+    let left: a, right: b = await selected()
+    return void

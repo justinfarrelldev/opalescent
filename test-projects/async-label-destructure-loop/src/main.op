@@ -1,0 +1,19 @@
+let original = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+let replacement = async f(): left: int64, right: int64 =>
+    return left: 3, right: 4
+
+##
+  Description: Label reads also depend on backedges of destructuring loops.
+##
+entry main = async f(): void =>
+    let mutable selected = original
+    let mutable turn: int64 = 0
+    let first, second = loop =>
+        let first: a, second: b = await selected()
+        if turn is 1:
+            break first: a, second: b
+        selected = replacement
+        turn = turn + 1
+    return void
