@@ -1,0 +1,13 @@
+scenario immediate callback borrows:
+    it should use the original slot for mutable and readonly arguments:
+        async f(): void =>
+            let mutable n: int64 = 7
+            let before = (f(ref value: int64): int64 => value + 1)(ref n)
+            let after = (f(mutable ref value: int64): int64 =>
+                value = value + 2
+                return value + 1
+            )(mutable ref n)
+            expect before to be 8
+            expect after to be 10
+            expect n to be 9
+            return void

@@ -39,13 +39,17 @@ pub(super) fn redirect<'ctx>(
             ctx.context.struct_type(&[], false).const_zero().into(),
         ));
     }
-    if crate::codegen::native_callable::needs_lifting(ctx) {
-        let mut target = callee;
-        while let Expr::Parenthesized { ref expr, .. } = *target {
-            target = expr;
-        }
-        if matches!(*target, Expr::Lambda { .. }) {
-            return crate::codegen::native_callable::immediate(ctx, env, target, args, expected)
+    let mut literal = callee;
+    while let Expr::Parenthesized { ref expr, .. } = *literal {
+        literal = expr;
+    }
+    if let Expr::Lambda { ref params, .. } = *literal {
+        if crate::codegen::native_callable::needs_lifting(ctx)
+            || params
+                .iter()
+                .any(|p| p.borrow_kind != crate::ast::BorrowKind::Owned)
+        {
+            return crate::codegen::native_callable::immediate(ctx, env, literal, args, expected)
                 .map(Some);
         }
     }

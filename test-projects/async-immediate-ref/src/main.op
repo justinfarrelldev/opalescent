@@ -1,0 +1,15 @@
+import exit_process from process
+
+##
+  Description: Immediate synchronous lambdas receive addresses for explicit borrows.
+##
+entry main = async f(): void =>
+    let mutable n: int64 = 7
+    let before = (f(ref value: int64): int64 => value + 1)(ref n)
+    let after = (f(mutable ref value: int64): int64 =>
+        value = value + 2
+        return value + 1
+    )(mutable ref n)
+    if before is not 8 or after is not 10 or n is not 9:
+        exit_process(2)
+    return void

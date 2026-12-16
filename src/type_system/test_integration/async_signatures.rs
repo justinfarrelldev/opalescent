@@ -14,6 +14,23 @@ fn accepted(source: &str) {
 }
 
 #[test]
+fn immediate_callback_borrows_require_the_declared_mode() {
+    for (parameter, argument, allowed) in [
+        ("ref", "ref n", true),
+        ("mutable ref", "mutable ref n", true),
+        ("ref", "n", false),
+        ("mutable ref", "ref n", false),
+        ("ref", "mutable ref n", false),
+    ] {
+        let source = format!(
+            "entry main = async f(): void =>\n    let mutable n: int64 = 7\n    let _result = (f({parameter} value: int64): int64 => value + 1)({argument})\n    return void\n"
+        );
+        let result = check(&source);
+        assert_eq!(result.is_ok(), allowed, "{source}: {result:?}");
+    }
+}
+
+#[test]
 fn scheduler_reachability_tracks_callback_invocation_not_storage() {
     let source = "let compute = f(): int64 =>\n    return 1\n\nlet unused = f(): int64 =>\n    return 2\n\nlet invoke = f(callback: f(): int64, ignored: f(): int64): int64 =>\n    return callback()\n\nentry main = async f(): void =>\n    let _value = invoke(compute, unused)\n    return void\n";
     let mut checker = TypeChecker::new();

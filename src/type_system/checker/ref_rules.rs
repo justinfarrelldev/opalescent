@@ -409,6 +409,12 @@ impl TypeChecker {
         callee: &Expr,
         index: usize,
     ) -> Option<BorrowKind> {
+        if let Expr::Parenthesized { ref expr, .. } = *callee {
+            return self.expected_borrow_kind_for_call(expr, index);
+        }
+        if let Expr::Lambda { ref params, .. } = *callee {
+            return params.get(index).map(|param| param.borrow_kind);
+        }
         let name = Self::callee_borrow_metadata_name(callee)?;
         self.ownership
             .function_borrows

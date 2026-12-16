@@ -41,6 +41,18 @@ pub fn declare_source_function<'context>(
             "generic source functions require concrete monomorphization before native declaration",
         ));
     }
+    let llvm_parameters = parameter_abi(codegen, parameters, parameter_types)?;
+    let original = build_function_type(codegen, &llvm_parameters, return_types, error_types)?;
+    codegen.declare_native_test_function(name, original, None)
+}
+
+/// A lifted synchronous lambda uses the same explicit borrow modes in
+/// applications and native tests. Only the return wrapper differs.
+fn parameter_abi<'context>(
+    codegen: &CodegenContext<'context>,
+    parameters: &[Parameter],
+    parameter_types: &[CoreType],
+) -> Result<Vec<BasicMetadataTypeEnum<'context>>, CodegenError> {
     if parameters.len() != parameter_types.len() {
         return Err(CodegenError::new(
             "native source parameter metadata does not match its signature",
@@ -59,8 +71,7 @@ pub fn declare_source_function<'context>(
             }
         })
         .collect();
-    let original = build_function_type(codegen, &llvm_parameters, return_types, error_types)?;
-    codegen.declare_native_test_function(name, original, None)
+    Ok(llvm_parameters)
 }
 
 /// Compile a checked source body against its previously declared native ABI.
@@ -128,10 +139,7 @@ pub(super) fn emit_application_lambda<'ctx>(
     else {
         return Err(CodegenError::new("missing lifted lambda signature"));
     };
-    let inputs = types
-        .iter()
-        .map(|ty| core_type_to_llvm(cg.context, ty).into())
-        .collect::<Vec<_>>();
+    let inputs = parameter_abi(cg, parameters, types)?;
     let linkage = Some(inkwell::module::Linkage::Internal);
     let ty = build_function_type(cg, &inputs, return_types, error_types)?;
     if !crate::type_system::async_types::is_async_callable(signature) {
