@@ -22,10 +22,16 @@ impl Graph {
             .get(&(body, Output::Writeback(index)))?
             .iter()
             .collect();
+        let mut headers = BTreeSet::new();
         let mut sources = BTreeSet::new();
         while let Some(edge) = pending.pop() {
             match *edge {
                 Edge::Alternatives(ref values) => pending.extend(values),
+                Edge::Header(site, slot) => {
+                    if headers.insert((site, slot)) {
+                        pending.push(self.backedges.get(&(site, slot))?);
+                    }
+                }
                 Edge::Formal(id) => {
                     let position = formals
                         .iter()

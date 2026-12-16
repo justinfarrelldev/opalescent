@@ -68,6 +68,38 @@ fn definite_writebacks_follow_the_supplied_callback_not_the_old_pointee() {
 }
 
 #[test]
+fn helper_local_loops_preserve_identity_writebacks() {
+    let body = SOURCE
+        .split("    let mutable turn")
+        .next()
+        .expect("producer declarations");
+    let source = format!(
+        "let keep = f<T>(mutable ref value: T): void =>
+    let mutable n: int64 = 0
+    while n < 1:
+        n = n + 1
+    return void
+
+{body}    keep(mutable ref selected)
+    let first: a, second: b = await selected()
+    return void
+"
+    );
+    accepted(&source);
+    let possible_write = source
+        .replace("mutable ref value: T", "mutable ref value: T, other: T")
+        .replace(
+            "        n = n + 1",
+            "        value = other\n        n = n + 1",
+        )
+        .replace(
+            "mutable ref selected)",
+            "mutable ref selected, replacement)",
+        );
+    ambiguous(&possible_write);
+}
+
+#[test]
 fn identity_writeback_preserves_loop_header_labels() {
     let keep = format!(
         "let keep = f<T>(mutable ref value: T): void =>\n    return void\n\n{}",
