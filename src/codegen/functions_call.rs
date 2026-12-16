@@ -13,8 +13,7 @@ use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::expressions_array::{
-    codegen_array_at_call, codegen_string_at_call,
-    materialize_owned_runtime_array_from_raw_elements, receiver_type,
+    codegen_array_at_call, codegen_string_at_call, receiver_type,
 };
 use crate::codegen::monomorphization::ensure_monomorphized_function_declaration;
 use crate::codegen::string_ownership::adopt_runtime_result;
@@ -717,28 +716,9 @@ pub fn codegen_propagate_expression<'context>(
                 .builder
                 .build_extract_value(struct_value, 0, env.next_name("propagate.ok").as_str())
                 .map_err(CodegenError::from)?;
-            if let Some(&CoreType::Array(ref element_core_type)) = expected_type {
-                if success_field_count == 2 && first_success_value.is_pointer_value() {
-                    let length_value = codegen_context
-                        .builder
-                        .build_extract_value(
-                            struct_value,
-                            1,
-                            env.next_name("propagate.len").as_str(),
-                        )
-                        .map_err(CodegenError::from)?
-                        .into_int_value();
-                    let runtime_array = materialize_owned_runtime_array_from_raw_elements(
-                        codegen_context,
-                        env,
-                        first_success_value.into_pointer_value(),
-                        length_value,
-                        element_core_type.as_ref(),
-                        "propagate.array",
-                    )?;
-                    return Ok(runtime_array.as_basic_value_enum());
-                }
-            }
+            // adopt_runtime_result has already converted raw list APIs at
+            // the call boundary. Each remaining field is a separate success,
+            // even when its LLVM layout resembles a data/length pair.
             if success_field_count == 1 {
                 return Ok(first_success_value);
             }

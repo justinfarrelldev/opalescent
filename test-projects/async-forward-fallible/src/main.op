@@ -15,10 +15,32 @@ let read_number = async f(text: string): int64 errors ParseError =>
         exit_process(3)
     return number
 
+let words = async f(text: string): first: string[], second: string errors ParseError =>
+    let value = propagate string_to_int64(text)
+    let items = ['number {value}']
+    await yield_now()
+    return first: items, second: 'label {value}'
+
+let forward_words = async f(text: string): first: string[], second: string errors ParseError =>
+    return propagate await words(text)
+
+let counted = async f(text: string): first: string[], second: int64 errors ParseError =>
+    await yield_now()
+    return first: ['number {text}'], second: propagate string_to_int64(text)
+
+let forward_counted = async f(text: string): first: string[], second: int64 errors ParseError =>
+    return propagate await counted(text)
+
 ##
   Description: Forward both outcomes without losing labels or managed fields.
 ##
 entry main = async f(): void errors ParseError =>
+    let first: items, second: tag = propagate await forward_words('42')
+    let first: values, second: count = propagate await forward_counted('42')
+    if items.length is not 1 or tag is not 'label 42':
+        exit_process(4)
+    if values.length is not 1 or count is not 42:
+        exit_process(5)
     let first: left, second: right = propagate await forward('42')
     if left is not 'item 42' or right is not 42:
         exit_process(1)

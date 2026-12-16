@@ -44,7 +44,12 @@ pub(super) fn lower_return_operands<'context>(
     reuse: ReuseSources<'_, '_>,
 ) -> Result<(Vec<BasicValueEnum<'context>>, Vec<String>), CodegenError> {
     if let &[ref value] = values {
-        let ty = types.first();
+        // A forwarded packet is one expression, not one success. Giving it
+        // the first field's expected type can trigger scalar coercions.
+        let ty = match types {
+            &[ref only] => Some(only),
+            _ => None,
+        };
         let expr = &value.value;
         let result = lower_return_operand(codegen, env, expr, ty, reuse)?;
         retain_borrowed_return(codegen, env, ty, expr, result)?;

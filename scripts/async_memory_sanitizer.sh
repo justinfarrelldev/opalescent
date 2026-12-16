@@ -44,9 +44,9 @@ for project in "$@"; do
     case "$project" in
         cold-argument) export OPAL_TEST_ENTRY=1; edges=2 ;;
         closure-abi|argument-unwind|forward-void|guarded-factory|sync-callback) edges=1 ;;
-        break-owners|wait-owners|guard-pair|return-prefix|forward-fallible|recover|await-receiver|short-circuit) edges=2 ;;
+        break-owners|wait-owners|guard-pair|return-prefix|recover|await-receiver|short-circuit) edges=2 ;;
         guard-array|short-guard|variant) edges=3 ;;
-        weak-result|start-drain) edges=4 ;;
+        weak-result|start-drain|forward-fallible) edges=4 ;;
         closure) edges=7 ;;
         repeat-guard|generic-continuation) edges=2 ;;
         generic-import) edges=3 ;;
