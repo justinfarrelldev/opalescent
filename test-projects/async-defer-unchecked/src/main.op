@@ -1,0 +1,8 @@
+import string_to_int64 from standard
+
+##
+  Description: A checked cleanup cannot silently lose its error.
+##
+entry main = async f(): void errors ParseError =>
+    defer string_to_int64('bad')
+    return void

@@ -1,0 +1,8 @@
+import sleep_ms from standard.async
+
+##
+  Description: A deferred checked wait needs an observation policy.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    defer await sleep_ms(1)
+    return void

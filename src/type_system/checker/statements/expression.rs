@@ -35,8 +35,32 @@ impl TypeChecker {
                 "defer captures owned arguments; a borrow cannot outlive the registration call",
             ));
         }
-        self.type_check_expr(expr)?;
-        Ok(())
+        // A guard is not a legal deferred action. Only redirect diagnostics
+        // for the delayed call itself, never an eager registration operand.
+        match self.type_check_expr(expr) {
+            Err(TypeError::UnhandledCallError {
+                error_types, span, ..
+            }) if span == TypeError::span_from_span(expr.span()) => {
+                let policy = if matches!(
+                    *expr,
+                    Expr::Unary {
+                        operator: crate::ast::UnaryOp::Await,
+                        ..
+                    }
+                ) {
+                    "defer propagate await"
+                } else {
+                    "defer propagate"
+                };
+                Err(super::super::async_effects::invalid(
+                    expr.span(),
+                    &format!(
+                        "unhandled cleanup errors ({error_types}); use `{policy}` and declare the errors, or handle them in a named cleanup helper"
+                    ),
+                ))
+            }
+            result => result.map(|_| ()),
+        }
     }
 
     /// Check an ordinary expression or a guard used in statement position.
