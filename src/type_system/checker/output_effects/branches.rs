@@ -1,7 +1,7 @@
 //! Binding facts at control-flow edges. A successor can never recover the
 //! original outgoing state from the last statement visited by the checker.
 use super::super::operation_flow::AMBIGUOUS;
-use super::{BTreeMap, BTreeSet, Edge, Graph, TypeChecker};
+use super::{BTreeMap, BTreeSet, Edge, Graph, Output, TypeChecker};
 use crate::ast::Stmt;
 use crate::type_system::{async_types, types::CoreType};
 
@@ -19,9 +19,6 @@ impl Graph {
     /// A break snapshot predates the fixed point. Follow only the symbolic
     /// headers it actually read; a definite replacement has its own source.
     fn ambiguous_header(&self, edge: &Edge, site: usize, ambiguous: &BTreeSet<usize>) -> bool {
-        if ambiguous.is_empty() {
-            return false;
-        }
         let mut pending = vec![edge];
         let mut seen = BTreeSet::new();
         while let Some(next) = pending.pop() {
@@ -31,6 +28,11 @@ impl Graph {
                         return true;
                     }
                     pending.extend(self.backedges.get(&(header, slot)));
+                }
+                // A mutable formal may return the unchanged pointee. Follow
+                // the argument at entry, not its post-call projection.
+                Edge::ResultOf(_, call, Output::Writeback(index)) => {
+                    pending.extend(self.arguments.get(&call).and_then(|args| args.get(&index)));
                 }
                 Edge::Alternatives(ref options) => pending.extend(options),
                 _ => {}
@@ -139,15 +141,14 @@ impl TypeChecker {
         self.context.output.jumps.len()
     }
 
-    /// An unconditional loop has no zero-trip successor. Its first break
-    /// supplies the post-loop state, not the symbolic header.
-    pub(in crate::type_system::checker) fn merge_loop_exits(
+    /// Seed from conflicting orders, then follow only definitions that
+    /// reached a backedge. An overwritten store cannot affect the next trip.
+    pub(in crate::type_system::checker) fn close_header_labels(
         &mut self,
-        mut breaks: Vec<State>,
-        unconditional: bool,
         site: usize,
+        breaks: &mut [State],
     ) {
-        let ambiguous = self
+        let ambiguous: BTreeSet<_> = self
             .context
             .operations
             .labels
@@ -159,15 +160,34 @@ impl TypeChecker {
                     .then_some(slot)
             })
             .collect();
-        for state in &mut breaks {
-            for (slot, names) in &mut state.labels {
-                if state.aliases.get(slot).is_some_and(|edge| {
-                    self.context.output.ambiguous_header(edge, site, &ambiguous)
-                }) {
+        if ambiguous.is_empty() {
+            return;
+        }
+        let graph = &self.context.output;
+        let resolve = |labels: &mut BTreeMap<usize, Vec<String>>,
+                       aliases: &BTreeMap<usize, Edge>| {
+            for (slot, names) in labels {
+                if aliases
+                    .get(slot)
+                    .is_some_and(|edge| graph.ambiguous_header(edge, site, &ambiguous))
+                {
                     *names = vec![AMBIGUOUS.to_owned()];
                 }
             }
+        };
+        resolve(&mut self.context.operations.labels, &graph.aliases);
+        for state in breaks {
+            resolve(&mut state.labels, &state.aliases);
         }
+    }
+
+    /// An unconditional loop has no zero-trip successor. Its first break
+    /// supplies the post-loop state, not the symbolic header.
+    pub(in crate::type_system::checker) fn merge_loop_exits(
+        &mut self,
+        breaks: Vec<State>,
+        unconditional: bool,
+    ) {
         let mut exits = breaks.into_iter();
         if unconditional {
             if let Some(first) = exits.next() {

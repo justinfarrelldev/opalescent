@@ -32,8 +32,6 @@ pub(super) struct Facts {
     /// Ordered reads of labeled operations. A backedge may change the
     /// shape seen at a use which was checked against the first iteration.
     pub(super) label_reads: Vec<(usize, Span, Vec<String>)>,
-    /// Destination and source slots for aliases introduced inside loops.
-    pub(super) label_copies: Vec<(usize, usize)>,
     /// Individual promise-valued fields of a labeled production.
     pub(super) destructured: BTreeMap<usize, Observation>,
     /// Checked result requirements, keyed by producer node, including moves.
@@ -117,32 +115,6 @@ struct Flow<'body> {
 pub(super) const AMBIGUOUS: &str = "$ambiguous";
 
 impl Facts {
-    /// Each assignment may carry a conflicting producer to the next header.
-    /// Propagate once per affected destination, including cyclic alias chains.
-    pub(super) fn close_label_copies(&mut self, first: usize) {
-        let mut copies = BTreeMap::<usize, Vec<usize>>::new();
-        for &(dest, source) in self.label_copies.iter().skip(first) {
-            copies.entry(source).or_default().push(dest);
-        }
-        let mut pending = copies
-            .keys()
-            .copied()
-            .filter(|id| {
-                self.labels
-                    .get(id)
-                    .is_some_and(|labels| labels.first().is_some_and(|label| label == AMBIGUOUS))
-            })
-            .collect::<Vec<_>>();
-        while let Some(source) = pending.pop() {
-            if let Some(destinations) = copies.remove(&source) {
-                for dest in destinations {
-                    self.labels.insert(dest, vec![AMBIGUOUS.to_owned()]);
-                    pending.push(dest);
-                }
-            }
-        }
-    }
-
     /// Do not let the last branch checked determine the labels at a join.
     pub(super) fn join_labels(&mut self, other: &BTreeMap<usize, Vec<String>>) {
         for (id, labels) in &mut self.labels {

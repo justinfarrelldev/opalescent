@@ -32,6 +32,8 @@ fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
     }
 }
 
+mod loop_labels;
+
 #[test]
 fn break_labels_distinguish_header_reads_from_definite_writes() {
     let source = include_str!("../../../test-projects/async-label-after-break/src/main.op");

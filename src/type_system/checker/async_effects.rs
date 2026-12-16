@@ -134,7 +134,6 @@ impl TypeChecker {
         let site = body.span().start.offset;
         let labels = self.context.operations.labels.clone();
         let first_read = self.context.operations.label_reads.len();
-        let first_copy = self.context.operations.label_copies.len();
         self.context.output.begin_loop(site);
         let first_jump = self.first_jump();
         // An abrupt last statement contributes no fallthrough backedge.
@@ -146,10 +145,10 @@ impl TypeChecker {
         if let Some(seed) = header {
             self.swap_bindings(seed);
         }
-        let breaks = self.close_jumps(first_jump);
+        let mut breaks = self.close_jumps(first_jump);
         self.context.output.end_loop(site);
         self.context.operations.join_labels(&labels);
-        self.context.operations.close_label_copies(first_copy);
+        self.close_header_labels(site, &mut breaks);
         let exited = core::mem::replace(&mut self.context.operations.break_seen, outer);
         result?;
         let facts = &self.context.operations;
@@ -163,7 +162,7 @@ impl TypeChecker {
                 ));
             }
         }
-        self.merge_loop_exits(breaks, unbounded.is_some(), site);
+        self.merge_loop_exits(breaks, unbounded.is_some());
         if let Some(span) = unbounded.filter(|_| !exited) {
             self.check_async_progress(before, span);
         }
@@ -201,34 +200,10 @@ impl TypeChecker {
     /// Attach eventual labels to the new lexical owner.
     pub(super) fn bind_labels(&mut self, span: Span, expr: &Expr) {
         let labels = self.read_labels(expr);
-        self.record_label_copy(span.start.offset, expr);
         self.context
             .operations
             .labels
             .insert(span.start.offset, labels);
-    }
-
-    /// Preserve the source binding, not just its first-trip labels.
-    fn record_label_copy(&mut self, dest: usize, mut expr: &Expr) {
-        while let Expr::Parenthesized {
-            expr: ref inner, ..
-        }
-        | Expr::Unary {
-            operator: crate::ast::UnaryOp::Start(_),
-            operand: ref inner,
-            ..
-        } = *expr
-        {
-            expr = inner;
-        }
-        if let Expr::Identifier { ref name, .. } = *expr {
-            if let Some(symbol) = self.symbol_table.lookup(name) {
-                self.context
-                    .operations
-                    .label_copies
-                    .push((dest, symbol.source_location.start.offset));
-            }
-        }
     }
 
     /// Only a direct lexical assignment replaces a callable's known shape.
@@ -237,7 +212,6 @@ impl TypeChecker {
             if let Some(symbol) = self.symbol_table.lookup(name) {
                 let position = symbol.source_location.start.offset;
                 let labels = self.eventual_labels(value);
-                self.record_label_copy(position, value);
                 self.context.operations.labels.insert(position, labels);
             }
         }
