@@ -105,11 +105,14 @@ impl TypeChecker {
 
         let should_register_success_binding =
             usage != GuardUsage::Statement || matches!(binding.name, name if name != "_");
-        let operation = crate::type_system::async_types::outcome(&success_type).is_some();
-        if operation && !should_register_success_binding {
+        let operation = super::operation_flow::Observation::of(&success_type);
+        if let Some(observation) = operation.filter(|_| !should_register_success_binding) {
             return Err(super::async_effects::invalid(
                 binding.span,
-                "unobserved promise: bind the successful operation and await it",
+                &format!(
+                    "unobserved promise: bind the successful operation as `pending` and {}",
+                    observation.advice("pending")
+                ),
             ));
         }
         let pending_success_bindings =
@@ -133,11 +136,11 @@ impl TypeChecker {
 
         if should_register_success_binding {
             self.record_projected_binding(binding.span, expr, 0, &success_type);
-            if operation && usage == GuardUsage::Statement {
+            if let Some(observation) = operation.filter(|_| usage == GuardUsage::Statement) {
                 self.context
                     .operations
                     .destructured
-                    .insert(binding.span.start.offset);
+                    .insert(binding.span.start.offset, observation);
             }
             let symbol_type = if binding.is_mutable {
                 SymbolType::Variable

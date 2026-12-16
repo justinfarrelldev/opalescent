@@ -75,14 +75,22 @@
 ### Phase 1 review 12a089a3 at 46cfda74 — three BLOCK verdicts (weather seam alone approved)
 
 - [x] Guard/loop bindings: both handler and destructuring-loop repro pairs compiled incorrectly; positive `branch-labels` hit false ambiguity on a returning arm. Merge only continuing guard and conditional edges; use loop analysis for destructuring. 73 expected diagnostics and `branch-labels`, `break-owners` sanitizer runs green.
-- [ ] Resolve array extraction/mutation, borrowed callbacks, system waits and imported alias labels. Include fallible obligation guidance in Phase 2.
+- [x] Resolve reported array extraction/mutation, borrowed callbacks, system waits and imported alias labels (see review follow-up above).
+- [x] Missing observation diagnostic: moved independent operation previously suggested plain await and reported creation at its move. Preserve original creation, first move and remaining checked errors; distinguish supervised from independent advice and never suggest discard for started handles. Refactored alias lookup; 28 signature tests and 82 expected diagnostics passed.
 - [x] `async-variant` repeated direct tag comparisons leaked two sums and two arrays (RC kinds 12 and 2). Hold the subject until the scalar tag is loaded. Green after extraction of `read_variant_tag`: ASan/UBSan, RC audit, all three injected cancellations.
 - [x] Cancelled `async-cold-argument` leaked one wrapper-owned array and missed module teardown (two independent red audits). Branch on the root tag before accessing a result; explicit argv ownership metadata distinguishes the borrowed legacy ABI. Green: exactly one teardown before activation and after suspension, 14 injected stops across `cold-argument`, `variant`, `start-drain`, `late-stop`, plus both native callback and World cancellation runs.
 - [x] Guard payload reads: `async_guard` red found both extractions in `completed.live` / `resume.live19` before the sentinel branch. Share `guard_payload` on success edges only; only zeroed storage dominates both paths. Green IR check and 14 ASan/UBSan cancellation injections across five guard projects.
 - [x] Array-first forwarding red: `propagate.len` panicked on the second string. Pass no scalar expectation when forwarding multiple successes. Removed duplicate raw-list conversion; runtime adapters already normalize those results by API identity. Green `forward-fallible` for array/string and array/integer, plus guard-pair, return-prefix, forward-void under sanitizers with nine injected cancellations.
 - [x] Awaited string `.at` red failed receiver inference. Dispatch and lowering now share `receiver_type`. Green direct and suspended indices, including an out-of-range fallback and seven injected cancellations across `await-receiver` and `short-guard`.
-- [ ] Check synchronous native polling helpers, testing PTY effects, synchronous println parity, test warning delivery and published scheduler controls.
-- [ ] Request fresh independent sign-offs after fixes and verification.
+- [x] Check synchronous native polling helpers, testing PTY effects, synchronous println parity, test warning delivery and published scheduler controls.
+- [x] `2ddaf94b`: full unmodified hook passed (1,901 library, 307 integration, 68 editor). Serial local aggregate passed all nine gates, including 81 expected diagnostics, 12 balanced native workers, 446 injected cancellations and weather 14/14. Cleaned 2.7 GiB in this worktree.
+- [ ] Obtain fresh independent sign-offs after fixes and verification.
+
+### Phase 1 review `5bca1c0f` at `2ddaf94b`
+
+- [x] Execution ABI approved. Scheduler/timers, backpressure machinery and weather component approved individually, not the whole phase.
+- [ ] Finish language and Perceus reviews in focused scopes: provider failed for language and ownership review was incomplete, not approvals.
+- [ ] Resolve collection method callback provenance, skipped short-circuit writebacks, native workspace effects, and control/long-string output parity; obtain renewed sign-offs.
 
 ## 2. Structured lifetimes
 

@@ -205,14 +205,14 @@ impl TypeChecker {
                 .labels
                 .insert(parameter.span.start.offset, Vec::new());
         }
-        if crate::type_system::async_types::outcome(core_type).is_some() {
+        if let Some(observation) = super::operation_flow::Observation::of(core_type) {
             if parameter.borrow_kind != BorrowKind::Owned {
                 return Err(super::async_effects::invalid(
                     parameter.span,
                     "promise parameters must take ownership",
                 ));
             }
-            self.context.operations.parameter(parameter);
+            self.context.operations.parameter(parameter, observation);
         }
         match parameter.borrow_kind {
             BorrowKind::Owned => {

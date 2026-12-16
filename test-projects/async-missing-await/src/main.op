@@ -1,0 +1,9 @@
+import sleep_ms from standard.async
+
+##
+  Description: A moved independent handle retains the checked observation requirement.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = start independent sleep_ms(1)
+    let running = pending
+    return void

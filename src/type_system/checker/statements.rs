@@ -621,11 +621,11 @@ impl TypeChecker {
 
             self.clear_binding_ownership(binding.name.as_str());
             self.register_owner_binding_if_affine(binding.name.clone(), value_type, binding.span);
-            if crate::type_system::async_types::outcome(value_type).is_some() {
+            if let Some(observation) = super::operation_flow::Observation::of(value_type) {
                 self.context
                     .operations
                     .destructured
-                    .insert(binding.span.start.offset);
+                    .insert(binding.span.start.offset, observation);
             }
             self.symbol_table.register(SymbolInfo {
                 name: binding.name.clone(),

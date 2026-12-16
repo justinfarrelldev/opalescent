@@ -123,6 +123,40 @@ fn blocking_console_instantiates_only_executed_callbacks() {
 }
 
 #[test]
+fn missing_observation_advice_tracks_remaining_errors_and_first_move() {
+    let source = include_str!("../../../test-projects/async-missing-await/src/main.op");
+    let moved = source.replace(
+        "let running = pending",
+        "let intermediate = (pending)\n    let running = intermediate",
+    );
+    let error = check(&moved).err().unwrap_or_default();
+    assert!(
+        error.contains("created at line 7, first moved at line 8"),
+        "{error}"
+    );
+    assert!(
+        error.contains("propagate await running") && !error.contains("discard"),
+        "{error}"
+    );
+    let supervised = moved.replace("start independent", "start propagate");
+    let supervised_error = check(&supervised).err().unwrap_or_default();
+    assert!(
+        supervised_error.contains("`await running`") && !supervised_error.contains("guard await"),
+        "{supervised_error}"
+    );
+    let bare = source.replace(
+        "let pending = start independent sleep_ms(1)\n    let running = pending",
+        "sleep_ms(1)",
+    );
+    let bare_error = check(&bare).err().unwrap_or_default();
+    assert!(
+        bare_error.contains("guard await sleep_ms(1)")
+            && bare_error.contains("propagate await sleep_ms(1)"),
+        "{bare_error}"
+    );
+}
+
+#[test]
 fn mutable_callback_effects_are_projected_at_exits_not_every_store() {
     let source = include_str!("../../../test-projects/async-blocking-ref-write/src/main.op");
     accepted(&source.replace("render = display", "render = display\n    render = silent"));

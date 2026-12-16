@@ -74,11 +74,11 @@ impl TypeChecker {
                 "operation consumers must be called directly",
             ));
         }
-        if crate::type_system::async_types::outcome(&ty).is_some() {
-            self.context.operations.producers.insert(expr.node_id().0);
-            if crate::type_system::async_types::is_started(&ty) {
-                self.context.operations.started.insert(expr.node_id().0);
-            }
+        if let Some(observation) = super::operation_flow::Observation::of(&ty) {
+            self.context
+                .operations
+                .producers
+                .insert(expr.node_id().0, observation);
         }
         Ok(ty)
     }

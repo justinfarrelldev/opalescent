@@ -28,6 +28,7 @@ reject() {
     echo "async-$case: expected diagnostic"
 }
 reject double-await build "'pending' already consumed at line 8; created at line 7"
+reject missing-await build "'running' created at line 7, first moved at line 8" 'guard await running' 'propagate await running'
 reject blocking-transitive build 'display -> print' 'print_async'
 reject blocking-offset build 'render -> display -> print' 'print_async'
 reject blocking-process build 'current_working_directory_sync' 'outside the scheduler'

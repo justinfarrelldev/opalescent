@@ -35,13 +35,46 @@ pub(super) struct Facts {
     /// Destination and source slots for aliases introduced inside loops.
     pub(super) label_copies: Vec<(usize, usize)>,
     /// Individual promise-valued fields of a labeled production.
-    pub(super) destructured: BTreeSet<usize>,
-    /// Expressions yielding a cold operation.
-    pub(super) producers: BTreeSet<usize>,
-    /// Started expressions are local observation rights, never return values.
-    pub(super) started: BTreeSet<usize>,
+    pub(super) destructured: BTreeMap<usize, Observation>,
+    /// Checked result requirements, keyed by producer node, including moves.
+    pub(super) producers: BTreeMap<usize, Observation>,
     /// Resolved identifier use offset to declaration offset.
     pub(super) uses: BTreeMap<usize, usize>,
+}
+
+/// A started right cannot be discarded, and its remaining errors depend on
+/// the start policy, not the underlying function's declaration.
+#[derive(Clone, Copy)]
+pub(super) struct Observation {
+    /// A local observation right rather than a cold promise.
+    started: bool,
+    /// Whether the observer still owes checked error handling.
+    fallible: bool,
+}
+
+impl Observation {
+    /// Keep only diagnostic facts, not a copy of the full structural type.
+    pub(super) fn of(ty: &crate::type_system::types::CoreType) -> Option<Self> {
+        let (_, errors) = crate::type_system::async_types::outcome(ty)?;
+        Some(Self {
+            started: crate::type_system::async_types::is_started(ty),
+            fallible: !errors.is_empty(),
+        })
+    }
+
+    /// Suggest a valid observation for this particular obligation.
+    pub(super) fn advice(self, name: &str) -> String {
+        let observe = if self.fallible {
+            format!("use `guard await {name}` or `propagate await {name}`")
+        } else {
+            format!("use `await {name}`")
+        };
+        if self.started {
+            observe
+        } else {
+            format!("{observe}, transfer ownership, or explicitly discard the cold promise")
+        }
+    }
 }
 
 /// Each path has a set of outstanding obligations. The first consumption is
@@ -52,6 +85,10 @@ struct Obligation {
     name: String,
     /// Location of the producer that created this outstanding operation.
     created: Span,
+    /// First transfer into an alias on the way to this binding.
+    moved: Option<Span>,
+    /// Checked observation mode after any start policy.
+    observation: Observation,
     /// First transfer on this path, retained for double-use diagnostics.
     consumed: Option<Span>,
 }
@@ -116,12 +153,14 @@ impl Facts {
     }
 
     /// Unused parameters are obligations even if there are no identifier uses.
-    pub(super) fn parameter(&mut self, param: &crate::ast::Parameter) {
+    pub(super) fn parameter(&mut self, param: &crate::ast::Parameter, observation: Observation) {
         self.parameters.insert(
             param.span.start.offset,
             Obligation {
                 name: param.name.clone(),
                 created: param.span,
+                moved: None,
+                observation,
                 consumed: None,
             },
         );
@@ -251,12 +290,14 @@ impl Flow<'_> {
     fn receive(&mut self, bindings: &[crate::ast::LetBinding]) {
         for binding in bindings {
             let id = binding.span.start.offset;
-            if self.facts.destructured.contains(&id) {
+            if let Some(&observation) = self.facts.destructured.get(&id) {
                 self.slots.insert(
                     id,
                     Obligation {
                         name: binding.name.clone(),
                         created: binding.span,
+                        moved: None,
+                        observation,
                         consumed: None,
                     },
                 );
@@ -266,13 +307,33 @@ impl Flow<'_> {
 
     /// Explicit and expression-bodied returns cross the same scope boundary.
     fn return_value(&mut self, value: &Expr) -> Result<(), TypeError> {
-        if self.facts.started.contains(&value.node_id().0) {
+        if let Some(observation) = self
+            .facts
+            .producers
+            .get(&value.node_id().0)
+            .filter(|o| o.started)
+        {
             return Err(invalid(
                 value.span(),
-                "a started handle cannot escape its lexical scope; await it before returning",
+                &format!(
+                    "a started handle cannot escape its lexical scope; {} before returning",
+                    observation.advice("handle")
+                ),
             ));
         }
         self.expression(value, true)
+    }
+
+    /// Parentheses preserve an alias's identity. A call or start, on the
+    /// other hand, creates a new obligation even if it consumes its input.
+    fn moved_from(&self, mut source: &Expr) -> Option<&Obligation> {
+        while let Expr::Parenthesized { expr, .. } = source {
+            source = expr;
+        }
+        let Expr::Identifier { span, .. } = source else {
+            return None;
+        };
+        self.slots.get(self.facts.uses.get(&span.start.offset)?)
     }
 
     /// Apply declaration, jump and return transfers in execution order.
@@ -283,14 +344,17 @@ impl Flow<'_> {
                 initializer: Some(expr),
                 ..
             } => {
-                let owns = self.facts.producers.contains(&expr.node_id().0);
-                self.expression(expr, owns)?;
-                if owns {
+                let producer = self.facts.producers.get(&expr.node_id().0);
+                self.expression(expr, producer.is_some())?;
+                if let Some(&observation) = producer {
+                    let previous = self.moved_from(expr);
                     self.slots.insert(
                         binding.span.start.offset,
                         Obligation {
                             name: binding.name.clone(),
-                            created: expr.span(),
+                            created: previous.map_or_else(|| expr.span(), |slot| slot.created),
+                            moved: previous.and_then(|slot| slot.moved.or(slot.consumed)),
+                            observation,
                             consumed: None,
                         },
                     );
@@ -449,13 +513,22 @@ impl Flow<'_> {
         Ok(())
     }
 
-    /// Visit an expression in a consuming or ordinary value position.
-    fn expression(&mut self, expr: &Expr, consume: bool) -> Result<(), TypeError> {
-        if !consume && self.facts.producers.contains(&expr.node_id().0) {
+    /// An operation in an ordinary value position has no receiving owner.
+    fn require_value(&self, expr: &Expr) -> Result<(), TypeError> {
+        if let Some(observation) = self.facts.producers.get(&expr.node_id().0) {
+            let name = crate::formatter::printer::Formatter::with_defaults().print_expr(expr, 0);
             return Err(invalid(
                 expr.span(),
-                "unobserved promise: use await, move it to an owner, or explicitly discard it",
+                &format!("unobserved promise: {}", observation.advice(&name)),
             ));
+        }
+        Ok(())
+    }
+
+    /// Visit an expression in a consuming or ordinary value position.
+    fn expression(&mut self, expr: &Expr, consume: bool) -> Result<(), TypeError> {
+        if !consume {
+            self.require_value(expr)?;
         }
         match expr {
             Expr::Identifier { span, .. } => self.transfer(*span)?,
@@ -554,11 +627,16 @@ impl Flow<'_> {
 
 /// Point at both the invalid exit and the outstanding producer.
 fn unobserved(slot: &Obligation, span: Span) -> TypeError {
+    let moved = slot.moved.map_or_else(String::new, |site| {
+        format!(", first moved at line {}", site.start.line)
+    });
     invalid(
         span,
         &format!(
-            "unobserved promise '{}' created at line {}; await or transfer it before leaving this scope",
-            slot.name, slot.created.start.line
+            "unobserved promise '{}' created at line {}{moved}; {} before leaving this scope",
+            slot.name,
+            slot.created.start.line,
+            slot.observation.advice(&slot.name)
         ),
     )
 }
