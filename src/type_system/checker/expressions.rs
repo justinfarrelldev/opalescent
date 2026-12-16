@@ -66,11 +66,29 @@ impl TypeChecker {
     ///
     /// # Errors
     /// Returns `TypeError` variants when expression typing fails.
+    pub fn type_check_expr(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
+        let ty = self.check_expression_kind(expr)?;
+        if crate::type_system::async_types::Consumer::from_type(&ty).is_some() {
+            return Err(super::async_effects::invalid(
+                expr.span(),
+                "operation consumers must be called directly",
+            ));
+        }
+        if crate::type_system::async_types::outcome(&ty).is_some() {
+            self.context.operations.producers.insert(expr.node_id().0);
+            if crate::type_system::async_types::is_started(&ty) {
+                self.context.operations.started.insert(expr.node_id().0);
+            }
+        }
+        Ok(ty)
+    }
+
+    /// Infer a single node; execution-order obligations are checked after typing.
     #[expect(
         clippy::too_many_lines,
         reason = "Central expression dispatcher intentionally enumerates all expression variants"
     )]
-    pub fn type_check_expr(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
+    fn check_expression_kind(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
         match *expr {
             Expr::Literal { ref value, .. } => Ok(literal_to_core_type(value)),
             Expr::Identifier { ref name, span, .. } => self.resolve_identifier(name, span),
@@ -246,8 +264,9 @@ impl TypeChecker {
             Expr::Loop { ref body, span, .. } => {
                 self.forget_rc_origins_at_backedge();
                 self.context.loop_break_type_stack.push(None);
-                self.type_check_stmt_with_return(body.as_ref(), None)?;
+                let result = self.check_loop_progress(body, None, Some(span));
                 let break_types = self.context.loop_break_type_stack.pop();
+                result?;
                 match break_types {
                     Some(Some(mut types)) if types.len() == 1 => Ok(types.remove(0)),
                     Some(Some(types)) if types.len() > 1 => Err(TypeError::ArityMismatch {
@@ -268,19 +287,33 @@ impl TypeChecker {
                 ref metadata,
                 span,
                 ..
-            } => {
-                self.check_lambda_captures_no_ref_params(params.as_slice(), body, span)?;
-                self.type_check_lambda_expr(
-                    params.as_slice(),
-                    return_types.as_slice(),
-                    Self::metadata_return_labels(metadata),
-                    error_types.as_slice(),
-                    body,
-                    span,
-                    generic_params.as_deref(),
-                    generic_constraints.as_deref(),
+            } => self
+                .in_callable(
+                    metadata.is_async,
+                    params,
+                    super::operation_flow::Body::Lambda(body),
+                    |checker| {
+                        checker.context.output.parameters(span, params);
+                        checker.check_lambda_captures_no_ref_params(
+                            params.as_slice(),
+                            body,
+                            span,
+                        )?;
+                        checker.type_check_lambda_expr(
+                            params.as_slice(),
+                            return_types.as_slice(),
+                            Self::metadata_return_labels(metadata),
+                            error_types.as_slice(),
+                            body,
+                            span,
+                            generic_params.as_deref(),
+                            generic_constraints.as_deref(),
+                        )
+                    },
                 )
-            }
+                .map(|signature| {
+                    crate::type_system::async_types::callable(signature, metadata.is_async)
+                }),
             Expr::Guard {
                 ref expr,
                 ref binding_name,
@@ -414,6 +447,12 @@ impl TypeChecker {
         if let Some(info) = self.symbol_table_mut().lookup_mut(name) {
             info.read_count = info.read_count.saturating_add(1);
             let (core_type, binding_span) = (info.core_type.clone(), info.source_location);
+            if crate::type_system::async_types::outcome(&core_type).is_some() {
+                self.context
+                    .operations
+                    .uses
+                    .insert(span.start.offset, binding_span.start.offset);
+            }
             self.record_native_parameter_read(binding_span);
             return Ok(core_type);
         }
@@ -486,15 +525,23 @@ impl TypeChecker {
             self.record_constant_integer_value(expr_id, constant_value);
         }
 
+        // A bare name can denote a type in a refinement. Value identifiers
+        // still need the ordinary read, move and capture checks; otherwise
+        // comparing two cold handles bypasses operation-flow analysis.
         if matches!(*operator, BinaryOp::Is | BinaryOp::IsNot)
-            && matches!(left, &Expr::Identifier { .. })
-            && matches!(right, &Expr::Identifier { .. })
+            && matches!(left, Expr::Identifier { .. })
+            && matches!(right, Expr::Identifier { name, .. } if !self.symbol_table.contains(name))
         {
+            self.type_check_expr(left)?;
             return Ok(CoreType::Boolean);
         }
 
         let left_type = self.type_check_expr(left)?;
-        let right_type = self.type_check_expr(right)?;
+        let right_type = if matches!(operator, BinaryOp::And | BinaryOp::Or) {
+            self.within_new_scope(|checker| checker.type_check_expr(right))?
+        } else {
+            self.type_check_expr(right)?
+        };
         let op_name = binary_operation_name(operator);
 
         let normalized_left_type = coerce_literal_to_expected(&right_type, left, &left_type)
@@ -642,24 +689,22 @@ impl TypeChecker {
         &mut self,
         operator: &UnaryOp,
         operand: &Expr,
-        _span: Span,
+        span: Span,
     ) -> Result<CoreType, TypeError> {
+        let validate = match *operator {
+            UnaryOp::Await => return self.scalar_await(operand, span),
+            UnaryOp::Start(policy) => return self.check_start(operand, policy, span),
+            UnaryOp::Negate | UnaryOp::Plus => ensure_numeric_type,
+            UnaryOp::Not => ensure_boolean_type,
+            UnaryOp::BitNot => ensure_integer_type,
+        };
         let operand_type = self.type_check_expr(operand)?;
-        let op_name = unary_operation_name(operator);
-        match *operator {
-            UnaryOp::Negate | UnaryOp::Plus => {
-                ensure_numeric_type(&operand_type, operand.span(), op_name)?;
-                Ok(operand_type)
-            }
-            UnaryOp::Not => {
-                ensure_boolean_type(&operand_type, operand.span(), op_name)?;
-                Ok(CoreType::Boolean)
-            }
-            UnaryOp::BitNot => {
-                ensure_integer_type(&operand_type, operand.span(), op_name)?;
-                Ok(operand_type)
-            }
-        }
+        validate(
+            &operand_type,
+            operand.span(),
+            unary_operation_name(operator),
+        )?;
+        Ok(operand_type)
     }
 
     /// Validate a function call, ensuring arity matches, arguments conform to parameter types,
@@ -776,21 +821,15 @@ impl TypeChecker {
             bindings: generic_bindings,
         } = self.lambda_generic_bindings(generic_params, generic_constraints, span)?;
 
-        let mut parameter_types = Vec::with_capacity(parameters.len());
-        for param in parameters {
-            parameter_types.push(self.ast_type_to_core_type_with_lambda_generics(
-                &param.param_type,
-                generic_bindings.as_slice(),
-            )?);
-        }
-        let return_core_types: Vec<CoreType> = return_types
+        let resolve =
+            |ty: &Type| self.ast_type_to_core_type_with_lambda_generics(ty, &generic_bindings);
+        let parameter_types = parameters
             .iter()
-            .map(|return_type| {
-                self.ast_type_to_core_type_with_lambda_generics(
-                    return_type,
-                    generic_bindings.as_slice(),
-                )
-            })
+            .map(|param| resolve(&param.param_type))
+            .collect::<Result<Vec<_>, _>>()?;
+        let return_core_types = return_types
+            .iter()
+            .map(resolve)
             .collect::<Result<Vec<_>, _>>()?;
         Self::validate_multi_return_signature_labels(
             return_core_types.len(),
@@ -827,6 +866,11 @@ impl TypeChecker {
                         });
                     }
                     let expr_type = checker.type_check_expr(expr)?;
+                    if matches!(expr_type, CoreType::Function { .. } | CoreType::Variable(_))
+                        || crate::type_system::async_types::outcome(&expr_type).is_some()
+                    {
+                        checker.record_output_return(expr, 0, false);
+                    }
                     if !checker.types_compatible(&return_core_types[0], &expr_type) {
                         return Err(type_mismatch_error(
                             &return_core_types[0],

@@ -1,0 +1,150 @@
+//! Link the symbolic invocation graph only for scheduler diagnostics. An
+//! imported body and each of its call sites keep separate identities even
+//! when two sources have identical offsets. Never copy a dependency's roots:
+//! callers only reach private helpers through exported values.
+use super::{BTreeMap, BTreeSet, Edge, Graph, ModuleResolver};
+
+/// Dense IDs are private to one diagnostic traversal. Source spans and
+/// argument/result ordinals are not identities and must not be relocated.
+#[derive(Default)]
+struct Linker {
+    /// Source module and local identity to traversal identity.
+    ids: BTreeMap<String, BTreeMap<usize, usize>>,
+    /// Next unique identity, shared across the dependency closure.
+    next: usize,
+    /// Modules reached by references in already linked bodies.
+    pending: BTreeSet<String>,
+    /// Public aliases can themselves refer to imported values.
+    expanding: BTreeSet<(String, usize)>,
+}
+
+impl Linker {
+    /// Intern each source identity once, including forward references.
+    fn id(&mut self, module: &str, source: usize) -> usize {
+        let table = self.ids.entry(module.to_owned()).or_default();
+        *table.entry(source).or_insert_with(|| {
+            let id = self.next;
+            self.next = self.next.checked_add(1).expect("effect graph too large");
+            id
+        })
+    }
+
+    /// Resolve each import in the defining module, not the caller's scope.
+    fn edge(&mut self, resolver: &ModuleResolver, module: &str, edge: &Edge) -> Edge {
+        match edge {
+            Edge::Local(node) => Edge::Local(self.id(module, *node)),
+            Edge::Formal(slot) => Edge::Formal(self.id(module, *slot)),
+            Edge::Header(site, slot) => {
+                Edge::Header(self.id(module, *site), self.id(module, *slot))
+            }
+            Edge::ResultOf(factory, site, index) => Edge::ResultOf(
+                Box::new(self.edge(resolver, module, factory)),
+                self.id(module, *site),
+                *index,
+            ),
+            Edge::Alternatives(options) => {
+                Edge::alternatives(options.iter().map(|item| self.edge(resolver, module, item)))
+            }
+            Edge::Sink(_) => edge.clone(),
+            Edge::Foreign(provider, slot) => {
+                let key = (provider.clone(), *slot);
+                if !self.expanding.insert(key.clone()) {
+                    return Edge::Alternatives(BTreeSet::new());
+                }
+                self.pending.insert(provider.clone());
+                let linked = resolver.effects(provider).and_then(|graph| {
+                    graph
+                        .bindings
+                        .get(slot)
+                        .map(|body| Edge::Local(self.id(provider, *body)))
+                        .or_else(|| {
+                            graph
+                                .aliases
+                                .get(slot)
+                                .map(|alias| self.edge(resolver, provider, alias))
+                        })
+                });
+                self.expanding.remove(&key);
+                linked.unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()))
+            }
+        }
+    }
+
+    /// Copy the executable equations, leaving lexical lookup tables behind.
+    fn include(
+        &mut self,
+        resolver: &ModuleResolver,
+        module: &str,
+        source: &Graph,
+        target: &mut Graph,
+    ) {
+        for (&node, name) in &source.names {
+            target.names.insert(self.id(module, node), name.clone());
+        }
+        for (&node, sink) in &source.sinks {
+            target.sinks.insert(self.id(module, node), sink.clone());
+        }
+        for (&node, slots) in &source.formals {
+            let formals = slots
+                .iter()
+                .map(|(&index, &slot)| (index, self.id(module, slot)))
+                .collect();
+            target.formals.insert(self.id(module, node), formals);
+        }
+        for (&(site, slot), edge) in &source.backedges {
+            target.backedges.insert(
+                (self.id(module, site), self.id(module, slot)),
+                self.edge(resolver, module, edge),
+            );
+        }
+        for (&(node, index), results) in &source.returned {
+            let edges = results
+                .iter()
+                .map(|item| self.edge(resolver, module, item))
+                .collect();
+            target
+                .returned
+                .insert((self.id(module, node), index), edges);
+        }
+        for (&site, args) in &source.arguments {
+            let values = args
+                .iter()
+                .map(|(&index, edge)| (index, self.edge(resolver, module, edge)))
+                .collect();
+            target.arguments.insert(self.id(module, site), values);
+        }
+        for (&node, calls) in &source.calls {
+            let outgoing = calls
+                .iter()
+                .map(|(&site, (edge, span))| {
+                    (
+                        self.id(module, site),
+                        (self.edge(resolver, module, edge), *span),
+                    )
+                })
+                .collect();
+            target.calls.insert(self.id(module, node), outgoing);
+        }
+    }
+}
+
+impl Graph {
+    /// Include a shared provider once, even for diamond imports.
+    pub(super) fn linked(&self, resolver: &ModuleResolver) -> Self {
+        let mut linker = Linker::default();
+        let mut graph = Self::default();
+        linker.include(resolver, "", self, &mut graph);
+        graph
+            .roots
+            .extend(self.roots.iter().map(|&node| linker.id("", node)));
+        let mut seen = BTreeSet::new();
+        while let Some(module) = linker.pending.pop_first() {
+            if seen.insert(module.clone()) {
+                if let Some(provider) = resolver.effects(&module) {
+                    linker.include(resolver, &module, provider, &mut graph);
+                }
+            }
+        }
+        graph
+    }
+}

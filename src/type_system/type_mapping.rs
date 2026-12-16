@@ -43,6 +43,19 @@ pub fn ast_type_to_core_type(ast_type: &Type) -> Result<CoreType, AstTypeMapping
             },
             Ok,
         ),
+        Type::Promise {
+            started,
+            ref success,
+            ref errors,
+            ..
+        } => Ok(super::async_types::promise(
+            ast_type_to_core_type(success)?,
+            errors
+                .iter()
+                .map(ast_type_to_core_type)
+                .collect::<Result<_, _>>()?,
+            started,
+        )),
         Type::Array {
             ref element_type, ..
         } => {
@@ -50,6 +63,7 @@ pub fn ast_type_to_core_type(ast_type: &Type) -> Result<CoreType, AstTypeMapping
             Ok(CoreType::Array(alloc::boxed::Box::new(core_element)))
         }
         Type::Function {
+            is_async,
             ref parameters,
             ref return_types,
             ref errors,
@@ -79,12 +93,15 @@ pub fn ast_type_to_core_type(ast_type: &Type) -> Result<CoreType, AstTypeMapping
                 }
             }
 
-            Ok(CoreType::Function {
-                generic_params: Vec::new(),
-                parameters: core_params,
-                return_types: core_return_types,
-                error_types: core_errors,
-            })
+            Ok(super::async_types::callable(
+                CoreType::Function {
+                    generic_params: Vec::new(),
+                    parameters: core_params,
+                    return_types: core_return_types,
+                    error_types: core_errors,
+                },
+                is_async,
+            ))
         }
         Type::Generic {
             ref name,

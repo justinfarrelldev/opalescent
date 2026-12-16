@@ -82,9 +82,14 @@ pub(crate) fn initialize_binding_value<'context>(
         retain_new_binding_value_if_needed(codegen_context, &binding_snapshot.core_type, value)?;
     }
 
-    codegen_context
+    let initialized = codegen_context
         .builder
         .build_store(binding_snapshot.alloca, value)?;
+    super::suspension::ownership::publish(
+        codegen_context,
+        &binding_snapshot.core_type,
+        initialized,
+    )?;
     clear_array_binding_metadata(env, binding_name);
     Ok(())
 }
@@ -185,6 +190,47 @@ pub(crate) fn inline_fields(ty: &CoreType) -> Option<&[CoreType]> {
     }
 }
 
+/// Transfer an owned edge into longer-lived storage. Managed pointers keep
+/// their original share (and identity); an unloadable literal needs its own
+/// storage. Heap children already established this invariant at construction.
+pub(crate) fn aggregate_transfer<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    ty: &CoreType,
+    value: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    if let Some(fields) = inline_fields(ty) {
+        let mut result = value.into_struct_value();
+        for (i, field) in fields.iter().enumerate() {
+            let index = u32::try_from(i)
+                .map_err(|error| CodegenError::new(format!("invalid inline field: {error}")))?;
+            let child = cg
+                .builder
+                .build_extract_value(result, index, "aggregate.child")?;
+            let moved = aggregate_transfer(cg, field, child)?;
+            result = cg
+                .builder
+                .build_insert_value(result, moved, index, "aggregate.owned")?
+                .into_struct_value();
+        }
+        return Ok(result.into());
+    }
+    if !uses_string_registry(ty) {
+        return Ok(value);
+    }
+    let symbol = "opal_string_move_to_heap";
+    let function = cg.module.get_function(symbol).unwrap_or_else(|| {
+        use inkwell::types::BasicType;
+        let raw = value.get_type();
+        cg.module
+            .add_function(symbol, raw.fn_type(&[raw.into()], false), None)
+    });
+    cg.builder
+        .build_call(function, &[value.into()], "aggregate.text")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing aggregate text"))
+}
+
 /// Walk the actual lowered inline layout, never an assumed pointer stride.
 pub(crate) fn visit_fields<'ctx>(
     codegen: &CodegenContext<'ctx>,
@@ -221,6 +267,7 @@ pub(crate) fn binding_requires_rc_cleanup(
             .iter()
             .any(|field| binding_requires_rc_cleanup(codegen, field))
     }) || uses_string_registry(core_type)
+        || crate::type_system::async_types::is_async_callable(core_type)
         || matches!(binding_heap_class(core_type), HeapClass::ReferenceCounted)
         || matches!(*core_type, CoreType::Generic { ref name, ref type_args }
             if type_args.is_empty() && codegen.is_managed_nominal(name))
@@ -265,8 +312,14 @@ fn managed_provenance(env: &CodegenEnv<'_>, mut expr: &crate::ast::Expr) -> Owne
     loop {
         match *expr {
             Expr::Identifier { ref name, .. } => {
+                // Materializing a named async function allocates an owned
+                // environment. A local alias, in contrast, borrows its slot.
+                let factory = env
+                    .imported_signatures
+                    .get(name)
+                    .is_some_and(crate::type_system::async_types::is_async_callable);
                 return if env.variables.contains_key(name)
-                    || !env.value_accessors.contains_key(name)
+                    || (!factory && !env.value_accessors.contains_key(name))
                 {
                     Ownership::Borrowed
                 } else {
@@ -299,6 +352,17 @@ pub(crate) fn result_ownership(
     core: &CoreType,
 ) -> Ownership {
     if binding_requires_rc_cleanup(codegen, core) {
+        // Materializing an overloaded printer for a concrete destination
+        // allocates a new closure. Never borrow (or donate) the generic
+        // receiver just because the source expression is an identifier.
+        if let crate::ast::Expr::Identifier { ref name, .. } = *super::reuse::allocation_root(expr)
+        {
+            if env.variables.get(name).is_some_and(|binding| {
+                super::native_callable::specialized_printer(&binding.core_type, core)
+            }) {
+                return Ownership::Owned;
+            }
+        }
         managed_provenance(env, expr)
     } else {
         Ownership::Trivial
@@ -344,7 +408,11 @@ pub(crate) fn hold_managed_value<'context>(
     value: BasicValueEnum<'context>,
     retain: bool,
 ) -> Result<Option<inkwell::values::PointerValue<'context>>, CodegenError> {
-    if !binding_requires_rc_cleanup(codegen, core_type) {
+    // A cold handle is linear rather than reference counted. A move already
+    // cleared its source, so the provisional construction prefix must be its
+    // sole owner until the entire result is ready to transfer.
+    let cold = crate::type_system::async_types::outcome(core_type).is_some();
+    if !cold && !binding_requires_rc_cleanup(codegen, core_type) {
         return Ok(None);
     }
     let name = env.next_name("initializer.temporary");
@@ -360,7 +428,14 @@ pub(crate) fn hold_managed_value<'context>(
         },
     );
     env.register_provisional_owner(&name);
-    initialize_binding_value(codegen, env, &name, value, "initializer.temporary", retain)?;
+    initialize_binding_value(
+        codegen,
+        env,
+        &name,
+        value,
+        "initializer.temporary",
+        retain && !cold,
+    )?;
     Ok(Some(alloca))
 }
 
@@ -409,6 +484,32 @@ fn prepare_new_binding_value_for_store_mode<'context>(
     match store_mode {
         StoreMode::Retain => retain_new_binding_value_if_needed(codegen_context, core_type, value),
         StoreMode::TakeOwned => Ok(()),
+    }
+}
+
+/// Consume a lexical registration. A cold handle needs its capture drop,
+/// not an RC decrement; both kinds clear their frame slot before callbacks.
+pub(super) fn retire_binding<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    binding: &super::expressions::VariableBinding<'ctx>,
+) -> Result<(), CodegenError> {
+    if crate::type_system::async_types::is_started(&binding.core_type) {
+        // The owner list, not this observation right, drains unread tasks.
+        // Never load a child address after join has freed its frame.
+        return super::suspension::ownership::clear(cg, binding, false);
+    }
+    let cold = crate::type_system::async_types::outcome(&binding.core_type).is_some();
+    if !cold && !binding_requires_rc_cleanup(cg, &binding.core_type) {
+        return Ok(());
+    }
+    let value = cg
+        .builder
+        .build_load(binding.alloca, "scope.release.load")?;
+    super::suspension::ownership::clear(cg, binding, false)?;
+    if cold {
+        super::suspension::captures::drop_cold(cg, value)
+    } else {
+        release_binding_value_if_needed(cg, &binding.core_type, value, "scope cleanup")
     }
 }
 

@@ -234,6 +234,19 @@ impl TypeChecker {
         expr: &Expr,
         context: FallibleExpressionContext,
     ) -> Result<FallibleCallShape, TypeError> {
+        if let Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            operand,
+            span,
+            ..
+        } = expr
+        {
+            let shape = self.await_shape(operand, *span)?;
+            if shape.error_types.is_empty() {
+                return Err(Self::non_error_expression_type_error(context, *span));
+            }
+            return Ok(shape);
+        }
         let Expr::Call {
             callee,
             generic_args,
@@ -280,6 +293,10 @@ impl TypeChecker {
             Expr::Parenthesized { expr, .. } | Expr::BorrowArgument { target: expr, .. } => {
                 self.classify_fallible_expression(expr.as_ref(), context)
             }
+            Expr::Unary {
+                operator: crate::ast::UnaryOp::Await,
+                ..
+            } => self.classify_call_fallible_expression(expr, context),
             Expr::Call { callee, .. } => {
                 if context == FallibleExpressionContext::Guard {
                     let signature = self.type_check_expr(callee)?;

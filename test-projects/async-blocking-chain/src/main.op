@@ -1,0 +1,12 @@
+let make = f(): async f(): void =>
+    print('building')
+    let safe = async f(): void =>
+        return void
+    return safe
+
+##
+  Description: The outer call cannot erase execution of the inner factory.
+##
+entry main = async f(): void =>
+    await make()()
+    return void

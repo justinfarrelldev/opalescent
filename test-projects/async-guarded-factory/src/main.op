@@ -1,0 +1,21 @@
+import yield_now, diagnostic from standard.async
+import string_to_int64 from standard
+
+let run_once = async f(number: int64): void =>
+    await yield_now()
+    diagnostic(number)
+    return void
+
+let prepare = f(text: string): Promise<void> errors ParseError =>
+    let number = propagate string_to_int64(text)
+    return run_once(number)
+
+##
+  Description: Transfer the guard success into one subsequent observation.
+##
+entry main = async f(): void errors ParseError =>
+    guard prepare('42') into pending else err =>
+        diagnostic('prepare: {err}')
+        propagate err
+    await pending
+    return void

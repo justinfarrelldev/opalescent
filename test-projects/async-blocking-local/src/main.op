@@ -1,0 +1,9 @@
+##
+  Description: A local lambda cannot conceal its blocking body from the scheduler.
+##
+entry main = async f(): void =>
+    let render = f(text: string): void =>
+        print(text)
+        return void
+    render('message')
+    return void

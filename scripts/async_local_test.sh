@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Serial local-suspension gate. Use the caller's already built compiler: do
+# not cause implicit rebuilds, overlapping native workers or Cargo cleans.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export OPAL_COMPILER=${OPAL_COMPILER:-$PWD/target/debug/opalescent}
+if [[ ! -x $OPAL_COMPILER ]]; then
+    echo 'Build opalescent first or set OPAL_COMPILER to its absolute path.' >&2
+    exit 2
+fi
+export OPAL_COMPILER=$(realpath "$OPAL_COMPILER")
+for suite in provider_test diagnostics_test supervision_test native_owners native_cancel_test output_test output_parity perceus_differential memory_sanitizer; do
+    # memory_sanitizer also runs the independent scheduler and loader cases.
+    "scripts/async_$suite.sh"
+    echo "verified $suite"
+done
+timeout 30 "$OPAL_COMPILER" test --root test-projects/weather-greeting

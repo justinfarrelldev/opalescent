@@ -11,7 +11,6 @@ mod identity_tests;
 mod operands;
 
 use crate::ast::{Expr, LetBinding, Stmt};
-use crate::codegen::binding_store::{binding_requires_rc_cleanup, release_binding_value_if_needed};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::CodegenEnv;
@@ -409,6 +408,9 @@ impl<'context> CodegenEnv<'context> {
             .iter()
             .any(|transferred_name| transferred_name == name)
         {
+            if let Some(binding) = self.variables.get(name) {
+                super::suspension::ownership::clear(codegen_context, binding, true)?;
+            }
             return Ok(());
         }
 
@@ -420,20 +422,7 @@ impl<'context> CodegenEnv<'context> {
         let _removed_indices = self.variable_field_indices.remove(name);
         let _removed_aliases = self.variable_field_aliases.remove(name);
 
-        if !binding_requires_rc_cleanup(codegen_context, &binding.core_type) {
-            return Ok(());
-        }
-
-        let loaded_value = codegen_context.builder.build_load(
-            binding.alloca,
-            self.next_name("scope.release.load").as_str(),
-        )?;
-        release_binding_value_if_needed(
-            codegen_context,
-            &binding.core_type,
-            loaded_value,
-            "scope cleanup",
-        )
+        super::binding_store::retire_binding(codegen_context, &binding)
     }
 
     pub fn exit_scope_cleanup(
@@ -454,6 +443,16 @@ impl<'context> CodegenEnv<'context> {
             return Ok(());
         };
 
+        if let Some(repeat) = frame.repetition {
+            let block = codegen_context
+                .builder
+                .get_insert_block()
+                .ok_or_else(|| CodegenError::new("missing repeated condition exit"))?;
+            repeat.exits.borrow_mut().push(operands::Exit {
+                block,
+                previous: block.get_last_instruction(),
+            });
+        }
         for (binding_name, expected) in frame.bindings.into_iter().rev() {
             if expected.is_none()
                 || self.variables.get(&binding_name).map(|owner| owner.alloca) != expected
@@ -507,6 +506,9 @@ impl<'context> CodegenEnv<'context> {
         transferred_names: &[String],
         primary_cleanup_error: Option<inkwell::values::PointerValue<'context>>,
     ) -> Result<(), CodegenError> {
+        if target_depth == 0 && self.has_started_bindings() {
+            super::suspension::start::drain(codegen_context)?;
+        }
         // Normalizing one name to its current slot distinguishes a returned
         // shadow from an outer owner that becomes visible during unwinding.
         let transferred_slots: Vec<_> = transferred_names

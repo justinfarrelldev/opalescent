@@ -185,7 +185,10 @@ pub(super) fn expected_argument_core_type<'context>(
     arg_index: usize,
 ) -> Option<CoreType> {
     if let Expr::Identifier { ref name, .. } = *callee {
-        if env.imported_functions.get(name).unwrap_or(name) == "print" {
+        if matches!(
+            env.imported_functions.get(name).unwrap_or(name).as_str(),
+            "print" | "opal_async_print_async" | "opal_async_diagnostic"
+        ) {
             return None;
         }
         if let Some(&CoreType::Function { ref parameters, .. }) = env.imported_signatures.get(name)

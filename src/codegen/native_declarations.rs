@@ -78,8 +78,6 @@ pub fn emit_source_function<'context>(
     let function = declare_source_function(codegen, name, parameters, signature)?;
     let &CoreType::Function {
         parameters: ref parameter_types,
-        ref return_types,
-        ref error_types,
         ..
     } = signature
     else {
@@ -92,11 +90,87 @@ pub fn emit_source_function<'context>(
             "native source function body was already emitted",
         ));
     }
+    if crate::type_system::async_types::is_async_callable(signature) {
+        let factory = super::suspension::cold::constructor(
+            codegen,
+            name,
+            &function.get_type().get_param_types(),
+            parameter_types,
+            None,
+        )?;
+        let continuation = crate::type_system::async_types::root_signature(signature.clone());
+        let body_name = format!("{}{name}", super::suspension::cold::BODY);
+        let resumer = declare_source_function(codegen, &body_name, parameters, &continuation)?;
+        super::suspension::mark_cold(codegen, resumer, name);
+        emit_source_function(codegen, env, &body_name, parameters, &continuation, body)?;
+        return Ok(factory);
+    }
+    emit_body(codegen, env, function, parameters, signature, body)
+}
+
+/// Application lambdas use the same parameter transfer and lexical scopes
+/// but no test outcome wrapper. Captures are additional owned arguments.
+pub(super) fn emit_application_lambda<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    name: &str,
+    parameters: &[Parameter],
+    signature: &CoreType,
+    body: &Stmt,
+) -> Result<FunctionValue<'ctx>, CodegenError> {
+    let continuation = crate::type_system::async_types::root_signature(signature.clone());
+    let CoreType::Function {
+        parameters: ref types,
+        ref return_types,
+        ref error_types,
+        ..
+    } = continuation
+    else {
+        return Err(CodegenError::new("missing async lambda signature"));
+    };
+    let inputs = types
+        .iter()
+        .map(|ty| core_type_to_llvm(cg.context, ty).into())
+        .collect::<Vec<_>>();
+    let linkage = Some(inkwell::module::Linkage::Internal);
+    let factory = super::suspension::cold::constructor(cg, name, &inputs, types, linkage)?;
+    let ty = build_function_type(cg, &inputs, return_types, error_types)?;
+    let resumer = cg.module.add_function(
+        &format!("{}{name}", super::suspension::cold::BODY),
+        ty,
+        linkage,
+    );
+    super::suspension::mark_cold(cg, resumer, name);
+    emit_body(cg, env, resumer, parameters, &continuation, body)?;
+    Ok(factory)
+}
+
+/// Lower a native callable using its eventual result signature, not the
+/// factory signature whose sole immediate return is a cold handle.
+fn emit_body<'context>(
+    codegen: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
+    function: FunctionValue<'context>,
+    parameters: &[Parameter],
+    signature: &CoreType,
+    body: &Stmt,
+) -> Result<FunctionValue<'context>, CodegenError> {
+    let CoreType::Function {
+        parameters: ref parameter_types,
+        ref return_types,
+        ref error_types,
+        ..
+    } = *signature
+    else {
+        return Err(CodegenError::new("missing source body signature"));
+    };
     codegen
         .builder
         .position_at_end(codegen.context.append_basic_block(function, "entry"));
-    env.imported_signatures
-        .insert(name.to_owned(), signature.clone());
+    env.imported_signatures.insert(
+        function.get_name().to_string_lossy().into_owned(),
+        signature.clone(),
+    );
     env.enter_function_frame(!error_types.is_empty());
     let previous = bind_parameters(codegen, env, function, parameters, parameter_types)?;
     env.current_function_return_types.push(return_types.clone());
@@ -171,7 +245,7 @@ fn bind_parameters<'context>(
                 &parameter.name,
                 argument,
                 "native parameter",
-                true,
+                !super::suspension::is_cold(function),
             )?;
         }
     }

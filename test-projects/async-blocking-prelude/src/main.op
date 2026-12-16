@@ -1,0 +1,10 @@
+let forward = f(render: f(string): void): void =>
+    render('message')
+    return void
+
+##
+  Description: A prelude callback still performs synchronous output.
+##
+entry main = async f(): void =>
+    forward(print)
+    return void

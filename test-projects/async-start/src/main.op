@@ -1,0 +1,24 @@
+import yield_now from standard.async
+import exit_process from process
+
+let announce = async f(text: string): string =>
+    await yield_now()
+    return 'Running {text}'
+
+##
+  Description: Retain an already completed sibling while joining its older peer.
+##
+entry main = async f(): void =>
+    let mutable name = 'one {1}'
+    let pending: Promise<string> = announce(name)
+    name = 'two {2}'
+    let running: StartedPromise<string> = start pending
+    let other = start announce(name)
+    let first = await running
+    await yield_now()
+    let second = await other
+    if first is not 'Running one 1':
+        exit_process(1)
+    if second is not 'Running two 2':
+        exit_process(2)
+    return void

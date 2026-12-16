@@ -1,0 +1,12 @@
+import forward as dispatch from ./adapter
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: A callback through an imported adapter still blocks on the owner.
+##
+entry main = async f(): void =>
+    await dispatch(42, display)
+    return void

@@ -172,12 +172,6 @@ pub fn emit_default_return<'context>(
 }
 
 pub fn ast_type_to_core_type_for_signature(ast_type: &Type) -> Result<CoreType, CodegenError> {
-    if matches!(*ast_type, Type::Function { .. }) {
-        return Err(CodegenError::new(String::from(
-            "unsupported function type annotation",
-        )));
-    }
-
     ast_type_to_core_type(ast_type).map_err(|error| match error {
         AstTypeMappingError::TypeNotFound { type_name, .. } => {
             CodegenError::new(format!("unsupported type '{type_name}'"))

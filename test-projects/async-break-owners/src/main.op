@@ -1,0 +1,20 @@
+import yield_now from standard.async
+import exit_process from process
+
+let next = async f(text: string): string =>
+    await yield_now()
+    return 'next {text}'
+
+##
+  Description: Loop payloads only become owners after every operand succeeds.
+##
+entry main = async f(): void =>
+    let first, second = loop =>
+        let value = 'item {42}'
+        break first: 'copy {value}', second: await next(value)
+    await yield_now()
+    if first is not 'copy item 42':
+        exit_process(2)
+    if second is not 'next item 42':
+        exit_process(3)
+    return void

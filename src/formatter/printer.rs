@@ -230,8 +230,9 @@ impl Formatter {
                     }
                     _ => String::new(),
                 };
+                let effect = if metadata.is_async { "async " } else { "" };
                 let signature_prefix = format!(
-                    "{indent}{vis}{modifier_prefix}{entry}{name} = ",
+                    "{indent}{vis}{modifier_prefix}{entry}{name} = {effect}",
                     indent = self.indent(depth)
                 );
                 let signature = format_function_signature(
@@ -558,8 +559,9 @@ impl Formatter {
             })
             .collect();
         let returns = format!(": {}", ret_strs.join(", "));
+        let effect = if metadata.is_async { "async " } else { "" };
         let signature = format_function_signature(
-            prefix_before_f,
+            &format!("{prefix_before_f}{effect}"),
             &params_str,
             &returns,
             error_types,
@@ -581,7 +583,7 @@ impl Formatter {
     }
 
     /// Pretty-print an expression at the given indent `depth`.
-    fn print_expr(&self, expr: &Expr, depth: usize) -> String {
+    pub(crate) fn print_expr(&self, expr: &Expr, depth: usize) -> String {
         self.print_expr_with_prefix_width(expr, depth, 0)
     }
 
@@ -618,7 +620,7 @@ impl Formatter {
                 let op = print_unary_op(operator);
                 let operand_str = self.print_expr(operand, depth);
                 match *operator {
-                    UnaryOp::Not | UnaryOp::BitNot => {
+                    UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Await | UnaryOp::Start(_) => {
                         format!("{op} {operand_str}")
                     }
                     UnaryOp::Negate | UnaryOp::Plus => format!("{op}{operand_str}"),

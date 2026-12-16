@@ -1,0 +1,777 @@
+//! Scheduler output restrictions are effects of executing a callable, not of
+//! constructing a promise. Collect resolved synchronous edges during typing,
+//! then search from each async caller once later declarations are available.
+#![expect(
+    clippy::pattern_type_mismatch,
+    reason = "traverse borrowed declarations and graph entries without copying AST nodes"
+)]
+use super::{TypeChecker, TypeError};
+use crate::ast::{AstNode, Decl, Expr, Program};
+use crate::formatter::printer::Formatter;
+use crate::token::Span;
+use crate::type_system::module_resolver::ModuleResolver;
+mod branches;
+mod linking;
+extern crate alloc;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+mod projection;
+
+/// A known blocking export may or may not have an owner-safe counterpart.
+enum Remedy {
+    /// No replacement can safely borrow the terminal.
+    Outside,
+    /// A typed factory in standard.async.
+    Factory(&'static str),
+}
+
+impl Remedy {
+    /// Return only actionable import suggestions.
+    const fn replacement(self) -> Option<&'static str> {
+        match self {
+            Self::Factory(name) => Some(name),
+            Self::Outside => None,
+        }
+    }
+}
+
+/// Only registered APIs can be suggested. Terminal calls with no replacement
+/// are still blocking, but transferring the handle is not a valid remedy.
+fn blocking(name: &str) -> Option<Remedy> {
+    Some(match name {
+        "print" | "print_string" | "print_int8" | "print_int16" | "print_int32" | "print_int64"
+        | "print_uint8" | "print_uint16" | "print_uint32" | "print_uint64" | "print_float32"
+        | "print_float64" => Remedy::Factory("print_async"),
+        "println" => Remedy::Factory("println_async"),
+        "print_text_sync" => Remedy::Factory("print_text_async"),
+        "flush_standard_output_sync" => Remedy::Factory("flush_standard_output_async"),
+        "writer_write_sync" => Remedy::Factory("writer_write_async"),
+        "writer_flush_sync" => Remedy::Factory("writer_flush_async"),
+        "sleep_ms_sync" => Remedy::Factory("sleep_ms"),
+        "frame_clock_wait_next_sync" | "take_input" => Remedy::Outside,
+        _ if name.ends_with("_sync") => Remedy::Outside,
+        _ => return None,
+    })
+}
+
+/// The declaration identity is its resolved source location, never an
+/// unqualified name that could resolve to a different local shadow.
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum Edge {
+    /// Body offset in the current module.
+    Local(usize),
+    /// Project a specific result position after resolving aliases and formals.
+    ResultOf(Box<Self>, usize, usize),
+    /// An imported value, before linking the diagnostic traversal.
+    Foreign(String, usize),
+    /// A resolved blocking standard function used as a value.
+    Sink(String),
+    /// Source identity distinguishes a captured outer formal from an inner
+    /// formal at the same argument position.
+    Formal(usize),
+    /// A loop header slot is resolved after the whole body is known.
+    Header(usize, usize),
+    /// Any assignment reaching a mutable callback may supply the invoked body.
+    Alternatives(BTreeSet<Self>),
+}
+
+/// Function-valued arguments keyed by parameter index.
+type Arguments = BTreeMap<usize, Edge>;
+
+impl Edge {
+    /// Keep recursive substitutions finite even when a parameter itself
+    /// resolves to multiple branch alternatives.
+    fn alternatives(candidates: impl IntoIterator<Item = Self>) -> Self {
+        let mut edges = BTreeSet::new();
+        for candidate in candidates {
+            match candidate {
+                Self::Alternatives(options) => edges.extend(options),
+                other => {
+                    edges.insert(other);
+                }
+            }
+        }
+        Self::Alternatives(edges)
+    }
+
+    /// Substitute a formal at the current call site.
+    fn resolve(&self, graph: &Graph, environment: &Arguments) -> Option<Self> {
+        let mut pending = vec![self];
+        let mut visited = BTreeSet::new();
+        let mut resolved = BTreeSet::new();
+        while let Some(edge) = pending.pop() {
+            match edge {
+                Self::Header(site, slot) => {
+                    if visited.insert((*site, *slot)) {
+                        pending.extend(graph.backedges.get(&(*site, *slot)));
+                    }
+                }
+                Self::Alternatives(edges) => pending.extend(edges),
+                Self::Formal(id) => resolved.extend(environment.get(id).cloned()),
+                _ => {
+                    resolved.insert(edge.clone());
+                }
+            }
+        }
+        if resolved.len() == 1 {
+            resolved.pop_first()
+        } else if resolved.is_empty() {
+            None
+        } else {
+            Some(Self::alternatives(resolved))
+        }
+    }
+}
+
+/// Use the callee AST identity for call sites. Chained applications share
+/// their starting byte but must retain separate execution and argument edges.
+#[derive(Debug, Default, Clone)]
+pub(in crate::type_system) struct Graph {
+    /// Canonical source identity, unaffected by relative import views.
+    pub(in crate::type_system) provider: String,
+    /// Abrupt control-flow edges saved before checking later statements.
+    jumps: Vec<(bool, branches::State)>,
+    /// Callable body to display name.
+    names: BTreeMap<usize, String>,
+    /// Body offset to (parameter index, binding offset).
+    formals: BTreeMap<usize, BTreeMap<usize, usize>>,
+    /// Local binding offset to callable body.
+    bindings: BTreeMap<usize, usize>,
+    /// Callback parameters and local aliases by declaration offset.
+    aliases: BTreeMap<usize, Edge>,
+    /// Cyclic alias equations, indexed by loop and lexical binding.
+    backedges: BTreeMap<(usize, usize), Edge>,
+    /// Possible callable results keyed by the body returning them.
+    returned: BTreeMap<(usize, usize), BTreeSet<Edge>>,
+    /// Arguments supplied at each invocation.
+    arguments: BTreeMap<usize, Arguments>,
+    /// Outgoing edges by caller and site, retaining the diagnostic span.
+    calls: BTreeMap<usize, BTreeMap<usize, (Edge, Span)>>,
+    /// A direct blocking export invoked by a synchronous helper.
+    sinks: BTreeMap<usize, String>,
+    /// Bodies that execute on the local scheduler.
+    roots: BTreeSet<usize>,
+}
+
+impl Graph {
+    /// Seed each header with the incoming value. Reads, including arguments
+    /// copied to another binding before a later assignment, keep a symbolic
+    /// edge. Following these edges to a fixed point handles multiple trips.
+    pub(super) fn begin_loop(&mut self, site: usize) {
+        for (&slot, edge) in &mut self.aliases {
+            // A while condition already opened this header before the
+            // body. Never replace its seed with a self-reference.
+            self.backedges
+                .entry((site, slot))
+                .or_insert_with(|| edge.clone());
+            *edge = Edge::Header(site, slot);
+        }
+    }
+
+    /// Close equations only for bindings live at the header.
+    pub(super) fn end_loop(&mut self, site: usize) {
+        for (&slot, edge) in &mut self.aliases {
+            if let Some(initial) = self.backedges.get_mut(&(site, slot)) {
+                *initial = Edge::alternatives([initial.clone(), edge.clone()]);
+                *edge = Edge::Header(site, slot);
+            }
+        }
+    }
+
+    /// A top-level lambda has separate binding and callable locations.
+    pub(super) fn new(program: &Program) -> Self {
+        let mut graph = Self::default();
+        for decl in &program.declarations {
+            let (name, binding, body, params) = match decl {
+                Decl::Function {
+                    name,
+                    span,
+                    parameters,
+                    ..
+                } => (name, span, span, parameters),
+                Decl::Let {
+                    binding,
+                    initializer: Expr::Lambda { span, params, .. },
+                    ..
+                } => (&binding.name, &binding.span, span, params),
+                _ => continue,
+            };
+            graph.parameters(*body, params);
+            graph.names.insert(body.start.offset, name.clone());
+            graph
+                .bindings
+                .insert(binding.start.offset, body.start.offset);
+        }
+        graph
+    }
+
+    /// Inline lambdas and local bindings also have their own parameter
+    /// identities. Never attribute a nested invocation to the outer body.
+    pub(super) fn parameters(&mut self, body: Span, params: &[crate::ast::Parameter]) {
+        for (index, param) in params.iter().enumerate() {
+            if matches!(
+                param.param_type,
+                crate::ast::Type::Function { .. }
+                    | crate::ast::Type::Promise { .. }
+                    | crate::ast::Type::Basic { .. }
+                    | crate::ast::Type::Array { .. }
+            ) {
+                self.aliases.insert(
+                    param.span.start.offset,
+                    Edge::Formal(param.span.start.offset),
+                );
+                self.formals
+                    .entry(body.start.offset)
+                    .or_default()
+                    .insert(index, param.span.start.offset);
+            }
+        }
+    }
+
+    /// Keep the equations intact. In particular, a returned callable can
+    /// have both captured formals and its own independent argument list.
+    pub(super) fn export(
+        &self,
+        interface: &mut crate::type_system::module_resolver::ModuleInterface,
+    ) {
+        let mut graph = self.clone();
+        graph.provider.clone_from(&interface.module_path);
+        interface.effects = Some(crate::type_system::module_resolver::ModuleEffects(
+            alloc::sync::Arc::new(graph),
+        ));
+    }
+
+    /// A nested closure extends its defining substitution, not its caller's
+    /// positional parameter space. Remove stale entries on recursive calls.
+    fn bind_formals(&self, node: usize, arguments: &Arguments, environment: &mut Arguments) {
+        for (index, &binding) in self.formals.get(&node).into_iter().flatten() {
+            environment.remove(&binding);
+            if let Some(actual) = arguments.get(index) {
+                environment.insert(binding, actual.clone());
+            }
+        }
+    }
+
+    /// Bind a forwarded parameter against the current invocation only.
+    fn actuals(&self, site: usize, outer: &Arguments) -> Arguments {
+        self.arguments
+            .get(&site)
+            .into_iter()
+            .flatten()
+            .filter_map(|(&index, edge)| {
+                edge.resolve(self, outer).map(|resolved| (index, resolved))
+            })
+            .collect()
+    }
+
+    /// Specialize the traversal, not the function. A recursive helper can
+    /// visit the same declaration with a different concrete callback. When
+    /// searching, stop at the first concrete witness in breadth-first order.
+    fn witness(&self, from: Edge, args: Arguments) -> Option<Vec<String>> {
+        let mut seen = BTreeSet::new();
+        let mut queue = VecDeque::from([(from, args, Arguments::new(), Vec::new())]);
+        while let Some((edge, arguments, mut environment, mut path)) = queue.pop_front() {
+            if !seen.insert((edge.clone(), arguments.clone(), environment.clone())) {
+                continue;
+            }
+            match edge {
+                Edge::Alternatives(options) => {
+                    for target in options {
+                        queue.push_back((
+                            target,
+                            arguments.clone(),
+                            environment.clone(),
+                            path.clone(),
+                        ));
+                    }
+                }
+                Edge::Header(..) => {
+                    if let Some(next) = edge.resolve(self, &environment) {
+                        queue.push_back((next, arguments, environment, path));
+                    }
+                }
+                Edge::Formal(_) | Edge::Foreign(..) => {}
+                Edge::Sink(sink) => {
+                    path.push(sink);
+                    return Some(path);
+                }
+                Edge::ResultOf(factory, site, position) => {
+                    for (target, captured, witness) in
+                        self.project(*factory, (site, position), environment, path)
+                    {
+                        queue.push_back((target, arguments.clone(), captured, witness));
+                    }
+                }
+                Edge::Local(node) => {
+                    self.bind_formals(node, &arguments, &mut environment);
+                    path.push(
+                        self.names
+                            .get(&node)
+                            .cloned()
+                            .unwrap_or_else(|| "lambda".to_owned()),
+                    );
+                    if let Some(sink) = self.sinks.get(&node) {
+                        let mut witness = path.clone();
+                        witness.push(sink.clone());
+                        return Some(witness);
+                    }
+                    for (&site, (target, _)) in self.calls.get(&node).into_iter().flatten() {
+                        if let Some(next) = target.resolve(self, &environment) {
+                            queue.push_back((
+                                next,
+                                self.actuals(site, &environment),
+                                environment.clone(),
+                                path.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Diagnose only roots in this module; dependencies have their own roots.
+    pub(super) fn diagnostics(&self, resolver: &ModuleResolver) -> Vec<TypeError> {
+        if self.roots.is_empty() {
+            return Vec::new();
+        }
+        self.linked(resolver).root_diagnostics()
+    }
+
+    /// Diagnose the scheduler-facing call, not every synchronous use.
+    fn root_diagnostics(&self) -> Vec<TypeError> {
+        let mut errors = Vec::new();
+        for root in &self.roots {
+            let Some(edges) = self.calls.get(root) else {
+                continue;
+            };
+            for (&site, (target, span)) in edges {
+                let args = self.actuals(site, &Arguments::new());
+                let Some(mut path) = self.witness(target.clone(), args) else {
+                    continue;
+                };
+                let Some(sink) = path.last().cloned() else {
+                    continue;
+                };
+                path.insert(
+                    0,
+                    self.names
+                        .get(root)
+                        .cloned()
+                        .unwrap_or_else(|| "async callback".to_owned()),
+                );
+                let remedy = blocking(&sink).and_then(Remedy::replacement).map_or_else(
+                    || "move the blocking call outside the scheduler".to_owned(),
+                    |name| format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
+                );
+                errors.push(diagnostic(
+                    &sink,
+                    format!("{}; {remedy}", path.join(" -> ")),
+                    *span,
+                ));
+            }
+        }
+        errors
+    }
+}
+
+/// Use the same sink name and remedy for direct and transitive effects.
+fn diagnostic(name: &str, help: String, span: Span) -> TypeError {
+    let message = match blocking(name) {
+        Some(Remedy::Factory(replacement)) => {
+            format!("`{name}` can block in async code; use `{replacement}` instead")
+        }
+        _ => format!("`{name}` can block in async code"),
+    };
+    TypeError::BlockingAsyncCall {
+        message,
+        help,
+        span: TypeError::span_from_span(span),
+    }
+}
+
+impl TypeChecker {
+    /// Resolve the origin before interpreting a spelling as a prelude API.
+    fn output_export<'name>(&'name self, name: &'name str, origin: Span) -> Option<&'name str> {
+        self.module_resolver
+            .standard_export(&self.current_module_path, name)
+            .or_else(|| {
+                self.module_resolver
+                    .terminal_export(&self.current_module_path, name)
+            })
+            .or_else(|| {
+                (origin == Span::single(crate::token::Position::start())
+                    && self.environment.lookup_builtin(name).is_some())
+                .then_some(name)
+            })
+    }
+
+    /// Calls and transferred function values use identical lookup keys.
+    fn output_name(mut expr: &Expr) -> Option<alloc::borrow::Cow<'_, str>> {
+        while let Expr::Parenthesized { expr: inner, .. } = expr {
+            expr = inner;
+        }
+        match expr {
+            Expr::Identifier { name, .. } => Some(alloc::borrow::Cow::Borrowed(name)),
+            Expr::Member { object, member, .. } => {
+                let Expr::Identifier { name, .. } = object.as_ref() else {
+                    return None;
+                };
+                Some(alloc::borrow::Cow::Owned(format!("{name}.{member}")))
+            }
+            _ => None,
+        }
+    }
+
+    /// A conditional expression has statement-shaped arms.
+    fn branch_argument(&self, arm: &crate::ast::Stmt) -> Option<Edge> {
+        use crate::ast::Stmt;
+        match arm {
+            Stmt::Expression { expr, .. } => self.output_argument(expr),
+            Stmt::Block { statements, .. } => self.branch_argument(statements.last()?),
+            _ => None,
+        }
+    }
+
+    /// Preserve effects when an API is passed as a value instead of called.
+    fn output_argument(&self, expr: &Expr) -> Option<Edge> {
+        if let Expr::Array { elements, .. } = expr {
+            let options = elements
+                .iter()
+                .filter_map(|item| self.output_argument(item));
+            return Some(Edge::alternatives(options));
+        }
+        if let Expr::Index { object, .. } = expr {
+            return self.output_argument(object);
+        }
+        if let Expr::Lambda { span, .. } = *expr {
+            return Some(Edge::Local(span.start.offset));
+        }
+        if let Expr::Parenthesized { ref expr, .. }
+        | Expr::Unary {
+            operator: crate::ast::UnaryOp::Await | crate::ast::UnaryOp::Start(_),
+            operand: ref expr,
+            ..
+        }
+        | Expr::Propagate { call: ref expr, .. } = *expr
+        {
+            return self.output_argument(expr);
+        }
+        if let Expr::Call { callee, args, .. } = expr {
+            if matches!(
+                self.consumer(callee),
+                Some((_, crate::type_system::async_types::Consumer::Timeout))
+            ) {
+                return self.output_argument(args.first()?);
+            }
+            return Some(Edge::ResultOf(
+                Box::new(self.output_argument(callee)?),
+                callee.node_id().0,
+                0,
+            ));
+        }
+        if let Expr::Guard {
+            expr: subject,
+            else_branch,
+            ..
+        } = expr
+        {
+            return Some(Edge::alternatives(
+                [
+                    self.output_argument(subject),
+                    self.branch_argument(else_branch),
+                ]
+                .into_iter()
+                .flatten(),
+            ));
+        }
+        if let Expr::If {
+            then_branch,
+            else_branch,
+            ..
+        } = expr
+        {
+            let candidates = [
+                self.branch_argument(then_branch),
+                else_branch
+                    .as_deref()
+                    .and_then(|other| self.branch_argument(other)),
+            ];
+            return Some(Edge::alternatives(candidates.into_iter().flatten()));
+        }
+        let key = Self::output_name(expr)?;
+        let name = key.as_ref();
+        let symbol = self.symbol_table.lookup(name)?;
+        if !Self::carries_callable(&symbol.core_type) {
+            return None;
+        }
+        let position = symbol.source_location.start.offset;
+        let graph = &self.context.output;
+        if let Some(edge) = graph.aliases.get(&position) {
+            return Some(edge.clone());
+        }
+        if let Some(&node) = graph.bindings.get(&position) {
+            if graph.names.get(&node).map(String::as_str) == Some(name) {
+                return Some(Edge::Local(node));
+            }
+        }
+        if let Some((module, slot)) = self
+            .module_resolver
+            .imported_effect(&self.current_module_path, name)
+        {
+            return Some(Edge::Foreign(module, slot));
+        }
+        let export = self.output_export(name, symbol.source_location)?;
+        blocking(export)?;
+        Some(Edge::Sink(export.to_owned()))
+    }
+
+    /// Record a returned callable separately. Merely constructing or
+    /// discarding its enclosing closure is not a call to its captured sink.
+    pub(super) fn record_output_return(&mut self, expr: &Expr, position: usize, forwarded: bool) {
+        if let (Some(owner), Some(mut edge)) = (
+            self.symbol_table.current_function_span(),
+            self.output_argument(expr),
+        ) {
+            if forwarded {
+                if let Edge::ResultOf(_, _, index) = &mut edge {
+                    *index = position;
+                }
+            }
+            self.context
+                .output
+                .returned
+                .entry((owner.start.offset, position))
+                .or_default()
+                .insert(edge);
+        }
+    }
+
+    /// Structural guard and destructuring bindings have no producer labels
+    /// of their own. Keep the selected result's effect, not its siblings'.
+    pub(super) fn record_projected_binding(
+        &mut self,
+        span: Span,
+        expr: &Expr,
+        position: usize,
+        ty: &crate::type_system::types::CoreType,
+    ) {
+        use crate::type_system::types::CoreType;
+        if !matches!(ty, CoreType::Function { .. } | CoreType::Variable(_))
+            && crate::type_system::async_types::outcome(ty).is_none()
+        {
+            return;
+        }
+        self.context
+            .operations
+            .labels
+            .insert(span.start.offset, Vec::new());
+        if let Some(mut edge) = self.output_argument(expr) {
+            if let Edge::ResultOf(_, _, index) = &mut edge {
+                *index = position;
+            }
+            self.context.output.aliases.insert(span.start.offset, edge);
+        }
+    }
+
+    /// Keep an alias attached to its binding, not the local spelling.
+    pub(super) fn record_output_alias(&mut self, binding: &crate::ast::LetBinding, expr: &Expr) {
+        if let Expr::Lambda { span, .. } = *expr {
+            let graph = &mut self.context.output;
+            graph.names.insert(span.start.offset, binding.name.clone());
+            graph
+                .bindings
+                .insert(binding.span.start.offset, span.start.offset);
+        }
+        // Even a known-safe initial value needs a symbolic slot: the next
+        // loop iteration may reach an assignment to a blocking function.
+        let initial = self
+            .output_argument(expr)
+            .unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()));
+        self.context
+            .output
+            .aliases
+            .insert(binding.span.start.offset, initial);
+    }
+
+    /// A definite assignment replaces the old value. Only real control-flow
+    /// joins and loop headers union alternatives.
+    pub(super) fn record_output_assignment(&mut self, target: &Expr, value: &Expr) {
+        let Expr::Identifier { name, .. } = target else {
+            return;
+        };
+        let Some(binding) = self
+            .symbol_table
+            .lookup(name)
+            .map(|symbol| symbol.source_location.start.offset)
+        else {
+            return;
+        };
+        let edge = self
+            .output_argument(value)
+            .unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()));
+        self.context.output.aliases.insert(binding, edge);
+    }
+
+    /// Array methods are resolved against `[t]`, not the receiver spelling.
+    /// A real imported function with the same name has its own summary.
+    fn intrinsic_callback(&self, callee: &Expr, actuals: &Arguments) -> Option<Edge> {
+        let Expr::Member { member, .. } = callee else {
+            return None;
+        };
+        let index = match member.as_str() {
+            "map" | "filter" => 0,
+            "reduce" => 1,
+            _ => return None,
+        };
+        if Self::output_name(callee)
+            .is_some_and(|key| self.symbol_table.lookup(key.as_ref()).is_some())
+        {
+            return None;
+        }
+        actuals.get(&index).cloned()
+    }
+
+    /// Resolve aliases before choosing a replacement; never infer effects from
+    /// a user function whose spelling happens to match a standard export.
+    pub(super) fn record_output_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+    ) -> Result<(), TypeError> {
+        let span = callee.span();
+        let site = callee.node_id().0;
+        let actuals: Arguments = args
+            .iter()
+            .enumerate()
+            .filter_map(|(i, arg)| self.output_argument(arg).map(|edge| (i, edge)))
+            .collect();
+        let callback = self.intrinsic_callback(callee, &actuals);
+        // Module initializers have no caller body, but the result projection
+        // still requires the concrete inputs to this factory.
+        if !actuals.is_empty() {
+            self.context.output.arguments.insert(site, actuals);
+        }
+        let Some(owner) = self.symbol_table.current_function_span() else {
+            return Ok(());
+        };
+        let id = owner.start.offset;
+        let indirect = if Self::output_name(callee).is_none() {
+            self.output_argument(callee)
+        } else {
+            None
+        };
+        let graph = &mut self.context.output;
+        if self.context.is_async {
+            graph.roots.insert(id);
+        }
+        if let Some(callback) = callback {
+            graph
+                .calls
+                .entry(id)
+                .or_default()
+                .insert(site, (callback, span));
+            return Ok(());
+        }
+        let Some(key) = Self::output_name(callee) else {
+            if let Some(edge) = indirect {
+                graph
+                    .calls
+                    .entry(id)
+                    .or_default()
+                    .insert(site, (edge, span));
+            }
+            return Ok(());
+        };
+        let name = key.as_ref();
+        let Some(symbol) = self.symbol_table.lookup(name) else {
+            return Ok(());
+        };
+        // A cold body does not run now, but it will invoke its synchronous
+        // arguments on a scheduler. Preserve the substitution even when a
+        // named promise separates construction from observation.
+        if let Some(edge) = graph.aliases.get(&symbol.source_location.start.offset) {
+            graph
+                .calls
+                .entry(id)
+                .or_default()
+                .insert(site, (edge.clone(), span));
+            return Ok(());
+        }
+        if let Some(&target) = graph.bindings.get(&symbol.source_location.start.offset) {
+            if graph.names.get(&target).map(String::as_str) == Some(name) {
+                graph
+                    .calls
+                    .entry(id)
+                    .or_default()
+                    .insert(site, (Edge::Local(target), span));
+                return Ok(());
+            }
+        }
+        if let Some((module, slot)) = self
+            .module_resolver
+            .imported_effect(&self.current_module_path, name)
+        {
+            graph
+                .calls
+                .entry(id)
+                .or_default()
+                .insert(site, (Edge::Foreign(module, slot), span));
+            return Ok(());
+        }
+        let Some(export) = self
+            .output_export(name, symbol.source_location)
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
+        let Some(replacement) = blocking(&export) else {
+            return Ok(());
+        };
+        if !self.context.is_async {
+            self.context.output.sinks.entry(id).or_insert(export);
+            return Ok(());
+        }
+        Err(diagnostic(&export, replacement.help(&export, args), span))
+    }
+}
+
+impl Remedy {
+    /// Render a source-level edit, preserving the original arguments and
+    /// the unsigned formatting of the width-specific synchronous helpers.
+    fn help(self, export: &str, args: &[Expr]) -> String {
+        match self {
+            Self::Factory(replacement) => {
+                let formatter = Formatter::with_defaults();
+                let operands = args
+                    .iter()
+                    .map(|arg| formatter.print_expr(arg, 0))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let (extra, operands) = match export {
+                    "print_uint16" | "print_uint32" | "print_uint64" => {
+                        let converter =
+                            format!("{}_to_string", export.trim_start_matches("print_"));
+                        (
+                            format!("import `{converter}` from `standard`, "),
+                            format!("{converter}({operands})"),
+                        )
+                    }
+                    _ => (String::new(), operands),
+                };
+                let family = match replacement {
+                    "sleep_ms" => "InvalidDurationError",
+                    "writer_flush_async" | "flush_standard_output_async" => "StdoutFlushErrors",
+                    _ => "StdoutWriteErrors",
+                };
+                format!(
+                    "{extra}import `{replacement}` from `standard.async` and use `propagate await {replacement}({operands})`; declare `{family}` or handle locally with `guard await`"
+                )
+            }
+            Self::Outside => {
+                "move the blocking call outside the scheduler; keep terminal handles on their owner"
+                    .to_owned()
+            }
+        }
+    }
+}

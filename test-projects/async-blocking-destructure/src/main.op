@@ -1,0 +1,18 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let pair = f(): flag: boolean, render: f(string): void =>
+    return flag: true, render: display
+
+let forward = f(): flag: boolean, render: f(string): void =>
+    return pair()
+
+##
+  Description: Each labeled callable has its own effect provenance.
+##
+entry main = async f(): void =>
+    let flag, render = forward()
+    if flag:
+        render('blocked')
+    return void

@@ -1,0 +1,8 @@
+import yield_now from standard.async
+
+##
+  Description: Keep the owned payload across one local scheduler turn.
+##
+public let delayed = async f(text: string): string =>
+    await yield_now()
+    return text

@@ -1,0 +1,16 @@
+let callback = async f(): second: int64, first: int64 =>
+    return second: 22, first: 11
+
+let pair = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+let invoke = async f(callback: async f(): int64, int64): void =>
+    let second, first = await callback()
+    return void
+
+##
+  Description: Structural callback types cannot establish a label order.
+##
+entry main = async f(): void =>
+    await invoke(pair)
+    return void

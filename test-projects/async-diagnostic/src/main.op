@@ -1,0 +1,10 @@
+import diagnostic from standard.async
+
+##
+  Description: Explicit best-effort diagnostics do not require an await or errors clause.
+##
+entry main = async f(): void =>
+    diagnostic('hello')
+    diagnostic(42)
+    diagnostic(true)
+    return void

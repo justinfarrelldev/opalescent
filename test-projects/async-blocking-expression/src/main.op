@@ -1,0 +1,13 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let identity = f(render: f(string): void): f(string): void => render
+
+##
+  Description: Expression-bodied factories carry their callback effects.
+##
+entry main = async f(): void =>
+    let selected = identity(display)
+    selected('blocked')
+    return void

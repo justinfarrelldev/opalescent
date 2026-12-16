@@ -23,39 +23,42 @@ pub(super) fn is_template(signature: &CoreType) -> bool {
     matches!(*signature,CoreType::Function {ref generic_params,..} if !generic_params.is_empty())
 }
 
-/// Resolve an explicit type through the caller's concrete type bindings and nominal aliases.
-pub(super) fn annotation(env: &CodegenEnv<'_>, source: &Type) -> Result<CoreType, CodegenError> {
-    fn resolve(env: &CodegenEnv<'_>, mapped: CoreType) -> CoreType {
-        match mapped {
-            CoreType::Generic { name, type_args } => {
-                if type_args.is_empty() {
-                    if let Some(concrete) = env.native_type_arguments.get(&name) {
-                        return concrete.clone();
-                    }
-                }
-                CoreType::Generic {
-                    name: env.adt_layout_aliases.get(&name).cloned().unwrap_or(name),
-                    type_args: type_args.into_iter().map(|ty| resolve(env, ty)).collect(),
+/// Normalize explicit and inferred operands before crossing a module boundary.
+/// A caller's spelling is not a provider's destructor identity.
+fn resolve(env: &CodegenEnv<'_>, mapped: CoreType) -> CoreType {
+    match mapped {
+        CoreType::Generic { name, type_args } => {
+            if type_args.is_empty() {
+                if let Some(concrete) = env.native_type_arguments.get(&name) {
+                    return concrete.clone();
                 }
             }
-            CoreType::Array(element) => CoreType::Array(Box::new(resolve(env, *element))),
-            CoreType::Function {
-                generic_params,
-                parameters,
-                return_types,
-                error_types,
-            } => CoreType::Function {
-                generic_params,
-                parameters: parameters.into_iter().map(|ty| resolve(env, ty)).collect(),
-                return_types: return_types
-                    .into_iter()
-                    .map(|ty| resolve(env, ty))
-                    .collect(),
-                error_types: error_types.into_iter().map(|ty| resolve(env, ty)).collect(),
-            },
-            other => other,
+            CoreType::Generic {
+                name: env.adt_layout_aliases.get(&name).cloned().unwrap_or(name),
+                type_args: type_args.into_iter().map(|ty| resolve(env, ty)).collect(),
+            }
         }
+        CoreType::Array(element) => CoreType::Array(Box::new(resolve(env, *element))),
+        CoreType::Function {
+            generic_params,
+            parameters,
+            return_types,
+            error_types,
+        } => CoreType::Function {
+            generic_params,
+            parameters: parameters.into_iter().map(|ty| resolve(env, ty)).collect(),
+            return_types: return_types
+                .into_iter()
+                .map(|ty| resolve(env, ty))
+                .collect(),
+            error_types: error_types.into_iter().map(|ty| resolve(env, ty)).collect(),
+        },
+        other => other,
     }
+}
+
+/// Resolve an explicit type through the caller's concrete type bindings and nominal aliases.
+pub(super) fn annotation(env: &CodegenEnv<'_>, source: &Type) -> Result<CoreType, CodegenError> {
     let core = crate::type_system::type_mapping::ast_type_to_core_type(source).map_err(
         |crate::type_system::type_mapping::AstTypeMappingError::TypeNotFound {
              type_name, ..
@@ -64,24 +67,25 @@ pub(super) fn annotation(env: &CodegenEnv<'_>, source: &Type) -> Result<CoreType
     Ok(resolve(env, core))
 }
 
-/// Find a native template by its checked import mapping and declare a concrete call alias.
-pub(super) fn call_alias<'ctx>(
+/// Resolve a call without emitting it. Observation, local inference and
+/// lowering must all use this same concrete continuation and ownership ABI.
+pub(super) fn specialize<'ctx>(
     ctx: &CodegenContext<'ctx>,
-    env: &mut CodegenEnv<'ctx>,
+    env: &CodegenEnv<'ctx>,
     local: &str,
     explicit: Option<&[Type]>,
     args: &[Expr],
     expected: Option<&CoreType>,
-) -> Result<Option<String>, CodegenError> {
+) -> Result<Option<Specialization>, CodegenError> {
     if env.variables.contains_key(local) {
         return Ok(None);
     }
     let Some(base) = env.imported_functions.get(local).cloned() else {
         return Ok(None);
     };
-    let Some(parameters) = env.native_generic_parameters.get(&base) else {
+    if !env.native_generic_parameters.contains_key(&base) && !ctx.cold_origins.contains_key(local) {
         return Ok(None);
-    };
+    }
     let Some(&CoreType::Function {
         ref generic_params,
         parameters: ref types,
@@ -101,12 +105,20 @@ pub(super) fn call_alias<'ctx>(
             } else {
                 expr
             };
-            if let Some(actual) = super::native_assertions::operand_core_type(env, source) {
-                infer(pattern, &actual, &mut inferred);
-            }
+            // An assertion fallback can describe an unspecialized callee's
+            // declaration ($async_result), not the constructed Promise<T>.
+            // Infer nested calls from their concrete operands first.
+            let actual = if matches!(super::reuse::allocation_root(source), &Expr::Call { .. }) {
+                super::statements::inference::infer_core_type_from_expr(ctx, env, source)
+            } else {
+                super::native_assertions::operand_core_type(env, source).unwrap_or_else(|| {
+                    super::statements::inference::infer_core_type_from_expr(ctx, env, source)
+                })
+            };
+            infer(pattern, &resolve(env, actual), &mut inferred);
         }
         if let (Some(result), Some(ty)) = (return_types.first(), expected) {
-            infer(result, ty, &mut inferred);
+            infer(result, &resolve(env, ty.clone()), &mut inferred);
         }
     }
     let concrete = if let Some(explicit) = explicit {
@@ -137,27 +149,85 @@ pub(super) fn call_alias<'ctx>(
         return_types: return_types.iter().map(|ty| subst.apply(ty)).collect(),
         error_types: error_types.iter().map(|ty| subst.apply(ty)).collect(),
     };
+    Ok(Some(Specialization {
+        base,
+        arguments,
+        signature,
+    }))
+}
+
+/// Register a concrete declaration before emitting its body so recursion
+/// resolves to the same factory. Native bodies use the project worklist.
+pub(super) fn call_alias<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    local: &str,
+    explicit: Option<&[Type]>,
+    args: &[Expr],
+    expected: Option<&CoreType>,
+) -> Result<Option<String>, CodegenError> {
+    let Some(specialization) = specialize(ctx, env, local, explicit, args, expected)? else {
+        return Ok(None);
+    };
+    if let Some(origin) = ctx.cold_origins.get(local) {
+        let signature = specialization.signature.clone();
+        let symbol = ctx.cold_requests.import(ctx, origin, specialization)?;
+        let alias = env.next_name("__imported_cold");
+        if let Some(modes) = env.source_borrow_modes.get(local).cloned() {
+            env.source_borrow_modes.insert(alias.clone(), modes);
+        }
+        env.imported_signatures.insert(alias.clone(), signature);
+        env.imported_functions.insert(alias.clone(), symbol);
+        return Ok(Some(alias));
+    }
+    let Specialization {
+        ref base,
+        ref arguments,
+        ref signature,
+    } = specialization;
+    let parameters = &env.native_generic_parameters[base];
+    let application = ctx.cold_templates.get(base);
     let mut existing = ctx.native_specializations.borrow_mut();
     let symbol = if let Some((symbol, _)) = existing
         .iter()
-        .find(|&(_, value)| value.base == base && value.arguments == arguments)
+        .find(|&(_, value)| &value.base == base && &value.arguments == arguments)
     {
         symbol.clone()
     } else {
         let symbol = format!("{base}.specialization.{}", existing.len());
-        super::native_declarations::declare_source_function(ctx, &symbol, parameters, &signature)?;
-        existing.insert(
-            symbol.clone(),
-            Specialization {
-                base,
-                arguments,
-                signature: signature.clone(),
-            },
-        );
+        existing.insert(symbol.clone(), specialization.clone());
+        drop(existing);
+        if let Some(body) = application {
+            let block = ctx
+                .builder
+                .get_insert_block()
+                .ok_or_else(|| CodegenError::new("missing generic caller block"))?;
+            let mut nested = super::native_callable::module_environment(env);
+            nested.native_type_arguments = arguments.iter().cloned().collect();
+            let result = super::native_declarations::emit_application_lambda(
+                ctx,
+                &mut nested,
+                &symbol,
+                parameters,
+                signature,
+                body,
+            );
+            ctx.builder.position_at_end(block);
+            result?;
+        } else {
+            super::native_declarations::declare_source_function(
+                ctx, &symbol, parameters, signature,
+            )?;
+        }
         symbol
     };
+    let modes = application.map(|_| parameters.iter().map(|p| p.borrow_kind).collect());
     let alias = env.next_name("__native_generic_call");
-    env.imported_signatures.insert(alias.clone(), signature);
+    if let Some(modes) = modes {
+        env.source_borrow_modes.insert(alias.clone(), modes);
+    }
+    env.imported_signatures
+        .insert(alias.clone(), signature.clone());
     env.imported_functions.insert(alias.clone(), symbol);
     Ok(Some(alias))
 }
@@ -169,6 +239,26 @@ fn infer(pattern: &CoreType, actual: &CoreType, types: &mut BTreeMap<usize, Core
             types.entry(var.id).or_insert_with(|| actual.clone());
         }
         (&CoreType::Array(ref left), &CoreType::Array(ref right)) => infer(left, right, types),
+        (
+            &CoreType::Function {
+                parameters: ref inputs,
+                return_types: ref results,
+                error_types: ref failures,
+                ..
+            },
+            &CoreType::Function {
+                parameters: ref args,
+                return_types: ref outputs,
+                error_types: ref errors,
+                ..
+            },
+        ) => {
+            for (patterns, concrete) in [(inputs, args), (results, outputs), (failures, errors)] {
+                for (formal, supplied) in patterns.iter().zip(concrete) {
+                    infer(formal, supplied, types);
+                }
+            }
+        }
         (
             &CoreType::Generic {
                 name: ref left,

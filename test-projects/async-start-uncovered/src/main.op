@@ -1,0 +1,9 @@
+import sleep_ms from standard.async
+
+##
+  Description: The start site must check all supervised leaves.
+##
+entry main = async f(): void =>
+    let running = start propagate sleep_ms(1)
+    await running
+    return void

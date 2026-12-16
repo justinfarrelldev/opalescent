@@ -895,6 +895,18 @@ pub enum TypeError {
         /// Span of the import item requesting private access.
         span: SourceSpan,
     },
+    /// Blocking operation reached on a local scheduler worker.
+    #[error("{message}")]
+    #[diagnostic(code(opalescent::type_system::blocking_async_call), help("{help}"))]
+    BlockingAsyncCall {
+        /// Canonical export and registered replacement, if available.
+        message: String,
+        /// Checked call suggestion or offending synchronous helper chain.
+        help: String,
+        /// The call in the async caller, not the import.
+        #[label("blocking call on the scheduler")]
+        span: SourceSpan,
+    },
     /// Call to an impure function from a pure function context.
     #[error("cannot call impure function '{callee_name}' from pure function context")]
     #[diagnostic(

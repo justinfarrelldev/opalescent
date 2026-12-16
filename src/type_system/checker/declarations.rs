@@ -94,36 +94,24 @@ impl TypeChecker {
 
     /// Validate that the program contains exactly one `entry` function.
     pub fn validate_entry_points(program: &Program) -> Result<(), TypeError> {
-        let entry_declarations = program
-            .declarations
-            .iter()
-            .filter_map(|decl| {
-                if let Decl::Function { is_entry, span, .. } = *decl {
-                    is_entry.then_some(span)
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-
-        if entry_declarations.is_empty() {
-            return Err(TypeError::MissingEntryPoint {
-                span: TypeError::unknown_span(),
-            });
+        let mut entries = program.declarations.iter().filter_map(|decl| match *decl {
+            Decl::Function {
+                is_entry: true,
+                span,
+                ..
+            } => Some(span),
+            _ => None,
+        });
+        let first = entries.next().ok_or_else(|| TypeError::MissingEntryPoint {
+            span: TypeError::unknown_span(),
+        })?;
+        match entries.count() {
+            0 => Ok(()),
+            extra => Err(TypeError::DuplicateEntryPoint {
+                count: extra.saturating_add(1),
+                span: TypeError::span_from_span(first),
+            }),
         }
-
-        if entry_declarations.len() > 1 {
-            let duplicate_span = entry_declarations
-                .first()
-                .copied()
-                .map_or_else(TypeError::unknown_span, TypeError::span_from_span);
-            return Err(TypeError::DuplicateEntryPoint {
-                count: entry_declarations.len(),
-                span: duplicate_span,
-            });
-        }
-
-        Ok(())
     }
 
     /// Convert an AST type into a core type while resolving generic identifiers
@@ -153,6 +141,12 @@ impl TypeChecker {
                     Err(other) => Err(other),
                 }
             }
+            Type::Promise {
+                started,
+                ref success,
+                ref errors,
+                ..
+            } => self.operation_annotation(success, errors, started, generic_bindings),
             Type::Array {
                 ref element_type, ..
             } => Ok(CoreType::Array(alloc::boxed::Box::new(
@@ -175,6 +169,7 @@ impl TypeChecker {
                 })
             }
             Type::Function {
+                is_async,
                 ref parameters,
                 ref return_types,
                 ref errors,
@@ -201,12 +196,17 @@ impl TypeChecker {
                         )?);
                     }
                 }
-                Ok(CoreType::Function {
-                    generic_params: Vec::new(),
-                    parameters: resolved_params,
-                    return_types: resolved_returns,
-                    error_types: resolved_errors,
-                })
+                Ok(crate::type_system::async_types::callable(
+                    CoreType::Function {
+                        generic_params: Vec::new(),
+                        parameters: resolved_params,
+                        return_types: resolved_returns,
+                        error_types: crate::type_system::async_types::canonical_errors(
+                            resolved_errors,
+                        ),
+                    },
+                    is_async,
+                ))
             }
         }
     }
@@ -221,25 +221,6 @@ impl TypeChecker {
                 AstVisibility::Private => Visibility::Private,
             }
         }
-    }
-
-    pub(super) fn validate_multi_return_signature_labels(
-        return_count: usize,
-        return_labels: &[String],
-        span: crate::token::Span,
-    ) -> Result<(), TypeError> {
-        if return_count > 1 && return_labels.len() != return_count {
-            return Err(TypeError::MissingMultiReturnLabels {
-                span: TypeError::span_from_span(span),
-            });
-        }
-        Ok(())
-    }
-
-    pub(super) fn metadata_return_labels(
-        metadata: &crate::ast::HotReloadMetadata,
-    ) -> Option<&[String]> {
-        (!metadata.return_labels.is_empty()).then_some(metadata.return_labels.as_slice())
     }
 
     /// Register a declaration's symbol signature prior to body checking so forward references succeed.
@@ -363,12 +344,15 @@ impl TypeChecker {
                 }
                 let core_errors = self.resolve_error_types(error_types, span)?;
 
-                let function_type = CoreType::Function {
-                    generic_params: generic_core_params,
-                    parameters: parameter_types,
-                    return_types: return_core_types,
-                    error_types: core_errors,
-                };
+                let function_type = crate::type_system::async_types::callable(
+                    CoreType::Function {
+                        generic_params: generic_core_params,
+                        parameters: parameter_types,
+                        return_types: return_core_types,
+                        error_types: core_errors,
+                    },
+                    metadata.is_async,
+                );
                 self.validate_production_core_type_surface(
                     "function signature",
                     function_name,
@@ -720,18 +704,25 @@ impl TypeChecker {
                 ref metadata,
                 span,
                 ..
-            } => self.type_check_function_declaration(&FunctionCheckParams {
-                name,
-                generic_constraints: generic_constraints.as_deref(),
-                parameters: parameters.as_slice(),
-                return_types: return_types.as_deref(),
-                return_labels: Self::metadata_return_labels(metadata),
-                error_types,
-                modifiers: modifiers.as_slice(),
-                is_entry,
-                body,
-                span,
-            }),
+            } => self.in_callable(
+                metadata.is_async,
+                parameters,
+                super::operation_flow::Body::Statement(body),
+                |checker| {
+                    checker.type_check_function_declaration(&FunctionCheckParams {
+                        name,
+                        generic_constraints: generic_constraints.as_deref(),
+                        parameters: parameters.as_slice(),
+                        return_types: return_types.as_deref(),
+                        return_labels: Self::metadata_return_labels(metadata),
+                        error_types,
+                        modifiers: modifiers.as_slice(),
+                        is_entry,
+                        body,
+                        span,
+                    })
+                },
+            ),
             Decl::Let {
                 ref binding,
                 ref initializer,
@@ -914,6 +905,7 @@ impl TypeChecker {
         self.clear_constraints();
         self.clear_warnings();
         self.clear_expression_metadata();
+        self.context.output = super::output_effects::Graph::new(program);
 
         let mut errors: Vec<TypeError> = Vec::new();
         let mut skipped_decls: Vec<usize> = Vec::new();
@@ -962,6 +954,7 @@ impl TypeChecker {
             }
         }
 
+        errors.extend(self.context.output.diagnostics(&self.module_resolver));
         if errors.is_empty() {
             if let Err(error) = self.solve_constraints() {
                 errors.push(error);

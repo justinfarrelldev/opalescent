@@ -99,7 +99,8 @@ pub(in crate::codegen) fn lower<'context>(
     if value_expr_is_borrowed(env, element) {
         retain_new_binding_value_if_needed(codegen, element_type, value)?;
     }
-    codegen.builder.build_store(destination, value)?;
+    let owned = crate::codegen::binding_store::aggregate_transfer(codegen, element_type, value)?;
+    codegen.builder.build_store(destination, owned)?;
     set_array_payload_length(codegen, env, result, next_length, "append")?;
     env.exit_scope_cleanup(codegen, &[])?;
     Ok(result.as_basic_value_enum())

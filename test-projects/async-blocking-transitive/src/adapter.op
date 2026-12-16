@@ -1,0 +1,8 @@
+import render as inner from ./log
+
+##
+  Description: Route through another module not directly imported by the entry.
+##
+public let render = f(): void =>
+    inner()
+    return void

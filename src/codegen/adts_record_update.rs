@@ -252,7 +252,12 @@ pub(in crate::codegen) fn codegen_record_update_reusing<'context>(
                 &env.next_name("record.update.store.ptr"),
             )?
         };
-        let _store = codegen_context.builder.build_store(field_ptr, *value)?;
+        let owned = crate::codegen::binding_store::aggregate_transfer(
+            codegen_context,
+            &field_layout[index].1,
+            *value,
+        )?;
+        let _store = codegen_context.builder.build_store(field_ptr, owned)?;
     }
     env.finish_construction(codegen_context)?;
     Ok(payload_ptr.as_basic_value_enum())

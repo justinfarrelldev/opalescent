@@ -33,7 +33,8 @@ impl HeapClass {
 #[must_use]
 pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
     match type_name {
-        "ErrorAttachmentTruncation"
+        "$provider"
+        | "ErrorAttachmentTruncation"
         | "Bytes"
         | "FilesystemPath"
         | "FileMetadata"

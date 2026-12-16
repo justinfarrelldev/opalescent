@@ -40,54 +40,40 @@ impl Parameter {
 }
 
 impl HotReloadMetadata {
-    /// Metadata with defaults for functions (not hot-reloadable until validated)
-    pub const fn for_function() -> Self {
+    /// Shared synchronous baseline; declarations opt into eligibility explicitly.
+    const fn baseline(is_hot_reloadable: bool) -> Self {
         Self {
             abi_symbol: None,
             dependencies: alloc::vec::Vec::new(),
             return_labels: alloc::vec::Vec::new(),
-            is_hot_reloadable: false,
+            is_async: false,
+            is_hot_reloadable,
         }
+    }
+
+    /// Metadata with defaults for functions (not hot-reloadable until validated)
+    pub const fn for_function() -> Self {
+        Self::baseline(false)
     }
 
     /// Metadata with defaults for top-level `let` declarations
     pub const fn for_let_declaration() -> Self {
-        Self {
-            abi_symbol: None,
-            dependencies: alloc::vec::Vec::new(),
-            return_labels: alloc::vec::Vec::new(),
-            is_hot_reloadable: true,
-        }
+        Self::baseline(true)
     }
 
     /// Metadata with defaults for expressions (e.g., lambdas)
     pub const fn for_expression() -> Self {
-        Self {
-            abi_symbol: None,
-            dependencies: alloc::vec::Vec::new(),
-            return_labels: alloc::vec::Vec::new(),
-            is_hot_reloadable: false,
-        }
+        Self::baseline(false)
     }
 
     /// Metadata defaults for type declarations (not hot-reloadable by default)
     pub const fn for_type_declaration() -> Self {
-        Self {
-            abi_symbol: None,
-            dependencies: alloc::vec::Vec::new(),
-            return_labels: alloc::vec::Vec::new(),
-            is_hot_reloadable: false,
-        }
+        Self::baseline(false)
     }
 
     /// Metadata defaults for imports (never hot-reloadable)
     pub const fn for_import() -> Self {
-        Self {
-            abi_symbol: None,
-            dependencies: alloc::vec::Vec::new(),
-            return_labels: alloc::vec::Vec::new(),
-            is_hot_reloadable: false,
-        }
+        Self::baseline(false)
     }
 }
 

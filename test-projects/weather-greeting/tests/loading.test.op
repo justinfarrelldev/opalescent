@@ -1,0 +1,47 @@
+import loading_row from ../src/loading
+
+scenario tiny cloud on the loading canvas:
+    it should center its first three rows on both axes:
+        f(): void errors inferred =>
+            let sky = propagate loading_row(11, 5, 0, 0, false)
+            let top = propagate loading_row(11, 5, 0, 1, false)
+            let middle = propagate loading_row(11, 5, 0, 2, false)
+            let base = propagate loading_row(11, 5, 0, 3, false)
+            let ground = propagate loading_row(11, 5, 0, 4, false)
+            expect sky to be '           '
+            expect top to be '    .-.    '
+            expect middle to be '   (   ).  '
+            expect base to be '  (___._)  '
+            expect ground to be '           '
+            return void
+
+    it should drift up one row while puffing and settle without losing the anchor:
+        f(): void errors inferred =>
+            let lifted = propagate loading_row(11, 5, 2, 0, false)
+            let settled = propagate loading_row(11, 5, 4, 1, false)
+            let tight = propagate loading_row(7, 3, 2, 0, false)
+            expect lifted to be '   .--.    '
+            expect settled to be '    .-.    '
+            expect tight to be ' .--.  '
+            return void
+
+    it should crop a tiny viewport without restarting the animation:
+        f(): void errors inferred =>
+            let narrow = propagate loading_row(5, 1, 2, 0, false)
+            let single = propagate loading_row(1, 3, 2, 0, false)
+            let wider = propagate loading_row(6, 3, 2, 0, false)
+            let hidden = propagate loading_row(0, 1, 2, 0, false)
+            let restored = propagate loading_row(7, 3, 2, 0, false)
+            expect narrow to be '    )'
+            expect single to be '-'
+            expect wider to be ' .--. '
+            expect hidden to be ''
+            expect restored to be ' .--.  '
+            return void
+
+    it should leave motion and contours still when motion is reduced:
+        f(): void errors inferred =>
+            let resting = propagate loading_row(11, 5, 0, 1, true)
+            let later = propagate loading_row(11, 5, 2, 1, true)
+            expect later to be resting
+            return void

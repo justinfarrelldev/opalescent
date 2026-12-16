@@ -72,9 +72,35 @@ pub enum BinaryOp {
     Assign,
 }
 
+/// Failure routing is fixed at admission, never selected by a later await.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartPolicy {
+    /// No deferred error leaves.
+    Plain,
+    /// The consuming observation handles deferred errors.
+    Independent,
+    /// The owner supervises failures from admission onward.
+    Propagate,
+}
+
+impl StartPolicy {
+    /// Canonical contextual prefix shared by formatting and diagnostics.
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Plain => "start",
+            Self::Independent => "start independent",
+            Self::Propagate => "start propagate",
+        }
+    }
+}
+
 /// Unary operators
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnaryOp {
+    /// Consume an asynchronous operation and obtain its eventual outcome.
+    Await,
+    /// Admit one cold operation without running it inline or suspending.
+    Start(StartPolicy),
     /// Numeric negation operator (-x)
     Negate,
     /// Logical negation operator (not x)
@@ -123,6 +149,8 @@ impl fmt::Display for UnaryOp {
             Self::Negate => "-",
             Self::Not => "not",
             Self::BitNot => "bnot",
+            Self::Await => "await",
+            Self::Start(policy) => policy.prefix(),
             Self::Plus => "+",
         };
         write!(f, "{symbol}")

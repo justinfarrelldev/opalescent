@@ -1,0 +1,10 @@
+##
+  Description: Blocking renderer declared in a lexically later support module.
+##
+public let render = f(): void =>
+    print('blocked')
+    return void
+
+world Seed:
+    setup: f(): int64 =>
+        return 1

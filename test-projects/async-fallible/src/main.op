@@ -1,0 +1,20 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let parse_after_turn = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+##
+  Description: Observe both completion edges without treating an error as data.
+##
+entry main = async f(): void errors ParseError =>
+    let valid = parse_after_turn('42')
+    let value = propagate await valid
+    if value is not 42:
+        exit_process(1)
+    let fallback = guard await parse_after_turn('bad') into unexpected else 7
+    if fallback is not 7:
+        exit_process(2)
+    return void

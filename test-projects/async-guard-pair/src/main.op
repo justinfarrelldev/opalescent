@@ -1,0 +1,22 @@
+import yield_now, diagnostic from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let pair = async f(text: string): first: string, second: int64 errors ParseError =>
+    await yield_now()
+    return first: 'item {text}', second: propagate string_to_int64(text)
+
+##
+  Description: Retain the managed part of a fallible labeled result across another turn.
+##
+entry main = async f(): void errors ParseError =>
+    let pending = pair('42')
+    guard await pending into first: left, second: right else err =>
+        diagnostic('missing pair {err}')
+        propagate err
+    await yield_now()
+    if left is not 'item 42':
+        exit_process(2)
+    if right is not 42:
+        exit_process(3)
+    return void

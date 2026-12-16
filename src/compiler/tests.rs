@@ -220,6 +220,10 @@ fn build_linker_command_linux_includes_no_pie() {
     let cmd = build_linker_command(&target, &[obj.to_path_buf()], rt, out, include_dir);
     let has_no_pie = cmd.get_args().any(|a| a.to_string_lossy() == "-no-pie");
     assert!(has_no_pie, "linux linker command must include -no-pie");
+    assert!(
+        cmd.get_args().any(|arg| arg == "-pthread"),
+        "the embedded worker requires POSIX threads on Linux"
+    );
     assert_eq!(cmd.get_program(), "cc");
 }
 

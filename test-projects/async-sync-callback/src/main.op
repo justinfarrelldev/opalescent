@@ -1,0 +1,18 @@
+import yield_now from standard.async
+import exit_process from process
+
+let render = f(text: string): string =>
+    return 'kept {text}'
+
+let invoke = async f(callback: f(string): string, text: string): string =>
+    await yield_now()
+    return callback(text)
+
+##
+  Description: Keep a pure synchronous function available after suspension.
+##
+entry main = async f(): void =>
+    let answer = await invoke(render, 'value {42}')
+    if answer is not 'kept value 42':
+        exit_process(1)
+    return void

@@ -165,11 +165,43 @@ impl TypeChecker {
         Ok(())
     }
 
+    /// Mutable outer storage cannot be retained by a cold factory, even
+    /// when the body only reads it. Immutable captures still obey affine rules.
+    fn capture_identifier(
+        &self,
+        expression: &Expr,
+        name: &str,
+        span: crate::token::Span,
+    ) -> Result<(), TypeError> {
+        if self.context.is_async
+            && self
+                .symbol_table()
+                .lookup(name)
+                .is_some_and(|symbol| symbol.is_mutable)
+        {
+            return Err(crate::type_system::checker::async_effects::invalid(
+                span,
+                &format!(
+                    "mutable capture '{name}' cannot escape into a promise; pass its current value as an owned parameter"
+                ),
+            ));
+        }
+        if self.context.is_async {
+            if let Some(symbol) = self.symbol_table().lookup(name) {
+                self.check_async_capture_shape(&symbol.core_type, span)?;
+            }
+        }
+        self.check_affine_or_borrow_escape(expression, "be captured by a lambda")
+    }
+
     /// Read projections/temporary call arguments in their actual lexical scope.
     /// A nested lambda performs its own capture check against its own parameters.
     fn capture_expr(&self, expression: &Expr, locals: &BTreeSet<String>) -> Result<(), TypeError> {
         match *expression {
             Expr::Identifier { ref name, .. } if locals.contains(name) => Ok(()),
+            Expr::Identifier { ref name, span, .. } => {
+                self.capture_identifier(expression, name, span)
+            }
             Expr::BorrowArgument { ref target, .. } => self.capture_expr(target, locals),
             Expr::Member { ref object, .. } => self.capture_expr(object, locals),
             Expr::Index {

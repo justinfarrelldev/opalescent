@@ -212,9 +212,12 @@ pub(super) fn codegen_array_insert_call<'context>(
         inserted_value,
         "array.insert.value",
     )?;
-    codegen_context
-        .builder
-        .build_store(insert_slot, inserted_value)?;
+    let owned = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        &element_core_type,
+        inserted_value,
+    )?;
+    codegen_context.builder.build_store(insert_slot, owned)?;
     let dest_after_insert = codegen_context.builder.build_int_add(
         index_value,
         codegen_context.context.i64_type().const_int(1, false),

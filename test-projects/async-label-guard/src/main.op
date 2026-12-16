@@ -1,0 +1,18 @@
+import diagnostic from standard.async
+
+let callback = async f(): second: int64, first: int64 =>
+    return second: 22, first: 11
+
+let pair = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+##
+  Description: Guard success shadows the global callback and its labels.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    let choices = [pair]
+    guard choices.at(0) into callback else err =>
+        diagnostic('missing')
+        propagate err
+    let second, first = await callback()
+    return void

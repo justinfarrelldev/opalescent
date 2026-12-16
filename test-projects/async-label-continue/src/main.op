@@ -1,0 +1,20 @@
+let original = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+let replacement = async f(): left: int64, right: int64 =>
+    return left: 3, right: 4
+
+##
+  Description: A continue skips the final assignment on this path.
+##
+entry main = async f(): void =>
+    let mutable selected = original
+    let mutable turn: int64 = 0
+    while turn < 2:
+        let first: a, second: b = await selected()
+        turn = turn + 1
+        if turn is 1:
+            selected = replacement
+            continue
+        selected = original
+    return void

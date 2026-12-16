@@ -1,0 +1,9 @@
+let greet = async f(name: string): string =>
+    return 'hello {name}'
+
+scenario polling ownership:
+    it should reject an observation that consumes a handle again on retry:
+        async f(): void =>
+            let pending = greet('opal')
+            expect eventually (await pending) to be 'other' within 1 seconds
+            return void

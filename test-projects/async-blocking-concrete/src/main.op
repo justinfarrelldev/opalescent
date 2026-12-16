@@ -1,0 +1,12 @@
+import dispatch from ./adapter
+
+let apply = f(render: f(string): void): void =>
+    render('message')
+    return void
+
+##
+  Description: Private callback effects must cross the module boundary.
+##
+entry main = async f(): void =>
+    dispatch(apply)
+    return void

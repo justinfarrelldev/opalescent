@@ -1,0 +1,12 @@
+import lookup as parse from ./lookup
+import exit_process from process
+
+##
+  Description: A renamed import preserves cold construction and exact deferred errors.
+##
+entry main = async f(): void errors ParseError =>
+    let pending = parse('42')
+    let answer = propagate await pending
+    if answer is not 42:
+        exit_process(1)
+    return void

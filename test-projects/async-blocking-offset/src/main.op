@@ -1,0 +1,13 @@
+import render as draw from ./log
+
+# The local parameter shares a byte offset with render in log.op.
+# They are different symbols despite their equal module-local offsets.
+let helper = f(value: string): void =>
+    return void
+
+##
+  Description: A foreign callable cannot turn into a local formal.
+##
+entry main = async f(): void =>
+    draw()
+    return void

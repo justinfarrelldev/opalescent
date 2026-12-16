@@ -1,0 +1,14 @@
+import yield_now as tick, diagnostic from standard.async
+
+let actual = async f(): void =>
+    diagnostic('called actual')
+    return void
+
+##
+  Description: Shadow the direct yield intrinsic with a local cold factory.
+##
+entry main = async f(): void =>
+    await tick()
+    let tick = actual
+    await tick()
+    return void

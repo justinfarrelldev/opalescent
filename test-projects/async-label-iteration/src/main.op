@@ -1,0 +1,14 @@
+let callback = async f(): second: int64, first: int64 =>
+    return second: 22, first: 11
+
+let pair = async f(): first: int64, second: int64 =>
+    return first: 1, second: 2
+
+##
+  Description: Iteration must not inherit unrelated top-level labels.
+##
+entry main = async f(): void =>
+    let choices = [pair]
+    for callback in choices:
+        let second, first = await callback()
+    return void

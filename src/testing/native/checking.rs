@@ -135,7 +135,7 @@ struct ModuleCompilation {
     /// Prepared module checkers, retaining original source declarations.
     modules: BTreeMap<PathBuf, CheckedNativeModule>,
     /// Test helpers whose bodies wait for state/double contracts to be defined.
-    pending_bodies: BTreeMap<PathBuf, Program>,
+    pending_bodies: Vec<(PathBuf, Program)>,
     /// Canonical World types, shared across source aliases.
     world_types: BTreeMap<WorldIdentity, CoreType>,
     /// Canonical double types, shared across source aliases.
@@ -222,7 +222,9 @@ impl ModuleCompilation {
                     errors,
                 })?;
         self.interfaces.insert(module.path.clone(), interface);
-        self.pending_bodies.insert(module.path.clone(), bodies);
+        // Preserve module_order::resolve: effects are available only after
+        // the imported helper's body, not its signature, has been checked.
+        self.pending_bodies.push((module.path.clone(), bodies));
         self.modules.insert(
             module.path.clone(),
             CheckedNativeModule {
@@ -245,7 +247,7 @@ impl ModuleCompilation {
         states: &BTreeMap<WorldIdentity, CoreType>,
         signatures: &BTreeMap<DoubleIdentity, NativeDoubleSignature>,
     ) -> Result<(), NativeCheckError> {
-        for path in self.pending_bodies.keys() {
+        for &(ref path, _) in &self.pending_bodies {
             let checker = &mut self
                 .modules
                 .get_mut(path)
@@ -278,7 +280,7 @@ impl ModuleCompilation {
                     .map_err(|error| type_error(path, error))?;
             }
         }
-        for (path, bodies) in &self.pending_bodies {
+        for &(ref path, ref bodies) in &self.pending_bodies {
             let checked = self.modules.get_mut(path).ok_or_else(|| {
                 type_error(
                     path,
@@ -288,6 +290,15 @@ impl ModuleCompilation {
                     ),
                 )
             })?;
+            // Replace provisional canonical graphs as well as direct aliases.
+            // A provider can call a third module unknown to this test file.
+            for (provider, interface) in &self.interfaces {
+                if provider != path {
+                    checked
+                        .checker
+                        .native_register_source_interface(interface.clone());
+                }
+            }
             register_import_interfaces(
                 &mut checked.checker,
                 path,

@@ -1,0 +1,166 @@
+//! Supervised failures bypass the interrupted expression, including guards.
+//! Delivery happens on the verified unwind edge, never inside a primitive or
+//! while a provisional operand is still outside the ownership schedule.
+use super::{CodegenContext, CodegenEnv, CodegenError, cold, declare, needs_frame};
+use crate::ast::{AstNode, Expr};
+use crate::codegen::{
+    control_flow_return, error_abi, expressions::current_function, functions_call,
+};
+use crate::formatter::printer::Formatter;
+use crate::type_system::types::CoreType;
+use inkwell::{
+    AddressSpace,
+    values::{BasicValueEnum, PointerValue},
+};
+
+/// Record a source location without copying argument literals into reports.
+fn site<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expr: &Expr,
+    action: &str,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let file = std::path::Path::new(&env.current_source_path)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("<source>");
+    let line = expr.span().start.line;
+    let description = if action.is_empty() {
+        let function = current_function(cg)?;
+        let name = function.get_name().to_string_lossy();
+        name.strip_prefix(cold::BODY).unwrap_or(&name).to_owned()
+    } else {
+        let target = match *expr {
+            Expr::Call { ref callee, .. } => callee.as_ref(),
+            _ => expr,
+        };
+        let operation = match *target {
+            Expr::Identifier { .. } | Expr::Member { .. } => {
+                Formatter::with_defaults().print_expr(target, 0)
+            }
+            _ => "operation".to_owned(),
+        };
+        format!("{action} {operation}")
+    };
+    let text = format!("{file}:{line} — {description}");
+    Ok(cg
+        .builder
+        .build_global_string_ptr(&text, "async.site")?
+        .as_pointer_value())
+}
+
+/// The task's module is pinned through publication. On failure the runtime
+/// copies all relevant site text into owned metadata before releasing it.
+pub(in crate::codegen) fn record<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expr: &Expr,
+    wait: bool,
+) -> Result<(), CodegenError> {
+    if !needs_frame(current_function(cg)?) {
+        return Ok(());
+    }
+    let (symbol, action) = if wait {
+        ("opal_async_wait_site", "await")
+    } else {
+        ("opal_async_origin", "")
+    };
+    let label = site(cg, env, expr, action)?;
+    let ty = cg
+        .context
+        .void_type()
+        .fn_type(&[label.get_type().into()], false);
+    cg.builder
+        .build_call(declare(&cg.module, symbol, ty), &[label.into()], "")?;
+    Ok(())
+}
+
+/// Derive the trailing error location from the target ABI, not host sizes.
+pub(super) fn error_offset(
+    cg: &CodegenContext<'_>,
+    success: &[CoreType],
+    errors: &[CoreType],
+) -> Result<u64, CodegenError> {
+    let packet = functions_call::build_function_type(cg, &[], success, errors)?
+        .get_return_type()
+        .ok_or_else(|| CodegenError::new("missing supervised packet"))?
+        .into_struct_type();
+    let field = error_abi::error_field_index(packet.count_fields());
+    cg.target_machine
+        .as_ref()
+        .and_then(|machine| machine.get_target_data().offset_of_element(&packet, field))
+        .ok_or_else(|| CodegenError::new("missing supervised packet layout"))
+}
+
+/// The consumer sees only the success prefix after a successful decision.
+pub(super) fn attach<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expr: &Expr,
+    task: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    errors: &[CoreType],
+) -> Result<(), CodegenError> {
+    let offset = error_offset(cg, success, errors)?;
+    let no_value = functions_call::build_function_type(cg, &[], success, &[])?
+        .get_return_type()
+        .is_none();
+    let ctx = cg.context;
+    let label = site(cg, env, expr, "start propagate")?;
+    let ty = ctx.void_type().fn_type(
+        &[
+            task.get_type().into(),
+            ctx.i64_type().into(),
+            ctx.i32_type().into(),
+            label.get_type().into(),
+        ],
+        false,
+    );
+    let register = declare(&cg.module, "opal_async_supervise", ty);
+    cg.builder.build_call(
+        register,
+        &[
+            task.into(),
+            ctx.i64_type().const_int(offset, false).into(),
+            ctx.i32_type().const_int(u64::from(no_value), false).into(),
+            label.into(),
+        ],
+        "",
+    )?;
+    Ok(())
+}
+
+/// The lexical cleanup path has already retired every owner. Either move
+/// the recorded error into the enclosing application ABI or continue with
+/// inherited cancellation (which has no application packet at all).
+pub(super) fn deliver<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    let Some(output) = control_flow_return::current_error_return_type(cg, env)? else {
+        return Ok(());
+    };
+    let function = current_function(cg)?;
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
+    let take = declare(
+        &cg.module,
+        "opal_async_take_supervised",
+        ptr.fn_type(&[], false),
+    );
+    let error = b
+        .build_call(take, &[], "supervised.error")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing supervision decision"))?
+        .into_pointer_value();
+    let propagate = ctx.append_basic_block(function, "supervised.failure");
+    let cancel = ctx.append_basic_block(function, "inherited.stop");
+    b.build_conditional_branch(b.build_is_null(error, "inherited")?, cancel, propagate)?;
+    b.position_at_end(propagate);
+    let packet = error_abi::build_error_aggregate_for_return_type(cg, output, error)?;
+    cg.emit_application_return(Some(packet.into()))?;
+    b.position_at_end(cancel);
+    Ok(())
+}

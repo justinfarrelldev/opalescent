@@ -36,10 +36,11 @@ pub(super) fn lower_product_fields<'context>(
             ))
         })?;
         let value = codegen_expression(context, env, expr, Some(field_type))?;
-        if binding_requires_rc_cleanup(context, field_type) {
-            own_managed_field(context, env, field_type, expr, value)?;
-        }
-        values.push(value);
+        values.push(if binding_requires_rc_cleanup(context, field_type) {
+            own_managed_field(context, env, field_type, expr, value)?
+        } else {
+            value
+        });
     }
     env.finish_construction(context)?;
     Ok(values)
@@ -53,10 +54,17 @@ pub(super) fn own_managed_field<'context>(
     field_type: &CoreType,
     expr: &Expr,
     value: BasicValueEnum<'context>,
-) -> Result<(), CodegenError> {
-    let retain = value_expr_is_borrowed(env, expr);
-    let _owner = hold_managed_field(context, env, field_type, value, retain)?;
-    Ok(())
+) -> Result<BasicValueEnum<'context>, CodegenError> {
+    if value_expr_is_borrowed(env, expr) {
+        crate::codegen::binding_store::retain_new_binding_value_if_needed(
+            context, field_type, value,
+        )?;
+    }
+    // Register the materialized share, not the original literal. A later
+    // field may suspend, propagate, or abort before the product exists.
+    let owned = crate::codegen::binding_store::aggregate_transfer(context, field_type, value)?;
+    let _owner = hold_managed_field(context, env, field_type, owned, false)?;
+    Ok(owned)
 }
 
 /// Keep an initialized field (or a temporary receiver) alive until construction finishes.

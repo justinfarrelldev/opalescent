@@ -1,0 +1,32 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let cold = async f(text: string): string =>
+    return text
+
+let delayed = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+let pair = async f(text: string): work: Promise<string>, number: int64 errors ParseError =>
+    return work: cold('value {text}'), number: propagate await delayed(text)
+
+##
+  Description: A later return operand may fail before the first handle transfers.
+##
+let run = async f(text: string): string errors ParseError =>
+    let work: pending, number: _value = propagate await pair(text)
+    return await pending
+
+##
+  Description: Exercise the successful transfer and the partially evaluated return.
+##
+entry main = async f(): void errors ParseError =>
+    let good = propagate await run('42')
+    if good is not 'value 42':
+        exit_process(1)
+    let bad = guard await run('bad') into answer else 'caught'
+    if bad is not 'caught':
+        exit_process(2)
+    return void

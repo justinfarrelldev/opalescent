@@ -1,0 +1,18 @@
+import yield_now, diagnostic from standard.async
+import exit_process from process
+
+let get_words = async f(): string[] =>
+    await yield_now()
+    return ['answer {42}']
+
+##
+  Description: The awaited receiver owns its contents until the lookup completes.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    guard (await get_words()).at(0) into word else err =>
+        diagnostic('unexpected {err}')
+        propagate err
+    await yield_now()
+    if word is not 'answer 42':
+        exit_process(2)
+    return void

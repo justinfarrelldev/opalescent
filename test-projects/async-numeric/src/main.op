@@ -1,0 +1,19 @@
+import string_to_uint64 from standard
+import print_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+##
+  Description: Compare high-bit numeric formatting with the synchronous print dispatch.
+##
+entry main = async f(): void errors StdoutWriteErrors, ParseError =>
+    let small: uint8 = 255
+    let medium: uint16 = 65535
+    let wide: uint32 = 4294967295
+    let largest: uint64 = propagate string_to_uint64('18446744073709551615')
+    propagate await print_async(0.5 + 1.0)
+    propagate await print_async(medium > 1)
+    propagate await print_async(small)
+    propagate await print_async(medium)
+    propagate await print_async(wide)
+    propagate await print_async(largest)
+    return void

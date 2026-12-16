@@ -1,0 +1,12 @@
+import println_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+##
+  Description: An explicit named error set denotes its canonical leaves.
+##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let pending: Promise<void errors StdoutWriteErrors> = println_async('hello')
+    propagate await pending
+    let next: Promise<void errors WriteFailureError, SinkClosedError> = println_async('again')
+    propagate await next
+    return void

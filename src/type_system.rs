@@ -78,6 +78,7 @@
 pub(crate) mod affine_aggregates;
 /// Arithmetic typing metadata and constant-folding helpers.
 mod arithmetic;
+pub(crate) mod async_types;
 pub mod checker;
 mod constraints;
 mod environment;

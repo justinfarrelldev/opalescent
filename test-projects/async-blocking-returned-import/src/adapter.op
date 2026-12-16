@@ -1,0 +1,8 @@
+##
+  Description: Return a cold factory with an owned synchronous callback.
+##
+public let make = f(render: f(string): void): async f(): void =>
+    let later = async f(): void =>
+        render('blocked')
+        return void
+    return later

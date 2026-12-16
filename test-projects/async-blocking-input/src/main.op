@@ -1,0 +1,8 @@
+import take_input from standard
+
+##
+  Description: Synchronous stdin cannot run on the local scheduler.
+##
+entry main = async f(): void errors StandardInputReadError =>
+    let line = propagate take_input()
+    return void

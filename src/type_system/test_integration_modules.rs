@@ -434,6 +434,11 @@ public type EditorState:
 
     #[test]
     fn test_multi_return_labels_do_not_affect_underlying_function_type_identity() {
+        assert_label_identity("f()");
+        assert_label_identity("async f()");
+    }
+
+    fn assert_label_identity(effect: &str) {
         const FIRST_SOURCE: &str = "
 ##
     Description: First labeled pair shape.
@@ -453,8 +458,8 @@ entry main = f(): void =>
     return void
 ";
 
-        let first_program = parse_pipeline(FIRST_SOURCE);
-        let second_program = parse_pipeline(SECOND_SOURCE);
+        let first_program = parse_pipeline(&FIRST_SOURCE.replace("f()", effect));
+        let second_program = parse_pipeline(&SECOND_SOURCE.replace("f()", effect));
         let mut first_checker = TypeChecker::new();
         let mut second_checker = TypeChecker::new();
         first_checker.set_current_module_path(String::from("./first"));

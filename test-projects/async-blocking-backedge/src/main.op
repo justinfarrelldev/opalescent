@@ -1,0 +1,22 @@
+let silent = f(text: string): void =>
+    return void
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let forward = async f(render: f(string): void): void =>
+    render('message')
+    return void
+
+##
+  Description: Follow the concrete synchronous callback executed on the owner.
+##
+entry main = async f(): void =>
+    let mutable selected = silent
+    let mutable turn: int64 = 0
+    while turn < 2:
+        await forward(selected)
+        selected = display
+        turn = turn + 1
+    return void

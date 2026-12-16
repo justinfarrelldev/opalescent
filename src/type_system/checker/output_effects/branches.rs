@@ -1,0 +1,81 @@
+//! Binding facts at control-flow edges. A successor can never recover the
+//! original outgoing state from the last statement visited by the checker.
+use super::{BTreeMap, Edge, TypeChecker};
+use crate::type_system::{async_types, types::CoreType};
+
+/// These two tables refer to the same lexical declaration offsets. Keep the
+/// provenance and the producer's ordered labels on matching control edges.
+#[derive(Clone, Debug)]
+pub(in crate::type_system::checker) struct State {
+    /// Possible call targets at this edge.
+    aliases: BTreeMap<usize, Edge>,
+    /// Known or ambiguous label orders.
+    labels: BTreeMap<usize, Vec<String>>,
+}
+
+impl TypeChecker {
+    /// Collections retain the effect of reading a callable element, not the
+    /// effect of constructing the collection or merely passing it around.
+    pub(in crate::type_system::checker) fn carries_callable(ty: &CoreType) -> bool {
+        match *ty {
+            CoreType::Function { .. } | CoreType::Variable(_) => true,
+            CoreType::Array(ref element) => Self::carries_callable(element),
+            _ => async_types::outcome(ty).is_some(),
+        }
+    }
+
+    /// Snapshot for a conditional's untaken edge or an abrupt loop exit.
+    pub(in crate::type_system::checker) fn binding_state(&self) -> State {
+        State {
+            aliases: self.context.output.aliases.clone(),
+            labels: self.context.operations.labels.clone(),
+        }
+    }
+
+    /// Check the alternate path starting at the same predecessor.
+    pub(in crate::type_system::checker) fn swap_bindings(&mut self, incoming: State) -> State {
+        State {
+            aliases: core::mem::replace(&mut self.context.output.aliases, incoming.aliases),
+            labels: core::mem::replace(&mut self.context.operations.labels, incoming.labels),
+        }
+    }
+
+    /// Only slots present on both paths are visible to their common successor.
+    pub(in crate::type_system::checker) fn join_bindings(&mut self, incoming: State) {
+        self.context.operations.join_labels(&incoming.labels);
+        for (id, other) in incoming.aliases {
+            if let Some(edge) = self.context.output.aliases.get_mut(&id) {
+                if *edge != other {
+                    *edge = Edge::alternatives([edge.clone(), other]);
+                }
+            }
+        }
+    }
+
+    /// Jump edges belong to the innermost loop, independent of nesting depth.
+    pub(in crate::type_system::checker) fn note_jump(&mut self, exits: bool) {
+        self.context
+            .output
+            .jumps
+            .push((exits, self.binding_state()));
+    }
+
+    /// Mark a suffix rather than cloning the enclosing loop stack.
+    pub(in crate::type_system::checker) fn first_jump(&self) -> usize {
+        self.context.output.jumps.len()
+    }
+
+    /// Continue edges contribute to the next header; break edges only to the
+    /// post-loop state. A break cannot invalidate a prior read inside the loop.
+    pub(in crate::type_system::checker) fn close_jumps(&mut self, first: usize) -> Vec<State> {
+        let mut breaks = Vec::new();
+        for (exits, state) in self.context.output.jumps.split_off(first) {
+            if exits {
+                breaks.push(state);
+            } else {
+                self.join_bindings(state);
+            }
+        }
+        breaks
+    }
+}

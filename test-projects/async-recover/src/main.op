@@ -1,0 +1,23 @@
+import yield_now, diagnostic from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let read_number = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+let report = async f(read: Promise<int64 errors ParseError>): void =>
+    guard await read into number else err =>
+        diagnostic('Read failed: {err}')
+        return void
+    if number is not 42:
+        exit_process(1)
+    return void
+
+##
+  Description: Recover locally without imposing a checked error on the reporter.
+##
+entry main = async f(): void =>
+    await report(read_number('invalid'))
+    await report(read_number('42'))
+    return void

@@ -1,0 +1,10 @@
+import identity from ../src/main
+import yield_now from standard.async
+
+scenario specialized packets:
+    it should keep the concrete managed result across another yield:
+        async f(): void =>
+            let text = await identity('native {42}')
+            await yield_now()
+            expect text to be 'native 42'
+            return void

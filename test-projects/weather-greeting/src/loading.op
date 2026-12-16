@@ -1,0 +1,36 @@
+import cloud_row, cloud_is_puffed from ./cloud
+import string_repeat, string_extract_range from standard
+
+let leading_margin = f(available: int64, occupied: int64): int64 =>
+    return (available - occupied) / 2
+
+let motion_tick = f(tick: int64, reduced: boolean): int64 =>
+    if reduced:
+        return 0
+    return tick
+
+let cloud_top = f(height: int64, phase: int64): int64 =>
+    let center = leading_margin(height, 3)
+    if center > 0 and cloud_is_puffed(phase):
+        return center - 1
+    return center
+
+##
+  Description: Compose a loading row from a seven-cell sprite and the viewport.
+##
+public let loading_row = f(width: int64, height: int64, tick: int64, row: int64, reduced: boolean): string errors StringEmptyInputError, StringRangeErrors, AllocationFailureError =>
+    if width <= 0:
+        return ''
+    let sprite_width: int64 = 7
+    let phase = motion_tick(tick, reduced)
+    let top = cloud_top(height, phase)
+    let cloud = cloud_row(phase, row - top)
+    if width < sprite_width:
+        # Each hand-drawn ASCII glyph occupies exactly one terminal cell.
+        let start = leading_margin(sprite_width, width)
+        return propagate string_extract_range(cloud, start, start + width)
+    let left = leading_margin(width, sprite_width)
+    let right = width - left - sprite_width
+    let margin = propagate string_repeat(' ', left)
+    let ending = propagate string_repeat(' ', right)
+    return '{margin}{cloud}{ending}'

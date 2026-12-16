@@ -1,0 +1,27 @@
+import yield_now, sleep_ms from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let managed = async f(text: string): first: string, second: string[] =>
+    return first: 'result {text}', second: [text, 'next {text}']
+
+let checked = async f(text: string): string[] errors ParseError =>
+    let value = propagate string_to_int64(text)
+    return ['checked {value}']
+
+##
+  Description: Stop after child publication but before the waiting continuation runs.
+##
+entry main = async f(): void errors InvalidDurationError, ParseError =>
+    let text = 'held {7}'
+    let pending = yield_now()
+    await pending
+    propagate await sleep_ms(1)
+    let first, second = await managed(text)
+    let values = propagate await checked('42')
+    let _bad = guard await checked('invalid') into answer else values
+    if first is not 'result held 7':
+        exit_process(3)
+    if second.length is not 2:
+        exit_process(4)
+    return void

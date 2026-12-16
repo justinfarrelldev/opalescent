@@ -14,6 +14,15 @@ pub(super) fn active(ctx: &CodegenContext<'_>) -> bool {
         .is_some_and(|function| ctx.native_function_outcome(function).is_some())
 }
 
+/// Checker already verified the full error set. Codegen annotations can
+/// retain set aliases, so decide thunk creation and share ownership by the
+/// concrete argument ABI, never by comparing those alias spellings.
+pub(super) fn specialized_printer(actual: &CoreType, expected: &CoreType) -> bool {
+    use crate::type_system::async_types::{generic_diagnostic, generic_print};
+    (generic_print(actual) || generic_diagnostic(actual))
+        && matches!(*expected, CoreType::Function { ref parameters, .. } if matches!(parameters.as_slice(), &[ref input] if !matches!(*input, CoreType::Variable(_))))
+}
+
 /// Convert a checked named source function to the ordinary opaque function value.
 pub(super) fn named<'ctx>(
     ctx: &CodegenContext<'ctx>,
@@ -21,7 +30,21 @@ pub(super) fn named<'ctx>(
     name: &str,
     expected: Option<&CoreType>,
 ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-    if !active(ctx) || env.variables.contains_key(name) || env.value_accessors.contains_key(name) {
+    if let Some(binding) = env.variables.get(name) {
+        if let Some(ty @ &CoreType::Function { .. }) = expected {
+            if specialized_printer(&binding.core_type, ty) {
+                let symbol =
+                    if crate::type_system::async_types::generic_diagnostic(&binding.core_type) {
+                        "opal_async_diagnostic"
+                    } else {
+                        "opal_async_print_async"
+                    };
+                return scheduler_value(ctx, env, symbol, ty).map(Some);
+            }
+        }
+        return Ok(None);
+    }
+    if env.value_accessors.contains_key(name) {
         return Ok(None);
     }
     if env.native_double_calls.contains_key(name) {
@@ -42,20 +65,39 @@ pub(super) fn named<'ctx>(
     else {
         return Ok(None);
     };
+    let native = active(ctx);
     let symbol = env
         .imported_functions
         .get(name)
         .map_or(name, String::as_str);
+    if symbol.strip_prefix("opal_async_").is_some_and(|builtin| {
+        crate::type_system::async_types::SCHEDULER_FUNCTIONS.contains(&builtin)
+    }) && (crate::type_system::async_types::is_async_callable(signature)
+        || symbol == "opal_async_diagnostic")
+    {
+        return scheduler_value(ctx, env, symbol, signature).map(Some);
+    }
     let function = ctx
         .module
         .get_function(symbol)
         .ok_or_else(|| CodegenError::new("callback must name a concrete native source function"))?;
-    let (abi, _) =
-        super::functions_call::native::indirect::abi(ctx, parameters, return_types, error_types)?;
-    if ctx.native_function_outcome(function).is_none() || function.get_type() != abi {
+    let abi = if native {
+        super::functions_call::native::indirect::abi(ctx, parameters, return_types, error_types)?.0
+    } else {
+        super::functions_call::native::indirect::application_abi(
+            ctx,
+            parameters,
+            return_types,
+            error_types,
+        )?
+    };
+    if ctx.native_function_outcome(function).is_some() != native || function.get_type() != abi {
         return Err(CodegenError::new(
             "foreign or incompatible source callback ABI is unsupported in native tests",
         ));
+    }
+    if crate::type_system::async_types::is_async_callable(signature) {
+        return super::suspension::closure::create(ctx, env, function, &[]).map(Some);
     }
     let erased = super::types::core_type_to_llvm(ctx.context, signature).into_pointer_type();
     Ok(Some(
@@ -69,6 +111,87 @@ pub(super) fn named<'ctx>(
     ))
 }
 
+/// Runtime factories return raw cold handles. A native test callback must
+/// additionally return the completed test outcome, never reinterpret a handle
+/// as a struct or treat a checked error as an assertion abort.
+fn scheduler_value<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    symbol: &str,
+    signature: &CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    use super::functions_call::native::indirect;
+    use inkwell::module::Linkage;
+    let CoreType::Function {
+        ref parameters,
+        ref return_types,
+        ref error_types,
+        ..
+    } = *signature
+    else {
+        return Err(CodegenError::new("scheduler callback requires a signature"));
+    };
+    let diagnostic = symbol == "opal_async_diagnostic";
+    let target = if diagnostic || symbol == "opal_async_print_async" {
+        // The erased pointer entry handles text; polymorphic invocations
+        // select a concrete numeric entry before evaluating the argument.
+        let input = match parameters.first() {
+            Some(&CoreType::Variable(_)) => &CoreType::String,
+            Some(ty) => ty,
+            None => return Err(CodegenError::new("missing print parameter")),
+        };
+        super::suspension::typed_print(
+            ctx,
+            input,
+            super::types::core_type_to_llvm(ctx.context, input),
+            diagnostic,
+        )?
+    } else {
+        ctx.module
+            .get_function(symbol)
+            .ok_or_else(|| CodegenError::new("missing scheduler factory"))?
+    };
+    if target.get_type() != indirect::application_abi(ctx, parameters, return_types, error_types)? {
+        return Err(CodegenError::new("scheduler callback signature mismatch"));
+    }
+    let factory = if active(ctx) {
+        let (ty, outcome) = indirect::abi(ctx, parameters, return_types, error_types)?;
+        let wrapper =
+            ctx.module
+                .add_function("__opal.scheduler.callback", ty, Some(Linkage::Internal));
+        let saved = ctx
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| CodegenError::new("missing callback use site"))?;
+        ctx.builder
+            .position_at_end(ctx.context.append_basic_block(wrapper, "entry"));
+        let args = wrapper.get_param_iter().map(Into::into).collect::<Vec<_>>();
+        let result = ctx
+            .builder
+            .build_call(target, &args, "cold")?
+            .try_as_basic_value()
+            .basic();
+        let completed = outcome.build_completed(ctx, result)?;
+        ctx.builder.build_return(Some(&completed))?;
+        ctx.builder.position_at_end(saved);
+        wrapper
+    } else {
+        target
+    };
+    if diagnostic {
+        let erased = super::types::core_type_to_llvm(ctx.context, signature).into_pointer_type();
+        return Ok(ctx
+            .builder
+            .build_pointer_cast(
+                factory.as_global_value().as_pointer_value(),
+                erased,
+                "diagnostic.value",
+            )?
+            .into());
+    }
+    super::suspension::closure::create(ctx, env, factory, &[])
+}
+
 /// Convert a non-polymorphic lambda signature using the enclosing concrete type bindings.
 pub(super) fn signature(env: &CodegenEnv<'_>, expr: &Expr) -> Result<CoreType, CodegenError> {
     let Expr::Lambda {
@@ -76,6 +199,7 @@ pub(super) fn signature(env: &CodegenEnv<'_>, expr: &Expr) -> Result<CoreType, C
         ref return_types,
         ref error_types,
         ref generic_params,
+        ref metadata,
         span,
         ..
     } = *expr
@@ -91,7 +215,7 @@ pub(super) fn signature(env: &CodegenEnv<'_>, expr: &Expr) -> Result<CoreType, C
         ));
     }
     let map = |ty: &Type| super::native_generics::annotation(env, ty);
-    Ok(CoreType::Function {
+    let function = CoreType::Function {
         generic_params: Vec::new(),
         parameters: params
             .iter()
@@ -110,7 +234,11 @@ pub(super) fn signature(env: &CodegenEnv<'_>, expr: &Expr) -> Result<CoreType, C
                 })
             })
             .collect::<Result<Vec<_>, _>>()?,
-    })
+    };
+    Ok(crate::type_system::async_types::callable(
+        function,
+        metadata.is_async,
+    ))
 }
 
 /// Emit a local function in an isolated lexical environment, then resume its creator.
@@ -136,6 +264,10 @@ pub(super) fn lambda<'ctx>(
         return Err(CodegenError::new(
             "borrowed lambda parameters are not representable in the source function-value ABI",
         ));
+    }
+    if matches!(*expr, Expr::Lambda { ref metadata, .. } if metadata.is_async) {
+        let (factory, _, captures) = lift(ctx, env, expr)?;
+        return super::suspension::closure::create(ctx, env, factory, &captures);
     }
     if captured_variables
         .iter()
@@ -264,20 +396,31 @@ fn emit_lambda<'ctx>(
     );
     let mut nested = module_environment(env);
     let body = super::native_project::source::lambda_body(body, span);
-    let result = super::native_declarations::emit_source_function(
-        ctx,
-        &mut nested,
-        &name,
-        params,
-        signature,
-        &body,
-    );
+    let result = if active(ctx) {
+        super::native_declarations::emit_source_function(
+            ctx,
+            &mut nested,
+            &name,
+            params,
+            signature,
+            &body,
+        )
+    } else {
+        super::native_declarations::emit_application_lambda(
+            ctx,
+            &mut nested,
+            &name,
+            params,
+            signature,
+            &body,
+        )
+    };
     ctx.builder.position_at_end(caller);
     result
 }
 
 /// Share only module metadata; never carry outer allocas, guard slots or cleanup scopes into a function.
-fn module_environment<'ctx>(env: &CodegenEnv<'ctx>) -> CodegenEnv<'ctx> {
+pub(super) fn module_environment<'ctx>(env: &CodegenEnv<'ctx>) -> CodegenEnv<'ctx> {
     let mut nested = CodegenEnv::new(env.debug_mode);
     nested
         .imported_functions
@@ -285,6 +428,9 @@ fn module_environment<'ctx>(env: &CodegenEnv<'ctx>) -> CodegenEnv<'ctx> {
     nested
         .imported_signatures
         .clone_from(&env.imported_signatures);
+    nested
+        .source_borrow_modes
+        .clone_from(&env.source_borrow_modes);
     nested.value_accessors.clone_from(&env.value_accessors);
     nested
         .owned_string_functions

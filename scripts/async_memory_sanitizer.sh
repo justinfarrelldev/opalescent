@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Compile fixtures serially. Instrument the runtime and check its per-kind
+# counters at process teardown, even when a registry keeps a leak reachable.
+set -euo pipefail
+ulimit -c 0
+root=$(cd "$(dirname "$0")/.." && pwd)
+compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export OPAL_REAL_CC=$(command -v cc)
+export OPAL_RC_AUDIT="$root/tests/async_rc_audit.c"
+export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+export UBSAN_OPTIONS=halt_on_error=1
+"$root/scripts/async_scheduler_test.sh"
+printf '%s\n' '#!/usr/bin/env bash' \
+    'args=()' \
+    'for arg in "$@"; do' \
+    '  if [[ $arg == */opal_runtime.c ]]; then' \
+    '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > audit.c' \
+    '    if [[ -n ${CANCEL_AUDIT:-} ]]; then' \
+    '      printf "#include \"%s\"\n" "$CANCEL_AUDIT" >>audit.c' \
+    '      if [[ ${CHECK_CAPTURE_TRANSFER:-} == 1 ]]; then args+=(-DCHECK_CAPTURE_TRANSFER); fi' \
+    '      args+=(-Wl,--wrap=opal_async_cancel_requested -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=opal_async_run)'  \
+    '    fi' \
+    '    arg=audit.c' \
+    '  fi' \
+    '  args+=("$arg")' \
+    'done' \
+    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer "${args[@]}"' >"$tmp/cc"
+chmod +x "$tmp/cc"
+export PATH="$tmp:$PATH"
+if [[ $# == 0 ]]; then
+    set -- start start-drain cancel timeout loop-deadline generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+fi
+for project in "$@"; do
+    echo "async-$project"
+    mkdir -p "$tmp/$project"
+    cd "$tmp/$project"
+    cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
+    unset CANCEL_AUDIT CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT
+    if [[ $project == late-stop || $project == start-drain ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
+    if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
+    if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
+    case "$project" in
+        closure-abi|argument-unwind|variant|forward-void|guarded-factory|sync-callback) edges=1 ;;
+        break-owners|wait-owners|guard-pair|return-prefix|forward-fallible|recover|await-receiver|short-circuit) edges=2 ;;
+        guard-array|short-guard) edges=3 ;;
+        weak-result|start-drain) edges=4 ;;
+        closure) edges=7 ;;
+        repeat-guard|generic-continuation) edges=2 ;;
+        generic-import) edges=3 ;;
+        timeout) edges=1 ;;
+        generic-result) edges=3 ;;
+        cancel-prefix|late-stop) edges=5 ;;
+        cold-unwind) edges=20 ;;
+        frame-owners) edges=150 ;;
+        partial) edges=200 ;;
+        *) edges=0 ;;
+    esac
+    if ((edges)); then export CANCEL_AUDIT="$root/tests/async_cancel_audit.c"; fi
+    # Diagnostics only target nonblocking-capable sinks. Capture through a
+    # pipe, not a regular file whose write can stall indefinitely.
+    timeout 30 "$compiler" run 2>audit.log | tee output.log >/dev/null || { head -50 audit.log; exit 1; }
+    if ((edges)); then
+        echo "auditing all $edges cancellation edges"
+        for ((edge=1; edge<=edges; edge++)); do
+            status=0
+            OPAL_TEST_CANCEL_EDGE=$edge timeout 5 target/program >cancel.out 2>cancel.log || status=$?
+            if [[ $status != 1 ]]; then echo "unexpected exit $status at edge $edge"; head -35 cancel.log; exit 1; fi
+            if [[ $project == late-stop && $edge == 5 || $project == start-drain && $edge -le 3 ]]; then
+                [[ $(<cancel.log) == *"Suppressed: invalid digit 'i' in input"* ]] || { head -15 cancel.log; exit 1; }
+            fi
+            awk '/^async RC audit passed$/{ok=1} /^cancel drained$/{drained=1} /^Opalescent: async entry cancelled$/{reported=1} END{exit !(ok && drained && reported)}' cancel.log || { head -35 cancel.log; exit 1; }
+        done
+    fi
+    case "$project" in
+        cancel) printf "target/program\nargument\nobserved invalid digit 'i' in input\n" | cmp - output.log ;;
+        console) printf 'target/program\nanswer: 42\nhello\ntrue\n0.500000\nwriter 42' | cmp - output.log ;;
+        shadow-yield) printf 'target/program\ncalled actual\n' | cmp - output.log ;;
+        builtin-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
+        annotated-output) printf 'target/program\nhello\nagain\n' | cmp - output.log ;;
+        diagnostic-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
+        diagnostic) printf 'target/program\nhello\n42\ntrue\n' | cmp - output.log ;;
+        cold-argument) printf 'target/program\nsecond\nfirst 1\n' | cmp - output.log ;;
+    esac
+    awk '/^async RC audit passed$/{ok=1} END{exit !ok}' audit.log || { head -50 audit.log; exit 1; }
+done

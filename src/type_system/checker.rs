@@ -30,6 +30,8 @@ use context::TypeCheckContext;
 use hot_reload::FunctionHotReloadMetadata;
 use ref_rules::OwnershipState;
 mod affine_aggregates;
+mod async_consumers;
+mod async_effects;
 /** Bytes stdlib built-in signature registration. */
 mod bytes_builtins;
 mod call_resolution;
@@ -67,6 +69,8 @@ mod native_error_inference_tests;
 mod native_testing;
 #[cfg(test)]
 mod native_testing_tests;
+mod operation_flow;
+pub(super) mod output_effects;
 /** Pattern-matching typing and exhaustiveness checks. */
 mod patterns;
 /** Process stdlib built-in nominal error registration. */
@@ -111,6 +115,8 @@ struct ActiveGuardErrorBinding {
     name: String,
     /// Declaration span of the binding registered for the active guard else scope.
     source_location: Span,
+    /// An observed async failure can be recovered by returning normally.
+    observed: bool,
 }
 /// High-level shape of a fallible expression accepted by `propagate` and `guard`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

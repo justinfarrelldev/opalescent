@@ -24,6 +24,10 @@ impl TypeChecker {
     /// Register additive time built-ins and their nominal error types.
     pub(super) fn register_time_builtins(&mut self) {
         self.environment.register_type(
+            "TimeoutError".to_owned(),
+            stdlib_error_core_type("TimeoutError"),
+        );
+        self.environment.register_type(
             INVALID_DURATION_ERROR.to_owned(),
             stdlib_error_core_type(INVALID_DURATION_ERROR),
         );

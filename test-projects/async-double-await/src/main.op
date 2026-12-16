@@ -1,0 +1,10 @@
+import yield_now from standard.async
+
+##
+  Description: Reject a second attempt to observe a consumed handle.
+##
+entry main = async f(): void =>
+    let pending = yield_now()
+    await pending
+    await pending
+    return void

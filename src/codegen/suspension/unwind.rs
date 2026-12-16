@@ -1,0 +1,96 @@
+//! Fork cancellation while the exact lexical and operand cleanup prefix is
+//! still in scope. Do not reconstruct it from frame offsets: demotion spills
+//! are non-owning, a shadow can hide a still-owned slot, and later statements
+//! may initialize additional owners. This edge has no application result.
+use super::{CodegenContext, CodegenEnv, CodegenError, declare};
+use crate::codegen::{
+    expressions::current_function, scope_tracker::cleanup_return_scopes_preserving_codegen_env,
+};
+use inkwell::{IntPredicate, values::BasicValueEnum};
+
+/// Replaced by a resumer terminal status after the application CFG is moved.
+pub(super) const CANCEL_EXIT: &str = "__opal.cancel.exit";
+
+/// On a wait, the child may already have transferred an actual result. Its
+/// cancellation tag, not a nullable payload, decides whether to extract it.
+/// A yield has no child, so it checks the current operation directly.
+pub(super) fn checkpoint<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    child: Option<BasicValueEnum<'ctx>>,
+) -> Result<(), CodegenError> {
+    emit_checkpoint(cg, env, child, "opal_async_cancel_requested")
+}
+
+/// Poll before evaluating an operand or publishing the iteration binding.
+/// This does not return to the dispatcher or introduce a resume point.
+pub(in crate::codegen) fn loop_checkpoint<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    if super::needs_frame(current_function(cg)?) {
+        emit_checkpoint(cg, env, None, "opal_async_loop_stop")?;
+    }
+    Ok(())
+}
+
+/// Build the same lexical unwind for resumptions and non-suspending polls.
+fn emit_checkpoint<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    child: Option<BasicValueEnum<'ctx>>,
+    poll: &str,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let builder = &cg.builder;
+    let function = current_function(cg)?;
+    let check = if let Some(task) = child {
+        let ty = ctx.i32_type().fn_type(&[task.get_type().into()], false);
+        let test = declare(&cg.module, "opal_async_child_cancelled", ty);
+        builder.build_call(test, &[task.into()], "cancelled")?
+    } else {
+        let ty = ctx.i32_type().fn_type(&[], false);
+        let test = declare(&cg.module, poll, ty);
+        builder.build_call(test, &[], "cancel.requested")?
+    };
+    let flag = check
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing cancellation state"))?
+        .into_int_value();
+    let stop = builder.build_int_compare(
+        IntPredicate::NE,
+        flag,
+        ctx.i32_type().const_zero(),
+        "should.unwind",
+    )?;
+    let unwind = ctx.append_basic_block(function, "cancel.unwind");
+    let resume = ctx.append_basic_block(function, "resume.live");
+    builder.build_conditional_branch(stop, unwind, resume)?;
+    builder.position_at_end(unwind);
+    cancel(cg, env, child)?;
+    builder.position_at_end(resume);
+    Ok(())
+}
+
+/// The child has no outstanding packet. Release its frame before draining
+/// the enclosing operand prefix and lexical bindings, exactly once.
+pub(super) fn cancel<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    child: Option<BasicValueEnum<'ctx>>,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let builder = &cg.builder;
+    if let Some(task) = child {
+        let ty = ctx.void_type().fn_type(&[task.get_type().into()], false);
+        let release = declare(&cg.module, "opal_async_release", ty);
+        builder.build_call(release, &[task.into()], "")?;
+    }
+    cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
+    super::supervision::deliver(cg, env)?;
+    let marker = declare(&cg.module, CANCEL_EXIT, ctx.void_type().fn_type(&[], false));
+    builder.build_call(marker, &[], "")?;
+    builder.build_unreachable()?;
+    Ok(())
+}

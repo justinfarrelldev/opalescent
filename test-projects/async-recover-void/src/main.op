@@ -1,0 +1,19 @@
+import string_to_int64 from standard
+import diagnostic from standard.async
+
+let read = async f(): int64 errors ParseError =>
+    return propagate string_to_int64('invalid')
+
+let report = async f(): int64 =>
+    guard await read() into number else err =>
+        diagnostic('{err}')
+        return void
+    return number
+
+##
+  Description: Recovery must still supply the declared success value.
+##
+entry main = async f(): void =>
+    let number = await report()
+    diagnostic('{number}')
+    return void

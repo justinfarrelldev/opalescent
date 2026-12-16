@@ -8,6 +8,7 @@ pub mod adts;
 #[doc = "Transactional affine aggregate rollback and seal helpers."]
 pub(crate) mod affine_aggregates;
 pub mod binding_store;
+pub(crate) mod cold_templates;
 pub mod context;
 pub mod control_flow;
 #[doc = "Return-statement helper routines for LLVM control-flow lowering."]
@@ -81,6 +82,7 @@ pub(crate) mod stack_slots;
 pub mod statements;
 #[doc = "Compiler-owned string ownership helper routines for LLVM lowering."]
 pub mod string_ownership;
+pub(crate) mod suspension;
 pub mod types;
 pub mod values;
 mod weak_references;

@@ -1,0 +1,24 @@
+import sleep_ms, diagnostic from standard.async
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let make = async f(render: f(string): void): async f(): void errors InvalidDurationError errors InvalidDurationError =>
+    propagate await sleep_ms(1)
+    let later = async f(): void errors InvalidDurationError =>
+        propagate await sleep_ms(1)
+        render('blocked')
+        return void
+    return later
+
+##
+  Description: Keep captured effects across a named operation and successful guard.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = make(display)
+    guard await pending into work else err =>
+        diagnostic('{err}')
+        return void
+    propagate await work()
+    return void

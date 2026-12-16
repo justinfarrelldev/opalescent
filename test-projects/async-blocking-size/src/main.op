@@ -1,0 +1,6 @@
+##
+  Description: Size-specific prelude output also blocks the scheduler.
+##
+entry main = async f(): void =>
+    print_int64(42)
+    return void

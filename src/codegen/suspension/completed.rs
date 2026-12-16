@@ -1,0 +1,182 @@
+//! Stop delivery after child publication. Cancellation before publication
+//! has no packet (see `unwind`); here the caller already owns its contents.
+//! Keep the child pinned until even a module-local error identity is copied.
+use super::{CodegenContext, CodegenEnv, CodegenError, captures, declare, index, unwind};
+use crate::codegen::{binding_store, error_abi, expressions::current_function};
+use crate::type_system::{async_types, types::CoreType};
+use inkwell::{IntPredicate, values::BasicValueEnum};
+
+/// Return an assertion abort rather than read a cancelled root's empty result.
+pub(super) fn check_native_root<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    driver: &inkwell::builder::Builder<'ctx>,
+    root: inkwell::values::FunctionValue<'ctx>,
+    task: BasicValueEnum<'ctx>,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let check = declare(
+        &cg.module,
+        "opal_async_child_cancelled",
+        ctx.i32_type().fn_type(&[task.get_type().into()], false),
+    );
+    let status = driver
+        .build_call(check, &[task.into()], "root.status")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing root completion tag"))?
+        .into_int_value();
+    let stopped = driver.build_int_compare(
+        IntPredicate::NE,
+        status,
+        ctx.i32_type().const_zero(),
+        "root.cancelled",
+    )?;
+    let abort = ctx.append_basic_block(root, "root.abort");
+    let complete = ctx.append_basic_block(root, "root.completed");
+    driver.build_conditional_branch(stopped, abort, complete)?;
+    cg.builder.position_at_end(abort);
+    let release = declare(
+        &cg.module,
+        "opal_async_release",
+        ctx.void_type().fn_type(&[task.get_type().into()], false),
+    );
+    cg.builder.build_call(release, &[task.into()], "")?;
+    let record = declare(
+        &cg.module,
+        "opal_test_async_cancelled",
+        ctx.i64_type().fn_type(&[], false),
+    );
+    let id = cg
+        .builder
+        .build_call(record, &[], "cancel.failure.id")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing native cancellation identity"))?
+        .into_int_value();
+    let outcome = cg
+        .native_function_outcome(root)
+        .ok_or_else(|| CodegenError::new("missing native root outcome"))?;
+    let value = outcome.build_aborted(cg, id)?;
+    cg.builder.build_return(Some(&value))?;
+    driver.position_at_end(complete);
+    Ok(())
+}
+
+/// Arbitrate cancellation arriving between child completion and parent
+/// observation. Dispose the packet on the winning stop edge only.
+pub(super) fn observe_stop<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    child: BasicValueEnum<'ctx>,
+    packet: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    fallible: bool,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let function = current_function(cg)?;
+    let check = declare(
+        &cg.module,
+        "opal_async_stop_after_wait",
+        ctx.i32_type().fn_type(&[], false),
+    );
+    let requested = b
+        .build_call(check, &[], "stop.after.wait")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing resumed stop status"))?
+        .into_int_value();
+    let stop = b.build_int_compare(
+        IntPredicate::NE,
+        requested,
+        ctx.i32_type().const_zero(),
+        "stop.pending",
+    )?;
+    let dispose = ctx.append_basic_block(function, "cancel.completed");
+    let resume = ctx.append_basic_block(function, "completed.live");
+    b.build_conditional_branch(stop, dispose, resume)?;
+    b.position_at_end(dispose);
+    dispose_packet(cg, packet, success, fallible)?;
+    unwind::cancel(cg, env, Some(child))?;
+    b.position_at_end(resume);
+    Ok(())
+}
+
+/// Both interrupted direct observations and unread started siblings transfer
+/// exactly one initialized packet to this semantic destructor.
+pub(super) fn dispose_packet<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    packet: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    fallible: bool,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let function = current_function(cg)?;
+    if fallible {
+        let aggregate = packet.into_struct_value();
+        let last = error_abi::error_field_index(aggregate.get_type().count_fields());
+        let error = b
+            .build_extract_value(aggregate, last, "completed.error")?
+            .into_pointer_value();
+        let failed = ctx.append_basic_block(function, "cancel.failure");
+        let succeeded = ctx.append_basic_block(function, "cancel.success");
+        let join = ctx.append_basic_block(function, "cancel.released");
+        b.build_conditional_branch(b.build_is_null(error, "completed.ok")?, succeeded, failed)?;
+        b.position_at_end(failed);
+        let report = declare(
+            &cg.module,
+            "opal_async_suppress",
+            ctx.void_type().fn_type(&[error.get_type().into()], false),
+        );
+        b.build_call(report, &[error.into()], "")?;
+        binding_store::release_binding_value_if_needed(
+            cg,
+            &CoreType::String,
+            error.into(),
+            "interrupted error",
+        )?;
+        b.build_unconditional_branch(join)?;
+        b.position_at_end(succeeded);
+        drop_success(cg, packet, success, true)?;
+        b.build_unconditional_branch(join)?;
+        b.position_at_end(join);
+    } else {
+        drop_success(cg, packet, success, false)?;
+    }
+    Ok(())
+}
+
+/// Use semantic result identities, not the erased pointer representation.
+/// Never read success fields on the failure edge (they may be undef).
+fn drop_success<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    packet: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    fallible: bool,
+) -> Result<(), CodegenError> {
+    for (i, ty) in success.iter().enumerate().rev() {
+        let cold = async_types::outcome(ty).is_some();
+        if !cold && !binding_store::binding_requires_rc_cleanup(cg, ty) {
+            continue;
+        }
+        let value = if success.len() > 1 {
+            cg.builder
+                .build_extract_value(packet.into_struct_value(), index(i)?, "cancel.field")?
+        } else if fallible {
+            let aggregate = packet.into_struct_value();
+            let first = cg
+                .builder
+                .build_extract_value(aggregate, 0, "cancel.value")?;
+            error_abi::single_success(cg, aggregate, first, ty)?
+        } else {
+            packet
+        };
+        if cold {
+            captures::drop_cold(cg, value)?;
+        } else {
+            binding_store::release_binding_value_if_needed(cg, ty, value, "interrupted success")?;
+        }
+    }
+    Ok(())
+}

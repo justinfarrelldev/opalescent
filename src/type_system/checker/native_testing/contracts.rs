@@ -97,5 +97,6 @@ impl TypeChecker {
             ));
         }
         self.type_check_native_callback(callback, &required)
+            .map(crate::type_system::async_types::root_signature)
     }
 }

@@ -1,0 +1,8 @@
+import sleep_ms from standard.async
+
+##
+  Description: Advance the animation after waiting for the next frame.
+##
+public let next_frame = async f(current: int64, interval: int32): int64 errors InvalidDurationError =>
+    propagate await sleep_ms(interval)
+    return current + 1

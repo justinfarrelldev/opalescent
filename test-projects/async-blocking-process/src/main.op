@@ -1,0 +1,8 @@
+import current_working_directory_sync as cwd from process
+
+##
+  Description: Process imports must respect synchronous scheduler restrictions.
+##
+entry main = async f(): void errors ProcessCurrentDirectoryErrors =>
+    let directory = propagate cwd()
+    return void

@@ -14,6 +14,7 @@ impl TypeChecker {
         program: &Program,
     ) -> Result<(Program, ModuleInterface), Vec<TypeError>> {
         let mut errors = Vec::new();
+        self.context.output = crate::type_system::checker::output_effects::Graph::new(program);
         let mut functions = Vec::new();
         let mut constants = Vec::new();
         for declaration in &program.declarations {
@@ -104,6 +105,7 @@ impl TypeChecker {
                 errors.push(error);
             }
         }
+        errors.extend(self.context.output.diagnostics(&self.module_resolver));
         if errors.is_empty() {
             if let Err(error) = self.solve_constraints() {
                 errors.push(error);

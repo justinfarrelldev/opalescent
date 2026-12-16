@@ -1,0 +1,18 @@
+import yield_now from standard.async
+
+let fallback = f(text: string): string =>
+    return text
+
+let make = f(callback: f(string): string): async f(): string =>
+    let callbacks = [callback]
+    let work = async f(): string =>
+        await yield_now()
+        let selected = guard callbacks.at(0) into value else fallback
+        return selected('value')
+    return work
+
+##
+  Description: An array of raw function pointers cannot own its providers.
+##
+entry main = async f(): void =>
+    return void

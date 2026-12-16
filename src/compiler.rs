@@ -14,7 +14,7 @@ use crate::build_system::targets::{TargetTriple, executable_filename, object_fil
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::CodegenEnv;
-use crate::codegen::functions::{codegen_function_declaration, codegen_import_declaration};
+use crate::codegen::functions::{codegen_import_declaration, emit_checked_function};
 use crate::error::LexError;
 use crate::errors::renderer::render_diagnostic;
 use crate::errors::reporter::{CompilationErrorReport, CompilerError};
@@ -85,6 +85,11 @@ const RUNTIME_SOURCE: &str = concat!(
     include_str!("../runtime/opal_rc.c"),
     "\n",
     include_str!("../runtime/opal_fs.c"),
+    "\n",
+    "#define OPAL_ASYNC_OUTPUT\n",
+    include_str!("../runtime/opal_async.c"),
+    "\n",
+    include_str!("../runtime/opal_async_output.c"),
 );
 
 mod embedded;
@@ -337,13 +342,17 @@ pub fn compile_to_module_for_target<'context>(
                 )?;
             }
             Decl::Function { .. } => {
-                codegen_function_declaration(&codegen_context, &mut env, declaration).map_err(
-                    |error| {
-                        let mut codegen_report = CompilationErrorReport::new();
-                        codegen_report.push_codegen_error_full(error);
-                        (codegen_report, normalized_source.clone())
-                    },
-                )?;
+                emit_checked_function(
+                    &mut codegen_context,
+                    &mut env,
+                    declaration,
+                    &module_symbol_signatures,
+                )
+                .map_err(|error| {
+                    let mut codegen_report = CompilationErrorReport::new();
+                    codegen_report.push_codegen_error_full(error);
+                    (codegen_report, normalized_source.clone())
+                })?;
             }
             Decl::Let {
                 ref binding,
@@ -355,6 +364,7 @@ pub fn compile_to_module_for_target<'context>(
                         ref return_types,
                         ref error_types,
                         ref body,
+                        ref metadata,
                         ..
                     },
                 ref visibility,
@@ -377,15 +387,20 @@ pub fn compile_to_module_for_target<'context>(
                     doc_comment: doc_comment.clone(),
                     span,
                     id: NodeId(0),
-                    metadata: crate::ast::HotReloadMetadata::for_function(),
+                    metadata: metadata.as_ref().clone(),
                 };
 
-                codegen_function_declaration(&codegen_context, &mut env, &lowered_declaration)
-                    .map_err(|error| {
-                        let mut codegen_report = CompilationErrorReport::new();
-                        codegen_report.push_codegen_error_full(error);
-                        (codegen_report, normalized_source.clone())
-                    })?;
+                emit_checked_function(
+                    &mut codegen_context,
+                    &mut env,
+                    &lowered_declaration,
+                    &module_symbol_signatures,
+                )
+                .map_err(|error| {
+                    let mut codegen_report = CompilationErrorReport::new();
+                    codegen_report.push_codegen_error_full(error);
+                    (codegen_report, normalized_source.clone())
+                })?;
             }
             Decl::Let {
                 ref binding,
@@ -460,6 +475,7 @@ pub fn emit_object_file(
         })?;
 
     crate::codegen::stack_slots::place_fixed_slots(module);
+    crate::codegen::suspension::lower(module, None)?;
     module.verify().map_err(|error| {
         CodegenError::new(format!(
             "LLVM module verification failed before object emission: {error}"
@@ -962,7 +978,9 @@ pub fn compile_project_with_run_policy(
     let weak_free = parsed_programs
         .values()
         .all(compiler_helpers::excludes_weak_construction);
-    for (index, module_path) in discovered_module_paths.iter().enumerate() {
+    let requests = crate::codegen::cold_templates::Requests::default();
+    // Importers request concrete cold factories before providers emit them.
+    for (index, module_path) in discovered_module_paths.iter().enumerate().rev() {
         if is_types_file(module_path) {
             continue;
         }
@@ -980,6 +998,7 @@ pub fn compile_project_with_run_policy(
             .remove(module_path)
             .unwrap_or_default();
         imported_signatures.weak_free = weak_free;
+        imported_signatures.cold_requests = requests.clone();
         let module_symbol_signatures = discovered_interfaces
             .get(module_path)
             .into_iter()
@@ -1012,6 +1031,7 @@ pub fn compile_project_with_run_policy(
         emit_object_file(&llvm_module, &object_path, target).map_err(CompileError::Codegen)?;
         object_paths.push(object_path);
     }
+    object_paths.reverse();
 
     let binary_name = executable_filename("program", target);
     let binary_path = output_dir.join(binary_name);

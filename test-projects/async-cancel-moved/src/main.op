@@ -1,0 +1,10 @@
+import cancel_operation, yield_now from standard.async
+
+##
+  Description: Cancellation must not become a movable operation.
+##
+entry main = async f(): void =>
+    let job = start yield_now()
+    let pending = cancel_operation(job)
+    await pending
+    return void

@@ -50,9 +50,9 @@ interface SourceTextWithOffsets {
 }
 
 const identifierPattern = '[A-Za-z_][A-Za-z0-9_]*';
-const functionLetPattern = new RegExp(`^(public\\s+)?let\\s+(mutable\\s+)?(${identifierPattern})\\s*=\\s*f\\b`);
+const functionLetPattern = new RegExp(`^(public\\s+)?let\\s+(mutable\\s+)?(${identifierPattern})\\s*=\\s*(?:async\\s+)?f\\b`);
 const letPattern = new RegExp(`^\\s*(public\\s+)?let\\s+(mutable\\s+)?(${identifierPattern})\\b(?!\\s*=\\s*f\\b)`);
-const entryPattern = new RegExp(`^(public\\s+)?entry\\s+(${identifierPattern})\\s*=\\s*f\\b`);
+const entryPattern = new RegExp(`^(public\\s+)?entry\\s+(${identifierPattern})\\s*=\\s*(?:async\\s+)?f\\b`);
 const typePattern = new RegExp(`^(public\\s+)?type\\s+([A-Z][A-Za-z0-9_]*)\\b`);
 const errorSetPattern = new RegExp(`^(public\\s+)?error\\s+set\\s+([A-Z][A-Za-z0-9_]*)\\b`);
 const topLevelDeclarationPattern = /^(?:public\s+)?(?:entry|error\s+set|let|type)\b/;

@@ -1,0 +1,20 @@
+import sleep_ms, yield_now, diagnostic from standard.async
+import string_to_int64 from standard
+
+let parse = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+##
+  Description: Drain committed failures in admission order, not observation order.
+##
+entry main = async f(): void errors ParseError, InvalidDurationError =>
+    propagate await sleep_ms(0)
+    let first = start independent parse('alpha')
+    let second = start independent parse('beta')
+    let last = start propagate parse('zero')
+    await yield_now()
+    let value = await last
+    let a = propagate await first
+    let b = propagate await second
+    diagnostic('unexpected {value} {a} {b}')
+    return void

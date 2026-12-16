@@ -1,0 +1,31 @@
+import weak_ref, string_to_int64 from standard
+import yield_now from standard.async
+import exit_process from process
+
+let observe = async f(target: string, input: string): Weak<string> errors ParseError =>
+    await yield_now()
+    let _number = propagate string_to_int64(input)
+    return weak_ref(target)
+
+let run = async f(input: string, expected: string): void =>
+    let original = 'value {42}'
+    let substitute = 'fallback {1}'
+    let fallback = weak_ref(substitute)
+    let chosen = guard await observe(original, input) into ready else fallback
+    await yield_now()
+    guard chosen into result else err =>
+        exit_process(1)
+        return void
+    if result is not expected:
+        exit_process(2)
+    if original is substitute:
+        exit_process(3)
+    return void
+
+##
+  Description: Promote a checked weak result after yielding on either outcome.
+##
+entry main = async f(): void =>
+    await run('1', 'value 42')
+    await run('bad', 'fallback 1')
+    return void

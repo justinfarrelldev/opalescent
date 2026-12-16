@@ -1,0 +1,26 @@
+import yield_now from standard.async
+import exit_process from process
+
+let first = f(values: string[]): string =>
+    return guard values.at(0) into value else 'missing'
+
+let copy = f(ref text: string): string =>
+    return 'saved {text}'
+
+let create = f(saved: string[]): async f(): string =>
+    let read = async f(): string =>
+        await yield_now()
+        let text = first(saved)
+        return copy(ref text)
+    return read
+
+##
+  Description: Lifted functions preserve array and borrow conventions.
+##
+entry main = async f(): void =>
+    let words = ['value {42}']
+    let read = create(words)
+    let text = await read()
+    if text is not 'saved value 42':
+        exit_process(2)
+    return void

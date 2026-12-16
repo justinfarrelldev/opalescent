@@ -1,0 +1,28 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let pair = async f(text: string): first: string, second: int64 errors ParseError =>
+    await yield_now()
+    return first: 'item {text}', second: propagate string_to_int64(text)
+
+let forward = async f(text: string): first: string, second: int64 errors ParseError =>
+    return propagate await pair(text)
+
+let read_number = async f(text: string): int64 errors ParseError =>
+    let first: label, second: number = propagate await forward(text)
+    if label is '':
+        exit_process(3)
+    return number
+
+##
+  Description: Forward both outcomes without losing labels or managed fields.
+##
+entry main = async f(): void errors ParseError =>
+    let first: left, second: right = propagate await forward('42')
+    if left is not 'item 42' or right is not 42:
+        exit_process(1)
+    let recovered = guard await read_number('invalid') into parsed else 7
+    if recovered is not 7:
+        exit_process(2)
+    return void

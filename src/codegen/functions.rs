@@ -23,6 +23,38 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType};
 use inkwell::values::FunctionValue;
 
 use crate::codegen::functions_call::declare_external_imported_function;
+
+/// Retain a checked generic async declaration for demand-driven emission.
+/// An erased fallback would have the wrong parameter, return and drop ABI.
+pub(crate) fn emit_checked_function<'ctx>(
+    cg: &mut CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    declaration: &Decl,
+    signatures: &alloc::collections::BTreeMap<String, CoreType>,
+) -> Result<(), CodegenError> {
+    let Decl::Function {
+        ref name,
+        ref parameters,
+        ref body,
+        ref metadata,
+        ..
+    } = *declaration
+    else {
+        return Err(CodegenError::new("expected checked function declaration"));
+    };
+    let Some(ty) = signatures
+        .get(name)
+        .filter(|ty| metadata.is_async && super::native_generics::is_template(ty))
+    else {
+        return codegen_function_declaration(cg, env, declaration).map(|_| ());
+    };
+    env.imported_functions.insert(name.clone(), name.clone());
+    env.imported_signatures.insert(name.clone(), ty.clone());
+    env.native_generic_parameters
+        .insert(name.clone(), parameters.clone());
+    cg.cold_templates.insert(name.clone(), body.clone());
+    Ok(())
+}
 pub use crate::codegen::functions_call::{
     ast_type_to_core_type_for_signature, build_function_type, codegen_call_expression,
     codegen_guard_expression, codegen_propagate_expression, emit_c_main_wrapper,
@@ -50,6 +82,7 @@ pub fn codegen_function_declaration<'context>(
         ref return_types,
         ref error_types,
         ref body,
+        ref metadata,
         is_entry,
         ref visibility,
         ..
@@ -86,19 +119,25 @@ pub fn codegen_function_declaration<'context>(
             type_args: Vec::new(),
         })
         .collect::<Vec<_>>();
+    let cold = metadata.is_async && !is_entry;
     env.imported_signatures.insert(
         name.clone(),
-        CoreType::Function {
-            parameters: parameter_core_types.clone(),
-            return_types: returns.clone(),
-            error_types: error_core_types.clone(),
-            generic_params: Vec::new(),
-        },
+        crate::type_system::async_types::callable(
+            CoreType::Function {
+                parameters: parameter_core_types.clone(),
+                return_types: returns.clone(),
+                error_types: error_core_types.clone(),
+                generic_params: Vec::new(),
+            },
+            cold,
+        ),
     );
     let function_returns_owned_string =
-        !is_entry && returns.len() == 1 && returns.first() == Some(&CoreType::String);
+        !is_entry && !cold && returns.len() == 1 && returns.first() == Some(&CoreType::String);
     let function_name = if is_entry {
         format!("__opalescent_entry_{name}")
+    } else if cold {
+        format!("{}{name}", super::suspension::cold::BODY)
     } else {
         name.clone()
     };
@@ -120,11 +159,32 @@ pub fn codegen_function_declaration<'context>(
     } else {
         Some(Linkage::Internal)
     };
+    let factory = cold
+        .then(|| {
+            super::suspension::cold::constructor(
+                codegen_context,
+                name,
+                &parameter_types,
+                &parameter_core_types,
+                function_linkage,
+            )
+        })
+        .transpose()?;
     let function = codegen_context.module.add_function(
         function_name.as_str(),
         function_type,
-        function_linkage,
+        if cold {
+            Some(Linkage::Internal)
+        } else {
+            function_linkage
+        },
     );
+    if cold {
+        super::suspension::mark_cold(codegen_context, function, name);
+    }
+    if is_entry && metadata.is_async {
+        super::suspension::mark_root(codegen_context, function);
+    }
     if function_returns_owned_string {
         env.owned_string_functions.insert(name.clone(), true);
     }
@@ -132,7 +192,8 @@ pub fn codegen_function_declaration<'context>(
     if (is_entry || matches!(*visibility, Visibility::Public))
         && codegen_context.target.platform == crate::build_system::targets::Platform::Windows
     {
-        function
+        factory
+            .unwrap_or(function)
             .as_global_value()
             .set_dll_storage_class(DLLStorageClass::Export);
     }
@@ -181,7 +242,7 @@ pub fn codegen_function_declaration<'context>(
                 &parameter.name,
                 value,
                 "function.param.init",
-                true,
+                !cold,
             )?;
         }
     }
@@ -207,7 +268,7 @@ pub fn codegen_function_declaration<'context>(
             env.variables.insert(parameter_name.clone(), previous);
         }
     }
-    Ok(function)
+    Ok(factory.unwrap_or(function))
 }
 
 #[expect(
@@ -368,6 +429,12 @@ pub fn codegen_import_declaration<'context>(
                 ..
             } => {
                 let local_name = alias.as_ref().unwrap_or(name).clone();
+                if source == "standard.async"
+                    && crate::type_system::async_types::SCHEDULER_FUNCTIONS.contains(&name.as_str())
+                {
+                    super::suspension::import_scheduler(codegen_context, env, name, local_name);
+                    continue;
+                }
                 if source == "standard"
                     && matches!(
                         name.as_str(),

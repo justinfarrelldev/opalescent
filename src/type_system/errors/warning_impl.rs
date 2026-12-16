@@ -16,6 +16,10 @@ impl Warning {
                 ref suppression_annotation,
                 ..
             }
+            | Self::AsyncStall {
+                ref suppression_annotation,
+                ..
+            }
             | Self::UnreachableCode {
                 ref suppression_annotation,
                 ..

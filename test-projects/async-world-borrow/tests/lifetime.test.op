@@ -1,0 +1,13 @@
+import yield_now from standard.async
+
+world Greeting:
+    setup: f(): string =>
+        return 'hello'
+
+scenario borrowed World:
+    worlds: Greeting
+    it should reject borrowed World storage in a suspended callback:
+        async f(ref text: Greeting): void =>
+            await yield_now()
+            expect text.state to be 'hello'
+            return void

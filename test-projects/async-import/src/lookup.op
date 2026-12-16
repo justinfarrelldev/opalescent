@@ -1,0 +1,9 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+
+##
+  Description: Defer parsing until the importing application resumes this operation.
+##
+public let lookup = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)

@@ -1,0 +1,15 @@
+import string_to_uint64 from standard
+import exit_process from process
+
+let identity = async f<T>(value: T): T => value
+
+##
+  Description: Comparisons preserve the signedness of an awaited operand.
+##
+entry main = async f(): void errors ParseError =>
+    let zero: uint64 = 0
+    let largest: uint64 = propagate string_to_uint64('18446744073709551615')
+    if (await identity(largest)) > zero:
+        return void
+    exit_process(1)
+    return void

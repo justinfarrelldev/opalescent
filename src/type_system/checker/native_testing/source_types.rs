@@ -35,7 +35,11 @@ impl TypeChecker {
         &self,
         annotation: &Type,
     ) -> Result<CoreType, TypeError> {
-        if self.native_source_type_identities_enabled() {
+        // Deferred effects require the current module's error set resolver
+        // even outside a native test artifact.
+        if self.native_source_type_identities_enabled()
+            || matches!(*annotation, Type::Promise { .. } | Type::Function { .. })
+        {
             self.ast_type_to_core_type_with_generics(annotation, &[])
         } else {
             crate::type_system::type_mapping::ast_type_to_core_type(annotation)

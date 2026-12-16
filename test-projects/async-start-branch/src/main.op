@@ -1,0 +1,14 @@
+import sleep_ms from standard.async
+
+let observe = async f(should_wait: boolean): void errors InvalidDurationError =>
+    let running = start independent sleep_ms(1)
+    if should_wait:
+        propagate await running
+    return void
+
+##
+  Description: No normal branch may leave a started handle unobserved.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    propagate await observe(false)
+    return void

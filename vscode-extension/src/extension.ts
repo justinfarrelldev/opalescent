@@ -12,7 +12,7 @@ import {
   type OpalescentCompletionItem,
   type OpalescentCompletionKind,
   completionItemsForSymbols,
-  staticHoverInfoForWord
+  sourceHoverInfoForWord
 } from './completion.js';
 import {
   type OpalescentDiagnostic,
@@ -732,7 +732,7 @@ class OpalescentHoverProvider implements vscode.HoverProvider {
       return new vscode.Hover(contents);
     }
 
-    const staticHover = staticHoverInfoForWord(word, document.uri.fsPath);
+    const staticHover = sourceHoverInfoForWord(word, symbols, lookupPositionForDocument(document, position));
     if (!staticHover) {
       return undefined;
     }

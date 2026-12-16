@@ -1,0 +1,15 @@
+import diagnostic from standard.async
+
+let send = async f(callback: f(int64): void): void =>
+    callback(24)
+    return void
+
+scenario logging:
+    it should use an alias without adding an await:
+        async f(): void =>
+            let log = diagnostic
+            log('hello')
+            log(42)
+            await send(log)
+            expect true to be true
+            return void

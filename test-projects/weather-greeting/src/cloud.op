@@ -1,0 +1,29 @@
+let resting_row = f(row: int64): string =>
+    if row is 0:
+        return '  .-.  '
+    if row is 1:
+        return ' (   ).'
+    return '(___._)'
+
+let puffed_row = f(row: int64): string =>
+    if row is 0:
+        return ' .--.  '
+    if row is 1:
+        return '(    ).'
+    return '(_.___)'
+
+##
+  Description: Keep the upward bob in step with the wider silhouette.
+##
+public let cloud_is_puffed = f(tick: int64): boolean =>
+    return tick % 4 >= 2
+
+##
+  Description: Draw one row of the small loading cloud at this animation tick.
+##
+public let cloud_row = f(tick: int64, row: int64): string =>
+    if row < 0 or row > 2:
+        return '       '
+    if cloud_is_puffed(tick):
+        return puffed_row(row)
+    return resting_row(row)

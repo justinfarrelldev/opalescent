@@ -219,6 +219,11 @@ uint64_t opal_test_record_failure(OpalTestFailureKind kind, const char *message,
     return append_failure(kind, message, file, offset, length, 0);
 }
 
+uint64_t opal_test_async_cancelled(void) {
+    return opal_test_record_failure(OPAL_TEST_FAILURE_INFRASTRUCTURE,
+        "async test callback cancelled", "", 0, 0);
+}
+
 void opal_test_record_secondary_application_error(uint64_t originating_failure,
     const char *error) {
     int found = state.has_emergency && state.emergency.id == originating_failure;

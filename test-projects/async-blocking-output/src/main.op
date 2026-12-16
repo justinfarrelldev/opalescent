@@ -1,0 +1,16 @@
+import println as line from standard
+
+let display = f(message: string): void =>
+    line(message)
+    return void
+
+let render = f(): void =>
+    display('not on the scheduler')
+    return void
+
+##
+  Description: Reject indirect blocking output and identify the entire helper chain.
+##
+entry main = async f(): void =>
+    render()
+    return void

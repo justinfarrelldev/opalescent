@@ -1,0 +1,338 @@
+//! Compiler-owned nominal types for cold work. The payload is the signature of
+//! the parameterless continuation, not an executable callback available to user
+//! code. Reusing the function shape preserves ordered results and exact errors
+//! under substitution, module export and generic instantiation. The internal
+//! names contain a character that cannot appear in a source type identifier.
+#![expect(
+    clippy::pattern_type_mismatch,
+    reason = "inspect nested borrowed callable and result types without cloning type trees"
+)]
+extern crate alloc;
+use super::types::CoreType;
+use alloc::vec::Vec;
+
+/// The result marker distinguishes async functions from synchronous factories
+/// with an otherwise identical public result. Resolve it once, at the call.
+const ASYNC_RESULT: &str = "$async_result";
+/// Owned handle produced by an async call.
+const COLD: &str = "$promise";
+/// A single-use observation right owned by the admitting scope.
+const STARTED: &str = "$started";
+
+/// Builtins shared by type resolution and standalone code generation.
+pub const SCHEDULER_FUNCTIONS: &[&str] = &[
+    "yield_now",
+    "discard_promise",
+    "cancel_operation",
+    "timeout",
+    "sleep_ms",
+    "print_async",
+    "diagnostic",
+    "println_async",
+    "print_text_async",
+    "flush_standard_output_async",
+    "writer_write_async",
+    "writer_flush_async",
+];
+
+/// Existing nominal handle and error names retain the synchronous ABI.
+fn nominal(name: &str) -> CoreType {
+    CoreType::Generic {
+        name: name.to_owned(),
+        type_args: Vec::new(),
+    }
+}
+
+/// Private identity of the overloaded printer, including aliases. No user
+/// type variable can have this name.
+const PRINT_PARAMETER: &str = "$builtin.print_async";
+
+/// The synchronous diagnostic sink is also specialized at the use site.
+pub fn generic_diagnostic(signature: &CoreType) -> bool {
+    matches!(signature, CoreType::Function { parameters, .. }
+        if matches!(parameters.first(), Some(CoreType::Variable(var)) if var.name == "$builtin.diagnostic"))
+}
+
+/// Does an unconstrained generic substitution introduce an affine value?
+/// A callable is itself reusable; only an invocation produces the handle.
+pub fn contains_operation(ty: &CoreType) -> bool {
+    match ty {
+        CoreType::Array(item) => contains_operation(item),
+        CoreType::Generic { name, type_args } => {
+            matches!(name.as_str(), COLD | STARTED | ASYNC_RESULT)
+                || type_args.iter().any(contains_operation)
+        }
+        _ => false,
+    }
+}
+
+/// Test whether a function value needs per-call specialization.
+pub fn generic_print(signature: &CoreType) -> bool {
+    matches!(signature, CoreType::Function { parameters, .. }
+        if matches!(parameters.first(), Some(CoreType::Variable(var)) if var.name == PRINT_PARAMETER))
+}
+
+/// A typed printer alias fixes the argument ABI without changing the
+/// eventual result or weakening the checked output error set.
+pub fn specialize_print(actual: &CoreType, expected: &CoreType) -> bool {
+    if !generic_print(actual) && !generic_diagnostic(actual) {
+        return false;
+    }
+    let CoreType::Function { parameters, .. } = expected else {
+        return false;
+    };
+    if !matches!(
+        parameters.as_slice(),
+        [CoreType::String
+            | CoreType::Boolean
+            | CoreType::Int8
+            | CoreType::Int16
+            | CoreType::Int32
+            | CoreType::Int64
+            | CoreType::UInt8
+            | CoreType::UInt16
+            | CoreType::UInt32
+            | CoreType::UInt64
+            | CoreType::Float32
+            | CoreType::Float64]
+    ) {
+        return false;
+    }
+    let mut specialized = actual.clone();
+    if let CoreType::Function {
+        parameters: ref mut inputs,
+        ..
+    } = specialized
+    {
+        inputs.clone_from(parameters);
+    }
+    specialized == *expected
+}
+
+/// Context-sensitive consumers cannot be passed as reusable functions.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Consumer {
+    /// Release an unstarted frame synchronously.
+    Discard,
+    /// Request stop and join at the enclosing await.
+    Cancel,
+    /// Wrap cold work while preserving its eventual result shape.
+    Timeout,
+}
+
+impl Consumer {
+    /// Private nominal names cannot be forged by a source declaration.
+    pub fn from_type(ty: &CoreType) -> Option<Self> {
+        let CoreType::Generic { name, .. } = ty else {
+            return None;
+        };
+        match name.as_str() {
+            "$discard_promise" => Some(Self::Discard),
+            "$cancel_operation" => Some(Self::Cancel),
+            "$timeout" => Some(Self::Timeout),
+            _ => None,
+        }
+    }
+}
+
+/// Scheduler factories take ordinary arguments and defer their error effects.
+pub fn scheduler_signature(name: &str) -> CoreType {
+    if matches!(name, "discard_promise" | "cancel_operation" | "timeout") {
+        return nominal(&format!("${name}"));
+    }
+    let write = || vec![nominal("WriteFailureError"), nominal("SinkClosedError")];
+    let flush = || vec![nominal("FlushFailureError"), nominal("SinkClosedError")];
+    let (parameters, error_types) = match name {
+        "sleep_ms" => (vec![CoreType::Int32], vec![nominal("InvalidDurationError")]),
+        "print_async" | "diagnostic" => (
+            vec![CoreType::Variable(super::types::TypeVar::new(
+                0,
+                if name == "print_async" {
+                    PRINT_PARAMETER
+                } else {
+                    "$builtin.diagnostic"
+                }
+                .to_owned(),
+            ))],
+            write(),
+        ),
+        "println_async" | "print_text_async" => (vec![CoreType::String], write()),
+        "flush_standard_output_async" => (Vec::new(), flush()),
+        "writer_write_async" => (vec![nominal("StdoutWriter"), CoreType::String], write()),
+        "writer_flush_async" => (vec![nominal("StdoutWriter")], flush()),
+        _ => (Vec::new(), Vec::new()),
+    };
+    callable(
+        CoreType::Function {
+            generic_params: Vec::new(),
+            parameters,
+            return_types: vec![CoreType::Unit],
+            error_types: if name == "diagnostic" {
+                Vec::new()
+            } else {
+                error_types
+            },
+        },
+        name != "diagnostic",
+    )
+}
+
+/// The source annotation describes an already constructed handle.
+pub fn promise(success: CoreType, errors: Vec<CoreType>, started: bool) -> CoreType {
+    CoreType::Generic {
+        name: if started { STARTED } else { COLD }.to_owned(),
+        type_args: vec![CoreType::Function {
+            generic_params: Vec::new(),
+            parameters: Vec::new(),
+            return_types: vec![success],
+            error_types: canonical_errors(errors),
+        }],
+    }
+}
+
+/// Error effects are sets. All entry points (factories, explicit annotations
+/// and standard APIs) must agree even if the source lists leaves differently.
+pub fn canonical_errors(mut errors: Vec<CoreType>) -> Vec<CoreType> {
+    if errors.len() > 1 {
+        errors.sort_by_cached_key(CoreType::to_string);
+        errors.dedup();
+    }
+    errors
+}
+
+/// Convert the eventual signature into the immediate, infallible call ABI.
+pub fn callable(signature: CoreType, is_async: bool) -> CoreType {
+    if !is_async {
+        return signature;
+    }
+    let CoreType::Function {
+        generic_params,
+        parameters,
+        return_types,
+        error_types,
+    } = signature
+    else {
+        return signature;
+    };
+    let continuation = CoreType::Function {
+        generic_params: Vec::new(),
+        parameters: Vec::new(),
+        return_types,
+        error_types: canonical_errors(error_types),
+    };
+    CoreType::Function {
+        generic_params,
+        parameters,
+        return_types: vec![CoreType::Generic {
+            name: ASYNC_RESULT.to_owned(),
+            type_args: vec![continuation],
+        }],
+        error_types: Vec::new(),
+    }
+}
+
+/// True only for an async declaration, not a synchronous promise factory.
+pub fn is_async_callable(signature: &CoreType) -> bool {
+    matches!(signature, CoreType::Function { return_types, .. }
+        if matches!(return_types.as_slice(), [CoreType::Generic { name, .. }] if name == ASYNC_RESULT))
+}
+
+/// The native harness drives a case as a root. Its external ABI describes the
+/// completed success/error packet, never an unobserved promise. Keep the
+/// execution effect in the AST for suspension lowering.
+pub fn root_signature(mut signature: CoreType) -> CoreType {
+    if let CoreType::Function {
+        return_types,
+        error_types,
+        ..
+    } = &mut signature
+    {
+        if let [CoreType::Generic { name, type_args }] = return_types.as_slice() {
+            if name == ASYNC_RESULT {
+                if let [
+                    CoreType::Function {
+                        return_types: results,
+                        error_types: errors,
+                        ..
+                    },
+                    ..,
+                ] = type_args.as_slice()
+                {
+                    error_types.clone_from(errors);
+                    *return_types = results.clone();
+                }
+            }
+        }
+    }
+    signature
+}
+
+/// Erase the declaration effect only after resolving the call's arguments.
+pub fn construct(results: &mut [CoreType]) {
+    if let [CoreType::Generic { name, .. }] = results {
+        if name == ASYNC_RESULT {
+            COLD.clone_into(name);
+        }
+    }
+}
+
+/// A deadline adds exactly two leaves. Do not reconstruct the success
+/// shape from a scalar annotation: it can contain several ordered fields.
+pub fn deadline(mut ty: CoreType) -> Option<CoreType> {
+    let CoreType::Generic { name, type_args } = &mut ty else {
+        return None;
+    };
+    if name != COLD {
+        return None;
+    }
+    let [CoreType::Function { error_types, .. }] = type_args.as_mut_slice() else {
+        return None;
+    };
+    error_types.extend([nominal("InvalidDurationError"), nominal("TimeoutError")]);
+    *error_types = canonical_errors(core::mem::take(error_types));
+    Some(ty)
+}
+
+/// Only cold operations may cross a function boundary.
+pub fn is_started(ty: &CoreType) -> bool {
+    matches!(ty, CoreType::Generic { name, .. } if name == STARTED)
+}
+
+/// Consume a cold handle. The owner's supervision removes errors only from
+/// the observation effect, not the original child's physical packet.
+pub fn started(mut ty: CoreType, policy: crate::ast::StartPolicy) -> Option<CoreType> {
+    let CoreType::Generic { name, type_args } = &mut ty else {
+        return None;
+    };
+    if name != COLD {
+        return None;
+    }
+    let [CoreType::Function { error_types, .. }] = type_args.as_mut_slice() else {
+        return None;
+    };
+    if policy == crate::ast::StartPolicy::Propagate {
+        error_types.clear();
+    }
+    STARTED.clone_into(name);
+    Some(ty)
+}
+
+/// Only a constructed handle can be observed, not an async function itself.
+pub fn outcome(ty: &CoreType) -> Option<(&[CoreType], &[CoreType])> {
+    let CoreType::Generic { name, type_args } = ty else {
+        return None;
+    };
+    let [
+        CoreType::Function {
+            return_types,
+            error_types,
+            ..
+        },
+        ..,
+    ] = type_args.as_slice()
+    else {
+        return None;
+    };
+    matches!(name.as_str(), COLD | STARTED)
+        .then_some((return_types.as_slice(), error_types.as_slice()))
+}

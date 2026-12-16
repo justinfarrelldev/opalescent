@@ -1,0 +1,12 @@
+import read_text_sync, path_from from standard
+import type FilesystemTextReadErrors from standard.errors
+
+let load = f(): string errors FilesystemTextReadErrors =>
+    return propagate read_text_sync(path_from('text'))
+
+##
+  Description: The scheduler cannot run synchronous filesystem helpers.
+##
+entry main = async f(): void errors FilesystemTextReadErrors =>
+    let text = propagate load()
+    return void

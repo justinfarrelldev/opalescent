@@ -1,0 +1,189 @@
+//! A start moves the cold frame into the runtime's ordered ownership list.
+//! Lexical handles are single-use observation rights, not RC references.
+use super::{CodegenContext, CodegenEnv, CodegenError, cold, completed, declare};
+use crate::ast::{Expr, StartPolicy};
+use crate::codegen::{expressions, functions_call, statements::inference};
+use crate::type_system::{async_types, types::CoreType};
+use inkwell::{
+    AddressSpace,
+    module::Linkage,
+    types::BasicType,
+    values::{BasicValueEnum, PointerValue},
+};
+
+/// Attach typed cleanup before the child can run. Never infer ownership
+/// from the pointer ABI: string literals, managed arrays and cold results
+/// require different destructors despite their identical LLVM types.
+fn visitor<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    success: &[CoreType],
+    fallible: &[CoreType],
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let caller = b
+        .get_insert_block()
+        .ok_or_else(|| CodegenError::new("missing admission block"))?;
+    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let ty = ctx.void_type().fn_type(&[raw.into()], false);
+    let drop = cg
+        .module
+        .add_function("__opal.discard.packet", ty, Some(Linkage::Internal));
+    b.position_at_end(ctx.append_basic_block(drop, "entry"));
+    if let Some(output) =
+        functions_call::build_function_type(cg, &[], success, fallible)?.get_return_type()
+    {
+        let bytes = drop
+            .get_first_param()
+            .ok_or_else(|| CodegenError::new("missing packet address"))?
+            .into_pointer_value();
+        let ptr = b.build_pointer_cast(
+            bytes,
+            output.ptr_type(AddressSpace::default()),
+            "result.slot",
+        )?;
+        let packet = b.build_load(ptr, "result.packet")?;
+        completed::dispose_packet(cg, packet, success, !fallible.is_empty())?;
+    }
+    b.build_return(None)?;
+    b.position_at_end(caller);
+    Ok(drop.as_global_value().as_pointer_value())
+}
+
+/// Construct an unarmed deadline. Keep the transferred child in a real
+/// provisional owner while evaluating the duration, which can itself wait
+/// or propagate. Its packet visitor remains pinned until observation.
+pub(in crate::codegen) fn timeout<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    args: &[Expr],
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let [ref job, ref duration] = *args else {
+        return Err(CodegenError::new(
+            "timeout requires an operation and duration",
+        ));
+    };
+    let ty = inference::infer_core_type_from_expr(cg, env, job);
+    let (success, errors) = async_types::outcome(&ty)
+        .ok_or_else(|| CodegenError::new("timeout needs a cold promise"))?;
+    let wrapped = async_types::deadline(ty.clone())
+        .ok_or_else(|| CodegenError::new("invalid deadline operation"))?;
+    let (_, leaves) = async_types::outcome(&wrapped)
+        .ok_or_else(|| CodegenError::new("invalid deadline outcome"))?;
+    let offset = super::supervision::error_offset(cg, success, leaves)?;
+    let machine = cg
+        .target_machine
+        .as_ref()
+        .ok_or_else(|| CodegenError::new("timeout missing target layout"))?;
+    let bytes = functions_call::build_function_type(cg, &[], success, &[])?
+        .get_return_type()
+        .map_or(0, |layout| {
+            machine.get_target_data().get_store_size(&layout)
+        });
+    let dispose = visitor(cg, success, errors)?;
+    env.enter_operand_scope();
+    let task = expressions::codegen_expression(cg, env, job, Some(&ty))?;
+    crate::codegen::binding_store::hold_managed_initializer(cg, env, &ty, task, false)?;
+    let ms = expressions::codegen_expression(cg, env, duration, Some(&CoreType::Int32))?;
+    let ms =
+        cg.builder
+            .build_int_cast(ms.into_int_value(), cg.context.i32_type(), "deadline.ms")?;
+    let ctx = cg.context;
+    let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
+    let signature = ptr.fn_type(
+        &[
+            ptr.into(),
+            ctx.i32_type().into(),
+            ctx.i64_type().into(),
+            ctx.i64_type().into(),
+            ctx.i32_type().into(),
+            dispose.get_type().into(),
+        ],
+        false,
+    );
+    let make = declare(&cg.module, "opal_async_timeout", signature);
+    let deadline_task = cg
+        .builder
+        .build_call(
+            make,
+            &[
+                task.into(),
+                ms.into(),
+                ctx.i64_type().const_int(bytes, false).into(),
+                ctx.i64_type().const_int(offset, false).into(),
+                ctx.i32_type()
+                    .const_int(u64::from(!errors.is_empty()), false)
+                    .into(),
+                dispose.into(),
+            ],
+            "deadline",
+        )?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing deadline handle"))?;
+    env.finish_construction(cg)?;
+    Ok(deadline_task)
+}
+
+/// Argument evaluation and capture happen before admission. No scheduler
+/// checkpoint or child poll may occur between admission and publication.
+pub(in crate::codegen) fn emit<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    operand: &Expr,
+    policy: StartPolicy,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let ty = inference::infer_core_type_from_expr(cg, env, operand);
+    let (success, errors) = async_types::outcome(&ty)
+        .ok_or_else(|| CodegenError::new("start requires a cold operation"))?;
+    let task = expressions::codegen_expression(cg, env, operand, Some(&ty))?;
+    if policy == StartPolicy::Propagate && !errors.is_empty() {
+        super::supervision::attach(cg, env, operand, task, success, errors)?;
+    }
+    let dispose = visitor(cg, success, errors)?;
+    let signature = cg
+        .context
+        .void_type()
+        .fn_type(&[task.get_type().into(), dispose.get_type().into()], false);
+    let start = declare(&cg.module, "opal_async_start_owned", signature);
+    cg.builder
+        .build_call(start, &[task.into(), dispose.into()], "")?;
+    Ok(task)
+}
+
+/// Run before lexical cleanup on a function exit. Empty membership (every
+/// normal exit) takes the null edge without yielding. On unwind, disarm all
+/// children before joining any; the runtime retains the packet visitor and
+/// its provider until disposal. Do not re-enter ordinary cancellation checks
+/// during this loop: cancellation has already selected the exit.
+pub(in crate::codegen) fn drain(cg: &CodegenContext<'_>) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let action = ctx.void_type().fn_type(&[raw.into()], false);
+    let next = declare(&cg.module, "opal_async_join_next", raw.fn_type(&[], false));
+    let wait = declare(&cg.module, cold::WAIT, action);
+    let dispose = declare(&cg.module, "opal_async_dispose", action);
+    let function = expressions::current_function(cg)?;
+    let header = ctx.append_basic_block(function, "scope.drain");
+    let park = ctx.append_basic_block(function, "scope.join");
+    let ready = ctx.append_basic_block(function, "scope.joined");
+    let done = ctx.append_basic_block(function, "scope.drained");
+    b.build_unconditional_branch(header)?;
+    b.position_at_end(header);
+    let child = b
+        .build_call(next, &[], "scope.child")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing ownership head"))?
+        .into_pointer_value();
+    b.build_conditional_branch(b.build_is_null(child, "drained")?, done, park)?;
+    b.position_at_end(park);
+    b.build_call(wait, &[child.into()], "")?;
+    b.build_unconditional_branch(ready)?;
+    b.position_at_end(ready);
+    b.build_call(dispose, &[child.into()], "")?;
+    b.build_unconditional_branch(header)?;
+    b.position_at_end(done);
+    Ok(())
+}

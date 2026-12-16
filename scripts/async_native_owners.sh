@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Native tests run in a child process. An expected assertion must not mask
+# a leaked owner, sanitizer exit, or a teardown callback that never ran.
+set -euo pipefail
+ulimit -c 0
+root=$(cd "$(dirname "$0")/.." && pwd)
+compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export OPAL_REAL_CC=$(command -v cc) OPAL_AUDIT_TMP=$tmp
+export OPAL_RC_AUDIT="$root/tests/async_rc_audit.c"
+export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$tmp/asan
+export UBSAN_OPTIONS=halt_on_error=1:log_path=$tmp/ubsan
+printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
+    'for arg in "$@"; do' \
+    '  if [[ $arg == */opal_runtime.c ]]; then' \
+    '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > "$OPAL_AUDIT_TMP/runtime.c"' \
+    '    arg="$OPAL_AUDIT_TMP/runtime.c"' \
+    '  fi' \
+    '  args+=("$arg")' \
+    'done' \
+    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer "${args[@]}"' >"$tmp/cc"
+chmod +x "$tmp/cc"
+export PATH="$tmp:$PATH"
+run() {
+    local case=$1 expected=$2 message=$3 status=0 output
+    export OPAL_NATIVE_BALANCE="$tmp/$case.checked"
+    timeout 30 "$compiler" test --root "$root/test-projects/async-$case" >"$tmp/log" 2>&1 || status=$?
+    output=$(<"$tmp/log")
+    if [[ $status != "$expected" || $output != *"$message"* || ! -s $OPAL_NATIVE_BALANCE ]] || compgen -G "$tmp/*san.*" >/dev/null; then
+        printf '%s\n' "$output" >&2
+        for log in "$tmp/"*san.*; do if [[ -e $log ]]; then head -60 "$log" >&2; fi; done
+        echo "$case: expected status $expected and a balanced worker" >&2; exit 1
+    fi
+    echo "async-$case: native worker balanced"
+}
+run timeout 0 '2 passed'
+run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
+run start 0 '3 passed'
+run cancel 0 '2 passed'
+run world 0 '2 passed'
+run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"
+run closure 0 '3 passed'
+run generic-result 0 '1 passed'
+run callback 0 '2 passed'
+run builtin-values 0 '1 passed'
+run diagnostic-values 0 '1 passed'

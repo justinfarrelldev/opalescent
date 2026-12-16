@@ -107,6 +107,26 @@ impl Parser {
             {
                 self.parse_borrow_argument_expression(false, span)
             }
+            TokenType::Identifier(name) if name == "async" && self.starts_async_lambda() => {
+                self.advance();
+                self.parse_lambda_expression(span, true)
+            }
+            TokenType::Identifier(name) if name == "start" && (self.next_token_is_identifier(1) || self.tokens.get(self.current.saturating_add(1)).is_some_and(|next| next.token_type == TokenType::Propagate)) => {
+                use crate::ast::StartPolicy;
+                let policy = if self.next_token_identifier_is(1, "independent") {
+                    self.advance();
+                    StartPolicy::Independent
+                } else if self.next_token_is_identifier(1) {
+                    StartPolicy::Plain
+                } else {
+                    self.advance();
+                    StartPolicy::Propagate
+                };
+                self.parse_prefix_operand(UnaryOp::Start(policy), span)
+            }
+            TokenType::Identifier(name) if name == "await" => {
+                self.parse_prefix_operand(UnaryOp::Await, span)
+            }
             TokenType::Identifier(name) => Ok(self.parse_identifier(name, span)),
             TokenType::Int8 => Ok(self.parse_identifier("int8".to_owned(), span)),
             TokenType::Int16 => Ok(self.parse_identifier("int16".to_owned(), span)),
@@ -132,7 +152,7 @@ impl Parser {
                 self.parse_unary_expression(&token_type, span)
             }
             TokenType::TypeOf => self.parse_type_of_expression(span),
-            TokenType::Function => self.parse_lambda_expression(span),
+            TokenType::Function => self.parse_lambda_expression(span, false),
             TokenType::If => self.parse_if_expression(span),
             TokenType::Match => self.parse_match_expression(span),
             TokenType::Loop => self.parse_loop_expression(span),
@@ -320,7 +340,13 @@ impl Parser {
         } else {
             matches!(
                 &inner,
-                &Expr::Call { .. } | &Expr::Constructor { .. } | &Expr::Constrain { .. }
+                &Expr::Call { .. }
+                    | &Expr::Constructor { .. }
+                    | &Expr::Constrain { .. }
+                    | &Expr::Unary {
+                        operator: UnaryOp::Await,
+                        ..
+                    }
             )
         };
 
@@ -454,6 +480,11 @@ impl Parser {
                 span: LexError::span_from_span(span),
             }
         })?;
+        self.parse_prefix_operand(operator, span)
+    }
+
+    /// Prefix operations include calls and projections, but not binary operators.
+    fn parse_prefix_operand(&mut self, operator: UnaryOp, span: Span) -> ParseResult<Expr> {
         self.advance();
         let operand = self.parse_precedence(Precedence::Unary)?;
 
@@ -516,8 +547,17 @@ impl Parser {
         }
     }
 
-    /// Parse lambda expressions (f(x: T): U => expr, f<T, U>(x: T): U => block)
-    fn parse_lambda_expression(&mut self, span: Span) -> ParseResult<Expr> {
+    /// Keep `async` contextual so `standard.async` remains a normal module path.
+    pub(super) fn starts_async_lambda(&self) -> bool {
+        self.check_contextual_keyword("async")
+            && self
+                .tokens
+                .get(self.current.saturating_add(1))
+                .is_some_and(|token| matches!(token.token_type, TokenType::Function))
+    }
+
+    /// Parse synchronous and asynchronous function literals.
+    fn parse_lambda_expression(&mut self, span: Span, is_async: bool) -> ParseResult<Expr> {
         self.advance(); // consume 'f'
 
         // Parse optional generic parameters (<T, U>)
@@ -568,6 +608,7 @@ impl Parser {
         let lambda_span = Span::new(span.start, end_span.end);
 
         let mut metadata = HotReloadMetadata::for_expression();
+        metadata.is_async = is_async;
         if let Some(labels) = return_labels {
             metadata.return_labels = labels;
         }

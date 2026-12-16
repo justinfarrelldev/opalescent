@@ -1,0 +1,443 @@
+//! Check the execution context separately from promise construction. A nested
+//! synchronous function must never inherit its creator's suspension permission.
+use super::{FallibleCallShape, TypeChecker, TypeError};
+use crate::ast::{AstNode, BorrowKind, Expr, Parameter};
+use crate::token::Span;
+use crate::type_system::{async_types, types::CoreType};
+
+/// Keep diagnostics at the rejected operation or parameter, not its owner.
+pub(super) fn invalid(span: Span, reason: &str) -> TypeError {
+    TypeError::ConstraintSolvingFailed {
+        reason: reason.to_owned(),
+        span: TypeError::span_from_span(span),
+    }
+}
+
+/// Parentheses do not change whether a guard observes an operation.
+pub(super) fn observes(mut expr: &Expr) -> bool {
+    while let Expr::Parenthesized {
+        expr: ref inner, ..
+    } = *expr
+    {
+        expr = inner;
+    }
+    matches!(
+        *expr,
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            ..
+        }
+    )
+}
+
+impl TypeChecker {
+    /// Both cold and started annotations carry the expanded error leaves.
+    pub(super) fn operation_annotation(
+        &self,
+        success: &crate::ast::Type,
+        errors: &[crate::ast::Type],
+        started: bool,
+        bindings: &[(String, CoreType)],
+    ) -> Result<CoreType, TypeError> {
+        let result = self.ast_type_to_core_type_with_generics(success, bindings)?;
+        let mut leaves = Vec::new();
+        for error in errors {
+            leaves.extend(self.resolve_error_annotation_type_with_generics(error, bindings)?);
+        }
+        Ok(async_types::promise(result, leaves, started))
+    }
+
+    /// A direct function has a provider token in a frame or closure. Raw
+    /// callback fields in a collection or nominal payload have no such owner.
+    /// Do not let one escape by retaining only the outer RC allocation.
+    pub(super) fn check_async_capture_shape(
+        &self,
+        ty: &CoreType,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        if matches!(*ty, CoreType::Function { .. }) || async_types::outcome(ty).is_some() {
+            return Ok(());
+        }
+        let mut pending = vec![ty];
+        let mut visited = super::BTreeSet::new();
+        while let Some(child) = pending.pop() {
+            match *child {
+                CoreType::Function { .. } if !async_types::is_async_callable(child) => {
+                    return Err(invalid(
+                        span,
+                        "aggregate cannot own a synchronous callback provider across suspension; pass the callback directly",
+                    ));
+                }
+                CoreType::Array(ref item) => pending.push(item),
+                CoreType::Generic {
+                    ref name,
+                    ref type_args,
+                } => {
+                    pending.extend(type_args);
+                    if visited.insert(name) {
+                        if let Some(fields) = self.adt_fields_for_owner(name) {
+                            pending.extend(fields.values());
+                        }
+                        for variant in self.adt_variants.get(name).into_iter().flatten() {
+                            if let Some(fields) = self.adt_fields_for_owner(variant) {
+                                pending.extend(fields.values());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Install a lexical execution effect and restore it even on a typing error.
+    pub(super) fn in_callable<T>(
+        &mut self,
+        is_async: bool,
+        parameters: &[Parameter],
+        body: super::operation_flow::Body<'_>,
+        check: impl FnOnce(&mut Self) -> Result<T, TypeError>,
+    ) -> Result<T, TypeError> {
+        if is_async {
+            if let Some(parameter) = parameters
+                .iter()
+                .find(|p| p.borrow_kind != BorrowKind::Owned)
+            {
+                return Err(invalid(
+                    parameter.span,
+                    "async parameters must be owned; finish the borrow in a synchronous helper",
+                ));
+            }
+        }
+        let previous = core::mem::replace(&mut self.context.is_async, is_async);
+        let enclosing = core::mem::take(&mut self.context.operations);
+        self.context.operations.labels.clone_from(&enclosing.labels);
+        let result = check(self);
+        let facts = core::mem::replace(&mut self.context.operations, enclosing);
+        self.context.is_async = previous;
+        let signature = result?;
+        facts.verify(body)?;
+        Ok(signature)
+    }
+
+    /// Isolate break targets but propagate suspension and return evidence
+    /// out through enclosing loops. Restore the previous target on errors too.
+    pub(super) fn check_loop_progress(
+        &mut self,
+        body: &crate::ast::Stmt,
+        expected: Option<&[CoreType]>,
+        unbounded: Option<Span>,
+    ) -> Result<(), TypeError> {
+        let before = self.context.operations.progress_points;
+        let outer = core::mem::take(&mut self.context.operations.break_seen);
+        let site = body.span().start.offset;
+        let labels = self.context.operations.labels.clone();
+        let first_read = self.context.operations.label_reads.len();
+        let first_copy = self.context.operations.label_copies.len();
+        self.context.output.begin_loop(site);
+        let first_jump = self.first_jump();
+        let result = self.type_check_stmt_with_return(body, expected);
+        let breaks = self.close_jumps(first_jump);
+        self.context.output.end_loop(site);
+        self.context.operations.join_labels(&labels);
+        self.context.operations.close_label_copies(first_copy);
+        let exited = core::mem::replace(&mut self.context.operations.break_seen, outer);
+        result?;
+        let facts = &self.context.operations;
+        for &(ref slot, ref span, ref observed) in facts.label_reads.iter().skip(first_read) {
+            if labels.get(slot) == Some(observed)
+                && facts.labels.get(slot).is_some_and(|next| next != observed)
+            {
+                return Err(invalid(
+                    *span,
+                    "ambiguous awaited result labels across a loop backedge",
+                ));
+            }
+        }
+        for edge in breaks {
+            self.join_bindings(edge);
+        }
+        if let Some(span) = unbounded.filter(|_| !exited) {
+            self.check_async_progress(before, span);
+        }
+        Ok(())
+    }
+
+    /// Preserve the original read, including copies into local operation
+    /// aliases. A loop backedge must agree with every first-trip use.
+    fn read_labels(&mut self, expr: &Expr) -> Vec<String> {
+        let labels = self.eventual_labels(expr);
+        if !labels.is_empty() {
+            let mut target = expr;
+            while let Expr::Call {
+                callee: ref inner, ..
+            }
+            | Expr::Parenthesized {
+                expr: ref inner, ..
+            } = *target
+            {
+                target = inner;
+            }
+            if let Expr::Identifier { ref name, .. } = *target {
+                if let Some(symbol) = self.symbol_table.lookup(name) {
+                    self.context.operations.label_reads.push((
+                        symbol.source_location.start.offset,
+                        target.span(),
+                        labels.clone(),
+                    ));
+                }
+            }
+        }
+        labels
+    }
+
+    /// Attach eventual labels to the new lexical owner.
+    pub(super) fn bind_labels(&mut self, span: Span, expr: &Expr) {
+        let labels = self.read_labels(expr);
+        self.record_label_copy(span.start.offset, expr);
+        self.context
+            .operations
+            .labels
+            .insert(span.start.offset, labels);
+    }
+
+    /// Preserve the source binding, not just its first-trip labels.
+    fn record_label_copy(&mut self, dest: usize, mut expr: &Expr) {
+        while let Expr::Parenthesized {
+            expr: ref inner, ..
+        }
+        | Expr::Unary {
+            operator: crate::ast::UnaryOp::Start(_),
+            operand: ref inner,
+            ..
+        } = *expr
+        {
+            expr = inner;
+        }
+        if let Expr::Identifier { ref name, .. } = *expr {
+            if let Some(symbol) = self.symbol_table.lookup(name) {
+                self.context
+                    .operations
+                    .label_copies
+                    .push((dest, symbol.source_location.start.offset));
+            }
+        }
+    }
+
+    /// Only a direct lexical assignment replaces a callable's known shape.
+    pub(super) fn assign_labels(&mut self, target: &Expr, value: &Expr) {
+        if let Expr::Identifier { ref name, .. } = *target {
+            if let Some(symbol) = self.symbol_table.lookup(name) {
+                let position = symbol.source_location.start.offset;
+                let labels = self.eventual_labels(value);
+                self.record_label_copy(position, value);
+                self.context.operations.labels.insert(position, labels);
+            }
+        }
+    }
+
+    /// The warning deliberately targets only syntactically unbounded loops.
+    /// No synchronous helper (including diagnostic output) is a scheduler turn.
+    pub(super) fn check_async_progress(&mut self, before: usize, span: Span) {
+        if self.context.is_async && self.context.operations.progress_points == before {
+            self.push_warning(crate::type_system::errors::Warning::AsyncStall {
+                span: TypeError::span_from_span(span),
+                suppression_annotation: None,
+            });
+        }
+    }
+
+    /// Record a possible exit from a loop in the current callable.
+    pub(super) const fn note_progress(&mut self) {
+        let count = &mut self.context.operations.progress_points;
+        *count = count.saturating_add(1);
+    }
+
+    /// Follow a direct producer, local function alias or promise move. Imported
+    /// declarations use the same label table as synchronous multi-returns.
+    pub(super) fn eventual_labels(&self, expr: &Expr) -> Vec<String> {
+        match *expr {
+            Expr::Identifier { ref name, .. } => {
+                if let Some(symbol) = self.symbol_table.lookup(name) {
+                    if let Some(labels) = self
+                        .context
+                        .operations
+                        .labels
+                        .get(&symbol.source_location.start.offset)
+                    {
+                        return labels.clone();
+                    }
+                }
+                self.function_return_labels(name)
+                    .unwrap_or_default()
+                    .to_vec()
+            }
+            Expr::Parenthesized { ref expr, .. }
+            | Expr::Unary {
+                operator: crate::ast::UnaryOp::Start(_),
+                operand: ref expr,
+                ..
+            } => self.eventual_labels(expr),
+            Expr::Call {
+                ref callee,
+                ref args,
+                ..
+            } => {
+                if matches!(
+                    self.consumer(callee),
+                    Some((_, async_types::Consumer::Timeout))
+                ) {
+                    return args
+                        .first()
+                        .map_or_else(Vec::new, |job| self.eventual_labels(job));
+                }
+                self.eventual_labels(callee)
+            }
+            Expr::Lambda { ref metadata, .. } => metadata.return_labels.clone(),
+            Expr::Member {
+                ref object,
+                ref member,
+                ..
+            } => {
+                if let Expr::Identifier { ref name, .. } = **object {
+                    return self
+                        .function_return_labels(&format!("{name}.{member}"))
+                        .unwrap_or_default()
+                        .to_vec();
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Admission consumes the cold handle without an implicit yield. Only
+    /// supervision transfers the observation error set to the owner here.
+    pub(super) fn check_start(
+        &mut self,
+        operand: &Expr,
+        policy: crate::ast::StartPolicy,
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        use crate::ast::StartPolicy;
+        if !self.context.is_async {
+            return Err(invalid(span, "start requires an async function"));
+        }
+        let ty = self.type_check_expr(operand)?;
+        let (_, errors) = async_types::outcome(&ty)
+            .filter(|_| !async_types::is_started(&ty))
+            .ok_or_else(|| {
+                invalid(
+                    span,
+                    "start requires a cold promise, not an already started handle",
+                )
+            })?;
+        if !errors.is_empty() {
+            match policy {
+                StartPolicy::Plain => {
+                    let leaves = errors
+                        .iter()
+                        .map(CoreType::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(invalid(
+                        span,
+                        &format!(
+                            "fallible operation ({leaves}) requires a policy: use `start propagate` to fail the owner or `start independent` to handle failure at await"
+                        ),
+                    ));
+                }
+                StartPolicy::Propagate => {
+                    self.ensure_propagate_error_types_allowed(operand, errors, span)?;
+                }
+                StartPolicy::Independent => {}
+            }
+        }
+        async_types::started(ty, policy)
+            .ok_or_else(|| invalid(span, "invalid cold promise signature"))
+    }
+
+    /// Type-check the operand once. A cold call's arguments still use ordinary
+    /// call checks; only the deferred body errors belong to this observation.
+    pub(super) fn await_shape(
+        &mut self,
+        operand: &Expr,
+        span: Span,
+    ) -> Result<FallibleCallShape, TypeError> {
+        if !self.context.is_async {
+            return Err(invalid(span, "await requires an async function"));
+        }
+        self.note_progress();
+        if let Some(shape) = self.cancellation_shape(operand)? {
+            return Ok(shape);
+        }
+        let ty = self.type_check_expr(operand)?;
+        let (results, errors) = async_types::outcome(&ty)
+            .ok_or_else(|| invalid(operand.span(), "await requires a promise"))?;
+        Ok(FallibleCallShape {
+            success_types: results.to_vec(),
+            return_labels: {
+                let labels = self.read_labels(operand);
+                if results.len() > 1 && labels.len() != results.len() {
+                    return Err(invalid(
+                        operand.span(),
+                        "ambiguous awaited result labels: callback signature does not establish the producer's label order",
+                    ));
+                }
+                if labels
+                    .first()
+                    .is_some_and(|label| label == super::operation_flow::AMBIGUOUS)
+                {
+                    return Err(invalid(
+                        operand.span(),
+                        "ambiguous awaited result labels across control-flow paths; use a single labeled callable",
+                    ));
+                }
+                labels
+            },
+            error_types: errors.to_vec(),
+        })
+    }
+
+    /// Share the unhandled-error check across scalar and aggregate observations.
+    pub(super) fn bare_await(
+        &mut self,
+        operand: &Expr,
+        span: Span,
+    ) -> Result<super::call_resolution::ResolvedCallType, TypeError> {
+        let shape = self.await_shape(operand, span)?;
+        if !shape.error_types.is_empty() {
+            return Err(TypeError::UnhandledCallError {
+                name: "await".to_owned(),
+                error_types: shape
+                    .error_types
+                    .iter()
+                    .map(CoreType::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                span: TypeError::span_from_span(span),
+            });
+        }
+        Ok(super::call_resolution::ResolvedCallType {
+            return_types: shape.success_types,
+            return_labels: shape.return_labels,
+        })
+    }
+
+    /// A scalar observation must not silently discard additional results.
+    pub(super) fn scalar_await(
+        &mut self,
+        operand: &Expr,
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let shape = self.bare_await(operand, span)?;
+        let [ref result] = *shape.return_types.as_slice() else {
+            return Err(Self::scalar_context_multi_return_error(
+                span,
+                shape.return_types.len(),
+            ));
+        };
+        Ok(result.clone())
+    }
+}

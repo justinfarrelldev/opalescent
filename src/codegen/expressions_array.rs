@@ -135,11 +135,8 @@ pub fn codegen_array_at_call<'context>(
     object: &Expr,
     index: &Expr,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let object_core_type = infer_expression_core_type(env, object).ok_or_else(|| {
-        CodegenError::new(String::from(
-            "array access receiver type could not be inferred",
-        ))
-    })?;
+    let object_core_type = receiver_type(codegen_context, env, object)
+        .ok_or_else(|| CodegenError::new("array access receiver type could not be inferred"))?;
     let element_core_type = match object_core_type {
         CoreType::Array(element_type) => element_type.as_ref().clone(),
         other => {
@@ -662,9 +659,14 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
     if replacement_needs_retain {
         retain_rc_value_if_needed(codegen_context, element_core_type, replacement_value)?;
     }
+    let unique_value = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        element_core_type,
+        replacement_value,
+    )?;
     codegen_context
         .builder
-        .build_store(overwrite_slot, replacement_value)?;
+        .build_store(overwrite_slot, unique_value)?;
     if let Some(overwritten_value) = overwritten_value_unique {
         release_rc_value_if_needed(codegen_context, element_core_type, overwritten_value)?;
     }
@@ -713,9 +715,14 @@ fn codegen_indexed_array_assignment_for_array_value<'context>(
     if replacement_needs_retain {
         retain_rc_value_if_needed(codegen_context, element_core_type, replacement_value)?;
     }
+    let shared_value = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        element_core_type,
+        replacement_value,
+    )?;
     codegen_context
         .builder
-        .build_store(shared_overwrite_slot, replacement_value)?;
+        .build_store(shared_overwrite_slot, shared_value)?;
     if let Some(overwritten_value) = overwritten_value_shared {
         release_rc_value_if_needed(codegen_context, element_core_type, overwritten_value)?;
     }
@@ -766,6 +773,17 @@ fn is_identifier_backed_index_assignment_target(object: &Expr) -> bool {
         Expr::Index { ref object, .. } => matches!(object.as_ref(), Expr::Identifier { .. }),
         _ => false,
     }
+}
+
+pub(super) fn receiver_type<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expr: &Expr,
+) -> Option<CoreType> {
+    infer_expression_core_type(env, expr).or_else(|| {
+        let ty = super::statements::inference::infer_core_type_from_expr(cg, env, expr);
+        matches!(ty, CoreType::Array(_) | CoreType::String).then_some(ty)
+    })
 }
 
 pub fn infer_expression_core_type(env: &CodegenEnv<'_>, expr: &Expr) -> Option<CoreType> {
@@ -890,7 +908,12 @@ pub(crate) fn codegen_array_literal_reusing<'context>(
         })?;
         let index_value = codegen_context.context.i64_type().const_int(idx, false);
         let ptr = build_array_element_ptr(codegen_context, env, data_ptr, index_value)?;
-        let _store_instruction = codegen_context.builder.build_store(ptr, value)?;
+        let owned = crate::codegen::binding_store::aggregate_transfer(
+            codegen_context,
+            element_core,
+            value,
+        )?;
+        let _store_instruction = codegen_context.builder.build_store(ptr, owned)?;
     }
     env.finish_construction(codegen_context)?;
     Ok(array_value.as_basic_value_enum())
@@ -1128,9 +1151,14 @@ fn materialize_runtime_array_from_raw_elements_with_mode<'context>(
     } else {
         source_value
     };
+    let owned = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        element_core_type,
+        stored_value,
+    )?;
     codegen_context
         .builder
-        .build_store(destination_slot, stored_value)?;
+        .build_store(destination_slot, owned)?;
 
     let next_index = codegen_context.builder.build_int_add(
         index_value,

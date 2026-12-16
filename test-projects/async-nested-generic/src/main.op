@@ -1,0 +1,15 @@
+import yield_now from standard.async
+
+let outer = async f(): Promise<void> =>
+    return yield_now()
+
+let receive = async f<T>(pending: Promise<T>): void =>
+    let ignored = await pending
+    return void
+
+##
+  Description: A nested type variable cannot hide an affine result.
+##
+entry main = async f(): void =>
+    await receive(outer())
+    return void

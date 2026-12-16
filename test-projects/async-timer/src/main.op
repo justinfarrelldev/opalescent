@@ -1,0 +1,10 @@
+import sleep_ms from standard.async
+
+##
+  Description: Suspend on cold timers and propagate their checked result.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pause = sleep_ms(2)
+    propagate await pause
+    propagate await sleep_ms(0)
+    return void

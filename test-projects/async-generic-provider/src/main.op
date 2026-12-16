@@ -1,0 +1,15 @@
+import yield_now from standard.async
+
+let hold = async f<T>(items: T[]): void =>
+    await yield_now()
+    return void
+
+let make = f(callback: f(string): string): Promise<void> =>
+    let callbacks = [callback]
+    return hold(callbacks)
+
+##
+  Description: A synchronous caller cannot hide raw aggregate callbacks by substitution.
+##
+entry main = async f(): void =>
+    return void

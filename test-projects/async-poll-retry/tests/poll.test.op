@@ -1,0 +1,11 @@
+import yield_now from standard.async
+
+let observe = async f(): int64 =>
+    await yield_now()
+    return 7
+
+scenario virtual polling:
+    it should retry a fresh observation on the scheduler clock:
+        async f(): void =>
+            expect eventually (await observe()) to be 8 within 10 seconds
+            return void

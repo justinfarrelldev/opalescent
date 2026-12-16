@@ -1,0 +1,13 @@
+import yield_now from standard.async
+
+##
+  Description: A captured observation right cannot be used in a different activation.
+##
+entry main = async f(): void =>
+    let job = start yield_now()
+    let run = async f(): void =>
+        await job
+        return void
+    await run()
+    await job
+    return void

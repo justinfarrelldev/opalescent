@@ -1,0 +1,12 @@
+import yield_now from standard.async
+
+let escape = async f(): StartedPromise<void> =>
+    return start yield_now()
+
+##
+  Description: A child may not survive its owner.
+##
+entry main = async f(): void =>
+    let running = await escape()
+    await running
+    return void

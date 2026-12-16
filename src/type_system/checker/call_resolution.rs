@@ -259,7 +259,15 @@ impl TypeChecker {
         handled: bool,
     ) -> Result<ResolvedCallType, TypeError> {
         self.validate_call_borrows(args)?;
+        if let Some(result) = self.check_consumer(callee, generic_args, args, span)? {
+            return Ok(ResolvedCallType {
+                return_types: vec![result],
+                return_labels: Vec::new(),
+            });
+        }
         let callee_type = self.type_check_expr(callee)?;
+        self.record_output_call(callee, args)?;
+        let cold_factory = crate::type_system::async_types::is_async_callable(&callee_type);
         match callee_type {
             CoreType::Function {
                 generic_params,
@@ -367,6 +375,38 @@ impl TypeChecker {
                         arg_expr,
                         &param_type,
                     )?;
+                    // Only a declaration checked with an operation parameter
+                    // proves consumption. Inferring T = Promise here would let
+                    // unrestricted code duplicate or silently drop the handle.
+                    if crate::type_system::async_types::outcome(&arg_type).is_some()
+                        && crate::type_system::async_types::outcome(&parameters[index]).is_none()
+                    {
+                        return Err(super::async_effects::invalid(
+                            arg_expr.span(),
+                            "a single-use promise requires an explicit Promise parameter; await it before passing the result to a generic function",
+                        ));
+                    }
+                    if let (
+                        &CoreType::Function {
+                            return_types: ref expected,
+                            ..
+                        },
+                        &CoreType::Function {
+                            return_types: ref actual,
+                            ..
+                        },
+                    ) = (&parameters[index], &arg_type)
+                    {
+                        if expected.iter().zip(actual).any(|(slot, supplied)| {
+                            matches!(*slot, CoreType::Variable(_))
+                                && crate::type_system::async_types::contains_operation(supplied)
+                        }) {
+                            return Err(super::async_effects::invalid(
+                                arg_expr.span(),
+                                "a generic callback cannot produce a single-use promise for a copyable result; await each operation explicitly",
+                            ));
+                        }
+                    }
                     if checked_integers && !integer_argument_fits(&param_type, &arg_type, arg_expr)
                     {
                         return Err(type_mismatch_error(
@@ -382,7 +422,12 @@ impl TypeChecker {
                         instantiated_generic_variables.as_slice(),
                     );
 
-                    let reconciled_type = if let Some(target_type) = constrained_target {
+                    let reconciled_type = if crate::type_system::async_types::specialize_print(
+                        &arg_type,
+                        &param_type,
+                    ) {
+                        param_type.clone()
+                    } else if let Some(target_type) = constrained_target {
                         if self.types_compatible(&target_type, &arg_type) {
                             arg_type
                         } else if let Some(adjusted) =
@@ -458,7 +503,14 @@ impl TypeChecker {
                     }
                 }
 
-                let resolved_return_types = instantiated_return_types
+                if cold_factory {
+                    // Validate concrete argument layouts even when a synchronous
+                    // helper constructs cold work from a generic declaration.
+                    for (param, arg) in instantiated_parameters.iter().zip(args) {
+                        self.check_async_capture_shape(&local_inference.apply(param), arg.span())?;
+                    }
+                }
+                let mut resolved_return_types = instantiated_return_types
                     .iter()
                     .map(|return_type| {
                         let inferred_return_type = local_inference.apply(return_type);
@@ -481,7 +533,11 @@ impl TypeChecker {
                     });
                 }
 
+                if resolved_return_types.iter().any(|ty| matches!(*ty, CoreType::Array(ref item) if crate::type_system::async_types::contains_operation(item))) {
+                    return Err(super::async_effects::invalid(span, "a copyable array cannot contain a single-use promise"));
+                }
                 self.validate_weak_construction(callee, &resolved_return_types, span)?;
+                crate::type_system::async_types::construct(&mut resolved_return_types);
 
                 let mut inferred_generic_type_args = Vec::new();
                 let mut has_unresolved_generic = false;
@@ -492,6 +548,12 @@ impl TypeChecker {
                         CoreType::Variable(declared_generic.type_var.clone()),
                     );
                     let inferred_generic_type = local_inference.apply(&variable_type);
+                    if crate::type_system::async_types::contains_operation(&inferred_generic_type) {
+                        return Err(super::async_effects::invalid(
+                            span,
+                            "a generic type argument cannot hide a single-use promise; declare the full operation type",
+                        ));
+                    }
                     if let CoreType::Variable(_) = inferred_generic_type {
                         has_unresolved_generic = true;
                     }

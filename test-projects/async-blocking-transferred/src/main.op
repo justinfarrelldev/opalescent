@@ -1,0 +1,21 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let make = async f(render: f(string): void): async f(): void =>
+    let later = async f(): void =>
+        render('blocked')
+        return void
+    return later
+
+let run = async f(pending: Promise<async f(): void>): void =>
+    let work = await pending
+    await work()
+    return void
+
+##
+  Description: Moving a callable-producing promise preserves its effects.
+##
+entry main = async f(): void =>
+    await run(make(display))
+    return void

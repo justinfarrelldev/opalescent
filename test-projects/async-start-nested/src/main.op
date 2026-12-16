@@ -1,0 +1,14 @@
+import yield_now from standard.async
+
+let nested = async f(job: StartedPromise<void>): void =>
+    await job
+    return void
+
+##
+  Description: A running child cannot belong to the frame of a new cold promise.
+##
+entry main = async f(): void =>
+    let job = start yield_now()
+    let wrong = nested(job)
+    await wrong
+    return void

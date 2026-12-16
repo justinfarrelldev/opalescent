@@ -1,0 +1,21 @@
+import yield_now from standard.async
+import exit_process from process
+
+let probe = async f(code: int64): boolean =>
+    await yield_now()
+    if code is not 0:
+        exit_process(code)
+    return true
+
+##
+  Description: Only execute and observe a required right operand.
+##
+entry main = async f(): void =>
+    if false and await probe(1):
+        exit_process(2)
+    if true or await probe(3):
+        if true and await probe(0):
+            if false or await probe(0):
+                return void
+    exit_process(4)
+    return void

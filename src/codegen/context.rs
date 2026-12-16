@@ -41,6 +41,13 @@ pub struct CodegenContext<'context> {
     managed_nominals: RefCell<BTreeSet<String>>,
     /// Only closed applications with no weak constructor may retire shared owners.
     pub(crate) weak_free: bool,
+    /// Generic cold bodies have no unspecialized application ABI. Keep
+    /// their syntax next to the canonical specialization table, not in a frame.
+    pub(super) cold_templates: BTreeMap<String, crate::ast::Stmt>,
+    /// Canonical providers of generic async imports by visible name.
+    pub(super) cold_origins: super::cold_templates::Origins,
+    /// Shared project demand list for externally visible specializations.
+    pub(crate) cold_requests: super::cold_templates::Requests,
     /// Declared concrete generic bodies awaiting emission in their source modules.
     pub(super) native_specializations:
         RefCell<BTreeMap<String, super::native_generics::Specialization>>,
@@ -82,6 +89,9 @@ impl<'context> CodegenContext<'context> {
             native_functions: RefCell::new(BTreeMap::new()),
             managed_nominals: RefCell::new(BTreeSet::new()),
             weak_free: false,
+            cold_templates: BTreeMap::new(),
+            cold_origins: BTreeMap::new(),
+            cold_requests: super::cold_templates::Requests::default(),
             native_specializations: RefCell::new(BTreeMap::new()),
         })
     }

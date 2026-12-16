@@ -27,12 +27,30 @@ use alloc::{string::String, vec::Vec};
 pub(super) fn register_standard_modules(resolver: &mut ModuleResolver) {
     register_math_module(resolver);
     register_numeric_module(resolver);
+    register_async_module(resolver);
     register_process_module(resolver);
     register_core_prerequisite_module(resolver);
     register_terminal_proposal_modules(resolver);
     register_standard_errors_module(resolver);
     register_standard_module(resolver);
     testing_workspace::register(resolver);
+}
+
+/// Local scheduler operations construct work, just like user async functions.
+fn register_async_module(resolver: &mut ModuleResolver) {
+    let mut interface = ModuleInterface::new(String::from("standard.async"));
+    for &name in crate::type_system::async_types::SCHEDULER_FUNCTIONS {
+        let symbol = ModuleResolver::module_symbol(
+            name.to_owned(),
+            SymbolType::Function,
+            crate::type_system::async_types::scheduler_signature(name),
+            Visibility::Public,
+        );
+        if interface.register_symbol(symbol).is_err() {
+            return;
+        }
+    }
+    resolver.register_module_interface(interface);
 }
 
 /// Register `standard` built-in module symbols.

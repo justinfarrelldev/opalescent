@@ -1,4 +1,5 @@
-//! Synchronous assertion mismatch retries with ordinary lexical value ownership.
+//! Assertion mismatch retries with ordinary lexical value ownership. Only
+//! synchronous functions may use the blocking monotonic retry helper.
 use super::context::CodegenContext;
 use super::error::CodegenError;
 use super::expressions::{CodegenEnv, codegen_expression};
@@ -82,39 +83,43 @@ pub(crate) fn retry_mismatch<'context>(
         return Ok(());
     };
     let llvm = codegen.context;
-    let output = entry_slot(codegen, llvm.i32_type().into(), "expect.poll.retry.output")?;
-    let helper = c_function(
-        codegen,
-        "opal_test_poll_retry",
-        llvm.i64_type()
-            .fn_type(&[llvm.i64_type().into(), output.get_type().into()], false),
-    )?;
-    let identity = codegen
-        .builder
-        .build_call(
-            helper,
-            &[context.deadline.into(), output.into()],
-            "expect.poll.retry.status",
-        )?
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new("polling wait omitted its independent outcome"))?
-        .into_int_value();
-    check_abort(codegen, env, identity)?;
-    let retry = codegen
-        .builder
-        .build_load(output, "expect.poll.retry")?
-        .into_int_value();
-    let retry = codegen.builder.build_int_compare(
-        inkwell::IntPredicate::NE,
-        retry,
-        llvm.i32_type().const_zero(),
-        "expect.poll.can_retry",
-    )?;
     let function = context
         .head
         .get_parent()
         .ok_or_else(|| CodegenError::new("polling retry destination has no function"))?;
+    let retry = if super::suspension::needs_frame(function) {
+        super::suspension::polling::retry(codegen, env, context.deadline)?
+    } else {
+        let output = entry_slot(codegen, llvm.i32_type().into(), "expect.poll.retry.output")?;
+        let helper = c_function(
+            codegen,
+            "opal_test_poll_retry",
+            llvm.i64_type()
+                .fn_type(&[llvm.i64_type().into(), output.get_type().into()], false),
+        )?;
+        let identity = codegen
+            .builder
+            .build_call(
+                helper,
+                &[context.deadline.into(), output.into()],
+                "expect.poll.retry.status",
+            )?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("polling wait omitted its independent outcome"))?
+            .into_int_value();
+        check_abort(codegen, env, identity)?;
+        let retry = codegen
+            .builder
+            .build_load(output, "expect.poll.retry")?
+            .into_int_value();
+        codegen.builder.build_int_compare(
+            inkwell::IntPredicate::NE,
+            retry,
+            llvm.i32_type().const_zero(),
+            "expect.poll.can_retry",
+        )?
+    };
     let again = llvm.append_basic_block(function, "expect.poll.again");
     let expired = llvm.append_basic_block(function, "expect.poll.expired");
     codegen
@@ -250,19 +255,19 @@ fn begin<'context>(
         llvm.i64_type().into(),
         "expect.poll.deadline.output",
     )?;
-    let helper = c_function(
-        codegen,
-        "opal_test_poll_begin",
-        llvm.i64_type()
-            .fn_type(&[llvm.f64_type().into(), output.get_type().into()], false),
-    )?;
+    let mut types = vec![llvm.f64_type().into(), output.get_type().into()];
+    let mut arguments = vec![seconds.into(), output.into()];
+    let name = if super::suspension::needs_frame(super::expressions::current_function(codegen)?) {
+        types.push(llvm.i64_type().into());
+        arguments.push(super::suspension::polling::now(codegen)?.into());
+        "opal_test_poll_begin_at"
+    } else {
+        "opal_test_poll_begin"
+    };
+    let helper = c_function(codegen, name, llvm.i64_type().fn_type(&types, false))?;
     let identity = codegen
         .builder
-        .build_call(
-            helper,
-            &[seconds.into(), output.into()],
-            "expect.poll.begin.status",
-        )?
+        .build_call(helper, &arguments, "expect.poll.begin.status")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("polling clock omitted its independent outcome"))?

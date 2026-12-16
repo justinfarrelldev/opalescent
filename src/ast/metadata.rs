@@ -59,6 +59,8 @@ pub struct HotReloadMetadata {
     /// This metadata is separate from semantic function type identity so labels can survive
     /// parser/type/doc/module flows without affecting ABI or `CoreType::Function` equality.
     pub return_labels: alloc::vec::Vec<alloc::string::String>,
+    /// Async functions construct cold work. Unlike return labels this affects ABI identity.
+    pub is_async: bool,
     /// Whether this node is eligible for hot reload without restart
     pub is_hot_reloadable: bool,
 }

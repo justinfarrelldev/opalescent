@@ -1,0 +1,8 @@
+import render from ./adapter
+
+##
+  Description: Resolve the provider of every transitive helper.
+##
+entry main = async f(): void =>
+    render()
+    return void

@@ -1,0 +1,20 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let make = f(render: f(string): void): async f(): void =>
+    let later = async f(): void =>
+        render('blocked')
+        return void
+    return later
+
+let identity = f(build: f(f(string): void): async f(): void): f(f(string): void): async f(): void => build
+
+##
+  Description: Preserve the concrete effect of a returned closure.
+##
+entry main = async f(): void =>
+    let build = identity(make)
+    let work = build(display)
+    await work()
+    return void

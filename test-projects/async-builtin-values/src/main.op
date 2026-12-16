@@ -1,0 +1,18 @@
+import print_async, yield_now from standard.async
+import type StdoutWriteErrors from standard.errors
+
+##
+  Description: Invoke local aliases of scheduler builtins through function values.
+##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let emit = print_async
+    let pause = yield_now
+    await pause()
+    propagate await emit('hello')
+    propagate await emit(42)
+    propagate await emit(true)
+    let mutable typed: async f(int64): void errors StdoutWriteErrors = emit
+    propagate await typed(24)
+    typed = emit
+    propagate await typed(12)
+    return void

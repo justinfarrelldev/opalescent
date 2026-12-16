@@ -8,14 +8,39 @@ use crate::type_system::types::CoreType;
 use inkwell::basic_block::BasicBlock;
 use inkwell::values::{BasicValueEnum, InstructionValue};
 
+/// Preserve the cleanup cursor, not just the terminator: cancellation has
+/// its own terminal marker before the LLVM unreachable instruction.
+#[derive(Debug)]
+pub(super) struct Exit<'ctx> {
+    pub(super) block: BasicBlock<'ctx>,
+    pub(super) previous: Option<InstructionValue<'ctx>>,
+}
+
 /// Insertion points for one-time initialization and per-evaluation cleanup.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Repetition<'ctx> {
+    // Unwind emits cleanup in a cloned environment. Share the exit list so
+    // slots discovered later can also be retired on those earlier exits.
+    pub(super) exits: super::alloc::rc::Rc<core::cell::RefCell<Vec<Exit<'ctx>>>>,
     initial_jump: InstructionValue<'ctx>,
     header: BasicBlock<'ctx>,
 }
 
 impl<'ctx> CodegenEnv<'ctx> {
+    /// Hidden observation rights still belong to the current function.
+    pub(super) fn has_started_bindings(&self) -> bool {
+        let started = |binding: &VariableBinding<'ctx>| {
+            crate::type_system::async_types::is_started(&binding.core_type)
+        };
+        self.variables.values().any(started)
+            || self.scope_stack.iter().any(|frame| {
+                frame
+                    .shadows
+                    .values()
+                    .any(|shadow| started(&shadow.binding))
+            })
+    }
+
     /// Temporaries unwind on failure, but lexical declarations made while
     /// evaluating operands belong to the nearest real source scope.
     pub fn enter_operand_scope(&mut self) {
@@ -37,6 +62,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             repetition: Some(Repetition {
                 initial_jump,
                 header,
+                exits: super::alloc::rc::Rc::default(),
             }),
             ..OwnershipFrame::default()
         });
@@ -59,7 +85,8 @@ impl<'ctx> CodegenEnv<'ctx> {
             .map_or(0, |index| index.saturating_add(1));
         let operands = self.scope_stack.split_off(depth);
         let builder = &codegen.builder;
-        let slot = if let Some(repeat) = operands.iter().find_map(|frame| frame.repetition) {
+        let repetition = operands.iter().find_map(|frame| frame.repetition.as_ref());
+        let slot = if let Some(repeat) = repetition {
             // An earlier operand may propagate before this name is published.
             // Retire the old share before evaluating *any* part of the condition.
             let resume = builder
@@ -72,18 +99,43 @@ impl<'ctx> CodegenEnv<'ctx> {
             builder.position_before(&repeat.initial_jump);
             let slot = builder.build_alloca(result.get_type(), "guard.bind")?;
             let empty = result.get_type().const_zero();
-            builder.build_store(slot, empty)?;
+            let init = builder.build_store(slot, empty)?;
+            crate::codegen::suspension::ownership::publish(codegen, &core_type, init)?;
             builder.position_before(&first);
             let previous = builder.build_load(slot, "guard.previous")?;
             builder.build_store(slot, empty)?;
             release_binding_value_if_needed(codegen, &core_type, previous, "guard.retry")?;
+            // The header cleared this slot before any operand ran. Earlier
+            // condition exits cannot own a result yet, but must still retire
+            // the initialized null registration. Never release it twice.
+            let binding = VariableBinding {
+                alloca: slot,
+                core_type: core_type.clone(),
+                length: None,
+                capacity: None,
+                is_mutable: false,
+            };
+            for exit in repeat.exits.borrow().iter() {
+                let end = exit
+                    .previous
+                    .map_or_else(
+                        || exit.block.get_first_instruction(),
+                        InstructionValue::get_next_instruction,
+                    )
+                    .ok_or_else(|| CodegenError::new("unfinished condition exit"))?;
+                builder.position_before(&end);
+                crate::codegen::suspension::ownership::clear(codegen, &binding, false)?;
+            }
             builder.position_at_end(resume);
             slot
         } else {
             builder.build_alloca(result.get_type(), "guard.bind")?
         };
         retain_new_binding_value_if_needed(codegen, &core_type, result)?;
-        builder.build_store(slot, result)?;
+        let store = builder.build_store(slot, result)?;
+        if repetition.is_none() {
+            crate::codegen::suspension::ownership::publish(codegen, &core_type, store)?;
+        }
         self.prepare_binding_shadow(name);
         self.variables.insert(
             name.to_owned(),

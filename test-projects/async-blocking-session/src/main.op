@@ -1,0 +1,9 @@
+import terminal_session_options_default, terminal_session_open_sync as open from standard.terminal
+import type TerminalSessionOpenError from standard.terminal
+
+##
+  Description: Do not let a session alias bypass the owner output restriction.
+##
+entry main = async f(): void errors TerminalSessionOpenError =>
+    let session = propagate open(terminal_session_options_default())
+    return void

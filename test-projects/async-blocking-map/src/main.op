@@ -1,0 +1,11 @@
+let display = f(number: int64): int64 =>
+    print(number)
+    return number
+
+##
+  Description: Array callbacks run on the scheduler.
+##
+entry main = async f(): void =>
+    let numbers: int64[] = [1, 2]
+    let shown = numbers.map(display)
+    return void

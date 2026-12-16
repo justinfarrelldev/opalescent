@@ -133,7 +133,9 @@ pub fn codegen_expression<'context>(
         Expr::Parenthesized { ref expr, .. } => {
             codegen_expression(codegen_context, env, expr, expected_type)
         }
-        Expr::Lambda { .. } if crate::codegen::native_callable::active(codegen_context) => {
+        Expr::Lambda { ref metadata, .. }
+            if metadata.is_async || crate::codegen::native_callable::active(codegen_context) =>
+        {
             crate::codegen::native_callable::lambda(codegen_context, env, expr)
         }
         Expr::BorrowArgument { ref target, .. } => {
@@ -145,6 +147,16 @@ pub fn codegen_expression<'context>(
             ref right,
             ..
         } => codegen_binary(codegen_context, env, left, operator, right, expected_type),
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            ref operand,
+            ..
+        } => crate::codegen::suspension::emit_await(codegen_context, env, operand),
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Start(policy),
+            ref operand,
+            ..
+        } => crate::codegen::suspension::start::emit(codegen_context, env, operand, policy),
         Expr::Unary {
             ref operator,
             ref operand,

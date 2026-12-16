@@ -20,9 +20,7 @@ use inkwell::types::BasicTypeEnum;
 
 /// Map a let-binding annotation into the lowered core type used during code generation.
 pub(super) fn ast_type_to_core_type_for_let(ast_type: &Type) -> Result<CoreType, CodegenError> {
-    if matches!(*ast_type, Type::Function { .. })
-        || matches!(*ast_type, Type::Generic { ref name, .. } if name != "Pair")
-    {
+    if matches!(*ast_type, Type::Generic { ref name, .. } if name != "Pair") {
         return Err(CodegenError::new(String::from(
             "unsupported type annotation in let binding",
         )));
@@ -71,14 +69,32 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
             },
         ),
         Expr::StringInterpolation { .. } => CoreType::String,
-        Expr::Lambda { .. } if crate::codegen::native_callable::active(codegen_context) => {
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Start(policy),
+            ref operand,
+            ..
+        } => {
+            let cold = infer_core_type_from_expr(codegen_context, env, operand);
+            crate::type_system::async_types::started(cold, policy).unwrap_or(CoreType::Unit)
+        }
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            ref operand,
+            ..
+        } => {
+            let promise = infer_core_type_from_expr(codegen_context, env, operand);
+            crate::type_system::async_types::outcome(&promise)
+                .and_then(|(results, _)| results.first().cloned())
+                .unwrap_or(CoreType::Unit)
+        }
+        Expr::Lambda { ref metadata, .. }
+            if metadata.is_async || crate::codegen::native_callable::active(codegen_context) =>
+        {
             crate::codegen::native_callable::signature(env, expr).unwrap_or(CoreType::Int64)
         }
-        Expr::Call {
-            ref callee,
-            ref args,
-            ..
-        } => infer_call_return_type(codegen_context, env, callee, args).unwrap_or(CoreType::Int64),
+        Expr::Call { .. } => producer_types(codegen_context, env, expr)
+            .and_then(|types| types.into_iter().next())
+            .unwrap_or(CoreType::Int64),
         Expr::BorrowArgument { ref target, .. }
         | Expr::Parenthesized {
             expr: ref target, ..
@@ -117,9 +133,13 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
                     .map(|binding| binding.core_type.clone())
             })
             .or_else(|| {
-                crate::codegen::native_callable::active(codegen_context)
-                    .then(|| env.imported_signatures.get(name).cloned())
-                    .flatten()
+                env.imported_signatures
+                    .get(name)
+                    .filter(|signature| {
+                        crate::codegen::native_callable::active(codegen_context)
+                            || matches!(**signature, CoreType::Function { .. })
+                    })
+                    .cloned()
             })
             .unwrap_or(CoreType::Int64),
         Expr::Member {
@@ -240,6 +260,19 @@ fn infer_weak_guard_result<'context>(
     let Some(target) = crate::type_system::heap_class::weak_target_type(&subject_type) else {
         return subject_type;
     };
+    if let Expr::Unary {
+        operator: crate::ast::UnaryOp::Await,
+        ref operand,
+        ..
+    } = *subject
+    {
+        let task = infer_core_type_from_expr(codegen, env, operand);
+        if crate::type_system::async_types::outcome(&task)
+            .is_some_and(|(_, errors)| !errors.is_empty())
+        {
+            return subject_type;
+        }
+    }
     if let Expr::Call { ref callee, .. } = *subject {
         if let Expr::Identifier { ref name, .. } = **callee {
             let signature = env.imported_signatures.get(name);
@@ -270,6 +303,56 @@ fn infer_weak_guard_result<'context>(
     clippy::pattern_type_mismatch,
     reason = "matching borrowed signatures is clearer than manual dereferencing"
 )]
+pub(super) fn producer_types<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    producer: &Expr,
+) -> Option<Vec<CoreType>> {
+    match crate::codegen::reuse::allocation_root(producer) {
+        Expr::Call {
+            callee,
+            args,
+            generic_args,
+            ..
+        } => {
+            if crate::codegen::suspension::consumer(env, callee)
+                == Some(crate::type_system::async_types::Consumer::Timeout)
+            {
+                let ty = infer_core_type_from_expr(cg, env, args.first()?);
+                return Some(vec![crate::type_system::async_types::deadline(ty)?]);
+            }
+            if let Expr::Identifier { name, .. } = callee.as_ref() {
+                if let Ok(Some(concrete)) = crate::codegen::native_generics::specialize(
+                    cg,
+                    env,
+                    name,
+                    generic_args.as_deref(),
+                    args,
+                    None,
+                ) {
+                    if let CoreType::Function {
+                        mut return_types, ..
+                    } = concrete.signature
+                    {
+                        crate::type_system::async_types::construct(&mut return_types);
+                        return Some(return_types);
+                    }
+                }
+            }
+            infer_call_return_types(cg, env, callee, args)
+        }
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            operand,
+            ..
+        } => {
+            let ty = infer_core_type_from_expr(cg, env, operand);
+            crate::type_system::async_types::outcome(&ty).map(|(success, _)| success.to_vec())
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn infer_call_return_types<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &CodegenEnv<'context>,
@@ -293,7 +376,14 @@ pub(super) fn infer_call_return_types<'context>(
     }
 
     let Expr::Identifier { ref name, .. } = *callee else {
-        return None;
+        let CoreType::Function {
+            mut return_types, ..
+        } = infer_core_type_from_expr(codegen_context, env, callee)
+        else {
+            return None;
+        };
+        crate::type_system::async_types::construct(&mut return_types);
+        return Some(return_types);
     };
 
     if env
@@ -325,9 +415,16 @@ pub(super) fn infer_call_return_types<'context>(
             .map(|element_type| vec![CoreType::Array(alloc::boxed::Box::new(element_type))]);
     }
 
-    if let Some(imported_signature) = env.imported_signatures.get(name) {
+    if let Some(imported_signature) = env
+        .variables
+        .get(name)
+        .map(|binding| &binding.core_type)
+        .or_else(|| env.imported_signatures.get(name))
+    {
         if let CoreType::Function { return_types, .. } = imported_signature {
-            return Some(return_types.clone());
+            let mut results = return_types.clone();
+            crate::type_system::async_types::construct(&mut results);
+            return Some(results);
         }
     }
 
@@ -356,17 +453,6 @@ pub(super) fn infer_call_return_types<'context>(
             .get_function(runtime_name.as_str())
             .and_then(llvm_function_return_types)
     })
-}
-
-/// Infer the return type for a call expression from imported signatures, runtime metadata, or emitted functions.
-fn infer_call_return_type<'context>(
-    codegen_context: &CodegenContext<'context>,
-    env: &CodegenEnv<'context>,
-    callee: &Expr,
-    args: &[Expr],
-) -> Option<CoreType> {
-    infer_call_return_types(codegen_context, env, callee, args)
-        .and_then(|return_types| return_types.into_iter().next())
 }
 
 fn llvm_function_return_types(

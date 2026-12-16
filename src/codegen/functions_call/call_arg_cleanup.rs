@@ -2,7 +2,7 @@ extern crate alloc;
 
 use crate::ast::Expr;
 use crate::codegen::binding_store::{
-    binding_requires_rc_cleanup, initialize_binding_value, value_expr_is_borrowed,
+    Ownership, binding_requires_rc_cleanup, initialize_binding_value, result_ownership,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -145,6 +145,19 @@ pub(super) fn lower_call_argument<'context>(
         &inferred,
         expected_type,
     )?;
+    // A move into an argument is not yet a move into the callee. The
+    // provisional slot belongs to this operand scope until every argument
+    // has succeeded. A later propagation unwinds it; successful invocation
+    // transfers it, including when the callee reports a native test abort.
+    if crate::type_system::async_types::outcome(&inferred).is_some() {
+        let binding_name =
+            register_call_arg_cleanup_binding(codegen_context, env, lowered, &inferred, false)?;
+        cleanup_records.push(CallArgCleanupRecord {
+            binding_name,
+            disposition: CallArgCleanupDisposition::Transferred,
+        });
+        return Ok(lowered);
+    }
     let managed_type = expected_type
         .filter(|core| binding_requires_rc_cleanup(codegen_context, core))
         .or_else(|| binding_requires_rc_cleanup(codegen_context, &inferred).then_some(&inferred))
@@ -167,7 +180,7 @@ pub(super) fn lower_call_argument<'context>(
             (
                 CallArgCleanupDisposition::CleanupByCaller,
                 core_type,
-                value_expr_is_borrowed(env, argument),
+                result_ownership(codegen_context, env, argument, core_type) == Ownership::Borrowed,
             )
         },
     );

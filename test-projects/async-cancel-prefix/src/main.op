@@ -1,0 +1,27 @@
+import yield_now from standard.async
+import exit_process from process
+
+let delayed = async f(text: string): string =>
+    let inner = 'inner {text}'
+    await yield_now()
+    return inner
+
+let join = f(left: string, right: string): string =>
+    return '{left} {right}'
+
+##
+  Description: Cancellation while awaiting argument two must drain the already rooted prefix.
+##
+entry main = async f(): void =>
+    let held = delayed('not started {42}')
+    let mutable step: int64 = 0
+    while step < 4:
+        let text = 'item {step}'
+        let combined = join('prefix {text}', await delayed(text))
+        if combined is not 'prefix item {step} inner item {step}':
+            exit_process(2)
+        step = step + 1
+    let last = await held
+    if last is not 'inner not started 42':
+        exit_process(3)
+    return void

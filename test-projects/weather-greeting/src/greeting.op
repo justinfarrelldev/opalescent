@@ -1,0 +1,11 @@
+##
+  Description: Choose the greeting for a local civil hour (0 through 23).
+##
+public let greeting_for_hour = f(hour: int64): string =>
+    if hour < 5 or hour >= 21:
+        return 'Good night'
+    if hour < 12:
+        return 'Good morning'
+    if hour < 17:
+        return 'Good afternoon'
+    return 'Good evening'

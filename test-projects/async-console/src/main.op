@@ -1,0 +1,20 @@
+import stdout_writer from standard
+import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
+import print_async as show, println_async, print_text_async, flush_standard_output_async, writer_write_async, writer_flush_async from standard.async
+
+##
+  Description: Check output order, typed formatting, and retained writer handles.
+##
+entry main = async f(): void errors StdoutWriteErrors, StdoutFlushErrors, StandardOutputHandleError =>
+    let pending = show(42)
+    propagate await print_text_async('answer: ')
+    propagate await pending
+    propagate await println_async('hello')
+    propagate await show(true)
+    propagate await show(0.5)
+    propagate await flush_standard_output_async()
+    let writer = propagate stdout_writer()
+    let write = writer_write_async(writer, 'writer {42}')
+    propagate await write
+    propagate await writer_flush_async(writer)
+    return void

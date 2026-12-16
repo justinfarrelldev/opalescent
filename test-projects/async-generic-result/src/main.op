@@ -1,0 +1,21 @@
+import yield_now from standard.async
+import exit_process from process
+
+##
+  Description: The packet type and destructor follow the concrete argument.
+##
+public let identity = async f<T>(value: T): T =>
+    await yield_now()
+    return value
+
+##
+  Description: Use the same template with managed and scalar results.
+##
+entry main = async f(): void =>
+    let pending = identity('saved {42}')
+    let text = await pending
+    let value = await identity(42)
+    await yield_now()
+    if text is not 'saved 42' or value is not 42:
+        exit_process(2)
+    return void

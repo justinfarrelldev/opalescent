@@ -1,0 +1,16 @@
+import sleep_ms from standard.async
+
+let read_after = async f(milliseconds: int32, text: string): string errors InvalidDurationError =>
+    propagate await sleep_ms(milliseconds)
+    return 'read {text}'
+
+scenario started siblings:
+    it should observe a completed second sibling after the first read:
+        async f(): void errors InvalidDurationError =>
+            let slow = start independent read_after(500, 'slow')
+            let fast = start independent read_after(100, 'fast')
+            let first = propagate await slow
+            let second = propagate await fast
+            expect first to be 'read slow'
+            expect second to be 'read fast'
+            return void

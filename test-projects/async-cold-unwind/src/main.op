@@ -1,0 +1,26 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let never_run = async f(text: string): string =>
+    exit_process(1)
+    return text
+
+let attempt = async f(turn: int64): string errors ParseError =>
+    let original = never_run('held {turn}')
+    let pending = original
+    await yield_now()
+    let _number = propagate string_to_int64('bad {turn}')
+    return await pending
+
+##
+  Description: Propagation must release an unstarted child's captured string without polling.
+##
+entry main = async f(): void =>
+    let mutable turn: int64 = 0
+    while turn < 20:
+        let handled = guard await attempt(turn) into result else 'caught'
+        if handled is not 'caught':
+            exit_process(2)
+        turn = turn + 1
+    return void

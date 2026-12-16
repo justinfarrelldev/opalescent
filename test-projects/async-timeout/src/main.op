@@ -1,0 +1,22 @@
+import timeout as deadline, yield_now, sleep_ms, discard_promise from standard.async
+import exit_process from process
+
+let pair = async f(text: string): name: string, data: string[] =>
+    await yield_now()
+    return name: 'item {text}', data: [text, 'next {text}']
+
+##
+  Description: Deadline wrappers preserve labeled results, cold ownership and deferred errors.
+##
+entry main = async f(): void errors TimeoutError, InvalidDurationError =>
+    let text = 'hello {1}'
+    let abandoned = deadline(pair(text), 500)
+    discard_promise(abandoned)
+    let running = start independent deadline(pair(text), 5000)
+    let name, data = propagate await running
+    if name is not 'item hello 1' or data.length is not 2:
+        exit_process(1)
+    guard await deadline(sleep_ms(60000), 2) else failure =>
+        return void
+    exit_process(2)
+    return void

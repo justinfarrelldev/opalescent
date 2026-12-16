@@ -1,0 +1,10 @@
+import yield_now from standard.async
+
+##
+  Description: Resume the root task after one explicit scheduler turn.
+##
+entry main = async f(): void =>
+    let pending = yield_now()
+    await yield_now()
+    await pending
+    return void

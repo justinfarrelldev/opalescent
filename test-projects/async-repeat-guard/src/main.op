@@ -1,0 +1,23 @@
+import yield_now from standard.async
+import exit_process from process
+
+let index = async f(i: int64): int64 =>
+    await yield_now()
+    return i
+
+let probe = async f(): int64 errors IndexOutOfBoundsError =>
+    let indices: int64[] = [0]
+    let text = 'foo'
+    let mutable i: int64 = 0
+    while 'f' is (guard text.at(propagate indices.at(await index(i))) into ch else ''):
+        i = i + 1
+    return 0
+
+##
+  Description: Retire prior guard values before suspension and early propagation.
+##
+entry main = async f(): void =>
+    let recovered: int64 = guard await probe() into value: int64 else -1
+    if recovered is not -1:
+        exit_process(2)
+    return void

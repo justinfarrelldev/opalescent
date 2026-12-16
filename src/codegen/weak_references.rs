@@ -67,10 +67,14 @@ pub(super) fn guard_subject<'context>(
         return Ok((subject, Some(subject_type)));
     }
     let emitter = RcEmitter::new(&codegen.builder, &codegen.module);
-    let upgraded = emitter.emit_weak_upgrade(subject.into_pointer_value())?;
-    // The C upgrade API only observes the pointer. The result owns a reference.
-    // The single-threaded runtime prevents an intervening drop before the retain.
-    retain_new_binding_value_if_needed(codegen, target_type, upgraded.as_basic_value_enum())?;
+    let upgraded = if *target_type == CoreType::String {
+        emitter.upgrade_owned_string(subject.into_pointer_value())?
+    } else {
+        let pointer = emitter.emit_weak_upgrade(subject.into_pointer_value())?;
+        // No intervening suspension or release between observation and retain.
+        retain_new_binding_value_if_needed(codegen, target_type, pointer.as_basic_value_enum())?;
+        pointer
+    };
     if !value_expr_is_borrowed(env, expression) {
         release_binding_value_if_needed(codegen, &subject_type, subject, "temporary weak guard")?;
     }

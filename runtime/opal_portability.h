@@ -115,7 +115,7 @@
 
 /* ── getline shim ───────────────────────────────────────────────────────── */
 
-#if OPAL_MSVC
+#if OPAL_WINDOWS
 static inline ssize_t opal_getline(char **lineptr, size_t *n, FILE *stream) {
     size_t pos = 0;
     int c;

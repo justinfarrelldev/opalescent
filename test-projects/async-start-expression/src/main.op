@@ -1,0 +1,11 @@
+import yield_now from standard.async
+
+let escape = async f(): StartedPromise<void> => start yield_now()
+
+##
+  Description: Expression bodies follow the same local lifetime as explicit returns.
+##
+entry main = async f(): void =>
+    let job = await escape()
+    await job
+    return void

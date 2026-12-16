@@ -66,6 +66,8 @@ pub fn build_native_artifact(
     let compiled = crate::codegen::native_project::emit_checked_project(&codegen, project, checked)
         .map_err(|error| NativeArtifactError::Compilation(error.to_string()))?;
     crate::codegen::stack_slots::place_fixed_slots(&codegen.module);
+    crate::codegen::suspension::lower(&codegen.module, Some(&codegen))
+        .map_err(|error| NativeArtifactError::Compilation(error.to_string()))?;
     codegen
         .module
         .verify()

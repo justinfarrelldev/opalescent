@@ -1,0 +1,19 @@
+import yield_now from standard.async
+import exit_process from process
+
+let probe = async f(enabled: boolean, selected: string): boolean =>
+    let hit = enabled and ('f' is (guard selected.at(0) into ch else ''))
+    await yield_now()
+    return hit
+
+##
+  Description: Conditional guard storage must be balanced on both merge edges.
+##
+entry main = async f(): void =>
+    if await probe(false, 'foo'):
+        exit_process(1)
+    if not await probe(true, 'foo'):
+        exit_process(2)
+    if await probe(true, ''):
+        exit_process(3)
+    return void

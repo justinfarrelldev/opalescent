@@ -1,0 +1,22 @@
+import sleep_ms, print_text_async from standard.async
+import exit_process from process
+
+let delayed = async f(text: string): string errors InvalidDurationError, StdoutWriteErrors =>
+    let parts = [text, 'later {text}']
+    propagate await sleep_ms(2)
+    propagate await print_text_async(text)
+    let later = guard parts.at(1) into value else 'bad index'
+    return later
+
+let combine_text = f(a: string, b: string): string =>
+    return '{a} {b}'
+
+##
+  Description: A suspended operand must unwind through both timer and writer waits.
+##
+entry main = async f(): void errors InvalidDurationError, StdoutWriteErrors =>
+    let message = 'wait {42}'
+    let combined = combine_text('before {message}', propagate await delayed(message))
+    if combined is not 'before wait 42 later wait 42':
+        exit_process(3)
+    return void

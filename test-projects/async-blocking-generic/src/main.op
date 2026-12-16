@@ -1,0 +1,13 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let identity = f<T>(render: T): T => render
+
+##
+  Description: Generic identity must preserve callable provenance.
+##
+entry main = async f(): void =>
+    let selected = identity(display)
+    selected('blocked')
+    return void

@@ -1,0 +1,24 @@
+import yield_now from standard.async
+import exit_process from process
+
+let delayed = async f(argument: string): string =>
+    await yield_now()
+    return argument
+
+let forward = async f(text: string): string =>
+    return await delayed(text)
+
+##
+  Description: Recover a captured managed argument after two nested awaits.
+##
+entry main = async f(): void =>
+    let mutable source = 'before {41 + 1}'
+    let pending = forward(source)
+    source = 'after {42 + 1}'
+    await yield_now()
+    let result = await pending
+    if result is not 'before 42':
+        exit_process(1)
+    if source is not 'after 43':
+        exit_process(2)
+    return void

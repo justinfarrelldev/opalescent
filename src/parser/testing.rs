@@ -155,7 +155,7 @@ impl Parser {
         self.consume(&TokenType::Colon, "Expected ':' after title")?;
         let mut metadata = Vec::new();
         let mut examples = None;
-        let callback = if self.check(&TokenType::Function) {
+        let callback = if self.check(&TokenType::Function) || self.starts_async_lambda() {
             self.parse_managed_callback()?
         } else {
             self.skip_test_trivia();
@@ -192,8 +192,8 @@ impl Parser {
             self.advance();
             self.skip_test_trivia();
         }
-        if !self.check(&TokenType::Function) {
-            return Err(self.test_syntax_error("Expected an ordinary f(...) callback"));
+        if !self.check(&TokenType::Function) && !self.starts_async_lambda() {
+            return Err(self.test_syntax_error("Expected an f(...) or async f(...) callback"));
         }
         let mut function = self.parse_expression()?;
         let Expr::Lambda {

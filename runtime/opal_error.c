@@ -45,6 +45,9 @@ typedef struct OpalErrorMeta {
     const char* suppressed[OPAL_ERROR_MAX_SUPPRESSED];
     int64_t suppressed_count;
     OpalErrorTruncation truncation;
+    /* Rendering context is not a cause and does not alter variant matching.
+     * Copy the text before retiring the producer's code image. */
+    char *supervision;
 } OpalErrorMeta;
 
 static OpalErrorTruncation opal_error_empty_truncation = {0, 0, 0};
@@ -67,6 +70,7 @@ static void drop_error_metadata(void *data, void ***stack, size_t *top, size_t *
     opal_string_drop_child((char*)meta->cause, stack, top, cap);
     for (int64_t i = 0; i < meta->suppressed_count; ++i)
         opal_string_drop_child((char*)meta->suppressed[i], stack, top, cap);
+    free(meta->supervision);
     free(meta);
 }
 
@@ -93,6 +97,12 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
         meta->suppressed[index] = opal_string_retain((char*)source->suppressed[index]);
     }
     meta->truncation = source->truncation;
+    if (source->supervision) {
+        size_t length = strlen(source->supervision) + 1;
+        meta->supervision = malloc(length);
+        if (!meta->supervision) opal_runtime_error("out of memory copying failure context");
+        memcpy(meta->supervision, source->supervision, length);
+    }
     return meta;
 }
 
@@ -163,6 +173,7 @@ static size_t opal_error_graph_bytes_depth(const char* error, int depth) {
     }
     size_t total = strlen(error) + 1u + sizeof(OpalErrorMeta);
     OpalErrorMeta* meta = opal_error_find_meta(error);
+    if (meta && meta->supervision) total += strlen(meta->supervision) + 1;
     if (meta == NULL) {
         return total;
     }
@@ -306,7 +317,50 @@ int8_t error_attachment_truncation_bytes(OpalErrorTruncation* truncation) {
     return truncation != NULL ? truncation->bytes : 0;
 }
 
+/* The supervisor holds an unpublished private clone. Attach actual failures
+ * without converting the first one into a cause. Never retain borrowed image
+ * storage past the disposing child's lifetime, even for literal variants. */
+void opal_error_suppress_owned(char *primary, const char *secondary) {
+    OpalErrorMeta *meta = opal_error_find_meta(primary);
+    if (!meta || !secondary) abort();
+    if (meta->suppressed_count >= OPAL_ERROR_MAX_SUPPRESSED) {
+        meta->truncation.suppressed_count = 1;
+        return;
+    }
+    if (opal_error_graph_bytes(primary) + opal_error_graph_bytes(secondary) > OPAL_ERROR_MAX_BYTES) {
+        meta->truncation.bytes = 1;
+        return;
+    }
+    OpalErrorMeta *copy_meta = NULL;
+    char *copy = opal_error_clone_identity(secondary, &copy_meta);
+    if (!copy) opal_runtime_error("out of memory preserving child failure");
+    meta->suppressed[meta->suppressed_count++] = copy;
+}
+
+/* Consume the application's original error share and return a private
+ * identity with the same variant, cause and bounded suppression metadata. */
+char *opal_error_supervised(char *error, const char *origin, const char *site, const char *wait) {
+    OpalErrorMeta *meta = NULL;
+    char *owned = opal_error_clone_identity(error, &meta);
+    if (!owned) opal_runtime_error("out of memory annotating supervised error");
+    opal_string_release(error);
+    if (!meta->supervision) {
+        meta->supervision = malloc(1536);
+        if (!meta->supervision) opal_runtime_error("out of memory recording failure context");
+        snprintf(meta->supervision, 1536, "  Origin: %.448s\n  Supervised by: %.448s%s%.448s\n",
+                 origin ? origin : "runtime operation", site,
+                 wait ? "\n  Interrupted wait: " : "", wait ? wait : "");
+    }
+    return owned;
+}
+
 void opal_runtime_error(const char* message) {
     fprintf(stderr, "%s\n", message != NULL ? message : "Runtime error");
+    OpalErrorMeta *meta = message ? opal_error_find_meta(message) : NULL;
+    if (meta && meta->supervision) fputs(meta->supervision, stderr);
+    if (meta) {
+        for (int64_t i = 0; i < meta->suppressed_count; ++i)
+            fprintf(stderr, "  Suppressed: %s\n", meta->suppressed[i]);
+    }
     exit(1);
 }

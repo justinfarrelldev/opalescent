@@ -22,6 +22,23 @@ pub(super) fn redirect<'ctx>(
     args: &[Expr],
     expected: Option<&CoreType>,
 ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    // Direct consumers precede both native interception and ordinary calls.
+    // Discard transfers its operand once; there is no callee argument cleanup.
+    use crate::type_system::async_types::Consumer;
+    let consumer = crate::codegen::suspension::consumer(env, callee);
+    if consumer == Some(Consumer::Timeout) {
+        return crate::codegen::suspension::start::timeout(ctx, env, args).map(Some);
+    }
+    if consumer == Some(Consumer::Discard) {
+        let [arg] = args else {
+            return Err(CodegenError::new("discard requires one promise"));
+        };
+        let task = crate::codegen::expressions::codegen_expression(ctx, env, arg, None)?;
+        crate::codegen::suspension::captures::drop_cold(ctx, task)?;
+        return Ok(Some(
+            ctx.context.struct_type(&[], false).const_zero().into(),
+        ));
+    }
     if crate::codegen::native_callable::active(ctx) {
         let mut target = callee;
         while let Expr::Parenthesized { ref expr, .. } = *target {
@@ -33,6 +50,27 @@ pub(super) fn redirect<'ctx>(
         }
     }
     let Expr::Identifier { ref name, span, id } = *callee else {
+        if matches!(*callee, Expr::Call { .. } | Expr::Parenthesized { .. }) {
+            let signature =
+                crate::codegen::statements::inference::infer_core_type_from_expr(ctx, env, callee);
+            if matches!(signature, CoreType::Function { .. }) {
+                let value = crate::codegen::expressions::codegen_expression(
+                    ctx,
+                    env,
+                    callee,
+                    Some(&signature),
+                )?;
+                return indirect::invoke(
+                    ctx,
+                    env,
+                    callee,
+                    &signature,
+                    value.into_pointer_value(),
+                    args,
+                )
+                .map(Some);
+            }
+        }
         return Ok(None);
     };
     if let Some(result) = indirect::lower(ctx, env, callee, name, args)? {

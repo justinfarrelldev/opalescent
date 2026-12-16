@@ -23,7 +23,7 @@ extern crate alloc;
 use crate::token::Span;
 use alloc::string::String;
 
-pub use self::operators::{BinaryOp, UnaryOp};
+pub use self::operators::{BinaryOp, StartPolicy, UnaryOp};
 pub use self::types::{
     BorrowKind, DeclarationAnnotation, Field, Parameter, PassingMode, Type, TypeConstraint,
     TypeDeclarationForm, TypeDef, TypeParameter, Variant,

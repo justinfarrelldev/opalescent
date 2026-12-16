@@ -1,0 +1,22 @@
+import yield_now from standard.async
+import greeting_for_hour from ../src/greeting
+
+scenario rendering between scheduler turns:
+    it should resume with the original greeting:
+        async f(): void =>
+            let mutable hour: int64 = 11
+            let greeting = greeting_for_hour(hour)
+            await yield_now()
+            hour = 12
+            expect greeting to be 'Good morning'
+            expect greeting_for_hour(hour) to be 'Good afternoon'
+
+            # Count the initial frame and three subsequent turns.
+            let mutable frames: int64 = 1
+            let mutable remaining: int64 = 3
+            while remaining > 0:
+                await yield_now()
+                frames = frames + 1
+                remaining = remaining - 1
+            expect frames to be 4
+            return void

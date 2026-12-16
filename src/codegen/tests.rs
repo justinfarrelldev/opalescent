@@ -3329,6 +3329,7 @@ fn test_codegen_cast_function_type_error_message() {
     let expr = Expr::Cast {
         expr: Box::new(int_lit(9110, 1)),
         target_type: Type::Function {
+            is_async: false,
             parameters: Vec::new(),
             return_types: vec![Type::Basic {
                 name: String::from("int64"),
@@ -3569,6 +3570,7 @@ fn test_codegen_unsupported_let_type_annotation_error_message() {
             name: String::from("callback"),
             returned_label: None,
             type_annotation: Some(Type::Function {
+                is_async: false,
                 parameters: vec![Type::Basic {
                     name: String::from("int64"),
                     span: test_span(),

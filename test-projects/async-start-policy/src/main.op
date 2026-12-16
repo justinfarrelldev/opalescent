@@ -1,0 +1,10 @@
+import sleep_ms from standard.async
+
+##
+  Description: A named fallible promise still requires an explicit policy.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = sleep_ms(1)
+    let running = start pending
+    propagate await running
+    return void

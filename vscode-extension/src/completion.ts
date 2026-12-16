@@ -1,8 +1,7 @@
-import type { OpalescentSymbol, OpalescentSymbolKind } from './symbols.js';
-
 import { isTestSource, moduleSpecifierForLocalImport } from './project.js';
 import { withStdlibDocumentation } from './stdlib_docs.js';
 import { additionalStdlibExternalCompletions } from './stdlib_metadata.js';
+import { type OpalescentLookupPosition, type OpalescentSymbol, type OpalescentSymbolKind, definitionSymbolsForWord } from './symbols.js';
 import { testBuiltins, testHelpers, testHovers, testSnippets } from './testCompletions.js';
 import { fixtureBindings, fixtureImports } from './testSyntax.js';
 
@@ -156,6 +155,18 @@ const keywordDocumentation = new Map<string, string>([
   ['while', 'Repeats an indented block while a boolean condition is true.']
 ]);
 const externalCompletions: readonly ExternalCompletionDefinition[] = [
+  {
+    detail: 'standard.async: timeout(operation, milliseconds)',
+    documentation: '**`timeout(operation, milliseconds)` sets a deadline, not a maximum wait.** The clock starts when the wrapper starts. If the deadline wins, the runtime requests cancellation and waits for the operation, its children and cleanup to finish before returning `TimeoutError`. A 5,000 ms timeout can therefore take longer than five seconds. Cancellation cannot undo an accepted write.',
+    moduleName: 'standard.async',
+    name: 'timeout'
+  },
+  {
+    detail: 'standard.async: cancel_operation(operation)',
+    documentation: '**`await cancel_operation(operation)`** asks this started operation and its children to stop, then waits until they have finished and released their resources. It consumes the handle. It cannot undo a write or forcibly stop a thread. A completed success is discarded. Use `guard` or `propagate` for errors remaining on the handle. Failures covered by `start propagate` already propagate through the owner.',
+    moduleName: 'standard.async',
+    name: 'cancel_operation'
+  },
   {
     detail: 'standard: print(value): void',
     documentation: 'Prints a displayable value followed by the runtime\'s normal output behavior. Strings, booleans, integers, floats, and other supported display values are accepted.',
@@ -595,6 +606,29 @@ export function completionItemsForSymbols(request: OpalescentCompletionRequest):
 }
 
 /**
+ * Resolve scheduler help by import identity, not by the name alone.
+ * @param word Local spelling at the cursor.
+ * @param symbols Project declarations, including undocumented locals.
+ * @param position Cursor and importing source.
+ * @returns Builtin metadata unless a source binding takes precedence.
+ */
+export function sourceHoverInfoForWord(
+  word: string, symbols: OpalescentSymbol[], position: OpalescentLookupPosition
+): OpalescentStaticHoverInfo | undefined {
+  const { filePath, source = '' } = position;
+  const schedulerName = word === 'timeout' || word === 'cancel_operation';
+  for (const line of source.split('\n')) {
+    const parsed = parseImportLine(line);
+    const original = parsed?.bindings.get(word);
+    if (parsed && original && (parsed.sourceModule === 'standard.async' || schedulerName)) {
+      const local = definitionSymbolsForWord(symbols, word, position).some(symbol => sameFilePath(symbol.filePath, filePath));
+      return !local && parsed.sourceModule === 'standard.async' ? staticHoverInfoForWord(original, filePath) : undefined;
+    }
+  }
+  return schedulerName ? undefined : staticHoverInfoForWord(word, filePath);
+}
+
+/**
  * Finds hover metadata for built-in keywords, primitive types, and standard-library symbols.
  * @param word Identifier under the cursor.
  * @param filePath Source path used to enable native test vocabulary.
@@ -836,7 +870,7 @@ function sourceAlreadyImportsSymbol(source: string, name: string, sourceModule: 
     if (!parsed || parsed.sourceModule !== sourceModule) {
       continue;
     }
-    if (parsed.names.includes(name)) {
+    if ([...parsed.bindings.values()].includes(name)) {
       return true;
     }
   }
@@ -848,7 +882,7 @@ function sourceAlreadyImportsSymbol(source: string, name: string, sourceModule: 
  * @param line Source line.
  * @returns Imported names and module specifier, or undefined for non-import lines.
  */
-function parseImportLine(line: string): { names: string[]; sourceModule: string } | undefined {
+function parseImportLine(line: string): { bindings: Map<string, string>; sourceModule: string } | undefined {
   const match = /^\s*import\s+(?:(?:type|world|double)\s+)?(.+?)\s+from\s+(?:'([^']+)'|"([^"]+)"|([^\s#]+))/.exec(line);
   const namesText = match?.[1];
   const sourceModule = match?.[2] ?? match?.[3] ?? match?.[4];
@@ -856,11 +890,14 @@ function parseImportLine(line: string): { names: string[]; sourceModule: string 
     return undefined;
   }
 
-  const names = namesText
-    .split(',')
-    .map((name) => name.trim().split(/\s+as\s+/)[0]?.trim() ?? '')
-    .filter((name) => name.length > 0);
-  return { names, sourceModule };
+  const bindings = new Map<string, string>();
+  for (const item of namesText.split(',')) {
+    const [name, alias] = item.trim().split(/\s+as\s+/);
+    if (name) {
+      bindings.set(alias ?? name, name);
+    }
+  }
+  return { bindings, sourceModule };
 }
 
 /**

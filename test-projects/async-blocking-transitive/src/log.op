@@ -1,0 +1,12 @@
+import print from standard
+
+let display = f(value: string): void =>
+    print(value)
+    return void
+
+##
+  Description: Synchronous renderer using a module-private helper.
+##
+public let render = f(): void =>
+    display('blocked')
+    return void

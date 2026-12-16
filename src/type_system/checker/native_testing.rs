@@ -205,6 +205,17 @@ impl TypeChecker {
             }
         };
         let substitution = self.solve_constraints()?;
+        // Helpers were checked before the harness supplied this callback.
+        // Resolve its newly added edges against those same declarations.
+        if let Some(error) = self
+            .context
+            .output
+            .diagnostics(&self.module_resolver)
+            .into_iter()
+            .next()
+        {
+            return Err(error);
+        }
         let core_type = substitution.apply(&core_type);
         if let Some(active) = active {
             for (binding, (name, span)) in active.required {

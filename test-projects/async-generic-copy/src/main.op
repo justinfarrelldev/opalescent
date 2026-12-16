@@ -1,0 +1,10 @@
+import array_filled from standard
+import yield_now from standard.async
+
+##
+  Description: An ordinary generic cannot duplicate a single-use handle.
+##
+entry main = async f(): void =>
+    let pending = yield_now()
+    let copies = array_filled(2, pending)
+    return void

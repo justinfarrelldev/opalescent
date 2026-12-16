@@ -1,0 +1,19 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let forward = async f(render: f(string): void): void =>
+    let invoke = async f(): void =>
+        render('message')
+        return void
+    await invoke()
+    return void
+
+##
+  Description: Follow the concrete synchronous callback executed on the owner.
+##
+entry main = async f(): void =>
+    let selected = display
+    let job = forward(selected)
+    await job
+    return void

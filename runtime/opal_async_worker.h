@@ -1,0 +1,87 @@
+/* Raw output mailbox synchronization. No language values or RC operations
+ * cross this boundary. All timed waits use relative or monotonic deadlines. */
+#ifndef OPAL_ASYNC_WORKER_H
+#define OPAL_ASYNC_WORKER_H
+#include "opal_portability.h"
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#if OPAL_WINDOWS
+#include <windows.h>
+#include <process.h>
+
+typedef struct {
+    CRITICAL_SECTION lock;
+    CONDITION_VARIABLE changed;
+    HANDLE worker;
+} OpalWorker;
+#define OPAL_WORKER_ENTRY unsigned __stdcall
+static void opal_worker_start(OpalWorker *w, unsigned (__stdcall *run)(void *), void *arg) {
+    InitializeCriticalSection(&w->lock);
+    InitializeConditionVariable(&w->changed);
+    w->worker = (HANDLE)_beginthreadex(NULL, 0, run, arg, 0, NULL);
+    if (!w->worker) abort();
+}
+static void opal_worker_lock(OpalWorker *w) { EnterCriticalSection(&w->lock); }
+static void opal_worker_unlock(OpalWorker *w) { LeaveCriticalSection(&w->lock); }
+static void opal_worker_signal(OpalWorker *w) { WakeConditionVariable(&w->changed); }
+static void opal_worker_wait(OpalWorker *w, int64_t ms) {
+    DWORD timeout = ms < 0 ? INFINITE : (DWORD)(ms > INT32_MAX ? INT32_MAX : ms);
+    if (!SleepConditionVariableCS(&w->changed, &w->lock, timeout) && GetLastError() != ERROR_TIMEOUT) abort();
+}
+static void opal_worker_join(OpalWorker *w) {
+    if (WaitForSingleObject(w->worker, INFINITE) != WAIT_OBJECT_0) abort();
+    CloseHandle(w->worker);
+    DeleteCriticalSection(&w->lock);
+}
+#else
+#include <pthread.h>
+#include <time.h>
+
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    pthread_t worker;
+} OpalWorker;
+#define OPAL_WORKER_ENTRY void *
+static void opal_worker_start(OpalWorker *w, void *(*run)(void *), void *arg) {
+    pthread_condattr_t attrs;
+    if (pthread_condattr_init(&attrs)) abort();
+#if !defined(__APPLE__)
+    if (pthread_condattr_setclock(&attrs, CLOCK_MONOTONIC)) abort();
+#endif
+    if (pthread_mutex_init(&w->lock, NULL) || pthread_cond_init(&w->changed, &attrs)) abort();
+    pthread_condattr_destroy(&attrs);
+    if (pthread_create(&w->worker, NULL, run, arg)) abort();
+}
+static void opal_worker_lock(OpalWorker *w) { if (pthread_mutex_lock(&w->lock)) abort(); }
+static void opal_worker_unlock(OpalWorker *w) { if (pthread_mutex_unlock(&w->lock)) abort(); }
+static void opal_worker_signal(OpalWorker *w) { if (pthread_cond_signal(&w->changed)) abort(); }
+static void opal_worker_wait(OpalWorker *w, int64_t ms) {
+    if (ms < 0) {
+        if (pthread_cond_wait(&w->changed, &w->lock)) abort();
+        return;
+    }
+    struct timespec limit = {0};
+#if !defined(__APPLE__)
+    if (clock_gettime(CLOCK_MONOTONIC, &limit)) abort();
+#endif
+    limit.tv_sec += ms / 1000;
+    limit.tv_nsec += (ms % 1000) * 1000000;
+    if (limit.tv_nsec >= 1000000000) {
+        ++limit.tv_sec;
+        limit.tv_nsec -= 1000000000;
+    }
+#if defined(__APPLE__)
+    int status = pthread_cond_timedwait_relative_np(&w->changed, &w->lock, &limit);
+#else
+    int status = pthread_cond_timedwait(&w->changed, &w->lock, &limit);
+#endif
+    if (status && status != ETIMEDOUT) abort();
+}
+static void opal_worker_join(OpalWorker *w) {
+    if (pthread_join(w->worker, NULL)) abort();
+    if (pthread_cond_destroy(&w->changed) || pthread_mutex_destroy(&w->lock)) abort();
+}
+#endif
+#endif

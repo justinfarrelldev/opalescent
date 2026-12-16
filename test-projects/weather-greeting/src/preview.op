@@ -1,0 +1,9 @@
+import yield_now from standard.async
+import greeting_for_hour from ./greeting
+
+##
+  Description: Prepare the greeting for the first preview after yielding.
+##
+public let greeting_after_turn = async f(hour: int64): string =>
+    await yield_now()
+    return greeting_for_hour(hour)

@@ -1,4 +1,4 @@
-/* Synchronous monotonic polling uses existing portability shims, not async state. */
+/* Shared deadline validation; only synchronous retries sleep on this thread. */
 #include "opal_portability.h"
 #include "opal_testing_polling.h"
 #include <math.h>
@@ -9,12 +9,10 @@ static uint64_t poll_error(const char *message) {
         message, "", 0, 0);
 }
 
-uint64_t opal_test_poll_begin(double seconds, uint64_t *deadline) {
-    int64_t now = 0;
+uint64_t opal_test_poll_begin_at(double seconds, uint64_t *deadline, int64_t now) {
     if (!deadline || !isfinite(seconds) || seconds < 0.0)
         return poll_error("polling requires a finite nonnegative deadline");
-    if (opal_monotonic_time_ms(&now) || now < 0)
-        return poll_error("polling could not read the monotonic clock");
+    if (now < 0) return poll_error("polling could not read the monotonic clock");
     double milliseconds = seconds * 1000.0;
     if (!isfinite(milliseconds) || milliseconds >= (double)(INT64_MAX - now))
         return poll_error("polling deadline exceeds the supported monotonic range");
@@ -22,6 +20,12 @@ uint64_t opal_test_poll_begin(double seconds, uint64_t *deadline) {
     if ((double)budget < milliseconds) ++budget;
     *deadline = (uint64_t)now + budget;
     return 0;
+}
+
+uint64_t opal_test_poll_begin(double seconds, uint64_t *deadline) {
+    int64_t now = 0;
+    if (opal_monotonic_time_ms(&now)) now = -1;
+    return opal_test_poll_begin_at(seconds, deadline, now);
 }
 
 uint64_t opal_test_poll_retry(uint64_t deadline, int *retry) {

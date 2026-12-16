@@ -1,0 +1,8 @@
+import world Seed from ./z
+import render from ./z
+
+scenario imported effects:
+    it should reject an imported blocking renderer:
+        async f(): void =>
+            render()
+            return void

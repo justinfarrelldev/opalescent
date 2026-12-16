@@ -1,0 +1,12 @@
+import yield_now from standard.async
+
+let private_suffix = f(): string =>
+    return 'provider'
+
+##
+  Description: A specialization must use the defining module's helpers.
+##
+public let forward = async f<T>(item: T): T =>
+    let name = private_suffix()
+    await yield_now()
+    return item

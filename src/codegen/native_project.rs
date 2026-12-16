@@ -82,6 +82,7 @@ pub fn emit_checked_project<'context>(
     for (identity, definition) in &lowered.callbacks {
         let Expr::Lambda {
             ref params,
+            ref metadata,
             ref body,
             ..
         } = definition.callback.function
@@ -100,6 +101,15 @@ pub fn emit_checked_project<'context>(
         )?;
         let mut env =
             layouts.environment(codegen, project, checked, &identity.module_path, &functions)?;
+        if metadata.is_async {
+            let root = super::native_declarations::declare_source_function(
+                codegen,
+                &name,
+                params,
+                &definition.signature,
+            )?;
+            super::suspension::mark_root(codegen, root);
+        }
         let body = source::lambda_body(body, definition.callback.function.span());
         let function = super::native_declarations::emit_source_function(
             codegen,

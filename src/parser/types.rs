@@ -24,6 +24,17 @@ impl Parser {
     pub(super) fn parse_type(&mut self) -> ParseResult<Type> {
         let start_span = self.current_token().span;
 
+        if self.starts_async_lambda() {
+            self.advance();
+            let mut signature = self.parse_function_type(start_span)?;
+            if let Type::Function {
+                ref mut is_async, ..
+            } = signature
+            {
+                *is_async = true;
+            }
+            return Ok(signature);
+        }
         // Check for function type syntax: f(param1, param2): return_type
         if self.check(&TokenType::Function) {
             return self.parse_function_type(start_span);
@@ -51,7 +62,20 @@ impl Parser {
         };
 
         // Check for generic arguments and create appropriate type
-        let current_type = if self.check(&TokenType::Less) {
+        let current_type = if matches!(name.as_str(), "Promise" | "StartedPromise")
+            && self.check(&TokenType::Less)
+        {
+            self.advance();
+            let success = Box::new(self.parse_type()?);
+            let errors = self.parse_type_errors()?.unwrap_or_default();
+            self.consume(&TokenType::Greater, "Expected '>' after promise outcome")?;
+            Type::Promise {
+                started: name == "StartedPromise",
+                success,
+                errors,
+                span: Span::new(start_span.start, self.previous_token().span.end),
+            }
+        } else if self.check(&TokenType::Less) {
             self.advance(); // consume '<'
 
             let mut type_args = Vec::new();
@@ -175,53 +199,54 @@ impl Parser {
         let mut return_types = Vec::new();
         return_types.push(self.parse_type()?);
 
-        while self.check(&TokenType::Comma) {
-            let next_token = self.tokens.get(self.current.saturating_add(1));
-            let token_after_next = self.tokens.get(self.current.saturating_add(2));
-            let reaches_parameter_boundary = matches!(
-                (
-                    next_token.map(|token| &token.token_type),
-                    token_after_next.map(|token| &token.token_type)
-                ),
-                (Some(&TokenType::Identifier(_)), Some(&TokenType::Colon))
-            );
-            if reaches_parameter_boundary {
-                break;
-            }
-
+        while self.type_list_continues() {
             self.advance();
             return_types.push(self.parse_type()?);
         }
 
         // Parse optional errors clause for function types
-        let errors = if self.check(&TokenType::Errors) {
-            self.advance(); // consume 'errors' keyword
-            let mut error_types = Vec::new();
-
-            // Parse first error type (required after 'errors' keyword)
-            let first_type = self.parse_type()?;
-            error_types.push(first_type);
-
-            // Parse additional error types separated by commas
-            while self.check(&TokenType::Comma) {
-                self.advance(); // consume comma
-                let error_type = self.parse_type()?;
-                error_types.push(error_type);
-            }
-
-            Some(error_types)
-        } else {
-            None
-        };
+        let errors = self.parse_type_errors()?;
 
         let end_span = self.previous_token().span;
         let function_span = Span::new(start_span.start, end_span.end);
 
         Ok(Type::Function {
+            is_async: false,
             parameters,
             return_types,
             errors,
             span: function_span,
         })
+    }
+
+    /// A comma followed by `name:` starts the next enclosing parameter,
+    /// not another result or error of the nested callback signature.
+    fn type_list_continues(&self) -> bool {
+        self.check(&TokenType::Comma)
+            && !matches!(
+                (
+                    self.tokens
+                        .get(self.current.saturating_add(1))
+                        .map(|t| &t.token_type),
+                    self.tokens
+                        .get(self.current.saturating_add(2))
+                        .map(|t| &t.token_type)
+                ),
+                (Some(&TokenType::Identifier(_)), Some(&TokenType::Colon))
+            )
+    }
+
+    /// Shared by callable and promise annotations. `errors` must be nonempty.
+    fn parse_type_errors(&mut self) -> ParseResult<Option<Vec<Type>>> {
+        if !self.check(&TokenType::Errors) {
+            return Ok(None);
+        }
+        self.advance();
+        let mut errors = vec![self.parse_type()?];
+        while self.type_list_continues() {
+            self.advance();
+            errors.push(self.parse_type()?);
+        }
+        Ok(Some(errors))
     }
 }

@@ -1,0 +1,139 @@
+//! Structural checks independent of the C scheduler and runtime counters.
+use super::lower;
+use crate::codegen::stack_slots::place_fixed_slots;
+use crate::compiler::compile_to_module;
+use inkwell::{
+    context::Context,
+    values::{AnyValue, InstructionOpcode},
+};
+use std::path::Path;
+
+#[test]
+fn resumed_slots_are_heap_resident_and_inputs_move_once() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/async-cancel-prefix/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile fixture");
+    place_fixed_slots(&module);
+    lower(&module, None).expect("valid test IR");
+    let mut resumers = 0_usize;
+    for function in module.get_functions() {
+        if !function.get_name().to_bytes().starts_with(b"__opal.resume") {
+            continue;
+        }
+        resumers += 1;
+        for block in function.get_basic_block_iter() {
+            for instruction in block.get_instructions() {
+                assert_ne!(instruction.get_opcode(), InstructionOpcode::Alloca);
+            }
+        }
+    }
+    assert_eq!(resumers, 2);
+    let ir = module.print_to_string().to_string();
+    assert!(ir.contains("!opal.owner.publish"));
+    assert!(ir.contains("!opal.owner.retire"));
+    assert!(ir.contains("!opal.owner.transfer"));
+    assert!(ir.contains("cancel.unwind"));
+    assert!(!ir.contains("call void @__opal.suspend"));
+    assert!(!ir.contains("call void @__opal.cancel.exit"));
+}
+
+#[test]
+fn callable_capture_pins_even_a_foreign_provider() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/async-callback/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile fixture");
+    place_fixed_slots(&module);
+    lower(&module, None).expect("valid test IR");
+    let ir = module.print_to_string().to_string();
+    assert_eq!(ir.matches("call void @opal_async_pin_callable(").count(), 1);
+}
+
+#[test]
+fn captured_callback_and_nested_literal_are_protected_before_invocation() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/async-closure/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile fixture");
+    let factory = module
+        .get_function("make_callback")
+        .expect("callback factory");
+    let ir = factory.print_to_string().to_string();
+    assert!(ir.contains("call i8* @opal_rc_capture_provider("), "{ir}");
+    assert!(ir.contains("call i8* @opal_string_move_to_heap("), "{ir}");
+}
+
+#[test]
+fn retirement_metadata_cannot_substitute_for_clearing_the_owner() {
+    let context = Context::create();
+    let module = context.create_module("broken_cleanup");
+    let pointer = context.i8_type().ptr_type(inkwell::AddressSpace::default());
+    let function = module.add_function(
+        "broken",
+        context.void_type().fn_type(&[pointer.into()], false),
+        None,
+    );
+    let builder = context.create_builder();
+    builder.position_at_end(context.append_basic_block(function, "entry"));
+    let slot = builder
+        .build_alloca(pointer, "owner")
+        .expect("valid test IR");
+    let value = function.get_first_param().expect("pointer parameter");
+    for marker in ["opal.owner.publish", "opal.owner.retire"] {
+        let store = builder.build_store(slot, value).expect("valid test IR");
+        store
+            .set_metadata(context.metadata_node(&[]), context.get_kind_id(marker))
+            .expect("attach ownership metadata");
+    }
+    builder.build_return(None).expect("valid test IR");
+    module.verify().expect("valid test IR");
+    let error =
+        super::ownership::verify(function).expect_err("retiring a nonzero pointer must fail");
+    assert!(error.to_string().contains("not cleared"), "{error}");
+}
+
+#[test]
+fn windows_exports_the_callable_factory() {
+    use crate::build_system::targets::parse_target_triple;
+    let context = Context::create();
+    let target = parse_target_triple("x86_64-pc-windows-msvc").expect("valid triple");
+    let source = include_str!("../../../test-projects/async-callback/src/main.op");
+    let module = crate::compiler::compile_to_module_for_target(
+        &context,
+        Path::new("main.op"),
+        source,
+        &target,
+    )
+    .map_err(|(errors, _)| format!("{errors:?}"))
+    .expect("compile fixture");
+    place_fixed_slots(&module);
+    lower(&module, None).expect("valid test IR");
+    let ir = module.print_to_string().to_string();
+    assert!(
+        ir.lines()
+            .any(|line| line.starts_with("define dllexport") && line.contains("@greet("))
+    );
+    assert!(
+        !ir.lines()
+            .any(|line| line.contains("dllexport") && line.contains("__opal.cold"))
+    );
+}
+
+#[test]
+fn ordinary_source_has_no_async_slots_or_polling() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/print-types/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile fixture");
+    place_fixed_slots(&module);
+    let original = module.print_to_string();
+    lower(&module, None).expect("valid test IR");
+    assert_eq!(original.to_bytes(), module.print_to_string().to_bytes());
+    let ir = original.to_string();
+    assert!(!ir.contains("opal.owner.") && !ir.contains("opal_async_"));
+}

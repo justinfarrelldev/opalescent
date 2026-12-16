@@ -1,7 +1,34 @@
 #![allow(clippy::all, reason = "internal codegen implementation module")]
+use crate::ast::Type;
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
+use crate::type_system::type_mapping::{
+    AstTypeMappingError, ast_type_to_core_type, basic_type_name_to_core_type,
+};
 use crate::type_system::types::CoreType;
+
+/// Resolve a primitive cast target without permitting an arbitrary pointer
+/// reinterpretation as a function, cold operation, or parameterized type.
+pub(super) fn ast_type_to_core_type_for_cast(ast_type: &Type) -> Result<CoreType, CodegenError> {
+    if matches!(
+        *ast_type,
+        Type::Function { .. } | Type::Generic { .. } | Type::Promise { .. }
+    ) {
+        return Err(CodegenError::new(
+            "function and generic types cannot be cast targets",
+        ));
+    }
+    if let Type::Basic { ref name, .. } = *ast_type {
+        if basic_type_name_to_core_type(name.as_str()).is_none() {
+            return Err(CodegenError::new(format!("unsupported type '{name}'")));
+        }
+    }
+    ast_type_to_core_type(ast_type).map_err(|error| match error {
+        AstTypeMappingError::TypeNotFound { type_name, .. } => {
+            CodegenError::new(format!("unsupported type '{type_name}'"))
+        }
+    })
+}
 
 pub(super) fn integer_type_for<'context>(
     codegen_context: &CodegenContext<'context>,

@@ -57,6 +57,8 @@ mod string_interpolation;
 /// Parser submodule for type parsing (type annotations, function types)
 mod types;
 
+#[cfg(test)]
+mod async_tests;
 mod testing;
 #[cfg(test)]
 mod testing_tests;

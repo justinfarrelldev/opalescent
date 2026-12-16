@@ -1,0 +1,22 @@
+import timeout from standard.async
+import exit_process from process
+
+let compute = async f(text: string): void =>
+    let values = [text, 'held {text}']
+    let mutable turn: int64 = 0
+    while turn < 1000000000000000:
+        turn = turn + 1
+        if turn % 2 is 0:
+            continue
+    if values.length is not 2:
+        exit_process(3)
+    return void
+
+##
+  Description: A local deadline can stop pure CPU work without another scheduler turn.
+##
+entry main = async f(): void =>
+    guard await timeout(compute('input {42}'), 5) else _failure =>
+        return void
+    exit_process(2)
+    return void

@@ -65,6 +65,21 @@ pub enum Warning {
         /// Optional suppression annotation identifier for future warning controls.
         suppression_annotation: Option<String>,
     },
+    /// Cooperative scheduling requires a reachable suspension or exit.
+    #[error("unbounded async loop can monopolize its scheduler worker")]
+    #[diagnostic(
+        code(opalescent::type_system::warning::async_stall),
+        help(
+            "split work into bounded chunks and use `await yield_now()` from `standard.async` after ending borrows"
+        )
+    )]
+    AsyncStall {
+        /// Whole loop, not its diagnostic or arithmetic body.
+        #[label("no possible suspension or exit")]
+        span: SourceSpan,
+        /// Optional warning control annotation.
+        suppression_annotation: Option<String>,
+    },
     /// Placeholder warning for future unreachable-code analysis.
     #[error("Unreachable code detected")]
     #[diagnostic(

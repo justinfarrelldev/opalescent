@@ -1,0 +1,17 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+
+let fail_after_turn = async f(text: string): int64 errors ParseError =>
+    let saved = 'saved {text}'
+    await yield_now()
+    expect saved to be 'deliberately wrong'
+    return propagate string_to_int64(text)
+
+scenario abort through suspended native frames:
+    it should report only the original assertion:
+        async f(): void errors ParseError =>
+            let message = 'outer {42}'
+            let answer = propagate await fail_after_turn('42')
+            expect answer to be 0
+            expect message to be 'not reached'
+            return void

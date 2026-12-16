@@ -1,0 +1,9 @@
+import cancel_operation, sleep_ms from standard.async
+
+##
+  Description: A real failure is still checked when cancellation races with completion.
+##
+entry main = async f(): void =>
+    let job = start independent sleep_ms(1)
+    await cancel_operation(job)
+    return void

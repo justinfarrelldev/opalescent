@@ -1,0 +1,8 @@
+import greet, invoke from ../src/main
+
+scenario passing an operation through a callback:
+    it should preserve the application outcome through a suspended call:
+        async f(): void =>
+            let result = await invoke(greet, 'there')
+            expect result to be 'hello there'
+            return void

@@ -22,6 +22,19 @@ pub(in crate::codegen) fn infer_guard_success_core_type<'context>(
     success_value_type: BasicTypeEnum<'context>,
 ) -> CoreType {
     let expression = crate::codegen::reuse::allocation_root(expression);
+    // LLVM erases strings, arrays and nominal managed values to pointers.
+    // Only the promise signature can select the matching destructor here.
+    if matches!(
+        expression,
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            ..
+        }
+    ) {
+        return super::inference::producer_types(codegen, env, expression)
+            .and_then(|types| types.into_iter().next())
+            .unwrap_or(CoreType::Unit);
+    }
     let Expr::Call {
         ref callee,
         ref args,
@@ -33,7 +46,8 @@ pub(in crate::codegen) fn infer_guard_success_core_type<'context>(
     if let Some(ty) = super::inference::infer_call_return_types(codegen, env, callee, args)
         .and_then(|types| types.into_iter().next())
     {
-        if crate::codegen::binding_store::inline_fields(&ty).is_some()
+        if crate::type_system::async_types::outcome(&ty).is_some()
+            || crate::codegen::binding_store::inline_fields(&ty).is_some()
             || (crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, &ty)
                 && ty != CoreType::String)
         {

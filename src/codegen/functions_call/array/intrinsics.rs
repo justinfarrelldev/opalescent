@@ -247,9 +247,14 @@ fn codegen_array_filled_call<'context>(
         filled_value,
         "array_filled.value",
     )?;
+    let owned = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        &element_core_type,
+        filled_value,
+    )?;
     codegen_context
         .builder
-        .build_store(destination_slot, filled_value)?;
+        .build_store(destination_slot, owned)?;
     let next_index = codegen_context.builder.build_int_add(
         index_value,
         codegen_context.context.i64_type().const_int(1, false),
@@ -836,9 +841,12 @@ fn codegen_array_push_call<'context>(
         appended_value,
         "push.value",
     )?;
-    codegen_context
-        .builder
-        .build_store(appended_slot, appended_value)?;
+    let owned = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        &element_core_type,
+        appended_value,
+    )?;
+    codegen_context.builder.build_store(appended_slot, owned)?;
     set_array_payload_length(codegen_context, env, array_value, next_length, "push")?;
     store_array_binding(
         codegen_context,
@@ -891,9 +899,14 @@ fn codegen_array_push_call<'context>(
         appended_value,
         "push.grow.value",
     )?;
+    let grown_value = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        &element_core_type,
+        appended_value,
+    )?;
     codegen_context
         .builder
-        .build_store(grown_slot, appended_value)?;
+        .build_store(grown_slot, grown_value)?;
     set_array_payload_length(codegen_context, env, grown_array, next_length, "push")?;
     // `grown_array` is freshly allocated in this branch, so the receiver binding can take over
     // that RC owner instead of retaining it again.
@@ -944,9 +957,14 @@ fn codegen_array_push_call<'context>(
         appended_value,
         "push.fallback.value",
     )?;
+    let fallback_value = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        &element_core_type,
+        appended_value,
+    )?;
     codegen_context
         .builder
-        .build_store(fallback_slot, appended_value)?;
+        .build_store(fallback_slot, fallback_value)?;
     set_array_payload_length(codegen_context, env, fallback_array, next_length, "push")?;
     // `fallback_array` is freshly allocated in this branch, so the receiver binding can take over
     // that RC owner instead of retaining it again.
@@ -1285,7 +1303,7 @@ fn protect_partial_result<'ctx>(
     if ctx.native_function_outcome(callback).is_none() {
         return Ok(false);
     }
-    let _scope = env.enter_scope();
+    env.enter_operand_scope();
     let name = env.next_name(&format!("{operation}.partial.owner"));
     let slot =
         crate::codegen::native_assertion_storage::entry_slot(ctx, array.get_type().into(), &name)?;
@@ -1299,7 +1317,7 @@ fn protect_partial_result<'ctx>(
             is_mutable: false,
         },
     );
-    env.register_scope_binding(&name);
+    env.register_provisional_owner(&name);
     crate::codegen::binding_store::initialize_binding_value(
         ctx,
         env,
@@ -1453,9 +1471,14 @@ fn codegen_array_map_call<'context>(
             &env.next_name("map.dst"),
         )?
     };
+    let owned = crate::codegen::binding_store::aggregate_transfer(
+        codegen_context,
+        &output_element_core_type,
+        mapped_value,
+    )?;
     codegen_context
         .builder
-        .build_store(destination_slot, mapped_value)?;
+        .build_store(destination_slot, owned)?;
     let next_index = codegen_context.builder.build_int_add(
         index_value,
         codegen_context.context.i64_type().const_int(1, false),
@@ -1480,7 +1503,7 @@ fn codegen_array_map_call<'context>(
     codegen_context.builder.position_at_end(exit_block);
     set_array_payload_length(codegen_context, env, result_array, length_value, "map")?;
     if protected {
-        crate::codegen::statements::unwind_scope_without_cleanup(env);
+        env.finish_construction(codegen_context)?;
     }
     Ok(result_array.as_basic_value_enum())
 }
@@ -1712,7 +1735,7 @@ fn codegen_array_filter_call<'context>(
         .into_int_value();
     set_array_payload_length(codegen_context, env, result_array, final_length, "filter")?;
     if protected {
-        crate::codegen::statements::unwind_scope_without_cleanup(env);
+        env.finish_construction(codegen_context)?;
     }
     Ok(result_array.as_basic_value_enum())
 }
@@ -1903,7 +1926,7 @@ fn codegen_array_reduce_call<'context>(
     let result = codegen_context
         .builder
         .build_load(accumulator_alloca, &env.next_name("reduce.result"))?;
-    env.discard_scope();
+    env.finish_construction(codegen_context)?;
     env.exit_scope_cleanup(codegen_context, &[])?;
     Ok(result)
 }

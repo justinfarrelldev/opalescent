@@ -1,0 +1,22 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let parse_number = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+let attempt = async f(parse: async f(string): int64 errors ParseError, text: string): int64 errors ParseError =>
+    return propagate await parse(text)
+
+##
+  Description: Keep the callback error set separate from the next parameter.
+##
+entry main = async f(): void errors ParseError =>
+    let answer = propagate await attempt(parse_number, '42')
+    if answer is not 42:
+        exit_process(1)
+    let caught = guard await attempt(parse_number, 'invalid') into parsed else 7
+    if caught is not 7:
+        exit_process(2)
+    return void

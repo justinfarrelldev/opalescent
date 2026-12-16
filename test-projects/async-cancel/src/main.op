@@ -1,0 +1,45 @@
+import diagnostic, discard_promise as discard, cancel_operation as stop, sleep_ms, yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let forbidden = async f(text: string): void =>
+    exit_process(12)
+    return void
+
+let input = f(): string =>
+    diagnostic('argument')
+    return 'snapshot {1}'
+
+let discard_work = f(): void =>
+    let unused = forbidden(input())
+    discard(unused)
+    return void
+
+let parse = async f(text: string): string errors ParseError =>
+    let value = propagate string_to_int64(text)
+    return 'parsed {value}'
+
+let run = async f(): void errors InvalidDurationError, ParseError =>
+    let waiting = start independent sleep_ms(60000)
+    let ready = start independent parse('42')
+    let failed = start independent parse('invalid')
+    let supervised = start propagate sleep_ms(60000)
+    await yield_now()
+    propagate await stop(waiting)
+    propagate await stop(ready)
+    await stop(supervised)
+    guard await stop(failed) else failure =>
+        diagnostic('observed {failure}')
+        return void
+    exit_process(13)
+    return void
+
+##
+  Description: A discard owns its captured input; cancellation observes real failures.
+##
+entry main = async f(): void errors InvalidDurationError, ParseError =>
+    discard_work()
+    let cold = forbidden('value {42}')
+    discard(cold)
+    propagate await run()
+    return void

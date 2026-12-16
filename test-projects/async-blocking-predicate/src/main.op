@@ -1,0 +1,15 @@
+let quiet = f(): boolean =>
+    return true
+
+let noisy = f(): boolean =>
+    print('blocked')
+    return false
+
+##
+  Description: Check the condition again on the loop backedge.
+##
+entry main = async f(): void =>
+    let mutable predicate: f(): boolean = quiet
+    while predicate():
+        predicate = noisy
+    return void

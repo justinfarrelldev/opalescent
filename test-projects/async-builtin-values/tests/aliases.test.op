@@ -1,0 +1,12 @@
+import print_async, yield_now from standard.async
+import type StdoutWriteErrors from standard.errors
+
+scenario scheduler function values:
+    it should preserve the native outcome boundary:
+        async f(): void errors StdoutWriteErrors =>
+            let emit = print_async
+            let pause = yield_now
+            await pause()
+            propagate await emit('hello')
+            expect true to be true
+            return void

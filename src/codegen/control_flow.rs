@@ -319,6 +319,7 @@ pub fn codegen_loop_statement<'context>(
             let jump = codegen_context.builder.build_unconditional_branch(header)?;
             codegen_context.builder.position_at_end(header);
             env.enter_repeated_operand_scope(jump, header);
+            crate::codegen::suspension::loop_checkpoint(codegen_context, env)?;
             let condition_value =
                 codegen_expression(codegen_context, env, condition, Some(&CoreType::Boolean))?;
             env.exit_scope_cleanup(codegen_context, &[])?;
@@ -422,6 +423,7 @@ pub fn codegen_loop_statement<'context>(
                 .append_basic_block(function, env.next_name("for.exit").as_str());
             let _jump_header = codegen_context.builder.build_unconditional_branch(header)?;
             codegen_context.builder.position_at_end(header);
+            crate::codegen::suspension::loop_checkpoint(codegen_context, env)?;
 
             let current_index = codegen_context
                 .builder
@@ -554,6 +556,7 @@ pub fn codegen_loop_expression_into_slots<'context>(
         .builder
         .build_unconditional_branch(loop_header)?;
     codegen_context.builder.position_at_end(loop_header);
+    crate::codegen::suspension::loop_checkpoint(codegen_context, env)?;
     let _jump_body = codegen_context
         .builder
         .build_unconditional_branch(loop_body)?;
@@ -688,6 +691,12 @@ fn codegen_error_aware_return_statement<'context>(
     if values.len() == 1 {
         let labeled_value = &values[0];
         if labeled_value.label == "err" {
+            super::suspension::supervision::record(
+                codegen_context,
+                env,
+                &labeled_value.value,
+                false,
+            )?;
             let variant_name = extract_error_variant_name(&labeled_value.value)?;
             let error_ptr = intern_variant_name(codegen_context, env, variant_name.as_str())?;
             let aggregate = if is_error_abi_struct_type(error_return_type)

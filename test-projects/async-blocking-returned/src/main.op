@@ -1,0 +1,17 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let make = f(render: f(string): void): async f(): void =>
+    let later = async f(): void =>
+        render('blocked')
+        return void
+    return later
+
+##
+  Description: Preserve the concrete effect of a returned closure.
+##
+entry main = async f(): void =>
+    let work = make(display)
+    await work()
+    return void

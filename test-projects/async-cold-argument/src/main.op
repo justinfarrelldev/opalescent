@@ -1,0 +1,18 @@
+import yield_now, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let delayed = async f(text: string): string =>
+    await yield_now()
+    return text
+
+##
+  Description: Verify that rebinding does not change a pending argument.
+##
+entry main = async f(args: string[]): void errors StdoutWriteErrors =>
+    let mutable text = 'first {args.length}'
+    let pending = delayed(text)
+    text = 'second'
+    propagate await print_async(text)
+    let original = await pending
+    propagate await print_async(original)
+    return void

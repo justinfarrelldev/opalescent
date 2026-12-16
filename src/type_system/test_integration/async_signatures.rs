@@ -1,0 +1,427 @@
+//! Type-level separation of construction, execution and observation.
+use super::{TypeChecker, parse_pipeline};
+
+fn check(source: &str) -> Result<(), String> {
+    let program = parse_pipeline(source);
+    TypeChecker::new()
+        .type_check_program(&program)
+        .map_err(|errors| format!("{errors:?}"))
+}
+
+#[track_caller]
+fn accepted(source: &str) {
+    check(source).expect("positive control should type check");
+}
+
+#[test]
+fn diagnostic_is_not_a_scheduler_checkpoint() {
+    for (effect, body, warned) in [
+        ("async ", "diagnostic('busy')", true),
+        ("async ", "await yield_now()", false),
+        ("async ", "break", false),
+        ("async ", "while true:\n            break", true),
+        ("", "diagnostic('sync')", false),
+    ] {
+        let source = format!(
+            "import diagnostic, yield_now from standard.async\n\nentry main = {effect}f(): void =>\n    while true:\n        {body}\n    return void\n"
+        );
+        let mut checker = TypeChecker::new();
+        checker
+            .type_check_program(&parse_pipeline(&source))
+            .expect("accepted program with warning checks");
+        let found = checker
+            .warnings()
+            .iter()
+            .any(|warning| warning.to_string().contains("monopolize"));
+        assert_eq!(found, warned, "{body}: {:?}", checker.warnings());
+    }
+}
+
+#[test]
+fn blocking_console_checks_prelude_module_alias_and_terminal() {
+    for (imports, call, export) in [
+        ("", "print(42)", "print"),
+        (
+            "import standard as io from standard",
+            "io.println('test')",
+            "println",
+        ),
+        (
+            "import terminal_clear_screen_sync from standard",
+            "terminal_clear_screen_sync()",
+            "terminal_clear_screen_sync",
+        ),
+    ] {
+        let source =
+            format!("{imports}\n\nentry main = async f(): void =>\n    {call}\n    return void\n");
+        let actual = check(&source).err().unwrap_or_default();
+        assert!(
+            actual.contains(&format!("`{export}` can block in async code")),
+            "{call}: {actual}"
+        );
+        if export.starts_with("terminal") {
+            assert!(
+                actual.contains("outside the scheduler")
+                    && !actual.contains("terminal_clear_screen_async")
+            );
+        }
+    }
+}
+
+#[test]
+fn blocking_console_reports_actual_export_and_arguments() {
+    for (blocking, replacement, args) in [
+        ("print", "print_async", "value"),
+        ("println", "println_async", "text"),
+        ("print_text_sync", "print_text_async", "text"),
+        (
+            "flush_standard_output_sync",
+            "flush_standard_output_async",
+            "",
+        ),
+        ("writer_write_sync", "writer_write_async", "writer, text"),
+        ("writer_flush_sync", "writer_flush_async", "writer"),
+    ] {
+        for local in [blocking, "emit"] {
+            let alias = if local == blocking { "" } else { " as emit" };
+            let source = format!(
+                "import {blocking}{alias} from standard\n\nlet example = async f(writer: StdoutWriter, value: int64, text: string): void =>\n    {local}({args})\n    return void\n\nentry main = f(): void =>\n    return void\n"
+            );
+            let actual = check(&source).err().unwrap_or_default();
+            assert!(
+                actual.contains(&format!(
+                    "`{blocking}` can block in async code; use `{replacement}` instead"
+                )),
+                "{blocking}: {actual}"
+            );
+            assert!(actual.contains(&format!("import `{replacement}` from `standard.async` and use `propagate await {replacement}({args})`")), "{actual}");
+        }
+    }
+}
+
+#[test]
+fn blocking_console_instantiates_only_executed_callbacks() {
+    let source = include_str!("../../../test-projects/async-blocking-callback/src/main.op");
+    for program in [
+        source.to_owned(),
+        source.replace("forward(selected)", "forward(display)"),
+        source.replace("forward(selected)", "forward((selected))"),
+    ] {
+        let message = check(&program).err().unwrap_or_default();
+        assert!(
+            message.contains("main -> forward -> display -> print"),
+            "{message}"
+        );
+    }
+    let safe = source.replace("render('message')", "let unused = render");
+    accepted(&safe);
+    let distinct = format!(
+        "let silent = f(text: string): void =>\n    return void\n\nlet log = f(): void =>\n    forward(display)\n    return void\n\n{}",
+        source.replace("forward(selected)", "forward(silent)")
+    );
+    accepted(&distinct);
+}
+
+#[test]
+fn blocking_callback_captures_and_alternatives() {
+    let captured = include_str!("../../../test-projects/async-blocking-capture/src/main.op");
+    let captured_error = check(captured).err().unwrap_or_default();
+    assert!(
+        captured_error.contains("main -> forward -> invoke -> display -> print"),
+        "{captured_error}"
+    );
+    accepted(&captured.replace("print(text)", "let unused = text"));
+    let variable = include_str!("../../../test-projects/async-blocking-reassign/src/main.op");
+    // Definite replacement must not retain a dead blocking alternative.
+    accepted(&variable.replace(
+        "selected = silent\n    selected = display",
+        "selected = display\n    selected = silent",
+    ));
+    for assignment in [
+        "selected = display",
+        "if true:\n        selected = display",
+        "if true:\n        selected = display\n    else:\n        selected = silent",
+    ] {
+        let error = check(&variable.replace("selected = display", assignment))
+            .err()
+            .unwrap_or_default();
+        assert!(
+            error.contains("main -> forward -> display -> print"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn inline_callback_output_is_checked_only_when_invoked() {
+    let source = "let call = f(render: f(string): void): void =>\n    render('test')\n    return void\n\nentry main = async f(): void =>\n    call(f(text: string): void => print(text))\n    return void\n";
+    let error = check(source).err().unwrap_or_default();
+    assert!(error.contains("main -> call -> lambda -> print"), "{error}");
+    accepted(&source.replace("render('test')", "let unused = render"));
+}
+
+#[test]
+fn blocking_console_traces_helpers_but_allows_sync_entry() {
+    let source = include_str!("../../../test-projects/async-blocking-output/src/main.op");
+    accepted(&source.replace("async f", "f"));
+    let actual = check(source).err().unwrap_or_default();
+    assert!(
+        actual.contains("main -> render -> display -> println"),
+        "{actual}"
+    );
+    assert!(actual.contains("println_async") && !actual.contains("await println_async"));
+}
+
+#[test]
+fn comparison_does_not_bypass_operation_flow_or_hide_a_read() {
+    let bad = include_str!("../../../test-projects/async-compare-operation/src/main.op");
+    assert!(check(bad).is_err_and(|error| error.contains("unobserved promise")));
+    let valid = include_str!("../../../test-projects/async-frame-owners/src/main.op");
+    let mut checker = TypeChecker::new();
+    checker
+        .type_check_program(&parse_pipeline(valid))
+        .expect("accepted program with warning checks");
+    assert!(
+        !checker
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("'current'"))
+    );
+}
+
+#[test]
+fn guard_success_must_not_drop_a_cold_operation() {
+    let source = include_str!("../../../test-projects/async-guarded-discard/src/main.op");
+    for binding in ["pending", "_"] {
+        let program = source.replace("into pending", &format!("into {binding}"));
+        let error = check(&program).err().unwrap_or_default();
+        assert!(error.contains("unobserved promise"), "{binding}: {error}");
+    }
+    accepted(include_str!(
+        "../../../test-projects/async-guarded-factory/src/main.op"
+    ));
+}
+
+#[test]
+fn promise_parameters_are_owned_on_entry() {
+    let source = "let take = async f(work: Promise<int64 errors ParseError>): int64 errors ParseError =>\n    return propagate await work\n\nentry main = f(): void =>\n    return void\n";
+    accepted(source);
+    let unused = check(&source.replace("propagate await work", "42"));
+    assert!(unused.is_err_and(|message| message.contains("unobserved")));
+    let wrong = check(&source.replace(">): int64 errors ParseError", ">): int64"));
+    assert!(wrong.is_err());
+}
+
+#[test]
+fn async_callback_identity_survives_a_parameter() {
+    let source = include_str!("../../../test-projects/async-callback/src/main.op");
+    accepted(source);
+    let wrong = source
+        .replace("callback: async f", "callback: f")
+        .replace("return await callback(text)", "return callback(text)");
+    assert!(
+        check(&wrong).is_err(),
+        "a synchronous callback must not receive a cold factory"
+    );
+}
+
+#[test]
+fn local_direct_and_named_await() -> Result<(), String> {
+    check(
+        "import yield_now from standard.async\n\nlet later = async f(value: string): string =>\n    await yield_now()\n    return value\n\nentry main = async f(): void =>\n    let pending = later('opal')\n    let result = await pending\n    let again = await later(result)\n    return void\n",
+    )
+}
+
+#[test]
+fn cold_construction_does_not_observe_errors() -> Result<(), String> {
+    check(
+        "import string_to_int32 from standard\n\nlet number = async f(s: string): int32 errors ParseError =>\n    return propagate string_to_int32(s)\n\nentry main = async f(): void errors ParseError =>\n    let pending = number('12')\n    let result = propagate await pending\n    return void\n",
+    )
+}
+
+#[test]
+fn reject_synchronous_await_even_inside_an_async_parent() {
+    for source in [
+        "let later = async f(): int64 => 1\nentry main = f(): void =>\n    let value = await later()\n    return void\n",
+        "let later = async f(): int64 => 1\nentry main = async f(): void =>\n    let nested = f(): int64 => await later()\n    return void\n",
+    ] {
+        let result = check(source);
+        assert!(result.is_err_and(|message| message.contains("await requires an async function")));
+    }
+}
+
+#[test]
+fn async_captures_respect_lexical_shadowing() {
+    let bad = check_entry("let mutable n: int64 = 1\nlet read = async f(): int64 => n");
+    assert!(
+        bad.as_ref()
+            .is_err_and(|message| message.contains("mutable capture")),
+        "{bad:?}"
+    );
+    check_entry("let mutable n: int64 = 1\nlet read = async f(n: int64): int64 => n")
+        .expect("shadowed immutable parameter");
+}
+
+#[test]
+fn earlier_call_borrows_cannot_cross_later_awaits() {
+    let src = "let assign = f(mutable ref n: int64, value: int64): void =>\n    n = value\n    return void\nlet later = async f(): int64 => 2\nentry main = async f(): void =>\n    let mutable n: int64 = 1\n    assign(mutable ref n, await later())\n    return void\n";
+    let bad = check(src);
+    assert!(
+        bad.as_ref()
+            .is_err_and(|message| message.contains("borrow across suspension")),
+        "{bad:?}"
+    );
+    accepted(&src.replace(
+        "assign(mutable ref n, await later())",
+        "let value = await later()\n    assign(mutable ref n, value)",
+    ));
+}
+
+#[test]
+fn borrowed_async_inputs_cannot_enter_a_frame() {
+    for qualifier in ["ref", "mutable ref"] {
+        let result = check(&format!(
+            "let later = async f({qualifier} s: string): void =>\n    return void\n"
+        ));
+        assert!(result.is_err_and(|message| message.contains("async parameters must be owned")));
+    }
+}
+
+#[test]
+fn awaited_labels_survive_moves_and_forwarding() {
+    let src = "let pair = async f(text: string): left: string, right: string =>\n    return left: text, right: text\n\nlet forwarded = async f(): left: string, right: string =>\n    let work = pair('hello')\n    return await work\n\nentry main = async f(): void =>\n    let pending = forwarded()\n    let moved = pending\n    let left: a, right: b = await moved\n    return void\n";
+    accepted(src);
+    assert!(check(&src.replace("left: a, right: b", "right: b, left: a")).is_err());
+}
+
+#[test]
+fn callable_labels_follow_assignment_capture_and_branch_joins() {
+    let source = include_str!("../../../test-projects/async-label-reassign/src/main.op");
+    let correct = source.replace("first: a, second: b", "left: a, right: b");
+    accepted(&correct);
+    let branch = correct.replace(
+        "    selected = replacement",
+        "    if true:\n        selected = replacement",
+    );
+    assert!(
+        check(&branch)
+            .unwrap_err()
+            .contains("ambiguous awaited result labels")
+    );
+    let both = branch.replace(
+        "    let left: a",
+        "    else:\n        selected = replacement\n    let left: a",
+    );
+    accepted(&both);
+    let capture = correct.replace("let mutable selected = original\n    selected = replacement", "let selected = replacement\n    let run = async f(): void =>").replace("    let left: a, right: b = await selected()", "        let left: a, right: b = await selected()\n        return void\n    await run()");
+    accepted(&capture);
+    assert!(check(&capture.replace("left: a, right: b", "first: a, second: b")).is_err());
+}
+
+#[test]
+fn symbolic_factories_and_expression_returns_preserve_effects() {
+    let src = include_str!("../../../test-projects/async-blocking-returned/src/main.op");
+    let looping = src.replace("    let work = make(display)\n    await work()", "    let build = make\n    let mutable turn: int64 = 0\n    while turn < 2:\n        let work = build(display)\n        await work()\n        turn = turn + 1");
+    for source in [
+        looping.as_str(),
+        include_str!("../../../test-projects/async-blocking-expression/src/main.op"),
+        include_str!("../../../test-projects/async-blocking-nested-return/src/main.op"),
+    ] {
+        let error = check(source).unwrap_err();
+        assert!(error.contains("display -> print"), "{error}");
+        accepted(&source.replace("print(text)", "let unused = text"));
+    }
+    let labels = include_str!("../../../test-projects/async-label-loop/src/main.op");
+    assert!(
+        check(labels)
+            .unwrap_err()
+            .contains("ambiguous awaited result labels")
+    );
+    accepted(&labels.replace("other = replacement", "other = original"));
+    accepted(&labels.replace("other = replacement", "other = selected"));
+}
+
+#[test]
+fn callbacks_keep_effects_through_returns_and_loop_conditions() {
+    let source = include_str!("../../../test-projects/async-blocking-returned/src/main.op");
+    assert!(
+        check(source)
+            .unwrap_err()
+            .contains("make -> later -> display -> print")
+    );
+    accepted(&source.replace("await work()", "let unused = work"));
+    accepted(&source.replace("print(text)", "let unused = text"));
+    let predicate = include_str!("../../../test-projects/async-blocking-predicate/src/main.op");
+    for initial in ["quiet", "f(): boolean => true"] {
+        let conditional = predicate.replace("= quiet", &format!("= {initial}"));
+        assert!(check(&conditional).unwrap_err().contains("noisy -> print"));
+        accepted(&conditional.replace("print('blocked')", "let unused = 1"));
+    }
+}
+
+#[test]
+fn callback_loop_aliases_reach_a_fixed_point() {
+    let source = include_str!("../../../test-projects/async-blocking-backedge/src/main.op");
+    let chain = source
+        .replace(
+            "    let mutable turn",
+            "    let mutable other = silent\n    let mutable turn",
+        )
+        .replace("turn < 2", "turn < 3")
+        .replace(
+            "selected = display",
+            "selected = other\n        other = display",
+        );
+    assert!(check(&chain).unwrap_err().contains("display -> print"));
+    accepted(&chain.replace("other = display", "other = selected"));
+}
+
+fn check_entry(statements: &str) -> Result<(), String> {
+    check(&format!(
+        "import yield_now from standard.async\n\nentry main = async f(): void =>\n    {}\n    return void\n",
+        statements.replace('\n', "\n    ")
+    ))
+}
+
+#[test]
+fn reject_unobserved_and_repeated_operations() {
+    for (body, expected) in [
+        ("yield_now()", "unobserved"),
+        ("let suspended = yield_now()", "unobserved"),
+        (
+            "let suspended = yield_now()\nawait suspended\nawait suspended",
+            "already consumed",
+        ),
+        (
+            "let x = yield_now()\nlet y = x\nawait x\nawait y",
+            "already consumed",
+        ),
+        ("let x = yield_now()\nif true:\n    await x", "inconsistent"),
+        (
+            "let x = yield_now()\nwhile true:\n    await x\n    continue",
+            "backedge",
+        ),
+    ] {
+        let result = check_entry(body);
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|message| message.contains(expected)),
+            "{body}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn both_branches_may_consume_one_owner() -> Result<(), String> {
+    check_entry(
+        "let pending = yield_now()\nif true:\n    await pending\nelse:\n    await pending",
+    )?;
+    check_entry("while false:\n    let pending = yield_now()\n    await pending")
+}
+
+#[test]
+fn async_call_is_not_an_ordinary_result() {
+    let result = check("let later = async f(): int64 => 1\nlet wrong = f(): int64 => later()\n");
+    assert!(result.is_err(), "a cold call cannot act like an integer");
+}

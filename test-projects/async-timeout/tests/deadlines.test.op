@@ -1,0 +1,40 @@
+import sleep_ms, timeout from standard.async
+
+let fetch = async f(delay: int32, name: string): string errors InvalidDurationError =>
+    propagate await sleep_ms(delay)
+    return 'reply {name}'
+
+let forbidden = async f(): int64 =>
+    expect false to be true
+    return 1
+
+let expired = async f(delay: int32): boolean =>
+    guard await timeout(fetch(delay, 'late'), 5) into value else failure =>
+        return true
+    return false
+
+let rejected = async f(duration: int32): boolean =>
+    guard await timeout(forbidden(), duration) into value else failure =>
+        return true
+    return false
+
+scenario virtual deadlines:
+    it should start the budget at observation and accept only a strict earlier result:
+        async f(): void errors InvalidDurationError, TimeoutError =>
+            let pending = timeout(fetch(4, 'early'), 5)
+            propagate await sleep_ms(60000)
+            let reply = propagate await pending
+            expect reply to be 'reply early'
+            let tie = await expired(5)
+            expect tie to be true
+            let late = await expired(60000)
+            expect late to be true
+            return void
+
+    it should validate before admission:
+        async f(): void =>
+            let zero = await rejected(0)
+            let negative = await rejected(-1)
+            expect zero to be true
+            expect negative to be true
+            return void

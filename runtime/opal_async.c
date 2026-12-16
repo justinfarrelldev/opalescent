@@ -1,0 +1,775 @@
+/* Local executor ABI. Only the owning thread can inspect a frame. Ready links
+ * are non-owning: lifetime belongs to the root or its structured owner. */
+#include "opal_portability.h"
+#include "opal_module_pin.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stddef.h>
+#include <string.h>
+/* Mirrors the two-pointer void error ABI. The embedded runtime already
+ * defines FsVoidResult; including its public header would redefine it. */
+typedef struct { void *value; const char *error; } OpalAsyncVoidResult;
+
+/* Count turns, not instructions. Direct yields and immediately completed
+ * child observations both go through the same dispatch budget. */
+enum { OPAL_READY_BUDGET = 32, OPAL_TIMER_BATCH = 32 };
+
+typedef int32_t (*OpalAsyncResume)(void *frame);
+enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED };
+typedef enum { OPAL_COLD, OPAL_READY, OPAL_RUNNING, OPAL_WAITING, OPAL_COMPLETE } OpalAsyncState;
+typedef struct OpalAsyncTask OpalAsyncTask;
+typedef struct OpalAsyncQueue OpalAsyncQueue;
+/* The only identity a provider may retain. The owner resolves it after
+ * delivery. Never send an address into the frame or the resizable table. */
+typedef struct { size_t index; uint64_t generation; } OpalAsyncTicket;
+typedef enum { OPAL_EVENT_PENDING, OPAL_EVENT_COMPLETED, OPAL_EVENT_CANCELLED } OpalAsyncDecision;
+typedef struct {
+    OpalAsyncTask *owner;
+    uint64_t generation;
+    size_t next_free;
+    OpalAsyncDecision decision;
+} OpalAsyncRegistration;
+
+typedef struct {
+    OpalAsyncRegistration *slots;
+    size_t capacity, live, free_head;
+} OpalAsyncRegistry;
+
+/* Allocate only on exceptional paths. Copy identities before releasing
+ * the child frame, its string registry entries or its code provider. */
+typedef struct {
+    size_t count, omitted;
+    char names[8][192];
+} OpalAsyncSuppressed;
+
+typedef struct OpalAsyncProvider {
+    struct OpalAsyncProvider *next;
+    void *module;
+} OpalAsyncProvider;
+
+struct OpalAsyncTask {
+    OpalAsyncTicket registration;
+    OpalAsyncProvider *providers;
+    OpalAsyncSuppressed *suppressed;
+    OpalAsyncQueue *wait_queue;
+    void (*cancel_wait)(OpalAsyncQueue *, OpalAsyncTask *);
+    OpalAsyncTask *next;
+    OpalAsyncTask *waiter; /* Non-owning back edge, cleared before wakeup. */
+    OpalAsyncTask *child; /* Current observation, not the ownership list. */
+    OpalAsyncTask *owner, *first_child, *last_child;
+    OpalAsyncTask *previous_sibling, *next_sibling;
+    void *result;
+    uint64_t test_failure;
+    /* Keep provider versions alive even if replaced before first poll. */
+    void *resume_module, *drop_module;
+    OpalAsyncResume resume;
+    void (*drop_captures)(void *);
+    void (*dispose_result)(void *);
+    /* Site strings are borrowed from the generating frame's pinned image.
+     * The transferred failure, unlike the sites, is an owned share. */
+    const char *supervision_site, *wait_site, *origin;
+    char *supervised_error;
+    char *outgoing_error; /* Private during joined packet disposal. */
+    size_t error_offset;
+    int supervised_void;
+    int joining;
+    OpalAsyncState state;
+    int stop_requested;
+    int cancelled;
+    /* Borrow the earliest enclosing alarm. The wrapper joins this entire
+     * subtree before retiring its alarm, never the other way around. */
+    OpalAsyncTask *deadline_owner;
+    int64_t expires_at;
+    /* Zeroed, suitably aligned storage; no pointers into the resumer's stack. */
+    max_align_t frame[];
+};
+enum { OPAL_DIAGNOSTIC_CAPACITY = 8 };
+
+struct OpalAsyncQueue {
+    OpalAsyncTask *head;
+    OpalAsyncTask *tail;
+    OpalAsyncRegistry registrations;
+    OpalAsyncTask **timers;
+    size_t timer_count, timer_capacity;
+    uint64_t next_order;
+    uint64_t replay_seed, slow_turns;
+    unsigned ready_budget, timer_batch;
+    int64_t slow_ms, longest_ms;
+    int virtual_time;
+    int64_t virtual_ms;
+    struct OpalOutputService *output;
+#ifdef OPAL_ASYNC_OUTPUT
+    struct {
+        uint64_t generation, dropped;
+        size_t first, count;
+        char lines[OPAL_DIAGNOSTIC_CAPACITY][OPAL_DIAGNOSTIC_BUFFER_CAP + 1];
+    } diagnostics;
+#endif
+};
+
+static OPAL_THREAD_LOCAL OpalAsyncQueue *opal_running_queue;
+#ifdef OPAL_ASYNC_OUTPUT
+static int opal_output_barrier(void);
+void opal_async_diagnostic_string(const char *value);
+static void opal_output_park(OpalAsyncQueue *, OpalAsyncTask *);
+static void opal_output_poll(OpalAsyncQueue *, int64_t);
+static int opal_output_pending(OpalAsyncQueue *);
+static void opal_output_finish(OpalAsyncQueue *);
+#else
+/* Standalone scheduler tests link no console backend. */
+#define opal_output_pending(q) 0
+#define opal_output_poll(q, timeout) ((void)0)
+#define opal_output_finish(q) ((void)0)
+#define opal_output_park(q, task) abort()
+#endif
+
+/* Tickets stay on their originating executor. Do not reset the generation
+ * when an invocation ends and releases the entire table. */
+static OPAL_THREAD_LOCAL uint64_t opal_registration_generation;
+
+static OpalAsyncTicket opal_async_arm(OpalAsyncQueue *q, OpalAsyncTask *task) {
+    OpalAsyncRegistry *r = &q->registrations;
+    if (task->state != OPAL_RUNNING || task->registration.generation) abort();
+    if (r->live == r->capacity) {
+        if (r->capacity > SIZE_MAX / sizeof(*r->slots) / 2) abort();
+        size_t size = r->capacity ? r->capacity * 2 : 16;
+        r->slots = realloc(r->slots, size * sizeof(*r->slots));
+        if (!r->slots) abort();
+        r->free_head = r->capacity;
+        for (size_t i = r->capacity; i < size; ++i) {
+            OpalAsyncRegistration empty = {0};
+            empty.next_free = i + 1;
+            r->slots[i] = empty;
+        }
+        r->capacity = size;
+    }
+    if (opal_registration_generation == UINT64_MAX) abort();
+    OpalAsyncTicket token = {r->free_head, ++opal_registration_generation};
+    OpalAsyncRegistration *slot = &r->slots[token.index];
+    r->free_head = slot->next_free;
+    ++r->live;
+    slot->owner = task;
+    slot->generation = token.generation;
+    slot->decision = OPAL_EVENT_PENDING;
+    task->wait_queue = q;
+    task->registration = token;
+    task->state = OPAL_WAITING;
+    return token;
+}
+
+static OpalAsyncRegistration *opal_async_lookup(OpalAsyncQueue *q, OpalAsyncTicket token) {
+    if (!token.generation || token.index >= q->registrations.capacity) return NULL;
+    OpalAsyncRegistration *slot = &q->registrations.slots[token.index];
+    return slot->generation == token.generation && slot->owner ? slot : NULL;
+}
+
+/* Deciding and detaching are distinct. A cancelled in-flight request still
+ * owns its frame until the provider confirms disarm or returns its packet. */
+static int opal_async_decide(OpalAsyncQueue *q, OpalAsyncTicket token, OpalAsyncDecision decision) {
+    OpalAsyncRegistration *slot = opal_async_lookup(q, token);
+    if (!slot || slot->decision != OPAL_EVENT_PENDING || decision == OPAL_EVENT_PENDING) return 0;
+    slot->decision = decision;
+    return 1;
+}
+
+static OpalAsyncTask *opal_async_drain_ticket(OpalAsyncQueue *q, OpalAsyncTicket token) {
+    OpalAsyncRegistration *slot = opal_async_lookup(q, token);
+    if (!slot || slot->decision == OPAL_EVENT_PENDING) return NULL;
+    OpalAsyncTask *task = slot->owner;
+    if (task->state != OPAL_WAITING || task->registration.generation != token.generation) abort();
+    task->wait_queue = NULL;
+    task->cancel_wait = NULL;
+    task->registration.generation = 0;
+    slot->owner = NULL;
+    slot->next_free = q->registrations.free_head;
+    q->registrations.free_head = token.index;
+    --q->registrations.live;
+    return task;
+}
+
+OpalAsyncTask *opal_async_new(uint64_t bytes, OpalAsyncResume resume) {
+    if (bytes > SIZE_MAX - sizeof(OpalAsyncTask)) abort();
+    OpalAsyncTask *task = calloc(1, sizeof(*task) + (size_t)bytes);
+    if (!task) {
+        fputs("Opalescent: cannot allocate async frame\n", stderr);
+        abort();
+    }
+    task->resume_module = opal_pin_address((uintptr_t)resume);
+    task->resume = resume;
+    return task;
+}
+
+/* A named yield operation completes on its first turn. Its waiter has
+ * already suspended and will be appended to the tail, never resumed inline. */
+static int32_t opal_async_yield_resume(void *frame) {
+    OpalAsyncTask *task = (OpalAsyncTask *)((unsigned char *)frame - offsetof(OpalAsyncTask, frame));
+    return task->stop_requested ? OPAL_ASYNC_CANCELLED : OPAL_ASYNC_DONE;
+}
+
+OpalAsyncTask *opal_async_yield_now(void) {
+    return opal_async_new(1, opal_async_yield_resume);
+}
+
+void *opal_async_frame(OpalAsyncTask *task) {
+    return task->frame;
+}
+
+static OpalAsyncTask *opal_async_owner(void *frame) {
+    return (OpalAsyncTask *)((unsigned char *)frame - offsetof(OpalAsyncTask, frame));
+}
+
+/* Before first dispatch the frame's argument prefix owns its captures.
+ * On dispatch, generated parameter bindings assume that responsibility. */
+void opal_async_set_cold_drop(OpalAsyncTask *task, void (*drop)(void *)) {
+    if (task->state != OPAL_COLD || task->drop_captures || !drop) abort();
+    task->drop_module = opal_pin_address((uintptr_t)drop);
+    task->drop_captures = drop;
+}
+
+/* Consume one loader reference. Repeated results from the same provider
+ * must not retain a history of pins proportional to the number of awaits. */
+static void opal_async_adopt_provider(OpalAsyncTask *task, void *module) {
+    if (!module) return;
+    if (module == task->resume_module || module == task->drop_module) {
+        opal_unpin_address(module);
+        return;
+    }
+    for (OpalAsyncProvider *it = task->providers; it; it = it->next) {
+        if (it->module == module) {
+            opal_unpin_address(module);
+            return;
+        }
+    }
+    OpalAsyncProvider *pin = malloc(sizeof(*pin));
+    if (!pin) abort();
+    pin->module = module;
+    pin->next = task->providers;
+    task->providers = pin;
+}
+
+/* Function parameters are erased pointers. Preserve their independent
+ * providers even when both generated frame functions live in the host. */
+void opal_async_pin_callable(OpalAsyncTask *task, const void *address) {
+    if (task->state != OPAL_COLD || !address) abort();
+    opal_async_adopt_provider(task, opal_pin_address((uintptr_t)address));
+}
+
+/* Managed text already has a retained share. Static text has no RC header;
+ * preserve its image independently of the callee and any cleanup function. */
+void opal_async_pin_string(OpalAsyncTask *task, const char *text) {
+    if (task->state != OPAL_COLD) abort();
+    opal_async_adopt_provider(task, opal_pin_string_image(text));
+}
+
+static void opal_async_free_frame(OpalAsyncTask *task) {
+    if (task->owner || task->first_child || task->last_child || task->registration.generation || task->supervised_error) abort();
+    while (task->providers) {
+        OpalAsyncProvider *pin = task->providers;
+        task->providers = pin->next;
+        opal_unpin_address(pin->module);
+        free(pin);
+    }
+    opal_unpin_address(task->drop_module);
+    opal_unpin_address(task->resume_module);
+    free(task->suppressed);
+    free(task);
+}
+
+void opal_async_drop_cold(OpalAsyncTask *task) {
+    if (!task) return; /* The slot was moved on this path. */
+    if (task->state != OPAL_COLD || task->waiter || task->child) abort();
+    void (*drop)(void *) = task->drop_captures;
+    task->drop_captures = NULL;
+    if (drop) drop(task->frame);
+    opal_async_free_frame(task);
+}
+
+/* Requests flow down ownership edges; the owner observes them only at
+ * generated safe points. Never convert cancellation into an application
+ * error or inspect an uninitialized application packet. */
+static OPAL_THREAD_LOCAL OpalAsyncTask *opal_current_task;
+
+#include "opal_async_scope.h"
+
+static void opal_deadline_poll(OpalAsyncTask *task);
+
+/* Distinguish non-suspending polls from resumption checks in traces. */
+int32_t opal_async_loop_stop(void) {
+    if (!opal_current_task || opal_current_task->state != OPAL_RUNNING) abort();
+    if (!opal_current_task->stop_requested && opal_current_task->deadline_owner)
+        opal_deadline_poll(opal_current_task);
+    return opal_current_task->stop_requested;
+}
+
+int32_t opal_async_cancel_requested(void) {
+    return opal_async_loop_stop();
+}
+
+/* The child may already be detached and successfully published when its
+ * parent is stopped. That result is owned, not a cancelled-child packet. */
+int32_t opal_async_stop_after_wait(void) {
+    return opal_async_cancel_requested();
+}
+
+void opal_async_suppress(const char *error) {
+    OpalAsyncTask *task = opal_current_task;
+    if (!task || !error) abort();
+    while (task->owner && !task->supervised_error && !task->outgoing_error) task = task->owner;
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+    if (task->supervised_error || task->outgoing_error) {
+        opal_error_suppress_owned(task->supervised_error ? task->supervised_error : task->outgoing_error, error);
+        return;
+    }
+#endif
+    if (!task->suppressed) {
+        task->suppressed = calloc(1, sizeof(*task->suppressed));
+        if (!task->suppressed) abort();
+    }
+    OpalAsyncSuppressed *notes = task->suppressed;
+    if (notes->count == sizeof(notes->names) / sizeof(notes->names[0])) {
+        ++notes->omitted;
+        return;
+    }
+    char *slot = notes->names[notes->count++];
+    snprintf(slot, sizeof(notes->names[0]), "%s", error);
+}
+
+int32_t opal_async_child_cancelled(OpalAsyncTask *task) {
+    if (task->state != OPAL_COMPLETE) abort();
+    return task->cancelled;
+}
+
+void opal_async_wait(void *frame, OpalAsyncTask *child) {
+    OpalAsyncTask *parent = opal_async_owner(frame);
+    if (parent->state != OPAL_RUNNING || parent->child || child->waiter) abort();
+    if (child->state == OPAL_COLD) opal_scope_attach(parent, child);
+    else if (child->owner != parent) abort();
+    parent->child = child;
+    child->waiter = parent;
+    if (parent->stop_requested) opal_async_request_stop(child);
+}
+
+void opal_async_publish(void *frame, void *result) {
+    OpalAsyncTask *owner = opal_async_owner(frame);
+    if (owner->state != OPAL_RUNNING || owner->result) abort();
+    owner->result = result;
+}
+
+/* Test aborts have no application packet. The resumer must inspect this
+ * separate channel before attempting to read a result, including void. */
+void opal_async_publish_abort(void *frame, uint64_t failure) {
+    OpalAsyncTask *owner = opal_async_owner(frame);
+    if (!failure || owner->state != OPAL_RUNNING || owner->result) abort();
+    owner->test_failure = failure;
+}
+
+void *opal_async_take(OpalAsyncTask *task) {
+    if (task->state != OPAL_COMPLETE || !task->result) abort();
+    /* A returned literal, nested field or error identity may be backed by
+     * the child module or by one of its own completed calls. Transfer these
+     * references with the packet, without keeping any child frame alive. */
+    if (opal_current_task) {
+        opal_async_adopt_provider(opal_current_task, task->resume_module);
+        task->resume_module = NULL;
+        opal_async_adopt_provider(opal_current_task, task->drop_module);
+        task->drop_module = NULL;
+        while (task->providers) {
+            OpalAsyncProvider *pin = task->providers;
+            task->providers = pin->next;
+            opal_async_adopt_provider(opal_current_task, pin->module);
+            free(pin);
+        }
+    }
+    void *value = task->result;
+    task->result = NULL;
+    return value;
+}
+
+static void opal_async_schedule(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    if (task->registration.generation) abort();
+    if (task->state != OPAL_COLD && task->state != OPAL_RUNNING && task->state != OPAL_WAITING) abort();
+    task->state = OPAL_READY;
+    if (queue->tail) queue->tail->next = task;
+    else queue->head = task;
+    queue->tail = task;
+}
+
+/* Unlink before resumption so yielding the only task cannot form a cycle. */
+static OpalAsyncTask *opal_async_take_ready(OpalAsyncQueue *queue) {
+    OpalAsyncTask *task = queue->head;
+    if (task->state != OPAL_READY) abort();
+    queue->head = task->next;
+    if (!queue->head) queue->tail = NULL;
+    task->next = NULL;
+    task->drop_captures = NULL;
+    task->state = OPAL_RUNNING;
+    return task;
+}
+
+static void opal_deadline_decide(OpalAsyncQueue *, OpalAsyncTask *);
+static void opal_deadline_fire(OpalAsyncTask *);
+static int32_t opal_deadline_step(void *);
+
+/* Clear both edges before making the continuation runnable. It may consume
+ * and free the child as its very first operation. */
+static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    if (task->child || task->first_child || task->last_child) abort();
+    task->state = OPAL_COMPLETE;
+    opal_scope_decide(task);
+    OpalAsyncTask *parent = task->waiter;
+    if (!parent) return;
+    if (parent->child != task || parent->state != OPAL_WAITING) abort();
+    if (parent->resume == opal_deadline_step) opal_deadline_decide(queue, parent);
+    opal_scope_unlink(task);
+    opal_async_schedule(queue, parent);
+}
+
+typedef struct {
+    OpalAsyncVoidResult result;
+    int32_t duration;
+    int armed;
+    int64_t deadline;
+    uint64_t order;
+    size_t heap_index;
+    OpalAsyncTask *deadline_owner; /* Borrowed while the alarm is armed. */
+} OpalAsyncTimer;
+
+static int32_t opal_timer_step(void *data) {
+    OpalAsyncTimer *timer = data;
+    if (!timer->armed && opal_async_cancel_requested()) return OPAL_ASYNC_CANCELLED;
+    if (timer->duration < 0) timer->result.error = "InvalidDurationError";
+    else if (timer->duration && !timer->armed) return OPAL_ASYNC_TIMER;
+    opal_async_publish(data, &timer->result);
+    return OPAL_ASYNC_DONE;
+}
+
+OpalAsyncTask *opal_async_sleep_ms(int32_t milliseconds) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalAsyncTimer), opal_timer_step);
+    OpalAsyncTimer *timer = opal_async_frame(task);
+    timer->duration = milliseconds;
+    return task;
+}
+
+static int64_t opal_queue_now(OpalAsyncQueue *queue) {
+    if (queue->virtual_time) return queue->virtual_ms;
+    int64_t now;
+    if (opal_monotonic_time_ms(&now) != 0) abort();
+    return now;
+}
+
+/* Native expectations in async callbacks use exactly the scheduler's clock,
+ * including the test root's virtual time. The owned timer is awaited by
+ * generated code; no polling helper may sleep on the scheduler thread. */
+int64_t opal_async_poll_now(void) {
+    if (!opal_running_queue || !opal_current_task) abort();
+    return opal_queue_now(opal_running_queue);
+}
+
+OpalAsyncTask *opal_async_poll_delay(int64_t deadline) {
+    int64_t now = opal_async_poll_now();
+    int64_t remaining = deadline > now ? deadline - now : 0;
+    return opal_async_sleep_ms(remaining < 5 ? (int32_t)remaining : 5);
+}
+
+/* A stable min-heap avoids rescanning all parked tasks on every turn. Only
+ * the local queue touches these links; remove before making a timer ready. */
+static int opal_timer_before(OpalAsyncTask *left, OpalAsyncTask *right) {
+    OpalAsyncTimer *a = opal_async_frame(left), *b = opal_async_frame(right);
+    if (a->deadline != b->deadline) return a->deadline < b->deadline;
+    return a->order < b->order;
+}
+
+static void opal_timer_cancel(OpalAsyncQueue *, OpalAsyncTask *);
+
+static void opal_timer_place(OpalAsyncQueue *q, size_t i, OpalAsyncTask *task) {
+    OpalAsyncTimer *timer = opal_async_frame(task);
+    timer->heap_index = i;
+    q->timers[i] = task;
+}
+
+static void opal_timer_promote(OpalAsyncQueue *q, size_t i, OpalAsyncTask *task) {
+    while (i && opal_timer_before(task, q->timers[(i - 1) / 2])) {
+        opal_timer_place(q, i, q->timers[(i - 1) / 2]);
+        i = (i - 1) / 2;
+    }
+    opal_timer_place(q, i, task);
+}
+
+static void opal_timer_park(OpalAsyncQueue *q, OpalAsyncTask *task) {
+    OpalAsyncTimer *timer = opal_async_frame(task);
+    int64_t now = opal_queue_now(q);
+    if (timer->armed || timer->duration < 0) abort();
+    timer->armed = 1;
+    timer->deadline = now > INT64_MAX - timer->duration ? INT64_MAX : now + timer->duration;
+    timer->order = q->next_order++;
+    opal_async_arm(q, task);
+    task->cancel_wait = opal_timer_cancel;
+    if (q->timer_count == q->timer_capacity) {
+        if (q->timer_capacity > SIZE_MAX / sizeof(*q->timers) / 2) abort();
+        q->timer_capacity = q->timer_capacity ? q->timer_capacity * 2 : 16;
+        q->timers = realloc(q->timers, q->timer_capacity * sizeof(*q->timers));
+        if (!q->timers) abort();
+    }
+    opal_timer_promote(q, q->timer_count++, task);
+}
+
+/* Arbitrary cancellation must not scan the heap or leave tombstones for
+ * long deadlines. Repair the replacement path in either direction. */
+static void opal_timer_remove(OpalAsyncQueue *q, OpalAsyncTask *task) {
+    OpalAsyncTimer *timer = opal_async_frame(task);
+    size_t i = timer->heap_index;
+    if (i >= q->timer_count || q->timers[i] != task) abort();
+    timer->heap_index = SIZE_MAX;
+    OpalAsyncTask *last = q->timers[--q->timer_count];
+    q->timers[q->timer_count] = NULL;
+    if (i == q->timer_count) return;
+    if (i && opal_timer_before(last, q->timers[(i - 1) / 2])) {
+        opal_timer_promote(q, i, last);
+        return;
+    }
+    while (2 * i + 1 < q->timer_count) {
+        size_t child = 2 * i + 1;
+        if (child + 1 < q->timer_count && opal_timer_before(q->timers[child + 1], q->timers[child])) ++child;
+        if (!opal_timer_before(q->timers[child], last)) break;
+        opal_timer_place(q, i, q->timers[child]);
+        i = child;
+    }
+    opal_timer_place(q, i, last);
+}
+
+static void opal_timer_cancel(OpalAsyncQueue *q, OpalAsyncTask *task) {
+    OpalAsyncTicket token = task->registration;
+    if (!opal_async_decide(q, token, OPAL_EVENT_CANCELLED)) return;
+    opal_timer_remove(q, task);
+    if (opal_async_drain_ticket(q, token) != task) abort();
+    task->cancelled = 1;
+    opal_async_complete(q, task);
+}
+
+static void opal_timer_wake(OpalAsyncQueue *q) {
+    OpalAsyncTask *first = q->timers[0];
+    opal_timer_remove(q, first);
+    OpalAsyncTicket token = first->registration;
+    if (!opal_async_decide(q, token, OPAL_EVENT_COMPLETED)) abort();
+    if (opal_async_drain_ticket(q, token) != first) abort();
+    OpalAsyncTimer *timer = opal_async_frame(first);
+    if (timer->deadline_owner) {
+        first->state = OPAL_COMPLETE;
+        opal_deadline_fire(timer->deadline_owner);
+    } else opal_async_schedule(q, first);
+}
+
+#include "opal_async_deadline.h"
+
+static void opal_timer_poll(OpalAsyncQueue *q) {
+    if (!q->timer_count) return;
+    int64_t now = opal_queue_now(q);
+    unsigned limit = q->timer_batch ? q->timer_batch : OPAL_TIMER_BATCH;
+    for (unsigned i = 0; q->timer_count && i < limit; ++i) {
+        OpalAsyncTimer *timer = opal_async_frame(q->timers[0]);
+        if (timer->deadline > now) {
+            if (q->head) break;
+            if (q->virtual_time) q->virtual_ms = timer->deadline;
+            else if (opal_output_pending(q)) opal_output_poll(q, timer->deadline - now);
+            else if (opal_sleep_ms((int32_t)(timer->deadline - now)) != 0) abort();
+            now = opal_queue_now(q);
+            if (now < timer->deadline) break;
+        }
+        opal_timer_wake(q);
+    }
+}
+
+/* A seed can shorten a poll interval, never extend the fairness bound or
+ * reorder existing FIFO work. This uses no application RNG state. */
+static unsigned opal_next_budget(OpalAsyncQueue *q) {
+    unsigned limit = q->ready_budget ? q->ready_budget : OPAL_READY_BUDGET;
+    if (!q->replay_seed) return limit;
+    uint64_t x = q->replay_seed;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    q->replay_seed = x;
+    return 1 + (unsigned)(x % limit);
+}
+
+/* Virtual time controls deadlines, not how long an actual turn occupies
+ * the owner. Instrumentation must not affect the replay clock. */
+static int64_t opal_turn_now(void) {
+    int64_t now;
+    if (opal_monotonic_time_ms(&now)) abort();
+    return now;
+}
+
+static void opal_record_turn(OpalAsyncQueue *q, int64_t start) {
+    int64_t elapsed = opal_turn_now() - start;
+    if (elapsed > q->longest_ms) q->longest_ms = elapsed;
+    if (elapsed < q->slow_ms) return;
+    ++q->slow_turns;
+#ifdef OPAL_ASYNC_OUTPUT
+    char message[192];
+    snprintf(message, sizeof(message),
+        "async worker ran for %lld ms without suspension; split work and await yield_now() between chunks",
+        (long long)elapsed);
+    opal_async_diagnostic_string(message);
+#endif
+}
+
+static void opal_async_drain(OpalAsyncQueue *queue) {
+    OpalAsyncQueue *previous = opal_running_queue;
+    opal_running_queue = queue;
+#ifdef OPAL_ASYNC_OUTPUT
+    opal_terminal_output_barrier = opal_output_barrier;
+#endif
+    unsigned remaining = opal_next_budget(queue);
+    while (queue->head || queue->timer_count || opal_output_pending(queue)) {
+        if (!remaining || !queue->head) {
+            opal_output_poll(queue, queue->head || queue->timer_count ? 0 : -1);
+            opal_timer_poll(queue);
+            remaining = opal_next_budget(queue);
+            if (!queue->head) continue;
+        }
+        --remaining;
+        OpalAsyncTask *task = opal_async_take_ready(queue);
+        OpalAsyncTask *saved = opal_current_task;
+        opal_current_task = task;
+        int64_t start = queue->slow_ms ? opal_turn_now() : 0;
+        int32_t action = task->resume(task->frame);
+        if (queue->slow_ms) opal_record_turn(queue, start);
+        opal_current_task = saved;
+        switch (action) {
+            case OPAL_ASYNC_YIELD: opal_async_schedule(queue, task); break;
+            case OPAL_ASYNC_WAIT:
+                opal_scope_park(queue, task);
+                break;
+            case OPAL_ASYNC_OUTPUT_WAIT:
+                opal_output_park(queue, task);
+                break;
+            case OPAL_ASYNC_TIMER:
+                opal_timer_park(queue, task);
+                break;
+            case OPAL_ASYNC_CANCELLED:
+                if (task->result || task->test_failure) abort();
+                task->cancelled = 1;
+                opal_async_complete(queue, task);
+                break;
+            case OPAL_ASYNC_DONE:
+                opal_async_complete(queue, task);
+                break;
+            default: abort();
+        }
+    }
+    opal_output_finish(queue);
+    opal_running_queue = previous;
+#ifdef OPAL_ASYNC_OUTPUT
+    if (!previous) opal_terminal_output_barrier = NULL;
+#endif
+    if (queue->registrations.live) abort();
+    free(queue->registrations.slots);
+    OpalAsyncRegistry empty = {0};
+    queue->registrations = empty;
+    free(queue->timers);
+    queue->timers = NULL;
+    queue->timer_capacity = 0;
+}
+
+/* Ignore malformed or out-of-bounds ambient settings. In particular a
+ * negative or overflowing value must not disable the fairness bound. */
+static uint64_t opal_async_setting(const char *name, uint64_t fallback, uint64_t maximum) {
+    const char *text = getenv(name);
+    if (!text || !*text) return fallback;
+    uint64_t value = 0;
+    for (; *text; ++text) {
+        if (*text < '0' || *text > '9') return fallback;
+        unsigned digit = (unsigned)(*text - '0');
+        if (value > (maximum - digit) / 10) return fallback;
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+/* A fresh queue per root prevents virtual clock state crossing test cases. */
+static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
+    OpalAsyncQueue queue = {0};
+    queue.virtual_time = virtual_time;
+    queue.ready_budget = (unsigned)opal_async_setting("OPAL_ASYNC_READY_BUDGET", OPAL_READY_BUDGET, 4096);
+    queue.timer_batch = (unsigned)opal_async_setting("OPAL_ASYNC_TIMER_BATCH", OPAL_TIMER_BATCH, 4096);
+    if (virtual_time) queue.replay_seed = opal_async_setting("OPAL_ASYNC_SEED", 0, UINT64_MAX);
+#ifdef OPAL_ASYNC_DEBUG
+    queue.slow_ms = (int64_t)opal_async_setting("OPAL_ASYNC_LONG_TURN_MS", 100, INT32_MAX);
+#else
+    queue.slow_ms = (int64_t)opal_async_setting("OPAL_ASYNC_LONG_TURN_MS", 0, INT32_MAX);
+#endif
+    opal_async_schedule(&queue, root);
+    opal_async_drain(&queue);
+    if (root->state != OPAL_COMPLETE) abort();
+}
+
+void opal_async_run(OpalAsyncTask *root) { opal_async_drive(root, 0); }
+void opal_async_run_virtual(OpalAsyncTask *root) { opal_async_drive(root, 1); }
+
+/* Generated terminal paths have already drained managed slots. The caller
+ * consumes the outcome before reclaiming this raw allocation. */
+void opal_async_release(OpalAsyncTask *task) {
+    if (task->state != OPAL_COMPLETE || task->result || task->waiter) abort();
+    opal_async_free_frame(task);
+}
+
+/* Explicit cancellation consumes a started observation right. A committed
+ * independent failure is transferred, not reported as a cooperative stop.
+ * The caller still releases the detached frame after parent arbitration. */
+char *opal_async_cancel_result(OpalAsyncTask *child, int64_t error_offset) {
+    if (!opal_current_task || child->state != OPAL_COMPLETE || child->owner || child->waiter ||
+        !child->dispose_result || child->test_failure) abort();
+    if (!child->result) return NULL;
+    if (error_offset >= 0) {
+        char *error = NULL;
+        memcpy(&error, (const unsigned char *)child->result + error_offset, sizeof(error));
+        if (error) {
+            opal_async_take(child); /* Transfer any provider references with the error. */
+            return error;
+        }
+    }
+    void *packet = child->result;
+    child->result = NULL;
+    child->dispose_result(packet);
+    return NULL;
+}
+
+/* A joined child may have raced with cancellation and published a real
+ * outcome. Invoke its typed visitor while all provider pins are still live.
+ * A cooperative stop and an assertion abort have no application packet. */
+void opal_async_dispose(OpalAsyncTask *task) {
+    if (!opal_current_task || task->state != OPAL_COMPLETE || task->owner || task->waiter) abort();
+    if (task->test_failure && !opal_current_task->test_failure)
+        opal_current_task->test_failure = task->test_failure;
+    if (task->result) {
+        if (!task->dispose_result || task->cancelled || task->test_failure) abort();
+        void *packet = task->result;
+        task->result = NULL;
+        task->dispose_result(packet);
+    }
+    opal_async_release(task);
+}
+
+/* An interrupted entry has no language result, not even a void success.
+ * Its scheduler has already drained all registrations and lexical owners. */
+void opal_async_check_entry(OpalAsyncTask *task) {
+    if (!opal_async_child_cancelled(task)) return;
+    fputs("Opalescent: async entry cancelled\n", stderr);
+    OpalAsyncSuppressed *notes = task->suppressed;
+    if (notes) {
+        for (size_t i = 0; i < notes->count; ++i)
+            fprintf(stderr, "  Suppressed: %s\n", notes->names[i]);
+        if (notes->omitted) fprintf(stderr, "  %zu more suppressed\n", notes->omitted);
+    }
+    opal_async_release(task);
+    exit(EXIT_FAILURE);
+}
+
+uint64_t opal_async_test_failure(OpalAsyncTask *task) {
+    if (task->state != OPAL_COMPLETE) abort();
+    uint64_t failure = task->test_failure;
+    if (failure) opal_async_release(task);
+    return failure;
+}

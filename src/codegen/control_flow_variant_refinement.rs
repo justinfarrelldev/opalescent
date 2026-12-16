@@ -57,7 +57,12 @@ pub(super) fn variant_refinement_request(
             ..
         } => {
             let variant_type_name = variant_type_expression_name(env, variant.as_ref())?;
-            let narrowed_identifier = if let Expr::Identifier { name, .. } = value.as_ref() {
+            // Match the checker's transparent grouping even for synthesized ASTs.
+            let mut subject = value.as_ref();
+            while let Expr::Parenthesized { expr, .. } = subject {
+                subject = expr;
+            }
+            let narrowed_identifier = if let Expr::Identifier { name, .. } = subject {
                 Some(name.clone())
             } else {
                 None
@@ -133,7 +138,12 @@ pub(super) fn apply_variant_refinement<'context>(
                 let alloca = codegen_context
                     .builder
                     .build_alloca(value.get_type(), "refinement.owner")?;
-                codegen_context.builder.build_store(alloca, value)?;
+                let store = codegen_context.builder.build_store(alloca, value)?;
+                crate::codegen::suspension::ownership::publish(
+                    codegen_context,
+                    &variant_core_type,
+                    store,
+                )?;
                 alloca
             } else {
                 slot
@@ -144,7 +154,12 @@ pub(super) fn apply_variant_refinement<'context>(
                 .builder
                 .build_alloca(llvm_type, &env.next_name("refinement.payload.alloca"))?;
             let value = codegen_expression(codegen_context, env, &request.value, None)?;
-            let _store = codegen_context.builder.build_store(alloca, value)?;
+            let store = codegen_context.builder.build_store(alloca, value)?;
+            crate::codegen::suspension::ownership::publish(
+                codegen_context,
+                &variant_core_type,
+                store,
+            )?;
             alloca
         };
         env.prepare_binding_shadow(payload_binding);

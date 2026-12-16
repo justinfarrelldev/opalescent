@@ -13,8 +13,8 @@ use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::expressions_array::{
-    codegen_array_at_call, codegen_string_at_call, infer_expression_core_type,
-    materialize_owned_runtime_array_from_raw_elements,
+    codegen_array_at_call, codegen_string_at_call,
+    materialize_owned_runtime_array_from_raw_elements, receiver_type,
 };
 use crate::codegen::monomorphization::ensure_monomorphized_function_declaration;
 use crate::codegen::string_ownership::adopt_runtime_result;
@@ -84,6 +84,19 @@ pub fn emit_c_main_wrapper<'context>(
     tail::emit_c_main_wrapper(codegen_context, entry_function)
 }
 
+/// Existing `print` selects signed helpers by storage width except for
+/// uint8. Preserve that observable behavior for both console paths. Explicit
+/// `print_uint*` exports remain distinct and always format unsigned values.
+pub(super) fn integer_print(width: u32, ty: Option<&CoreType>) -> (&'static str, &'static str) {
+    match width {
+        8 if ty == Some(&CoreType::UInt8) => ("print_uint8", "u8"),
+        8 => ("print_int8", "i8"),
+        16 => ("print_int16", "i16"),
+        32 => ("print_int32", "i32"),
+        _ => ("print_int64", "i64"),
+    }
+}
+
 #[doc = "Lower a function call expression."]
 #[expect(
     clippy::too_many_lines,
@@ -127,7 +140,7 @@ pub fn codegen_call_expression<'context>(
     } = *callee
     {
         if member == "at" && args.len() == 1 {
-            match infer_expression_core_type(env, object.as_ref()) {
+            match receiver_type(codegen_context, env, object.as_ref()) {
                 Some(CoreType::String) => {
                     return codegen_string_at_call(codegen_context, env, object.as_ref(), &args[0]);
                 }
@@ -353,22 +366,14 @@ pub fn codegen_call_expression<'context>(
                             return Ok(void_value);
                         }
 
-                        let print_fn_name = match bit_width {
-                            8 if args.first().is_some_and(|arg| {
-                                crate::codegen::statements::inference::infer_core_type_from_expr(
-                                    codegen_context,
-                                    env,
-                                    arg,
-                                ) == CoreType::UInt8
-                            }) =>
-                            {
-                                "print_uint8"
-                            }
-                            8 => "print_int8",
-                            16 => "print_int16",
-                            32 => "print_int32",
-                            _ => "print_int64",
-                        };
+                        let ty = args.first().map(|arg| {
+                            crate::codegen::statements::inference::infer_core_type_from_expr(
+                                codegen_context,
+                                env,
+                                arg,
+                            )
+                        });
+                        let (print_fn_name, _) = integer_print(bit_width, ty.as_ref());
                         let print_fn = crate::codegen::functions_stdlib::declare_stdlib_function(
                             codegen_context,
                             print_fn_name,
@@ -475,6 +480,16 @@ pub fn codegen_call_expression<'context>(
                 .map_err(CodegenError::from);
         }
 
+        let diagnostic = function.get_name().to_bytes() == b"opal_async_diagnostic";
+        let function = if diagnostic || function.get_name().to_bytes() == b"opal_async_print_async"
+        {
+            let ([arg], Some(value)) = (args, first_lowered_arg) else {
+                return Err(CodegenError::new("print_async requires one argument"));
+            };
+            super::suspension::print_factory(codegen_context, env, arg, value, diagnostic)?
+        } else {
+            function
+        };
         let call_args = lowered_args;
 
         let call_result = if codegen_context.native_function_outcome(function).is_some() {
@@ -627,6 +642,7 @@ pub fn codegen_propagate_expression<'context>(
                 )?;
             }
             codegen_context.builder.position_at_end(early_return);
+            super::suspension::supervision::record(codegen_context, env, call_expr, false)?;
             let forward_error = forward_error
                 .map(|primary| {
                     attach_requested_error_cause(codegen_context, env, primary, requested_cause)

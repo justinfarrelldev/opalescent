@@ -149,27 +149,29 @@ pub fn codegen_sum_variant_constructor<'context>(
                 &constructor_field.value,
                 Some(field_type),
             )?;
-            if owns_payload
+            let owned = if owns_payload
                 && crate::codegen::binding_store::binding_requires_rc_cleanup(
                     codegen_context,
                     field_type,
-                )
-            {
+                ) {
                 own_managed_field(
                     codegen_context,
                     env,
                     field_type,
                     &constructor_field.value,
                     lowered_value,
-                )?;
-            } else if field_type == &CoreType::String {
-                retain_string_for_expr_boundary(
-                    codegen_context,
-                    env,
-                    &constructor_field.value,
-                    lowered_value,
-                )?;
-            }
+                )?
+            } else {
+                if field_type == &CoreType::String {
+                    retain_string_for_expr_boundary(
+                        codegen_context,
+                        env,
+                        &constructor_field.value,
+                        lowered_value,
+                    )?;
+                }
+                lowered_value
+            };
             let Ok(converted_index) = u64::try_from(field_index) else {
                 continue;
             };
@@ -187,9 +189,7 @@ pub fn codegen_sum_variant_constructor<'context>(
                     &env.next_name("sum.payload.field.ptr"),
                 )?
             };
-            let _store_field = codegen_context
-                .builder
-                .build_store(field_ptr, lowered_value)?;
+            let _store_field = codegen_context.builder.build_store(field_ptr, owned)?;
         }
         if owns_payload {
             env.finish_construction(codegen_context)?;

@@ -1,0 +1,26 @@
+import sleep_ms from standard.async
+
+let fallback = async f(): void errors InvalidDurationError =>
+    propagate await sleep_ms(0)
+    return void
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let make = async f(render: f(string): void): async f(): void errors InvalidDurationError errors InvalidDurationError =>
+    propagate await sleep_ms(1)
+    let later = async f(): void errors InvalidDurationError =>
+        propagate await sleep_ms(1)
+        render('blocked')
+        return void
+    return later
+
+##
+  Description: A guard expression may return either callable.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = make(display)
+    let work = guard await pending into ready else fallback
+    propagate await work()
+    return void

@@ -32,7 +32,11 @@ impl TypeChecker {
 
     /// Fetch a cloned module interface for inspection and tests.
     pub fn module_interface(&self, module_path: &str) -> Option<ModuleInterface> {
-        self.module_resolver.module_interface(module_path)
+        let mut interface = self.module_resolver.module_interface(module_path)?;
+        if module_path == self.current_module_path {
+            self.context.output.export(&mut interface);
+        }
+        Some(interface)
     }
 
     /// Register an explicit dependency edge between two modules.
@@ -449,6 +453,9 @@ impl TypeChecker {
                         item_span,
                     )?;
                     symbol_to_register.name.clone_from(&resolved_import_name);
+                    // The lexical binding is here. Its provider offset belongs
+                    // solely to the canonical module's exported interface.
+                    symbol_to_register.source_location = item_span;
                     self.validate_native_import_binding(
                         &resolved_import_name,
                         &symbol_to_register.core_type,
@@ -531,7 +538,10 @@ impl TypeChecker {
                             symbol_name.as_str(),
                             import_span,
                         )?;
-                        self.symbol_table.register(symbol);
+                        self.symbol_table.register(SymbolInfo {
+                            source_location: import_span,
+                            ..symbol
+                        });
                     }
                 }
             }
@@ -568,6 +578,14 @@ impl TypeChecker {
         for mut symbol in self.module_resolver.resolve_all_exports(source, span)? {
             let original_name = symbol.name.clone();
             symbol.name = alloc::format!("{alias_name}.{}", symbol.name);
+            symbol.source_location = span;
+            self.module_resolver.validate_named_import(
+                &self.current_module_path,
+                &symbol.name,
+                source,
+                &original_name,
+                span,
+            )?;
             if let Some(interface_ref) = interface.as_ref() {
                 if let Some(labels) = interface_ref.function_return_labels(original_name.as_str()) {
                     self.register_function_return_labels_for_symbol(

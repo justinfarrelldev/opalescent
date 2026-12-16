@@ -1,0 +1,18 @@
+import next_frame from ../src/frame_time
+
+scenario virtual frame pacing:
+    it should advance once for each valid timer:
+        async f(): void =>
+            let tick = next_frame(0, 60000)
+            let first = guard await tick into frame else -1
+            let second = guard await next_frame(first, 40) into frame else -1
+            expect first to be 1
+            expect second to be 2
+            return void
+
+    it should not advance on an invalid duration:
+        async f(): void =>
+            let current: int64 = 7
+            let after = guard await next_frame(current, -1) into frame else current
+            expect after to be 7
+            return void

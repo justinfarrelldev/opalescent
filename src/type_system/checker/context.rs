@@ -9,6 +9,12 @@ use alloc::vec::Vec;
 /// Ad-hoc context stacks pushed and popped while descending nested constructs.
 #[derive(Default)]
 pub(super) struct TypeCheckContext {
+    /// Resolved synchronous effects reachable from async execution.
+    pub(super) output: super::output_effects::Graph,
+    /// Whether the innermost callable may suspend.
+    pub(super) is_async: bool,
+    /// Symbol-resolved promise ownership facts for this activation.
+    pub(super) operations: super::operation_flow::Facts,
     /// Nesting depth of guard `else` handlers currently being type checked.
     pub(super) guard_else_depth: usize,
     /// Stack tracking the error types handled by active guard else branches.

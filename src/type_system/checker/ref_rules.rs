@@ -187,6 +187,33 @@ impl TypeChecker {
         core_type: &CoreType,
     ) -> Result<(), TypeError> {
         self.validate_native_world_parameter_mode(parameter, core_type)?;
+        if crate::type_system::async_types::is_started(core_type) {
+            return Err(super::async_effects::invalid(
+                parameter.span,
+                "a started handle cannot leave its admitting scope or be nested inside a promise; pass cold work instead",
+            ));
+        }
+        if self.context.is_async {
+            self.check_async_capture_shape(core_type, parameter.span)?;
+        }
+        if matches!(*core_type, CoreType::Function { .. })
+            || crate::type_system::async_types::outcome(core_type).is_some()
+        {
+            // A structural parameter cannot inherit a same-spelled global's labels.
+            self.context
+                .operations
+                .labels
+                .insert(parameter.span.start.offset, Vec::new());
+        }
+        if crate::type_system::async_types::outcome(core_type).is_some() {
+            if parameter.borrow_kind != BorrowKind::Owned {
+                return Err(super::async_effects::invalid(
+                    parameter.span,
+                    "promise parameters must take ownership",
+                ));
+            }
+            self.context.operations.parameter(parameter);
+        }
         match parameter.borrow_kind {
             BorrowKind::Owned => {
                 self.clear_binding_ownership(parameter.name.as_str());

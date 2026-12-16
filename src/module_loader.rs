@@ -89,6 +89,7 @@ fn is_stdlib_import_source(import_source: &str) -> bool {
             | "math"
             | "process"
             | "standard.numeric"
+            | "standard.async"
             | "standard.errors"
             | "standard.system"
             | "standard.terminal"

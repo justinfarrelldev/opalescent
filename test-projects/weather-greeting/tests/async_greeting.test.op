@@ -1,0 +1,13 @@
+import greeting_after_turn from ../src/preview
+
+scenario delayed preview:
+    it should use the hour captured at creation:
+        async f(): void =>
+            let mutable hour: int64 = 16
+            let pending = greeting_after_turn(hour)
+            hour = 17
+            let first = await pending
+            let second = await greeting_after_turn(hour)
+            expect first to be 'Good afternoon'
+            expect second to be 'Good evening'
+            return void

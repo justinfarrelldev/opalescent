@@ -1,0 +1,14 @@
+import yield_now from standard.async
+
+let doubled = async f(text: string): string =>
+    let twice = f(value: string): string =>
+        return '{value} {value}'
+    await yield_now()
+    return twice(text)
+
+scenario lexical boundaries:
+    it should not turn a synchronous nested lambda into a cold factory:
+        async f(): void =>
+            let result = await doubled('opal {42}')
+            expect result to be 'opal 42 opal 42'
+            return void

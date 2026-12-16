@@ -1,0 +1,564 @@
+//! Single-use operations are not ordinary RC shares. Record resolved ownership
+//! identities during typing, then walk the executable edges once. In particular,
+//! speculative type queries and repeated inference must never count as moves.
+#![expect(
+    clippy::pattern_type_mismatch,
+    reason = "visit borrowed expression trees without copying nodes"
+)]
+extern crate alloc;
+use super::{TypeError, async_effects::invalid};
+use crate::ast::{AstNode, BinaryOp, Expr, LambdaBody, Stmt, StringPart, UnaryOp};
+use crate::token::Span;
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    format,
+    vec::Vec,
+};
+
+/// Local to one callable: offsets index declarations, not names. The node
+/// identity for a producer distinguishes a call from its callee at the same byte.
+#[derive(Default)]
+pub(super) struct Facts {
+    /// Count possible suspension/exit points for conservative loop warnings.
+    /// A nested lambda receives fresh facts and cannot excuse its creator.
+    pub(super) progress_points: usize,
+    /// Unlike return and suspension, break only makes its own loop finite.
+    pub(super) break_seen: bool,
+    /// Promises transferred by the caller before the body begins.
+    parameters: Slots,
+    /// Eventual labels for local promises and callable aliases, by binding
+    /// identity. Labels do not contribute to structural type or ABI identity.
+    pub(super) labels: BTreeMap<usize, Vec<String>>,
+    /// Ordered reads of labeled operations. A backedge may change the
+    /// shape seen at a use which was checked against the first iteration.
+    pub(super) label_reads: Vec<(usize, Span, Vec<String>)>,
+    /// Destination and source slots for aliases introduced inside loops.
+    pub(super) label_copies: Vec<(usize, usize)>,
+    /// Individual promise-valued fields of a labeled production.
+    pub(super) destructured: BTreeSet<usize>,
+    /// Expressions yielding a cold operation.
+    pub(super) producers: BTreeSet<usize>,
+    /// Started expressions are local observation rights, never return values.
+    pub(super) started: BTreeSet<usize>,
+    /// Resolved identifier use offset to declaration offset.
+    pub(super) uses: BTreeMap<usize, usize>,
+}
+
+/// Each path has a set of outstanding obligations. The first consumption is
+/// kept for diagnostics but its position is not part of merge equivalence.
+#[derive(Clone)]
+struct Obligation {
+    /// Diagnostic name; identity is the binding's source offset.
+    name: String,
+    /// Location of the producer that created this outstanding operation.
+    created: Span,
+    /// First transfer on this path, retained for double-use diagnostics.
+    consumed: Option<Span>,
+}
+
+/// Live and consumed bindings, including shadowed outer owners.
+type Slots = BTreeMap<usize, Obligation>;
+
+/// Only the current path is mutable. A diverged branch contributes no normal
+/// continuation; explicit transfers must first validate their destination.
+#[derive(Clone)]
+struct Flow<'body> {
+    /// Shared results of name and type resolution for one callable.
+    facts: &'body Facts,
+    /// Obligations at the current evaluation point.
+    slots: Slots,
+    /// False after a jump, return, or propagating exit.
+    reachable: bool,
+    /// Header states for innermost break/continue validation.
+    loops: Vec<Slots>,
+    /// First open argument borrow in this evaluation prefix. Nested calls
+    /// inherit it; only returning from its owning call closes the borrow.
+    borrowed: Option<Span>,
+}
+
+/// Impossible source label; a join with conflicting callable metadata.
+pub(super) const AMBIGUOUS: &str = "$ambiguous";
+
+impl Facts {
+    /// Each assignment may carry a conflicting producer to the next header.
+    /// Propagate once per affected destination, including cyclic alias chains.
+    pub(super) fn close_label_copies(&mut self, first: usize) {
+        let mut copies = BTreeMap::<usize, Vec<usize>>::new();
+        for &(dest, source) in self.label_copies.iter().skip(first) {
+            copies.entry(source).or_default().push(dest);
+        }
+        let mut pending = copies
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.labels
+                    .get(id)
+                    .is_some_and(|labels| labels.first().is_some_and(|label| label == AMBIGUOUS))
+            })
+            .collect::<Vec<_>>();
+        while let Some(source) = pending.pop() {
+            if let Some(destinations) = copies.remove(&source) {
+                for dest in destinations {
+                    self.labels.insert(dest, vec![AMBIGUOUS.to_owned()]);
+                    pending.push(dest);
+                }
+            }
+        }
+    }
+
+    /// Do not let the last branch checked determine the labels at a join.
+    pub(super) fn join_labels(&mut self, other: &BTreeMap<usize, Vec<String>>) {
+        for (id, labels) in &mut self.labels {
+            if other.get(id).is_some_and(|incoming| incoming != labels) {
+                *labels = vec![AMBIGUOUS.to_owned()];
+            }
+        }
+    }
+
+    /// Unused parameters are obligations even if there are no identifier uses.
+    pub(super) fn parameter(&mut self, param: &crate::ast::Parameter) {
+        self.parameters.insert(
+            param.span.start.offset,
+            Obligation {
+                name: param.name.clone(),
+                created: param.span,
+                consumed: None,
+            },
+        );
+    }
+
+    /// Analyze the source body, not a synthesized call to the function itself.
+    pub(super) fn verify(&self, body: Body<'_>) -> Result<(), TypeError> {
+        if self.parameters.is_empty()
+            && self.destructured.is_empty()
+            && self.producers.is_empty()
+            && self.uses.is_empty()
+        {
+            return Ok(());
+        }
+        let mut flow = Flow {
+            facts: self,
+            slots: self.parameters.clone(),
+            reachable: true,
+            loops: Vec::new(),
+            borrowed: None,
+        };
+        match body {
+            Body::Statement(stmt) => flow.statement(stmt),
+            Body::Lambda(LambdaBody::Block(stmts)) => flow.block(stmts),
+            Body::Lambda(LambdaBody::Expression(expr)) => flow.return_value(expr),
+        }?;
+        if flow.reachable {
+            if let Some(slot) = flow.slots.values().find(|s| s.consumed.is_none()) {
+                return Err(unobserved(slot, slot.created));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Application declarations and function literals share the same checker.
+#[derive(Clone, Copy)]
+pub(super) enum Body<'ast> {
+    /// Top-level declaration body.
+    Statement(&'ast Stmt),
+    /// Nested lambda or expression-bodied function.
+    Lambda(&'ast LambdaBody),
+}
+
+impl Flow<'_> {
+    /// Merge obligations by identity and live state, not first-use location.
+    fn compatible(&self, expected: &Slots, span: Span, edge: &str) -> Result<(), TypeError> {
+        for (id, slot) in &self.slots {
+            let live = slot.consumed.is_none();
+            if live != expected.get(id).is_some_and(|s| s.consumed.is_none()) {
+                return Err(invalid(
+                    span,
+                    &format!(
+                        "inconsistent obligation for '{}' at {edge}; created at line {}",
+                        slot.name, slot.created.start.line
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Both statement and expression conditions execute before the branch.
+    fn conditional(
+        &mut self,
+        condition: &Expr,
+        taken: &Stmt,
+        alternate: Option<&Stmt>,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        self.expression(condition, false)?;
+        self.branch(taken, alternate, span)
+    }
+
+    /// Only normally returning paths contribute to the continuation.
+    fn branch(
+        &mut self,
+        taken: &Stmt,
+        alternate: Option<&Stmt>,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        let mut other = self.clone();
+        self.statement(taken)?;
+        if let Some(stmt) = alternate {
+            other.statement(stmt)?;
+        }
+        if !self.reachable {
+            *self = other;
+        } else if other.reachable {
+            self.compatible(&other.slots, span, "branch join")?;
+        }
+        Ok(())
+    }
+
+    /// Require observation before leaving each binding's lexical scope.
+    fn block(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
+        let outer = self.slots.keys().copied().collect::<BTreeSet<_>>();
+        for stmt in statements {
+            if !self.reachable {
+                break;
+            }
+            self.statement(stmt)?;
+        }
+        if self.reachable {
+            for (id, slot) in &self.slots {
+                if !outer.contains(id) && slot.consumed.is_none() {
+                    return Err(unobserved(slot, slot.created));
+                }
+            }
+        }
+        self.slots.retain(|id, _| outer.contains(id));
+        Ok(())
+    }
+
+    /// A repeated iteration cannot consume an outer single-use binding.
+    fn loop_body(&self, body: &Stmt) -> Result<(), TypeError> {
+        let mut repeated = self.clone();
+        repeated.loops.push(self.slots.clone());
+        repeated.statement(body)?;
+        if repeated.reachable {
+            repeated.compatible(&self.slots, body.span(), "loop backedge")?;
+        }
+        Ok(())
+    }
+
+    /// Install the operation fields only on the successful continuation.
+    fn receive(&mut self, bindings: &[crate::ast::LetBinding]) {
+        for binding in bindings {
+            let id = binding.span.start.offset;
+            if self.facts.destructured.contains(&id) {
+                self.slots.insert(
+                    id,
+                    Obligation {
+                        name: binding.name.clone(),
+                        created: binding.span,
+                        consumed: None,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Explicit and expression-bodied returns cross the same scope boundary.
+    fn return_value(&mut self, value: &Expr) -> Result<(), TypeError> {
+        if self.facts.started.contains(&value.node_id().0) {
+            return Err(invalid(
+                value.span(),
+                "a started handle cannot escape its lexical scope; await it before returning",
+            ));
+        }
+        self.expression(value, true)
+    }
+
+    /// Apply declaration, jump and return transfers in execution order.
+    fn statement(&mut self, stmt: &Stmt) -> Result<(), TypeError> {
+        match stmt {
+            Stmt::Let {
+                binding,
+                initializer: Some(expr),
+                ..
+            } => {
+                let owns = self.facts.producers.contains(&expr.node_id().0);
+                self.expression(expr, owns)?;
+                if owns {
+                    self.slots.insert(
+                        binding.span.start.offset,
+                        Obligation {
+                            name: binding.name.clone(),
+                            created: expr.span(),
+                            consumed: None,
+                        },
+                    );
+                }
+            }
+            Stmt::Let { .. } | Stmt::Comment { .. } => {}
+            Stmt::Expression { expr, .. } => self.expression(expr, false)?,
+            Stmt::LetDestructure {
+                bindings,
+                initializer,
+                ..
+            } => {
+                self.expression(initializer, false)?;
+                self.receive(bindings);
+            }
+            Stmt::Block { statements, .. } => self.block(statements)?,
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+                span,
+                ..
+            } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
+            Stmt::While {
+                condition, body, ..
+            } => {
+                let header = self.slots.clone();
+                self.expression(condition, false)?;
+                self.compatible(&header, condition.span(), "condition backedge")?;
+                self.loop_body(body)?;
+            }
+            Stmt::For { iterable, body, .. } => {
+                self.expression(iterable, false)?;
+                self.loop_body(body)?;
+            }
+            Stmt::Loop { body, .. } => self.loop_body(body)?,
+            Stmt::Return { values, span, .. } => {
+                for value in values {
+                    self.return_value(&value.value)?;
+                }
+                if let Some(slot) = self.slots.values().find(|s| s.consumed.is_none()) {
+                    return Err(unobserved(slot, *span));
+                }
+                self.reachable = false;
+            }
+            Stmt::Break { values, span, .. } | Stmt::Continue { values, span, .. } => {
+                for value in values {
+                    self.expression(&value.value, false)?;
+                }
+                if let Some(header) = self.loops.last() {
+                    self.compatible(header, *span, "loop exit or backedge")?;
+                }
+                self.reachable = false;
+            }
+            Stmt::PropagateGuardError { .. } => self.reachable = false,
+            Stmt::Guard {
+                expression,
+                success_bindings,
+                else_body,
+                span,
+                ..
+            } => {
+                self.expression(expression, false)?;
+                self.branch(else_body, None, *span)?;
+                self.receive(success_bindings);
+            }
+            Stmt::Using {
+                acquisition, body, ..
+            } => {
+                self.expression(acquisition, false)?;
+                self.statement(body)?;
+            }
+            Stmt::Assignment { target, value, .. } => {
+                self.expression(target, false)?;
+                self.expression(value, false)?;
+            }
+            Stmt::Testing { statement, .. } => self.testing_statement(statement)?,
+        }
+        Ok(())
+    }
+
+    /// Configuration is evaluated once. Only the observation participates
+    /// in the mismatch-to-retry backedge of an eventually assertion.
+    fn testing_statement(
+        &mut self,
+        statement: &crate::ast::testing::TestingStatement,
+    ) -> Result<(), TypeError> {
+        use crate::ast::testing::TestingStatement;
+        let mut operands = statement.expressions().into_iter();
+        let observation = match statement {
+            TestingStatement::Expect(expectation) if expectation.eventually_seconds.is_some() => {
+                operands.next()
+            }
+            _ => None,
+        };
+        for expr in operands {
+            self.expression(expr, false)?;
+        }
+        if let Some(actual) = observation {
+            let header = self.slots.clone();
+            self.expression(actual, false)?;
+            self.compatible(&header, actual.span(), "polling retry")?;
+        }
+        Ok(())
+    }
+
+    /// An await ends evaluation of a cold operation, but cannot split a
+    /// previous argument's open borrow. Nested calls inherit the prefix.
+    fn argument_list(&mut self, callee: &Expr, args: &[Expr]) -> Result<(), TypeError> {
+        self.expression(callee, false)?;
+        let outer = self.borrowed;
+        for arg in args {
+            self.expression(arg, true)?;
+            if matches!(arg, Expr::BorrowArgument { .. }) {
+                self.borrowed.get_or_insert(arg.span());
+            }
+        }
+        self.borrowed = outer;
+        Ok(())
+    }
+
+    /// A resolved use transfers the obligation once, independent of the
+    /// number of times type inference queried this occurrence.
+    fn transfer(&mut self, span: Span) -> Result<(), TypeError> {
+        if let Some(id) = self.facts.uses.get(&span.start.offset) {
+            let slot = self
+                .slots
+                .get_mut(id)
+                .ok_or_else(|| invalid(span, "a captured promise cannot escape its owner"))?;
+            if let Some(first) = slot.consumed {
+                return Err(invalid(
+                    span,
+                    &format!(
+                        "'{}' already consumed at line {}; created at line {}",
+                        slot.name, first.start.line, slot.created.start.line
+                    ),
+                ));
+            }
+            slot.consumed = Some(span);
+        }
+        Ok(())
+    }
+
+    /// A synchronous call may borrow only if the caller finishes evaluating
+    /// all remaining arguments without parking its frame.
+    fn require_closed_borrows(&self, span: Span) -> Result<(), TypeError> {
+        if let Some(open) = self.borrowed {
+            return Err(invalid(
+                span,
+                &format!(
+                    "borrow across suspension: argument borrowed at line {}; await the value before borrowing",
+                    open.start.line
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Visit an expression in a consuming or ordinary value position.
+    fn expression(&mut self, expr: &Expr, consume: bool) -> Result<(), TypeError> {
+        if !consume && self.facts.producers.contains(&expr.node_id().0) {
+            return Err(invalid(
+                expr.span(),
+                "unobserved promise: use await, move it to an owner, or explicitly discard it",
+            ));
+        }
+        match expr {
+            Expr::Identifier { span, .. } => self.transfer(*span)?,
+            Expr::Literal { .. } | Expr::Lambda { .. } => {}
+            Expr::Unary {
+                operator, operand, ..
+            } => {
+                let awaiting = *operator == UnaryOp::Await;
+                if awaiting {
+                    self.require_closed_borrows(expr.span())?;
+                }
+                self.expression(operand, awaiting || matches!(*operator, UnaryOp::Start(_)))?;
+            }
+            Expr::Parenthesized { expr, .. } => self.expression(expr, consume)?,
+            Expr::Call { callee, args, .. } => self.argument_list(callee, args)?,
+            Expr::Propagate { call, cause, .. } => {
+                self.expression(call, consume)?;
+                if let Some(cause) = cause {
+                    self.expression(cause, false)?;
+                }
+            }
+            Expr::Guard {
+                expr,
+                else_branch,
+                span,
+                ..
+            } => {
+                self.expression(expr, false)?;
+                self.branch(else_branch, None, *span)?;
+            }
+            Expr::Binary {
+                left,
+                right,
+                operator,
+                ..
+            } => {
+                self.expression(left, false)?;
+                let before = self.slots.clone();
+                self.expression(right, false)?;
+                if matches!(operator, BinaryOp::And | BinaryOp::Or) {
+                    self.compatible(&before, right.span(), "short circuit")?;
+                }
+            }
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                span,
+                ..
+            } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
+            Expr::Loop { body, .. } => self.loop_body(body)?,
+            Expr::Array { elements, .. } => {
+                for item in elements {
+                    self.expression(item, false)?;
+                }
+            }
+            Expr::Index { object, index, .. }
+            | Expr::Refinement {
+                value: object,
+                variant: index,
+                ..
+            } => {
+                self.expression(object, false)?;
+                self.expression(index, false)?;
+            }
+            Expr::Constructor { callee, fields, .. }
+            | Expr::RecordUpdate {
+                receiver: callee,
+                fields,
+                ..
+            } => {
+                self.expression(callee, false)?;
+                for field in fields {
+                    self.expression(&field.value, false)?;
+                }
+            }
+            Expr::StringInterpolation { parts, .. } => {
+                for part in parts {
+                    if let StringPart::Expression(value) = part {
+                        self.expression(value, false)?;
+                    }
+                }
+            }
+            Expr::Cast { expr, .. }
+            | Expr::Constrain { value: expr, .. }
+            | Expr::Member { object: expr, .. }
+            | Expr::BorrowArgument { target: expr, .. }
+            | Expr::TypeOf { expr, .. } => self.expression(expr, false)?,
+            Expr::Match { .. } => {
+                return Err(invalid(expr.span(), "unsupported operation control flow"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Point at both the invalid exit and the outstanding producer.
+fn unobserved(slot: &Obligation, span: Span) -> TypeError {
+    invalid(
+        span,
+        &format!(
+            "unobserved promise '{}' created at line {}; await or transfer it before leaving this scope",
+            slot.name, slot.created.start.line
+        ),
+    )
+}

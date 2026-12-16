@@ -1,0 +1,16 @@
+import type ArrayResult from ./holder.types
+import yield_now from standard.async
+import exit_process from process
+
+##
+  Description: A refined payload remains an owner across an async turn.
+##
+entry main = async f(): void =>
+    let items: int64[] = [1, 2]
+    let result: ArrayResult = new ArrayResult.Present:
+        items: items
+    if result is ArrayResult.Present into present:
+        await yield_now()
+        if present.items.length is not 2:
+            exit_process(1)
+    return void

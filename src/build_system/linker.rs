@@ -222,7 +222,7 @@ impl LinkerCommand {
         }
 
         if self.target.platform == Platform::Linux && self.runtime.is_some() {
-            cmd.arg("-ldl");
+            cmd.arg("-pthread").arg("-ldl");
         }
         cmd
     }

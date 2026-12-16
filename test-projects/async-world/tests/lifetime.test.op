@@ -1,0 +1,36 @@
+import delayed from ../src/value
+
+world Attempt:
+    setup: f(): string =>
+        return 'created {1}'
+
+    cleanup: f(ref state: string): void =>
+        expect state to be 'created 1 prepared finished'
+        return void
+
+scenario lifecycle around suspension:
+    activate worlds: Attempt
+
+    before each test:
+        f(mutable ref attempt: Attempt): void =>
+            expect attempt.state to be 'created 1'
+            attempt.state = '{attempt.state} prepared'
+            return void
+
+    after each test:
+        f(mutable ref attempt: Attempt): void =>
+            expect attempt.state to be 'created 1 prepared'
+            attempt.state = '{attempt.state} finished'
+            return void
+
+    it should finish after child completion:
+        async f(): void =>
+            let reply = await delayed('first {1}')
+            expect reply to be 'first 1'
+            return void
+
+    it should start with a separate attempt:
+        async f(): void =>
+            let reply = await delayed('next {2}')
+            expect reply to be 'next 2'
+            return void

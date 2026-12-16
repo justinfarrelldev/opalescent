@@ -28,6 +28,18 @@ pub enum Type {
         span: Span,
     },
 
+    /// Operation with success and deferred error types.
+    Promise {
+        /// Scope-bound started handle rather than movable cold computation.
+        started: bool,
+        /// Single success type, including `void`.
+        success: Box<Type>,
+        /// Checked errors of observing this operation, not constructing it.
+        errors: Vec<Type>,
+        /// Whole annotation, including the closing angle bracket.
+        span: Span,
+    },
+
     /// Array types (T[])
     Array {
         /// Type of elements in the array
@@ -38,6 +50,8 @@ pub enum Type {
 
     /// Function types (f(int32, string): boolean)
     Function {
+        /// A cold-call effect, independent of the eventual return type.
+        is_async: bool,
         /// Parameter types of the function
         parameters: alloc::vec::Vec<Type>,
         /// Return types of the function in declaration order.
@@ -63,6 +77,7 @@ impl Type {
         match *self {
             Self::Basic { span, .. }
             | Self::Generic { span, .. }
+            | Self::Promise { span, .. }
             | Self::Array { span, .. }
             | Self::Function { span, .. } => span,
         }
@@ -87,6 +102,31 @@ impl Type {
     pub fn to_signature_string(&self) -> String {
         match self {
             Self::Basic { name: name_ref, .. } => name_ref.clone(),
+            Self::Promise {
+                started,
+                success,
+                errors,
+                ..
+            } => {
+                let kind = if *started {
+                    "StartedPromise"
+                } else {
+                    "Promise"
+                };
+                let mut result = format!("{kind}<{}", success.to_signature_string());
+                if !errors.is_empty() {
+                    result.push_str(" errors ");
+                    result.push_str(
+                        &errors
+                            .iter()
+                            .map(Self::to_signature_string)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                }
+                result.push('>');
+                result
+            }
             Self::Generic {
                 name: name_ref,
                 type_args: type_args_ref,
@@ -116,12 +156,13 @@ impl Type {
                 result
             }
             Self::Function {
+                is_async,
                 parameters: parameters_ref,
                 return_types: return_types_ref,
                 errors: errors_ref,
                 ..
             } => {
-                let mut result = String::from("f(");
+                let mut result = String::from(if *is_async { "async f(" } else { "f(" });
                 for (index, param_type) in parameters_ref.iter().enumerate() {
                     if index > 0 {
                         result.push_str(", ");

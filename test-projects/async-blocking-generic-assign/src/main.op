@@ -1,0 +1,19 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let silent = f(text: string): void =>
+    return void
+
+let choose = f<T>(first: T, second: T): T =>
+    let mutable selected = first
+    selected = second
+    return selected
+
+##
+  Description: Assignments must replace the symbolic callable.
+##
+entry main = async f(): void =>
+    let render = choose(silent, display)
+    render('blocked')
+    return void

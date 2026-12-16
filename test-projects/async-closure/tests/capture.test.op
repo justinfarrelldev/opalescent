@@ -1,0 +1,15 @@
+import make_render from ../src/main
+
+scenario cold closure captures:
+    it should keep the array and string after the creator returns:
+        async f(): void =>
+            let render = make_render('value {42}')
+            let result = await render('native')
+            expect result to be 'value 42 kept value 42 native'
+            return void
+
+    it should invoke a temporary returned closure directly:
+        async f(): void =>
+            let result = await make_render('prefix')('direct')
+            expect result to be 'prefix kept prefix direct'
+            return void

@@ -1,0 +1,26 @@
+import yield_now from standard.async
+import exit_process from process
+
+let identity = async f<T>(value: T): T =>
+    await yield_now()
+    return value
+
+let receive = async f<T>(pending: Promise<T>): T =>
+    return await pending
+
+let invoke = async f<T>(make: async f(): T): T =>
+    return await make()
+
+let produce = async f(): string =>
+    await yield_now()
+    return 'called {42}'
+
+##
+  Description: Infer managed types solely from continuation and callable positions.
+##
+entry main = async f(): void =>
+    let saved = await receive(identity('saved {42}'))
+    let result = await invoke(produce)
+    if saved is not 'saved 42' or result is not 'called 42':
+        exit_process(2)
+    return void

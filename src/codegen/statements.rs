@@ -49,9 +49,7 @@ mod runtime_type_info;
 #[path = "statements/using_cleanup.rs"]
 #[doc = "Using statement scope-cleanup lowering helpers."]
 mod using_cleanup;
-use self::inference::{
-    ast_type_to_core_type_for_let, infer_call_return_types, infer_core_type_from_expr,
-};
+use self::inference::{ast_type_to_core_type_for_let, infer_core_type_from_expr};
 pub(super) use self::runtime_type_info::infer_guard_success_core_type;
 use self::runtime_type_info::{known_guard_success_type, known_runtime_return_type};
 use self::using_cleanup::{codegen_using_statement, mark_success, mark_transfer, prepare_flag};
@@ -364,38 +362,12 @@ fn codegen_let_destructure_statement<'context>(
         return Ok(());
     }
 
-    let (callee, args) = match *initializer {
-        Expr::Call {
-            ref callee,
-            ref args,
-            ..
-        } => (callee.as_ref(), args.as_slice()),
-        Expr::Propagate { ref call, .. } => {
-            let Expr::Call {
-                ref callee,
-                ref args,
-                ..
-            } = *call.as_ref()
-            else {
-                return Err(CodegenError::new(String::from(
-                    "destructuring let propagate initializer must wrap a fallible call",
-                )));
-            };
-            (callee.as_ref(), args.as_slice())
-        }
-        _ => {
-            return Err(CodegenError::new(String::from(
-                "destructuring let currently requires loop expression, propagate call, or multi-return call initializer",
-            )));
-        }
+    let producer = match initializer {
+        Expr::Propagate { call, .. } => call.as_ref(),
+        other => other,
     };
-
-    let mut return_types =
-        infer_call_return_types(codegen_context, env, callee, args).ok_or_else(|| {
-            CodegenError::new(String::from(
-                "could not infer destructured call return types",
-            ))
-        })?;
+    let mut return_types = inference::producer_types(codegen_context, env, producer)
+        .ok_or_else(|| CodegenError::new("could not infer destructured result types"))?;
     if matches!(*initializer, Expr::Propagate { .. }) && return_types.len() == bindings.len() + 1 {
         let _trailing_error_type = return_types.pop();
     }
@@ -563,10 +535,14 @@ fn store_break_values_into_slots<'context>(
             &value.value,
             Some(&ty),
         )?;
-        results.push((slot, result));
+        results.push((slot, result, ty));
     }
-    for (slot, result) in results {
-        let _store = codegen_context.builder.build_store(slot, result)?;
+    // The destination slots belong to the enclosing scope only after the
+    // entire operand prefix has succeeded. Every break must publish the same
+    // identities before joining the continuation after the loop.
+    for (slot, result, ty) in results {
+        let store = codegen_context.builder.build_store(slot, result)?;
+        super::suspension::ownership::publish(codegen_context, &ty, store)?;
     }
     env.finish_construction(codegen_context)
 }
@@ -920,16 +896,8 @@ fn codegen_guard_statement<'context>(
                 let mut success_slots = Vec::new();
                 let mut success_slot_types = Vec::new();
                 if uses_multi_bindings {
-                    let (callee, args) = match expression {
-                        Expr::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
-                        _ => {
-                            return Err(CodegenError::new(String::from(
-                                "guard destructuring currently requires a fallible call expression",
-                            )));
-                        }
-                    };
                     let mut return_types =
-                        infer_call_return_types(codegen_context, env, callee, args).ok_or_else(
+                        inference::producer_types(codegen_context, env, expression).ok_or_else(
                             || {
                                 CodegenError::new(String::from(
                                     "could not infer guard destructured call return types",
@@ -1024,17 +992,23 @@ fn codegen_guard_statement<'context>(
                                 env.next_name("guard.ok.multi").as_str(),
                             )?
                             .as_basic_value_enum();
-                        let _store_ok = codegen_context
+                        let store = codegen_context
                             .builder
                             .build_store(*success_slot, success_value)?;
+                        super::suspension::ownership::publish(
+                            codegen_context,
+                            &success_slot_types[index],
+                            store,
+                        )?;
                     }
                 } else if let Some((success_slot, normalized_success_value, ref ty)) =
                     success_alloca
                 {
                     if success_binding.is_some() {
-                        let _store_ok = codegen_context
+                        let store = codegen_context
                             .builder
                             .build_store(success_slot, normalized_success_value)?;
+                        super::suspension::ownership::publish(codegen_context, ty, store)?;
                     } else {
                         super::binding_store::release_binding_value_if_needed(
                             codegen_context,
@@ -1059,9 +1033,10 @@ fn codegen_guard_statement<'context>(
                 let error_alloca = codegen_context
                     .builder
                     .build_alloca(error_value.get_type(), error_binding)?;
-                let _store_err = codegen_context
+                let store = codegen_context
                     .builder
                     .build_store(error_alloca, error_value)?;
+                super::suspension::ownership::publish(codegen_context, &CoreType::String, store)?;
                 env.prepare_binding_shadow(error_binding);
                 env.variables.insert(
                     error_binding.to_owned(),
@@ -1157,7 +1132,8 @@ fn codegen_guard_statement<'context>(
         let alloca = codegen_context
             .builder
             .build_alloca(value.get_type(), success_name)?;
-        let _store_instruction = codegen_context.builder.build_store(alloca, value)?;
+        let store = codegen_context.builder.build_store(alloca, value)?;
+        super::suspension::ownership::publish(codegen_context, &inferred_type, store)?;
 
         env.prepare_binding_shadow(success_name);
         env.variables.insert(

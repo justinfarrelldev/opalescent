@@ -1,0 +1,10 @@
+import yield_now from standard.async
+
+##
+  Description: Only cold work may be submitted.
+##
+entry main = async f(): void =>
+    let running = start yield_now()
+    let again = start running
+    await again
+    return void

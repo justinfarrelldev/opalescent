@@ -315,18 +315,10 @@ fn push_multiline_items(lines: &mut Vec<String>, items: &[String], item_indent: 
 pub(super) fn print_type(ty: &Type) -> String {
     match *ty {
         Type::Basic { ref name, .. } => name.clone(),
+        Type::Promise { .. } | Type::Function { .. } => ty.to_signature_string(),
         Type::Array {
             ref element_type, ..
         } => format!("{}[]", print_type(element_type)),
-        Type::Function {
-            ref parameters,
-            ref return_types,
-            ..
-        } => {
-            let param_strs: Vec<String> = parameters.iter().map(print_type).collect();
-            let ret_strs: Vec<String> = return_types.iter().map(print_type).collect();
-            format!("f({}): {}", param_strs.join(", "), ret_strs.join(", "))
-        }
         Type::Generic {
             ref name,
             ref type_args,
@@ -455,6 +447,8 @@ pub(super) const fn print_unary_op(op: &UnaryOp) -> &'static str {
         UnaryOp::Plus => "+",
         UnaryOp::Not => "not",
         UnaryOp::BitNot => "bnot",
+        UnaryOp::Await => "await",
+        UnaryOp::Start(policy) => policy.prefix(),
     }
 }
 

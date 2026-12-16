@@ -9,7 +9,7 @@ use crate::ast::{
 use crate::codegen::context::CodegenContext;
 use crate::codegen::expressions::CodegenEnv;
 use crate::codegen::functions::{
-    codegen_function_declaration, codegen_import_declaration, codegen_top_level_value_declaration,
+    codegen_import_declaration, codegen_top_level_value_declaration, emit_checked_function,
 };
 use crate::error::LexError;
 use crate::lexer::Lexer;
@@ -601,6 +601,8 @@ pub fn collect_imported_symbol_signatures(
 /// Types and passing modes captured from imported module interfaces.
 #[derive(Clone, Default)]
 pub struct ImportedSymbolSignatures {
+    /// Shared by all provider objects in this build only.
+    pub cold_requests: crate::codegen::cold_templates::Requests,
     /// Core types keyed by the name visible at the call site.
     pub types: BTreeMap<String, CoreType>,
     /// Passing modes keyed by the same visible name, including import aliases.
@@ -661,6 +663,25 @@ pub(super) fn excludes_weak_construction(program: &Program) -> bool {
         })
 }
 
+/// A callable may expose a record without the caller importing the type.
+/// Retain both names so allocation and drop agree across module boundaries.
+fn include_managed_aliases(managed: &mut BTreeSet<String>, env: &CodegenEnv<'_>) {
+    for (alias, canonical) in &env.adt_layout_aliases {
+        if canonical.contains("::")
+            && !canonical.starts_with("standard")
+            && (env.adt_field_layouts.contains_key(canonical)
+                || env.adt_variant_discriminants.keys().any(|variant| {
+                    variant
+                        .rsplit_once('.')
+                        .is_some_and(|(family, _)| family == canonical)
+                }))
+        {
+            managed.insert(alias.clone());
+            managed.insert(canonical.clone());
+        }
+    }
+}
+
 /// Compiles a type-checked program into an LLVM module.
 #[expect(
     clippy::too_many_arguments,
@@ -683,24 +704,6 @@ pub fn compile_checked_program_to_module<'context>(
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
     codegen_context.weak_free = imported_signatures.weak_free;
     let mut env = CodegenEnv::new(true);
-    // A source callable may expose a record without an explicit type import
-    // in its caller. Resolve transitive aliases against the same manifests.
-    let mut managed = imported_signatures.managed_nominals;
-    for (alias, canonical) in adt_layout_aliases {
-        if canonical.contains("::")
-            && !canonical.starts_with("standard")
-            && (adt_field_layouts.contains_key(canonical)
-                || adt_variant_discriminants.keys().any(|variant| {
-                    variant
-                        .rsplit_once('.')
-                        .is_some_and(|(family, _)| family == canonical)
-                }))
-        {
-            managed.insert(alias.clone());
-            managed.insert(canonical.clone());
-        }
-    }
-    codegen_context.set_managed_nominals(managed);
     env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;
     env.source_borrow_modes = imported_signatures.borrow_modes;
@@ -710,6 +713,11 @@ pub fn compile_checked_program_to_module<'context>(
     env.adt_field_layouts = adt_field_layouts.clone();
     env.adt_layout_aliases = adt_layout_aliases.clone();
     env.adt_variant_discriminants = adt_variant_discriminants.clone();
+    let mut managed = imported_signatures.managed_nominals;
+    include_managed_aliases(&mut managed, &env);
+    codegen_context.set_managed_nominals(managed);
+    codegen_context.cold_requests = imported_signatures.cold_requests;
+    crate::codegen::cold_templates::bind_imports(&mut codegen_context, &env, program);
 
     for declaration in &program.declarations {
         match *declaration {
@@ -717,7 +725,12 @@ pub fn compile_checked_program_to_module<'context>(
                 codegen_import_declaration(&codegen_context, &mut env, declaration)?;
             }
             Decl::Function { .. } => {
-                codegen_function_declaration(&codegen_context, &mut env, declaration)?;
+                emit_checked_function(
+                    &mut codegen_context,
+                    &mut env,
+                    declaration,
+                    module_symbol_signatures,
+                )?;
             }
             Decl::Let {
                 ref binding,
@@ -729,6 +742,7 @@ pub fn compile_checked_program_to_module<'context>(
                         ref return_types,
                         ref error_types,
                         ref body,
+                        ref metadata,
                         ..
                     },
                 ref visibility,
@@ -751,10 +765,15 @@ pub fn compile_checked_program_to_module<'context>(
                     doc_comment: doc_comment.clone(),
                     span,
                     id: NodeId(0),
-                    metadata: crate::ast::HotReloadMetadata::for_function(),
+                    metadata: metadata.as_ref().clone(),
                 };
 
-                codegen_function_declaration(&codegen_context, &mut env, &lowered_declaration)?;
+                emit_checked_function(
+                    &mut codegen_context,
+                    &mut env,
+                    &lowered_declaration,
+                    module_symbol_signatures,
+                )?;
             }
             Decl::Let {
                 ref binding,
@@ -780,5 +799,6 @@ pub fn compile_checked_program_to_module<'context>(
         }
     }
 
+    codegen_context.cold_requests.emit(&codegen_context, &env)?;
     Ok(codegen_context.module)
 }

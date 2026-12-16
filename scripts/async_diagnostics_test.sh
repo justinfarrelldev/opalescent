@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Exercise project resolution rather than a single-file `check`. An error
+# from parsing, linking or codegen is not evidence of an effect diagnostic.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+reject() {
+    local case=$1 mode=$2
+    shift 2
+    mkdir "$tmp/$case"
+    cd "$tmp/$case"
+    cp "$root/test-projects/async-$case/opal.toml" .
+    mkdir src
+    if [[ -d $root/test-projects/async-$case/src ]]; then cp -r "$root/test-projects/async-$case/src/." src; fi
+    if [[ $mode == test ]]; then cp -r "$root/test-projects/async-$case/tests" .; fi
+    local status=0
+    timeout 20 "$compiler" "$mode" >actual 2>&1 || status=$?
+    if ((status != 1 && status != 2)); then
+        echo "async-$case unexpected exit $status" >&2; head -24 actual >&2; exit 1
+    fi
+    local output
+    output=$(<actual)
+    for expected in "$@"; do
+        [[ $output == *"$expected"* ]] || { printf 'async-%s: missing %s\n%s\n' "$case" "$expected" "$output" >&2; exit 1; }
+    done
+    echo "async-$case: expected diagnostic"
+}
+reject double-await build "'pending' already consumed at line 8; created at line 7"
+reject blocking-transitive build 'display -> print' 'print_async'
+reject blocking-offset build 'render -> display -> print' 'print_async'
+reject blocking-process build 'current_working_directory_sync' 'outside the scheduler'
+reject blocking-generic-assign build 'display -> print' 'print_async'
+reject blocking-for build 'display -> print' 'print_async'
+reject label-iteration build 'ambiguous awaited result labels'
+reject label-continue build 'ambiguous awaited result labels'
+reject poll-move test 'polling retry'
+reject cancel-moved build 'must be directly awaited'
+reject cancel-error build 'InvalidDurationError' 'guard' 'propagate'
+reject discard-running build 'requires a cold promise' 'cancel_operation'
+reject start-policy build 'requires a policy' 'start independent' 'start propagate'
+reject start-uncovered build 'outside a function that declares errors'
+reject start-twice build 'already started handle'
+reject start-escape build 'cannot escape its lexical scope'
+reject start-expression build 'cannot escape its lexical scope'
+reject start-nested build 'cannot leave its admitting scope'
+reject start-capture build 'captured promise cannot escape'
+reject start-branch build 'inconsistent obligation'
+reject blocking-projected build 'display -> print' 'print_async'
+reject blocking-return-arg build 'display -> print' 'print_async'
+reject blocking-destructure build 'pair -> display -> print' 'print_async'
+reject blocking-generic build 'identity -> display -> print' 'print_async'
+reject blocking-files build 'load -> read_text_sync' 'outside the scheduler'
+reject label-guard build 'ambiguous awaited result labels'
+reject blocking-output build 'main -> render -> display -> println' 'println_async'
+reject blocking-import build 'main -> render -> display -> print' 'print_async'
+reject blocking-callback build 'main -> forward -> display -> print' 'print_async'
+reject blocking-callback-import build 'main -> forward -> call_render -> display -> print' 'print_async'
+reject blocking-prelude build 'main -> forward -> print' 'print_async'
+reject guarded-discard build 'unobserved promise'
+reject generic-copy build 'single-use promise requires an explicit Promise parameter'
+reject blocking-local build 'main -> render -> print' 'print_async'
+reject nested-generic build 'single-use promise'
+reject label-loop build 'ambiguous awaited result labels'
+reject blocking-concrete build 'dispatch -> apply -> display -> print' 'print_async'
+reject blocking-guard-expression build 'later -> display -> print' 'print_async'
+reject blocking-transferred build 'later -> display -> print' 'print_async'
+reject blocking-input build 'take_input' 'outside the scheduler'
+reject generic-provider build 'aggregate cannot own a synchronous callback provider'
+reject blocking-chain build 'make -> print' 'print_async'
+reject blocking-guarded build 'later -> display -> print' 'print_async'
+reject blocking-observed build 'later -> display -> print' 'print_async'
+reject blocking-higher-import build 'dispatch -> apply -> display -> print' 'print_async'
+reject nested-callback build 'aggregate cannot own a synchronous callback provider'
+reject label-formal build 'ambiguous awaited result labels'
+reject recover-void build "expected 'int64'"
+reject blocking-nested-return build 'make -> later -> display -> print' 'print_async'
+reject blocking-expression build 'identity -> display -> print' 'print_async'
+reject factory-map build 'single-use promise'
+reject blocking-predicate build 'noisy -> print' 'print_async'
+reject blocking-returned-import build 'make -> later -> display -> print' 'print_async'
+reject blocking-returned build 'later -> display -> print' 'print_async'
+reject blocking-backedge build 'main -> forward -> display -> print' 'print_async'
+reject blocking-map build 'display -> print' 'print_async'
+reject blocking-unsigned build 'print_async(uint16_to_string(high))'
+reject native-import-blocking test 'render -> print' 'print_async'
+reject label-reassign build "expected label 'left'"
+reject blocking-size build 'print_int64' 'propagate await print_async(42)'
+reject blocking-session build 'terminal_session_open_sync' 'outside the scheduler'
+reject blocking-capture build 'main -> forward -> invoke -> display -> print' 'print_async'
+reject blocking-reassign build 'main -> forward -> display -> print' 'print_async'
+reject blocking-cold build 'main -> forward -> display -> print' 'print_async'
+reject blocking-cold-import build 'main -> forward -> call_render -> display -> print' 'print_async'
+reject native-blocking test 'identity -> render -> print' 'print_async'
+reject compare-operation build 'unobserved promise'
+reject world-borrow test 'async parameters must be owned'
+reject native-abort test 'assertion_failed:' "actual='saved 42', expected string='deliberately wrong'" '1 failed'

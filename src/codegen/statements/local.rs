@@ -5,7 +5,7 @@ use super::codegen_let_destructure_statement;
 use super::inference::{infer_core_type_from_expr, lower_let_annotation};
 use crate::ast::{Expr, LetBinding};
 use crate::codegen::adts::product_field_indices_from_constructor;
-use crate::codegen::binding_store::{initialize_binding_value, value_expr_is_borrowed};
+use crate::codegen::binding_store::{Ownership, initialize_binding_value, result_ownership};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
@@ -41,6 +41,16 @@ pub(super) fn codegen_let_statement<'context>(
         (None, Some(expr)) => infer_core_type_from_expr(codegen, env, expr),
         (None, None) => CoreType::Unit,
     };
+    // A typed callback is a code pointer or closure, not a way to coerce
+    // a scalar into either representation. Validate even for direct IR users
+    // which bypass the source checker.
+    if matches!(declared_type, CoreType::Function { .. })
+        && initializer.is_some_and(|expr| matches!(*expr, Expr::Literal { .. }))
+    {
+        return Err(CodegenError::new(
+            "unsupported type annotation in let binding: a literal cannot initialize a callable",
+        ));
+    }
     let lowered = initializer
         .map(|expr| codegen_initializer(codegen, env, expr, &declared_type, reuse_sources, None))
         .transpose()?;
@@ -51,7 +61,9 @@ pub(super) fn codegen_let_statement<'context>(
     let alloca = codegen
         .builder
         .build_alloca(llvm_type, binding.name.as_str())?;
-    let mut retain = initializer.is_some_and(|expression| value_expr_is_borrowed(env, expression));
+    let mut retain = initializer.is_some_and(|expr| {
+        result_ownership(codegen, env, expr, &declared_type) == Ownership::Borrowed
+    });
     // Even an immutable alias can be rebound through a mutable ref. A later
     // observer must still see the original lexical owner in that case.
     if let Some(&Expr::Identifier { ref name, .. }) =

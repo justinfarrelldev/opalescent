@@ -1,0 +1,14 @@
+import yield_now from standard.async
+
+let forward = async f(): void =>
+    return await yield_now()
+
+let named = async f(): void =>
+    let child = forward()
+    return await child
+
+##
+  Description: Void forwarding has no physical result packet.
+##
+entry main = async f(): void =>
+    return await named()

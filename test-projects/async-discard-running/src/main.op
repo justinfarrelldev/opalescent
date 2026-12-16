@@ -1,0 +1,9 @@
+import discard_promise, yield_now from standard.async
+
+##
+  Description: A started observation right requires an actual join.
+##
+entry main = async f(): void =>
+    let job = start yield_now()
+    discard_promise(job)
+    return void

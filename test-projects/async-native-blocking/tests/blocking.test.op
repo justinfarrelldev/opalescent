@@ -1,0 +1,12 @@
+let render = f(): void =>
+    print('blocking')
+    return void
+
+let identity = f(callback: f(): void): f(): void => callback
+let invoke = identity(render)
+
+scenario native scheduler effects:
+    it should diagnose synchronous helpers in a native async case:
+        async f(): void =>
+            invoke()
+            return void

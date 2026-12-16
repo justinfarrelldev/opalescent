@@ -80,6 +80,23 @@ enum {
 
 static int OPAL_TERMINAL_STATE = OPAL_TERMINAL_FREE;
 static uint64_t OPAL_TERMINAL_LEASE_EPOCH = 0;
+/* A diagnostics generation changes on every transition, including pause
+ * and resume. Unlike a lease epoch it is not a user-visible capability. */
+static uint64_t opal_terminal_generation;
+static int (*opal_terminal_output_barrier)(void);
+
+static int opal_terminal_transition(int state) {
+  if (state == OPAL_TERMINAL_STATE) return 1;
+  if (opal_terminal_output_barrier && !opal_terminal_output_barrier()) return 0;
+  if (opal_terminal_generation == UINT64_MAX) abort();
+  ++opal_terminal_generation;
+  if (state == OPAL_TERMINAL_OPENING) {
+    if (OPAL_TERMINAL_LEASE_EPOCH == UINT64_MAX) abort();
+    ++OPAL_TERMINAL_LEASE_EPOCH;
+  }
+  OPAL_TERMINAL_STATE = state;
+  return 1;
+}
 static const char *OPAL_STDOUT_WRITE_FAILURE_ERROR = "WriteFailureError";
 static const char *OPAL_STDOUT_FLUSH_FAILURE_ERROR = "FlushFailureError";
 static const char *OPAL_STDOUT_SINK_CLOSED_ERROR = "SinkClosedError";
@@ -97,6 +114,8 @@ static const char *OPAL_INVALID_DURATION_ERROR = "InvalidDurationError";
 static const char *OPAL_INVALID_FRAME_RATE_ERROR = "InvalidFrameRateError";
 static const char *OPAL_TERMINAL_OPEN_FAILURE_ERROR =
     "TerminalSessionOpenError: HostOpenFailed";
+static const char *OPAL_TERMINAL_BUSY_RESTORE_ERROR =
+    "TerminalSessionRestoreError: RecoveryInProgress";
 static const char *OPAL_TERMINAL_SESSION_CLOSED_ERROR =
     "TerminalSessionStateError: SessionClosed";
 
@@ -385,28 +404,24 @@ static FsBooleanResult stdout_boolean_success(int8_t value) {
 
 #ifdef OPAL_ENABLE_INTERNAL_TESTING
 void opal_terminal_test_reset(void) {
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_FREE;
+  opal_terminal_transition(OPAL_TERMINAL_FREE);
   OPAL_TERMINAL_LEASE_EPOCH = 0;
 }
 
-void opal_terminal_test_set_state(int state) { OPAL_TERMINAL_STATE = state; }
+void opal_terminal_test_set_state(int state) { opal_terminal_transition(state); }
 
 int opal_terminal_test_reserve_opening(void) {
-  uint64_t next_epoch = 0;
   if (OPAL_TERMINAL_STATE != OPAL_TERMINAL_FREE) {
     return 0;
   }
   if (OPAL_TERMINAL_LEASE_EPOCH == UINT64_MAX) {
     return 0;
   }
-  next_epoch = OPAL_TERMINAL_LEASE_EPOCH + 1;
-  OPAL_TERMINAL_LEASE_EPOCH = next_epoch;
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_OPENING;
-  return 1;
+  return opal_terminal_transition(OPAL_TERMINAL_OPENING);
 }
 
 void opal_terminal_test_return_free(void) {
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_FREE;
+  opal_terminal_transition(OPAL_TERMINAL_FREE);
 }
 #endif
 
@@ -648,7 +663,18 @@ static size_t diagnostic_sanitize(const char *value, char *output) {
       width = 4U;
     }
 
-    if (diagnostic_scalar_is_hazardous(code)) {
+    /* Consume one malformed byte at a time. This keeps the original bytes
+     * visible and never copies an overlong sequence, surrogate or out-of-range
+     * scalar into the display packet. */
+    int malformed = (width == 1U && code >= 0x80U) ||
+                    (width == 3U && code < 0x800U) ||
+                    (width == 4U && code < 0x10000U) ||
+                    (code >= 0xD800U && code <= 0xDFFFU) || code > 0x10FFFFU;
+    if (malformed) {
+      width = 1U;
+      code = input[input_offset];
+    }
+    if (malformed || diagnostic_scalar_is_hazardous(code)) {
       size_t escaped_length = code <= 0xFFU ? 4U : 10U;
       if (output_offset + escaped_length + marker_length >=
           OPAL_DIAGNOSTIC_BUFFER_CAP) {
@@ -1517,11 +1543,17 @@ FsHandleResult terminal_session_open_sync(void *options) {
   }
   session->fake_backend = opal_terminal_fake_backend_enabled();
   session->next_event_id = 1u;
-  if (!session->fake_backend && !opal_terminal_enable_raw_mode(session)) {
+  if (OPAL_TERMINAL_STATE != OPAL_TERMINAL_FREE || !opal_terminal_transition(OPAL_TERMINAL_OPENING)) {
     free(session);
     return stdout_handle_error(OPAL_TERMINAL_OPEN_FAILURE_ERROR);
   }
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_ACTIVE;
+  if (!session->fake_backend && !opal_terminal_enable_raw_mode(session)) {
+    /* Failure does not resurrect a lease from before Opening. */
+    opal_terminal_transition(OPAL_TERMINAL_FREE);
+    free(session);
+    return stdout_handle_error(OPAL_TERMINAL_OPEN_FAILURE_ERROR);
+  }
+  opal_terminal_transition(OPAL_TERMINAL_ACTIVE);
   return stdout_handle_success(session);
 }
 
@@ -1743,6 +1775,8 @@ FsHandleResult terminal_session_pause_sync(void *opaque_session) {
   if (session == NULL || session->closed) {
     return stdout_handle_error(OPAL_TERMINAL_SESSION_CLOSED_ERROR);
   }
+  if (opal_terminal_output_barrier && !opal_terminal_output_barrier())
+    return stdout_handle_error(OPAL_TERMINAL_BUSY_RESTORE_ERROR);
   events = (OpalTerminalEventCollection *)calloc(1u, sizeof(OpalTerminalEventCollection));
   if (events == NULL) return stdout_handle_error("AllocationFailureError");
   plan = getenv("OPAL_TERMINAL_FAKE_PAUSE_EVENTS");
@@ -1763,7 +1797,7 @@ FsHandleResult terminal_session_pause_sync(void *opaque_session) {
     free(event_copy);
   }
   payload.events = events;
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_PAUSED;
+  opal_terminal_transition(OPAL_TERMINAL_PAUSED);
   return stdout_handle_success(opal_terminal_copy_payload_local(&payload, sizeof(payload)));
 }
 
@@ -1772,7 +1806,8 @@ FsVoidResult terminal_session_resume_sync(void *opaque_session) {
   if (session == NULL || session->closed) {
     return stdout_void_error(OPAL_TERMINAL_SESSION_CLOSED_ERROR);
   }
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_ACTIVE;
+  if (!opal_terminal_transition(OPAL_TERMINAL_ACTIVE))
+    return stdout_void_error(OPAL_TERMINAL_BUSY_RESTORE_ERROR);
   return stdout_void_success();
 }
 
@@ -2014,9 +2049,11 @@ FsHandleResult terminal_session_close_sync(void *opaque_session) {
   if (session == NULL || session->closed) {
     return stdout_handle_error(OPAL_TERMINAL_SESSION_CLOSED_ERROR);
   }
+  if (!opal_terminal_transition(OPAL_TERMINAL_RESTORE_PENDING))
+    return stdout_handle_error(OPAL_TERMINAL_BUSY_RESTORE_ERROR);
   opal_terminal_restore_session(session);
   session->closed = 1;
-  OPAL_TERMINAL_STATE = OPAL_TERMINAL_FREE;
+  opal_terminal_transition(OPAL_TERMINAL_FREE);
   return stdout_handle_success(opal_terminal_tagged(1));
 }
 

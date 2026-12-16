@@ -52,6 +52,7 @@ struct GuardElseScopeRequest<'types, 'branch, 'binding, 'expected> {
     error_binding: Option<&'binding str>,
     pending_success_bindings: &'binding [String],
     allow_terminal_named_propagate: bool,
+    observed: bool,
     weak_upgrade: bool,
     usage: GuardUsage,
     success_type: &'types CoreType,
@@ -121,6 +122,13 @@ impl TypeChecker {
 
         let should_register_success_binding =
             usage != GuardUsage::Statement || matches!(binding.name, name if name != "_");
+        let operation = crate::type_system::async_types::outcome(&success_type).is_some();
+        if operation && !should_register_success_binding {
+            return Err(super::async_effects::invalid(
+                binding.span,
+                "unobserved promise: bind the successful operation and await it",
+            ));
+        }
         let pending_success_bindings =
             if usage == GuardUsage::Statement && should_register_success_binding {
                 vec![binding.name.to_owned()]
@@ -133,6 +141,7 @@ impl TypeChecker {
             error_binding,
             pending_success_bindings: pending_success_bindings.as_slice(),
             allow_terminal_named_propagate: false,
+            observed: super::async_effects::observes(expr),
             weak_upgrade,
             usage,
             success_type: &success_type,
@@ -140,6 +149,13 @@ impl TypeChecker {
         })?;
 
         if should_register_success_binding {
+            self.record_projected_binding(binding.span, expr, 0, &success_type);
+            if operation && usage == GuardUsage::Statement {
+                self.context
+                    .operations
+                    .destructured
+                    .insert(binding.span.start.offset);
+            }
             let symbol_type = if binding.is_mutable {
                 SymbolType::Variable
             } else {
@@ -192,13 +208,14 @@ impl TypeChecker {
             error_binding: Some(error_binding),
             pending_success_bindings: pending_success_bindings.as_slice(),
             allow_terminal_named_propagate: true,
+            observed: super::async_effects::observes(expr),
             weak_upgrade: false,
             usage: GuardUsage::Statement,
             success_type: &success_type_fallback,
             expected_return,
         })?;
 
-        self.register_destructure_bindings(bindings, resolved.success_types.as_slice(), expr.span())
+        self.register_destructure_bindings(bindings, &resolved.success_types, expr)
     }
 
     /// Type-check a guard else-branch inside an isolated scope and guard context.
@@ -212,6 +229,7 @@ impl TypeChecker {
             error_binding,
             pending_success_bindings,
             allow_terminal_named_propagate,
+            observed,
             weak_upgrade,
             usage,
             success_type,
@@ -251,6 +269,7 @@ impl TypeChecker {
             self.context
                 .active_guard_error_bindings
                 .push(ActiveGuardErrorBinding {
+                    observed,
                     name: error_binding_name.to_owned(),
                     source_location: else_branch.span(),
                 });
@@ -615,6 +634,17 @@ impl TypeChecker {
                     }
                     GuardReturnWrapperShape::NotWrapper => {
                         self.type_check_stmt_with_return(statement, expected_return)?;
+                        // Only the innermost named guard owns this failure.
+                        // Observing it at await permits local recovery; ordinary
+                        // synchronous guards retain their propagation contract.
+                        if self
+                            .context
+                            .active_guard_error_bindings
+                            .last()
+                            .is_some_and(|guard| guard.observed)
+                        {
+                            return Ok(());
+                        }
                         Err(TypeError::GuardErrorClauseMissingTerminal {
                             clause_span: TypeError::span_from_span(*span),
                         })

@@ -1,0 +1,14 @@
+import make from ./adapter
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: Preserve the concrete effect of a returned closure.
+##
+entry main = async f(): void =>
+    let build = make
+    let work = build(display)
+    await work()
+    return void

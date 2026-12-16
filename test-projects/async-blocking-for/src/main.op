@@ -1,0 +1,12 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: Iteration invokes a callable stored in the array.
+##
+entry main = async f(): void =>
+    let choices = [display]
+    for render in choices:
+        render('blocked')
+    return void

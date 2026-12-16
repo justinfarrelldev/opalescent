@@ -172,11 +172,22 @@ impl TypeChecker {
             Type::Basic { ref name, span } | Type::Generic { ref name, span, .. } => {
                 self.validate_production_type_name_surface(surface_kind, owner_name, name, span)?;
             }
-            Type::Array { .. } | Type::Function { .. } => {}
+            Type::Array { .. } | Type::Function { .. } | Type::Promise { .. } => {}
         }
 
         match *ast_type {
             Type::Basic { .. } => Ok(()),
+            Type::Promise {
+                ref success,
+                ref errors,
+                ..
+            } => {
+                self.validate_ast_type_names(surface_kind, owner_name, success)?;
+                for error in errors {
+                    self.validate_ast_type_names(surface_kind, owner_name, error)?;
+                }
+                Ok(())
+            }
             Type::Generic { ref type_args, .. } => {
                 for type_arg in type_args {
                     self.validate_ast_type_names(surface_kind, owner_name, type_arg)?;

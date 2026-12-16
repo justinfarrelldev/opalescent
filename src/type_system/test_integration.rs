@@ -26,6 +26,7 @@ use crate::ast::{Decl, Documentation, Program, Visibility};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::type_system::checker::TypeChecker;
+mod async_signatures;
 use crate::type_system::errors::TypeError;
 
 /// Inject required doc comments for public/entry functions in inline test sources.

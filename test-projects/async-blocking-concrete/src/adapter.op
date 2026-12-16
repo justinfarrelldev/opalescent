@@ -1,0 +1,10 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+##
+  Description: The importer decides whether to execute the supplied private callback.
+##
+public let dispatch = f(apply: f(f(string): void): void): void =>
+    apply(display)
+    return void

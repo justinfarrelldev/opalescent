@@ -1,0 +1,27 @@
+import forward as receive from ./adapter
+import exit_process from process
+import type User as Account from ./models.types
+import discard_promise from standard.async
+
+let prepare = f(): Promise<Account> =>
+    let bob: Account = new Account:
+        id: 42
+        display_name: 'Bob {42}'
+    return receive(bob)
+
+##
+  Description: Import two concrete packet ABIs through one alias.
+##
+entry main = async f(): void =>
+    let abandoned = prepare()
+    discard_promise(abandoned)
+    let saved = prepare()
+    let user = await saved
+    if user.id is not 42 or user.display_name is not 'Bob 42':
+        exit_process(3)
+    let pending = receive('imported {42}')
+    let number = await receive(42)
+    let text = await pending
+    if text is not 'imported 42' or number is not 42:
+        exit_process(2)
+    return void

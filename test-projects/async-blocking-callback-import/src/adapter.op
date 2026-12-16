@@ -1,0 +1,10 @@
+let call_render = f(render: f(string): void): void =>
+    render('a message')
+    return void
+
+##
+  Description: Run the second argument via a private helper.
+##
+public let forward = f(unused: int64, render: f(string): void): void =>
+    call_render(render)
+    return void

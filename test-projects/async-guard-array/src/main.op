@@ -1,0 +1,24 @@
+import yield_now, diagnostic from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let values = async f(text: string): int64[] errors ParseError =>
+    await yield_now()
+    let number = propagate string_to_int64(text)
+    return [number, number]
+
+##
+  Description: A pointer-shaped success still requires the array destructor.
+##
+entry main = async f(): void errors ParseError =>
+    let pending = values('42')
+    guard await pending into items else err =>
+        diagnostic('missing items {err}')
+        propagate err
+    await yield_now()
+    if items.length is not 2:
+        exit_process(3)
+    guard await values('3') else err =>
+        diagnostic('discard failed {err}')
+        propagate err
+    return void

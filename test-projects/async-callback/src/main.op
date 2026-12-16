@@ -1,0 +1,29 @@
+import yield_now from standard.async
+import exit_process from process
+
+##
+  Description: Produce a greeting after one turn.
+##
+public let greet = async f(text: string): string =>
+    await yield_now()
+    return 'hello {text}'
+
+##
+  Description: Invoke an async callback after one turn.
+##
+public let invoke = async f(callback: async f(string): string, text: string): string =>
+    await yield_now()
+    return await callback(text)
+
+##
+  Description: A typed async callback remains cold when passed through a suspended frame.
+##
+entry main = async f(): void =>
+    let selected = greet
+    let direct = await selected('there')
+    if direct is not 'hello there':
+        exit_process(2)
+    let greeting = await invoke(selected, 'opal {42}')
+    if greeting is not 'hello opal 42':
+        exit_process(1)
+    return void

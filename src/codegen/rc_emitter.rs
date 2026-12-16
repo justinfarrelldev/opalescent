@@ -128,7 +128,25 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         &self,
         weak_ptr: PointerValue<'context>,
     ) -> Result<PointerValue<'context>, CodegenError> {
-        let function = self.declare_or_get_weak_upgrade();
+        self.weak_result(weak_ptr, "opal_weak_upgrade")
+    }
+
+    /// Upgrade a weak string to one owned share, materializing module text
+    /// before releasing its last pin when necessary.
+    pub(super) fn upgrade_owned_string(
+        &self,
+        weak_ptr: PointerValue<'context>,
+    ) -> Result<PointerValue<'context>, CodegenError> {
+        self.weak_result(weak_ptr, "opal_weak_upgrade_string")
+    }
+
+    /// Both upgrade paths accept an opaque weak handle and return null on expiry.
+    fn weak_result(
+        &self,
+        weak_ptr: PointerValue<'context>,
+        symbol: &str,
+    ) -> Result<PointerValue<'context>, CodegenError> {
+        let function = self.declare_or_get_weak_upgrade(symbol);
         let casted = self.cast_to_i8_ptr(weak_ptr, "weak.upgrade.cast")?;
         let args: [BasicMetadataValueEnum<'context>; 1] = [casted.into()];
         let call_site = self.builder.build_call(function, &args, "weak.upgrade")?;
@@ -334,8 +352,11 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
     }
 
     /// Declare or get the `opal_weak_upgrade` function.
-    fn declare_or_get_weak_upgrade(&self) -> inkwell::values::FunctionValue<'context> {
-        if let Some(existing) = self.module.get_function("opal_weak_upgrade") {
+    fn declare_or_get_weak_upgrade(
+        &self,
+        symbol: &str,
+    ) -> inkwell::values::FunctionValue<'context> {
+        if let Some(existing) = self.module.get_function(symbol) {
             return existing;
         }
 
@@ -343,7 +364,7 @@ impl<'builder, 'context> RcEmitter<'builder, 'context> {
         let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
         let fn_type = i8_ptr.fn_type(&[i8_ptr.into()], false);
         self.module
-            .add_function("opal_weak_upgrade", fn_type, Some(Linkage::External))
+            .add_function(symbol, fn_type, Some(Linkage::External))
     }
 
     /// Declare or get the `opal_weak_dec` function.

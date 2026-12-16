@@ -1,0 +1,24 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let later = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+let prepare = f(text: string): Promise<int64 errors ParseError> =>
+    return later(text)
+
+let consume = async f(work: Promise<int64 errors ParseError>): int64 errors ParseError =>
+    return propagate await work
+
+##
+  Description: A factory returns cold work which moves through another cold call.
+##
+entry main = async f(): void errors ParseError =>
+    let work: Promise<int64 errors ParseError> = prepare('{40 + 2}')
+    let enclosing = consume(work)
+    let answer = propagate await enclosing
+    if answer is not 42:
+        exit_process(1)
+    return void

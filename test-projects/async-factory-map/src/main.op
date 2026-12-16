@@ -1,0 +1,13 @@
+let later = async f(number: int64): int64 =>
+    return number
+
+let prepare = f(number: int64): Promise<int64> =>
+    return later(number)
+
+##
+  Description: A copyable array cannot be the owner of single-use operations.
+##
+entry main = async f(): void =>
+    let numbers: int64[] = [1, 2]
+    let pending = numbers.map(prepare)
+    return void

@@ -1,0 +1,13 @@
+import yield_now from standard.async
+
+##
+  Description: Comparing two handles must not silently move both before observation.
+##
+entry main = async f(): void =>
+    let first = yield_now()
+    let second = yield_now()
+    if first is second:
+        await yield_now()
+    await first
+    await second
+    return void

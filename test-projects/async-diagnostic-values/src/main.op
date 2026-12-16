@@ -1,0 +1,19 @@
+import diagnostic from standard.async
+
+let send = async f(callback: f(int64): void): void =>
+    callback(24)
+    return void
+
+##
+  Description: Alias the synchronous, nonblocking diagnostic sink.
+##
+entry main = async f(): void =>
+    let log = diagnostic
+    log('hello')
+    log(42)
+    log(true)
+    await send(log)
+    let mutable sink: f(int64): void = log
+    sink = log
+    sink(12)
+    return void

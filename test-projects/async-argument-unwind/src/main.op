@@ -1,0 +1,28 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let cold = async f(text: string): string =>
+    exit_process(1)
+    return text
+
+let observe = async f(pending: Promise<string>, number: int64): string =>
+    let text = await pending
+    return '{text}:{number}'
+
+let delayed = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+let attempt = async f(turn: int64): string errors ParseError =>
+    let work = cold('value {turn}')
+    return await observe(work, propagate await delayed('x{turn}'))
+
+##
+  Description: The first argument has moved, but the callee does not yet own it.
+##
+entry main = async f(): void =>
+    let handled = guard await attempt(1) into result else 'caught'
+    if handled is not 'caught':
+        exit_process(2)
+    return void

@@ -1,0 +1,28 @@
+import greeting_for_hour from ../src/greeting
+
+scenario local greetings:
+    it should switch to afternoon at noon:
+        f(): void =>
+            expect greeting_for_hour(11) to be 'Good morning'
+            expect greeting_for_hour(12) to be 'Good afternoon'
+            return void
+
+    it should begin morning at five:
+        f(): void =>
+            expect greeting_for_hour(4) to be 'Good night'
+            expect greeting_for_hour(5) to be 'Good morning'
+            return void
+
+    it should begin evening at seventeen:
+        f(): void =>
+            expect greeting_for_hour(16) to be 'Good afternoon'
+            expect greeting_for_hour(17) to be 'Good evening'
+            return void
+
+    it should keep night through midnight:
+        f(): void =>
+            expect greeting_for_hour(20) to be 'Good evening'
+            expect greeting_for_hour(21) to be 'Good night'
+            expect greeting_for_hour(23) to be 'Good night'
+            expect greeting_for_hour(0) to be 'Good night'
+            return void

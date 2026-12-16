@@ -8,6 +8,123 @@ use crate::type_system::errors::TypeError;
 use alloc::{collections::BTreeSet, format, string::String};
 
 impl TypeChecker {
+    /// Resolve an unlabeled forwarding expression once. Its eventual labels,
+    /// not the intermediate cold handle, determine this return's shape.
+    pub(super) fn resolve_return_shape(
+        &mut self,
+        values: &[crate::ast::LabeledValue],
+        span: Span,
+    ) -> Result<Option<super::call_resolution::ResolvedCallType>, TypeError> {
+        use crate::ast::{AstNode, Expr, UnaryOp};
+        if let [ref value] = *values {
+            if value.label.is_empty() {
+                let direct = match value.value {
+                    Expr::Call {
+                        ref callee,
+                        ref generic_args,
+                        ref args,
+                        ..
+                    } => {
+                        self.validate_call_preconditions(callee)?;
+                        Some(self.resolve_call_type(
+                            callee,
+                            generic_args.as_deref(),
+                            args,
+                            value.value.span(),
+                        )?)
+                    }
+                    Expr::Unary {
+                        operator: UnaryOp::Await,
+                        ref operand,
+                        ..
+                    } => Some(self.bare_await(operand, value.value.span())?),
+                    Expr::Propagate {
+                        ref call,
+                        cause: None,
+                        ..
+                    } if matches!(
+                        **call,
+                        Expr::Unary {
+                            operator: UnaryOp::Await,
+                            ..
+                        }
+                    ) =>
+                    {
+                        let shape = self.classify_fallible_call_shape(
+                            call,
+                            super::FallibleExpressionContext::Propagate,
+                        )?;
+                        self.ensure_propagate_error_types_allowed(
+                            call,
+                            &shape.error_types,
+                            value.value.span(),
+                        )?;
+                        Some(super::call_resolution::ResolvedCallType {
+                            return_types: shape.success_types,
+                            return_labels: shape.return_labels,
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(ref resolved) = direct {
+                    self.ensure_return_label_mode(&resolved.return_labels, span)?;
+                    return Ok(direct);
+                }
+            }
+        }
+        let labels = values
+            .iter()
+            .filter(|value| !value.label.is_empty())
+            .map(|value| value.label.clone())
+            .collect::<Vec<_>>();
+        if !labels.is_empty() && labels.len() != values.len() {
+            return Err(TypeError::ReturnLabelMismatch {
+                expected: "all values labeled or all values unlabeled".to_owned(),
+                found: "mixed labeled and unlabeled values in one return".to_owned(),
+                span: TypeError::span_from_span(span),
+            });
+        }
+        self.ensure_return_label_mode(&labels, span)?;
+        Ok(None)
+    }
+
+    /// Validate labels on the eventual result before wrapping any async signature.
+    pub(super) fn validate_multi_return_signature_labels(
+        return_count: usize,
+        return_labels: &[String],
+        span: Span,
+    ) -> Result<(), TypeError> {
+        if return_count > 1 && return_labels.len() != return_count {
+            return Err(TypeError::MissingMultiReturnLabels {
+                span: TypeError::span_from_span(span),
+            });
+        }
+        Ok(())
+    }
+
+    /// Labels are source metadata, not a component of function type identity.
+    pub(super) fn metadata_return_labels(
+        metadata: &crate::ast::HotReloadMetadata,
+    ) -> Option<&[String]> {
+        (!metadata.return_labels.is_empty()).then_some(metadata.return_labels.as_slice())
+    }
+
+    /// Retain lexical callback substitutions for a returned function value.
+    pub(super) fn record_callable_return(
+        &mut self,
+        expected: &[crate::type_system::types::CoreType],
+        values: &[crate::ast::LabeledValue],
+    ) {
+        let forwarded = values.len() == 1 && expected.len() > 1;
+        for (position, ty) in expected.iter().enumerate() {
+            if Self::carries_callable(ty) {
+                if let Some(value) = values.get(if forwarded { 0 } else { position }) {
+                    self.record_output_return(&value.value, position, forwarded);
+                }
+            }
+        }
+    }
+
     /// Start return-shape tracking for a function or lambda body.
     pub(super) fn begin_return_context(&mut self, declared_labels: Option<&[String]>) {
         let mode = declared_labels.map_or(ReturnLabelMode::Unknown, |labels| {

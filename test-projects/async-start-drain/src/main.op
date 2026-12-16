@@ -1,0 +1,29 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+import exit_process from process
+
+let pair = async f(text: string): first: string, second: string[] =>
+    return first: 'pair {text}', second: [text, 'item {text}']
+
+let parse = async f(text: string): string errors ParseError =>
+    let value = propagate string_to_int64(text)
+    return 'parsed {value}'
+
+##
+  Description: Interrupt observation after all siblings have committed their packets.
+##
+entry main = async f(): void =>
+    let text = 'value {42}'
+    let ready = start pair(text)
+    let failed = start independent parse('invalid')
+    let success = start independent parse('42')
+    let turn = yield_now()
+    await turn
+    let first, second = await ready
+    let absent = guard await failed into unexpected else 'fallback'
+    let answer = guard await success into parsed else 'wrong'
+    if first is not 'pair value 42' or second.length is not 2:
+        exit_process(2)
+    if absent is not 'fallback' or answer is not 'parsed 42':
+        exit_process(3)
+    return void

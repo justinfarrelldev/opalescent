@@ -10,6 +10,8 @@ use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
 use alloc::{format, string::String, vec::Vec};
 
+use super::checker::output_effects::Graph;
+
 /// Built-in module registration helpers shared by resolver initialization.
 mod standard_modules;
 /// Core I/O and bytes symbol declarations for the `standard` module.
@@ -291,6 +293,11 @@ pub struct ModuleTypeDeclaration {
     pub span: Span,
 }
 
+/// Opaque callable effects. Import views share the original graph and its
+/// canonical provider rather than rebuilding it under a local spelling.
+#[derive(Debug, Clone)]
+pub struct ModuleEffects(pub(super) alloc::sync::Arc<Graph>);
+
 /// Export/import view for one module path.
 #[derive(Debug, Clone)]
 pub struct ModuleInterface {
@@ -304,6 +311,9 @@ pub struct ModuleInterface {
     pub adt_fields: BTreeMap<String, BTreeMap<String, CoreType>>,
     /// Ordered function return-label metadata keyed by exported/local symbol name.
     pub function_return_labels: BTreeMap<String, Vec<String>>,
+    /// Symbolic effects shared across imports; invocation and construction
+    /// stay distinct until the caller supplies actual arguments.
+    pub effects: Option<ModuleEffects>,
     /// Ordered function parameter borrow metadata keyed by exported/local symbol name.
     pub function_borrow_kinds: BTreeMap<String, Vec<BorrowKind>>,
     /// Availability gate applied before imports from this interface are resolved.
@@ -338,6 +348,7 @@ impl ModuleInterface {
             module_path,
             adt_fields: BTreeMap::new(),
             function_return_labels: BTreeMap::new(),
+            effects: None,
             function_borrow_kinds: BTreeMap::new(),
             availability,
             namespaces: Vec::new(),
@@ -658,6 +669,32 @@ impl ModuleResolver {
             .get(module)?
             .get(local_name)
             .map(|origin| origin.module.as_str())
+    }
+
+    /// Only resolve public identities. An offset alone is module-local.
+    pub(super) fn imported_effect(&self, module: &str, local: &str) -> Option<(String, usize)> {
+        let origin = self.import_name_bindings.get(module)?.get(local)?;
+        let interface = self.modules.get(&origin.module)?;
+        let provider = &interface.effects.as_ref()?.0.provider;
+        let symbol = interface.exports.get(&origin.export)?;
+        Some((provider.clone(), symbol.source_location.start.offset))
+    }
+
+    /// Read the shared graph without cloning the interface or declaration ASTs.
+    pub(super) fn effects(&self, module: &str) -> Option<&Graph> {
+        self.modules
+            .get(module)?
+            .effects
+            .as_ref()
+            .map(|shared| shared.0.as_ref())
+    }
+
+    /// Canonical session and process API for scheduler effect checks. Keep this separate
+    /// from root-standard intrinsic selection and its calling conventions.
+    pub(super) fn terminal_export(&self, module: &str, local: &str) -> Option<&str> {
+        let origin = self.import_name_bindings.get(module)?.get(local)?;
+        matches!(origin.module.as_str(), "standard.terminal" | "process")
+            .then_some(origin.export.as_str())
     }
 
     /// Resolve explicitly imported standard functions, including local aliases.

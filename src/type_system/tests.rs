@@ -1874,6 +1874,7 @@ fn test_propagate_inside_lambda_with_errors() {
                 returned_label: None,
                 name: "handler".to_owned(),
                 type_annotation: Some(Type::Function {
+                    is_async: false,
                     parameters: vec![int_type("string")],
                     return_types: vec![int_type("int32")],
                     errors: Some(vec![Type::Basic {
@@ -4772,6 +4773,7 @@ fn test_ast_type_to_core_type_complex_types() {
     );
 
     let function_type = Type::Function {
+        is_async: false,
         parameters: vec![],
         return_types: vec![Type::Basic {
             name: "unit".to_owned(),

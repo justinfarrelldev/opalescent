@@ -1,0 +1,8 @@
+##
+  Description: The result has a callback parameter not present on the factory.
+##
+public let make = f(): async f(f(string): void): void =>
+    let work = async f(render: f(string): void): void =>
+        render('called')
+        return void
+    return work

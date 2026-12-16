@@ -1,0 +1,14 @@
+import load_snapshot from ./load
+import sleep_ms, diagnostic from standard.async
+
+##
+  Description: A supervised failure bypasses the unrelated guarded timer.
+##
+entry main = async f(): void errors ParseError, InvalidDurationError =>
+    let ready = start propagate load_snapshot('invalid')
+    guard await sleep_ms(60000) else err =>
+        diagnostic('unexpected handler')
+        propagate err
+    let status = await ready
+    diagnostic('unexpected success {status}')
+    return void

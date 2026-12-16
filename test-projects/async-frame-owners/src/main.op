@@ -1,0 +1,32 @@
+import yield_now from standard.async
+import weak_ref from standard
+import exit_process from process
+
+##
+  Description: Keep aliases and weak observers valid through repeated turns.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    let mutable words: string[] = ['first {40 + 2}']
+    let before = words
+    let observer = weak_ref(before)
+    let mutable turn: int64 = 0
+    while turn < 100:
+        let replacement = 'new {turn}'
+        await yield_now()
+        words[0] = replacement
+        if turn % 2 is 0:
+            await yield_now()
+        guard observer into live else _expired =>
+            exit_process(1)
+            return void
+        let original = propagate live.at(0)
+        let current = propagate words.at(0)
+        if original is not 'first 42':
+            exit_process(2)
+        if current is not replacement:
+            exit_process(4)
+        turn = turn + 1
+    let saved = propagate before.at(0)
+    if saved is not 'first 42':
+        exit_process(3)
+    return void

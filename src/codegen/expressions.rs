@@ -9,6 +9,7 @@
 )]
 
 extern crate alloc;
+use self::expressions_cast_helpers::ast_type_to_core_type_for_cast;
 use crate::ast::{BinaryOp, Expr, LiteralValue, Type, UnaryOp};
 use crate::codegen::adts::{
     adts_record_update::codegen_record_update_expression, codegen_constructor_expression,
@@ -28,9 +29,6 @@ use crate::codegen::functions::{
     codegen_call_expression, codegen_guard_expression, codegen_propagate_expression,
 };
 use crate::codegen::types::{integer_literal_bits, is_signed_core_type};
-use crate::type_system::type_mapping::{
-    AstTypeMappingError, ast_type_to_core_type, basic_type_name_to_core_type,
-};
 use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -317,6 +315,9 @@ pub(super) fn codegen_identifier<'context>(
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(binding) = env.variables.get(name) {
+        if crate::type_system::async_types::outcome(&binding.core_type).is_some() {
+            return super::suspension::captures::take(codegen_context, binding.alloca, name);
+        }
         let loaded = codegen_context.builder.build_load(binding.alloca, name)?;
         return coerce_loaded_value_to_expected_type(
             codegen_context,
@@ -393,7 +394,12 @@ fn infer_operand_type<'ctx>(
 ) -> Option<CoreType> {
     match *expr {
         Expr::Parenthesized { ref expr, .. } => infer_operand_type(codegen_context, expr, env),
-        Expr::Propagate { .. } | Expr::Guard { .. } => Some(
+        Expr::Unary {
+            operator: UnaryOp::Await,
+            ..
+        }
+        | Expr::Propagate { .. }
+        | Expr::Guard { .. } => Some(
             crate::codegen::statements::inference::infer_core_type_from_expr(
                 codegen_context,
                 env,
@@ -476,6 +482,17 @@ fn codegen_binary<'context>(
     env.enter_operand_scope();
     let expected = operand_expected_type.as_ref();
     let lhs = super::binding_store::lower_held_operand(codegen_context, env, left, expected)?;
+    if matches!(*operator, BinaryOp::And | BinaryOp::Or) {
+        let condition = normalize_boolean_operand(codegen_context, lhs.into_int_value())?;
+        env.exit_scope_cleanup(codegen_context, &[])?;
+        return short_circuit(
+            codegen_context,
+            env,
+            condition,
+            right,
+            *operator == BinaryOp::And,
+        );
+    }
     let rhs = super::binding_store::lower_held_operand(codegen_context, env, right, expected)?;
 
     let result = match *operator {
@@ -556,6 +573,7 @@ fn codegen_unary<'context>(
             .builder
             .build_not(value.into_int_value(), "inot")?
             .as_basic_value_enum()),
+        UnaryOp::Await | UnaryOp::Start(_) => Err(CodegenError::new("missing async frame")),
         UnaryOp::Plus => Ok(value),
     }
 }
@@ -845,6 +863,10 @@ fn normalize_boolean_operand<'context>(
         .map_err(CodegenError::from)
 }
 
+#[path = "logical.rs"]
+mod logical;
+use logical::short_circuit;
+
 fn codegen_bool<'context>(
     codegen_context: &CodegenContext<'context>,
     lhs: BasicValueEnum<'context>,
@@ -854,8 +876,6 @@ fn codegen_bool<'context>(
     let l = normalize_boolean_operand(codegen_context, lhs.into_int_value())?;
     let r = normalize_boolean_operand(codegen_context, rhs.into_int_value())?;
     let value = match *operator {
-        BinaryOp::And => codegen_context.builder.build_and(l, r, "land")?,
-        BinaryOp::Or => codegen_context.builder.build_or(l, r, "lor")?,
         BinaryOp::Xor => codegen_context.builder.build_xor(l, r, "lxor")?,
         _ => return Err(CodegenError::new(String::from("unsupported logical op"))),
     };
@@ -967,26 +987,6 @@ pub fn current_function<'context>(
         )));
     };
     Ok(function)
-}
-
-fn ast_type_to_core_type_for_cast(ast_type: &Type) -> Result<CoreType, CodegenError> {
-    if matches!(*ast_type, Type::Function { .. } | Type::Generic { .. }) {
-        return Err(CodegenError::new(String::from(
-            "function and generic types cannot be cast targets",
-        )));
-    }
-
-    if let Type::Basic { ref name, .. } = *ast_type {
-        if basic_type_name_to_core_type(name.as_str()).is_none() {
-            return Err(CodegenError::new(format!("unsupported type '{name}'")));
-        }
-    }
-
-    ast_type_to_core_type(ast_type).map_err(|error| match error {
-        AstTypeMappingError::TypeNotFound { type_name, .. } => {
-            CodegenError::new(format!("unsupported type '{type_name}'"))
-        }
-    })
 }
 
 #[cfg(test)]

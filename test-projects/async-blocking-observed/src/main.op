@@ -1,0 +1,17 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let make = async f(render: f(string): void): async f(): void =>
+    let later = async f(): void =>
+        render('blocked')
+        return void
+    return later
+
+##
+  Description: Observing a promise preserves the returned closure's environment.
+##
+entry main = async f(): void =>
+    let work = await make(display)
+    await work()
+    return void

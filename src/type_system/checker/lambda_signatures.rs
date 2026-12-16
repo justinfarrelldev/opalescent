@@ -88,6 +88,7 @@ impl TypeChecker {
             ref error_types,
             ref generic_params,
             ref generic_constraints,
+            ref metadata,
             ..
         } = *initializer
         else {
@@ -111,11 +112,15 @@ impl TypeChecker {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let error_core_types = self.resolve_error_types(error_types, initializer.span())?;
-        Ok(Some(CoreType::Function {
+        let signature = CoreType::Function {
             generic_params: generics.parameters,
             parameters: parameter_types,
             return_types: return_core_types,
             error_types: error_core_types,
-        }))
+        };
+        Ok(Some(crate::type_system::async_types::callable(
+            signature,
+            metadata.is_async,
+        )))
     }
 }

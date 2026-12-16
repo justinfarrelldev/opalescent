@@ -1,0 +1,30 @@
+import sleep_ms, yield_now from standard.async
+import string_to_int64 from standard
+
+let parse_name = async f(text: string): string errors ParseError =>
+    await yield_now()
+    let value = propagate string_to_int64(text)
+    return 'name {value}'
+
+let supervised = async f(text: string): string errors ParseError, InvalidDurationError =>
+    let job = start propagate parse_name(text)
+    let moved = job
+    propagate await sleep_ms(60000)
+    return await moved
+
+scenario supervision:
+    it should unwrap a successful managed packet and a void packet:
+        async f(): void errors ParseError, InvalidDurationError =>
+            let delay = start propagate sleep_ms(1)
+            let result = propagate await supervised('42')
+            await delay
+            expect result to be 'name 42'
+            return void
+
+    it should propagate out of the owner and allow its caller to recover:
+        async f(): void =>
+            guard await supervised('bad') into result else failure =>
+                expect true to be true
+                return void
+            expect result to be 'unreachable'
+            return void

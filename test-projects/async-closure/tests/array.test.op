@@ -1,0 +1,18 @@
+import yield_now from standard.async
+
+let double_value = f(number: int64): int64 =>
+    return number * 2
+
+let keep = f(number: int64): boolean =>
+    return number > 2
+
+scenario partial result ownership:
+    it should transfer map and filter results before suspension:
+        async f(): void =>
+            let numbers: int64[] = [1, 2, 3]
+            let doubled = numbers.map(double_value)
+            let selected = doubled.filter(keep)
+            await yield_now()
+            let first = guard selected.at(0) into value else -1
+            expect first to be 4
+            return void

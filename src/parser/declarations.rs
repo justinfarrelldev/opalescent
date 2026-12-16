@@ -230,7 +230,10 @@ impl Parser {
         // Expect '='
         self.consume(&TokenType::Assign, "Expected '=' after function name")?;
 
-        // Expect 'f' keyword
+        let is_async = self.check_contextual_keyword("async");
+        if is_async {
+            self.advance();
+        }
         self.consume(&TokenType::Function, "Expected 'f' after '='")?;
 
         let (generic_params, generic_constraints) = if self.check(&TokenType::Less) {
@@ -316,6 +319,7 @@ impl Parser {
         let span = Span::new(start_span.start, end_span.end);
 
         let mut metadata = HotReloadMetadata::for_function();
+        metadata.is_async = is_async;
         if let Some((_, Some(return_labels))) = return_signature.as_ref() {
             metadata.return_labels.clone_from(return_labels);
         }

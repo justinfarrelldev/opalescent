@@ -1,0 +1,8 @@
+import render as draw from ./log
+
+##
+  Description: The imported helper must not hide the blocking operation.
+##
+entry main = async f(): void =>
+    draw()
+    return void

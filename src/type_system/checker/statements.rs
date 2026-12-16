@@ -73,6 +73,11 @@ impl TypeChecker {
         stmt: &Stmt,
         expected_return: Option<&[CoreType]>,
     ) -> Result<(), TypeError> {
+        if matches!(stmt, Stmt::Return { .. }) {
+            self.note_progress();
+        } else if matches!(stmt, Stmt::Break { .. }) {
+            self.context.operations.break_seen = true;
+        }
         match *stmt {
             Stmt::Testing {
                 ref statement,
@@ -113,15 +118,18 @@ impl TypeChecker {
             } => {
                 let condition_type = self.type_check_expr(condition)?;
                 ensure_boolean_type(&condition_type, condition.span(), "if condition")?;
+                let incoming = self.binding_state();
                 self.within_new_scope(|checker| {
                     checker.apply_true_branch_type_narrowing(condition);
                     checker.type_check_stmt_with_return(then_branch.as_ref(), expected_return)
                 })?;
+                let taken = self.swap_bindings(incoming);
                 if let Some(else_branch_stmt) = else_branch.as_deref() {
                     self.within_new_scope(|checker| {
                         checker.type_check_stmt_with_return(else_branch_stmt, expected_return)
                     })?;
                 }
+                self.join_bindings(taken);
                 Ok(())
             }
             Stmt::For {
@@ -134,10 +142,10 @@ impl TypeChecker {
                 let iterable_type = self.type_check_expr(iterable)?;
                 self.forget_rc_origins_at_backedge();
                 if let Some(element_core) = self.iterable_element_type_for(&iterable_type) {
-                    let variable_name = variable.clone();
                     self.within_new_scope(move |checker| {
+                        checker.record_projected_binding(span, iterable, 0, &element_core);
                         checker.symbol_table.register(SymbolInfo {
-                            name: variable_name.clone(),
+                            name: variable.clone(),
                             symbol_type: SymbolType::Variable,
                             core_type: element_core,
                             visibility: Visibility::Private,
@@ -147,7 +155,7 @@ impl TypeChecker {
                             read_count: 0,
                             is_pure: false,
                         });
-                        checker.type_check_stmt_with_return(body.as_ref(), expected_return)
+                        checker.check_loop_progress(body, expected_return, None)
                     })
                 } else {
                     Err(invalid_operation_error(
@@ -163,10 +171,22 @@ impl TypeChecker {
                 ..
             } => {
                 self.forget_rc_origins_at_backedge();
+                self.context.output.begin_loop(body.span().start.offset);
                 let condition_type = self.type_check_expr(condition)?;
                 ensure_boolean_type(&condition_type, condition.span(), "while condition")?;
+                let unbounded = matches!(
+                    *condition,
+                    Expr::Literal {
+                        value: LiteralValue::Boolean(true),
+                        ..
+                    }
+                );
                 self.within_new_scope(|checker| {
-                    checker.type_check_stmt_with_return(body.as_ref(), expected_return)
+                    checker.check_loop_progress(
+                        body,
+                        expected_return,
+                        unbounded.then_some(stmt.span()),
+                    )
                 })
             }
             Stmt::Guard {
@@ -221,13 +241,14 @@ impl TypeChecker {
             Stmt::Loop { ref body, .. } => self.within_new_scope(|checker| {
                 checker.forget_rc_origins_at_backedge();
                 checker.context.loop_break_type_stack.push(None);
-                let result = checker.type_check_stmt_with_return(body.as_ref(), expected_return);
+                let result = checker.check_loop_progress(body, expected_return, Some(stmt.span()));
                 checker.context.loop_break_type_stack.pop();
                 result
             }),
             Stmt::Break {
                 ref values, span, ..
             } => {
+                self.note_jump(true);
                 let mut current_types = alloc::vec::Vec::new();
                 for value in values {
                     let value_type = self.type_check_expr(&value.value)?;
@@ -262,6 +283,7 @@ impl TypeChecker {
                 Ok(())
             }
             Stmt::Continue { ref values, .. } => {
+                self.note_jump(false);
                 for value in values {
                     let value_type = self.type_check_expr(&value.value)?;
                     self.check_value_escape_in(
@@ -325,23 +347,26 @@ impl TypeChecker {
                     actual
                 };
 
-                let reconciled = if self.types_compatible(&expected, &reconciled)
-                    || matches!(reconciled, CoreType::Variable(_))
-                    || matches!(&expected, &CoreType::Variable(_))
-                {
-                    reconciled
-                } else if let Some(adjusted) =
-                    coerce_literal_to_expected(&expected, expr, &reconciled)
-                {
-                    adjusted
-                } else {
-                    return Err(type_mismatch_error(
-                        &expected,
-                        binding.type_annotation.as_ref().map(Type::span),
-                        &reconciled,
-                        expr.span(),
-                    ));
-                };
+                let reconciled =
+                    if crate::type_system::async_types::specialize_print(&reconciled, &expected) {
+                        expected.clone()
+                    } else if self.types_compatible(&expected, &reconciled)
+                        || matches!(reconciled, CoreType::Variable(_))
+                        || matches!(&expected, &CoreType::Variable(_))
+                    {
+                        reconciled
+                    } else if let Some(adjusted) =
+                        coerce_literal_to_expected(&expected, expr, &reconciled)
+                    {
+                        adjusted
+                    } else {
+                        return Err(type_mismatch_error(
+                            &expected,
+                            binding.type_annotation.as_ref().map(Type::span),
+                            &reconciled,
+                            expr.span(),
+                        ));
+                    };
                 let annotation_span = binding.type_annotation.as_ref().map(Type::span);
                 self.add_constraint(TypeConstraint::equality(
                     expected.clone(),
@@ -366,6 +391,13 @@ impl TypeChecker {
 
         if let Some(expr) = initializer {
             self.check_value_escape(expr, &final_type, "escape through a let binding", true)?;
+            let operation = crate::type_system::async_types::outcome(&final_type).is_some();
+            if Self::carries_callable(&final_type) {
+                self.record_output_alias(binding, expr);
+            }
+            if crate::type_system::async_types::is_async_callable(&final_type) || operation {
+                self.bind_labels(binding.span, expr);
+            }
         }
 
         let symbol_type = if binding.is_mutable {
@@ -430,10 +462,26 @@ impl TypeChecker {
                     .as_slice(),
                 initializer.span(),
             )?;
+            return self.register_destructure_bindings(bindings, &return_types, initializer);
+        }
+
+        if let Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            operand,
+            ..
+        } = initializer
+        {
+            let resolved = self.bare_await(operand, initializer.span())?;
+            self.validate_destructure_bindings(
+                bindings,
+                &resolved.return_types,
+                &resolved.return_labels,
+                initializer.span(),
+            )?;
             return self.register_destructure_bindings(
                 bindings,
-                return_types.as_slice(),
-                initializer.span(),
+                &resolved.return_types,
+                initializer,
             );
         }
 
@@ -455,8 +503,8 @@ impl TypeChecker {
             )?;
             return self.register_destructure_bindings(
                 bindings,
-                resolved.success_types.as_slice(),
-                initializer.span(),
+                &resolved.success_types,
+                initializer,
             );
         }
 
@@ -481,8 +529,8 @@ impl TypeChecker {
             )?;
             return self.register_destructure_bindings(
                 bindings,
-                resolved.return_types.as_slice(),
-                initializer.span(),
+                &resolved.return_types,
+                initializer,
             );
         }
 
@@ -544,9 +592,11 @@ impl TypeChecker {
         &mut self,
         bindings: &[LetBinding],
         value_types: &[CoreType],
-        initializer_span: Span,
+        initializer: &Expr,
     ) -> Result<(), TypeError> {
-        for (binding, value_type) in bindings.iter().zip(value_types.iter()) {
+        let initializer_span = initializer.span();
+        for (index, (binding, value_type)) in bindings.iter().zip(value_types.iter()).enumerate() {
+            self.record_projected_binding(binding.span, initializer, index, value_type);
             if let Some(annotation) = binding.type_annotation.as_ref() {
                 let annotated = self.native_annotation_type(annotation)?;
                 if !self.types_compatible(&annotated, value_type) {
@@ -567,6 +617,12 @@ impl TypeChecker {
 
             self.clear_binding_ownership(binding.name.as_str());
             self.register_owner_binding_if_affine(binding.name.clone(), value_type, binding.span);
+            if crate::type_system::async_types::outcome(value_type).is_some() {
+                self.context
+                    .operations
+                    .destructured
+                    .insert(binding.span.start.offset);
+            }
             self.symbol_table.register(SymbolInfo {
                 name: binding.name.clone(),
                 symbol_type,
@@ -711,19 +767,23 @@ impl TypeChecker {
         }
         let value_type = self.type_check_expr(value)?;
         self.check_value_escape_in(value, &value_type, "escape through assignment")?;
-        let reconciled_value_type = if self.types_compatible(&target_type, &value_type) {
-            value_type
-        } else if let Some(adjusted) = coerce_literal_to_expected(&target_type, value, &value_type)
-        {
-            adjusted
-        } else {
-            return Err(type_mismatch_error(
-                &target_type,
-                Some(target.span()),
-                &value_type,
-                value.span(),
-            ));
-        };
+        let reconciled_value_type =
+            if crate::type_system::async_types::specialize_print(&value_type, &target_type) {
+                target_type.clone()
+            } else if self.types_compatible(&target_type, &value_type) {
+                value_type
+            } else if let Some(adjusted) =
+                coerce_literal_to_expected(&target_type, value, &value_type)
+            {
+                adjusted
+            } else {
+                return Err(type_mismatch_error(
+                    &target_type,
+                    Some(target.span()),
+                    &value_type,
+                    value.span(),
+                ));
+            };
         let validity = match *target {
             Expr::Identifier { .. } | Expr::Member { .. } | Expr::Index { .. } => Ok(()),
             _ => Err(invalid_operation_error(
@@ -734,6 +794,10 @@ impl TypeChecker {
         };
 
         if validity.is_ok() {
+            if Self::carries_callable(&target_type) {
+                self.record_output_assignment(target, value);
+                self.assign_labels(target, value);
+            }
             self.forget_rc_origin(target);
             self.add_constraint(TypeConstraint::equality(
                 target_type,
@@ -794,48 +858,8 @@ impl TypeChecker {
             span: TypeError::span_from_span(span),
         })?;
 
-        let pass_through_call = if values.len() == 1 && values[0].label.is_empty() {
-            if let Expr::Call {
-                ref callee,
-                ref generic_args,
-                ref args,
-                ..
-            } = values[0].value
-            {
-                self.validate_call_preconditions(callee.as_ref())?;
-                Some(self.resolve_call_type(
-                    callee.as_ref(),
-                    generic_args.as_deref(),
-                    args.as_slice(),
-                    values[0].value.span(),
-                )?)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let labeled_count = values
-            .iter()
-            .filter(|value| !value.label.is_empty())
-            .count();
-        if labeled_count > 0 && labeled_count != values.len() {
-            return Err(TypeError::ReturnLabelMismatch {
-                expected: "all values labeled or all values unlabeled".to_owned(),
-                found: "mixed labeled and unlabeled values in one return".to_owned(),
-                span: TypeError::span_from_span(span),
-            });
-        }
-
-        let effective_labels = if let Some(resolved) = pass_through_call.as_ref() {
-            resolved.return_labels.clone()
-        } else if labeled_count == 0 {
-            Vec::new()
-        } else {
-            values.iter().map(|value| value.label.clone()).collect()
-        };
-        self.ensure_return_label_mode(effective_labels.as_slice(), span)?;
+        self.record_callable_return(expected, values);
+        let pass_through_call = self.resolve_return_shape(values, span)?;
 
         if let Some(resolved) = pass_through_call {
             if resolved.return_types.len() != expected.len() {
@@ -877,10 +901,9 @@ impl TypeChecker {
             return Ok(());
         }
 
+        let legacy_handler = self.context.guard_else_depth > 0 && !self.context.is_async;
         if values.is_empty() {
-            if expected.len() == 1
-                && (matches!(expected[0], CoreType::Unit) || self.context.guard_else_depth > 0)
-            {
+            if expected.len() == 1 && (matches!(expected[0], CoreType::Unit) || legacy_handler) {
                 return Ok(());
             }
 
@@ -902,7 +925,7 @@ impl TypeChecker {
         for (index, value) in values.iter().enumerate() {
             let expected_type = &expected[index];
 
-            if self.context.guard_else_depth > 0
+            if legacy_handler
                 && matches!(
                     value.value,
                     Expr::Literal {

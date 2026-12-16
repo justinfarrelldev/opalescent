@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Standalone owner, registration and real shared-library retirement tests.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ulimit -c 0
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cc -std=gnu11 -DPROVIDER -shared -fPIC tests/async_module.c -o "$tmp/poll.so"
+cp "$tmp/poll.so" "$tmp/drop.so"
+if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline; fi
+for case in "$@"; do
+    echo "async-$case"
+    extra=()
+    if [[ $case == module ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
+    cc -std=gnu11 -pthread -fsanitize=address,undefined -no-pie "tests/async_$case.c" "${extra[@]}" -o "$tmp/test" -ldl -lm
+    timeout 15 "$tmp/test" "$tmp/poll.so" "$tmp/drop.so"
+done

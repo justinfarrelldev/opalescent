@@ -1,0 +1,21 @@
+import yield_now from standard.async
+import exit_process from process
+
+let pair = async f(text: string): first: string, second: string =>
+    await yield_now()
+    return first: text, second: 'copy {text}'
+
+let forward = async f(text: string): first: string, second: string =>
+    return await pair(text)
+
+##
+  Description: Preserve ordered result labels through a named cold operation.
+##
+entry main = async f(): void =>
+    let pending = forward('value {42}')
+    let first: left, second: right = await pending
+    if left is not 'value 42':
+        exit_process(1)
+    if right is not 'copy value 42':
+        exit_process(2)
+    return void

@@ -1,0 +1,7 @@
+##
+  Description: Keep the high bit in the suggested fix.
+##
+entry main = async f(): void =>
+    let high: uint16 = 65535
+    print_uint16(high)
+    return void

@@ -1,0 +1,70 @@
+/* Included in a test-only linker wrapper, not in production or in Opal
+ * sources. Inject at a numbered compiler-emitted yield resumption. */
+#include <assert.h>
+static int selected_edge;
+static int visited_edges;
+static OpalAsyncTask *selected_root;
+
+int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
+    if (getenv("OPAL_TEST_AFTER_WAIT") && ++visited_edges == selected_edge) {
+        assert(child->state == OPAL_COMPLETE && !child->waiter);
+        assert(opal_current_task == selected_root && !selected_root->child);
+        opal_async_request_stop(selected_root);
+    }
+    return opal_async_child_cancelled(child);
+}
+
+int32_t __wrap_opal_async_cancel_requested(void) {
+#ifdef CHECK_CAPTURE_TRANSFER
+    /* The only yielding child in cancel-prefix is delayed(text: string).
+     * Its input prefix is not a second owner after parameter publication. */
+    struct { int32_t pc; void *text; } prefix;
+    assert(opal_current_task != selected_root);
+    memcpy(&prefix, opal_async_frame(opal_current_task), sizeof(prefix));
+    assert(prefix.pc && !prefix.text);
+#endif
+    if (++visited_edges == selected_edge) opal_async_request_stop(selected_root);
+    return opal_async_cancel_requested();
+}
+
+/* Run immediately after the target parks, before the next delivery poll.
+ * Inspect only the owner-side handle; the provider may already be done. */
+static int32_t stop_parked(void *data) {
+    (void)data;
+    OpalAsyncTask *leaf = selected_root;
+    while (leaf->child) leaf = leaf->child;
+    assert(leaf->state != OPAL_COMPLETE);
+    if (!leaf->registration.generation) return OPAL_ASYNC_YIELD;
+    if (selected_edge == 2 && leaf->resume == opal_timer_step) {
+        ++opal_running_queue->virtual_ms;
+        return OPAL_ASYNC_YIELD;
+    }
+    assert(leaf->resume == (selected_edge == 1 ? opal_timer_step : opal_output_resume));
+    visited_edges = selected_edge;
+    opal_async_request_stop(selected_root);
+    return OPAL_ASYNC_DONE;
+}
+
+void __wrap_opal_async_run(OpalAsyncTask *root) {
+    selected_root = root;
+    const char *edge = getenv("OPAL_TEST_CANCEL_EDGE");
+    selected_edge = edge ? atoi(edge) : 0;
+    if (selected_edge && getenv("OPAL_TEST_PARKED")) {
+        OpalAsyncQueue q = {0};
+        q.virtual_time = 1;
+        OpalAsyncTask *peer = opal_async_new(1, stop_parked);
+        opal_async_schedule(&q, root);
+        opal_async_schedule(&q, peer);
+        opal_async_drain(&q);
+        opal_async_release(peer);
+    } else opal_async_drive(root, 0);
+    if (!selected_edge) {
+        assert(!root->cancelled);
+        return;
+    }
+    assert(visited_edges == selected_edge);
+    assert(root->cancelled && !root->result && !root->child && !root->waiter);
+    /* Return normally. Only generated driver code may consume the root. */
+    selected_root = NULL;
+    fputs("cancel drained\n", stderr);
+}

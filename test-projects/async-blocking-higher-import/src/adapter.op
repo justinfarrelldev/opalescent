@@ -1,0 +1,6 @@
+##
+  Description: Forward the second callback into the first.
+##
+public let dispatch = f(apply: f(f(string): void): void, render: f(string): void): void =>
+    apply(render)
+    return void

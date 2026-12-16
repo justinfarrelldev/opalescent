@@ -1,0 +1,8 @@
+let identity = f(render: f(string): void): f(string): void => render
+
+##
+  Description: Pass the second formal through a factory, then into the first.
+##
+public let dispatch = f(apply: f(f(string): void): void, render: f(string): void): void =>
+    apply(identity(render))
+    return void
