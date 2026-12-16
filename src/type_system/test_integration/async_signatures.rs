@@ -33,6 +33,19 @@ fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
 }
 
 #[test]
+fn implicit_returns_cannot_export_an_immediate_borrow() {
+    for mode in ["ref", "mutable ref"] {
+        for body in ["value", "(value)", "\n        return value\n    "] {
+            let source = format!(
+                "entry main = async f(): void =>\n    let mutable n: int64 = 7\n    let _result = (f({mode} value: int64): int64 => {body})({mode} n)\n    return void\n"
+            );
+            let error = check(&source).expect_err("borrowed parameter returned directly");
+            assert!(error.contains("escape through return"), "{source}: {error}");
+        }
+    }
+}
+
+#[test]
 fn borrowed_integer_slots_do_not_undergo_value_coercions() {
     for mode in ["ref", "mutable ref"] {
         for ty in ["int32", "uint64", "int64"] {
