@@ -17,13 +17,13 @@ static int infrastructure_failure(const char *message) {
     return 0;
 }
 
-static int known_failure(uint64_t identity) {
-    if (!identity) return 0;
+static const OpalTestFailure *lookup_failure(uint64_t identity) {
+    if (!identity) return NULL;
     for (size_t index = 0; index < opal_test_failure_count(); ++index) {
         const OpalTestFailure *failure = opal_test_failure_at(index);
-        if (failure && failure->id == identity) return 1;
+        if (failure && failure->id == identity) return failure;
     }
-    return 0;
+    return NULL;
 }
 
 static int invoke_inner(const OpalTestCallback *callback,
@@ -39,13 +39,14 @@ static int invoke_inner(const OpalTestCallback *callback,
     }
     if (status == OPAL_TEST_CALLBACK_APPLICATION_ERROR) {
         if (!error || failure) return infrastructure_failure("invalid completed application error callback result");
-        opal_test_record_failure(OPAL_TEST_FAILURE_APPLICATION_ERROR, error,
+        uint64_t origin = opal_test_record_failure(OPAL_TEST_FAILURE_APPLICATION_ERROR, error,
             callback->file, callback->offset, callback->length);
+        opal_error_visit_cleanup_notes(origin, error, opal_test_record_secondary_application_error);
         opal_string_release((char *)error);
         return 0;
     }
     if (status == OPAL_TEST_CALLBACK_ABORTED) {
-        if (error || !known_failure(failure))
+        if (error || !lookup_failure(failure))
             return infrastructure_failure("invalid internal test abort callback result");
         return 0;
     }
@@ -65,10 +66,12 @@ static int invoke(const OpalTestCallback *callback, OpalTestPhase phase,
     int status = 0;
     if (!passed) {
         const OpalTestFailure *failure = opal_test_failure_count() ? opal_test_failure_at(opal_test_failure_count()-1) : NULL;
-        /* Cleanup diagnostics are appended after the originating assertion.
-         * They do not change the callback's abort channel into application failure. */
-        status = failure && failure->kind == OPAL_TEST_FAILURE_APPLICATION_ERROR &&
-            !failure->parent_failure_id ? OPAL_TEST_CALLBACK_APPLICATION_ERROR :
+        /* Direct cleanup notes belong to this callback's originating error
+         * or assertion, not necessarily to the first failure of the attempt. */
+        if (failure && failure->parent_failure_id)
+            failure = lookup_failure(failure->parent_failure_id);
+        status = failure && failure->kind == OPAL_TEST_FAILURE_APPLICATION_ERROR ?
+            OPAL_TEST_CALLBACK_APPLICATION_ERROR :
             (failure && failure->kind != OPAL_TEST_FAILURE_INFRASTRUCTURE ? 2 : 3);
     }
     if (callback_observer) callback_observer(1, callback, phase, world, status, passed,

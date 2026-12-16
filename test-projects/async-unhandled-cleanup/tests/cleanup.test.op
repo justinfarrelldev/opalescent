@@ -9,5 +9,6 @@ let close = async f(text: string): void errors ParseError =>
 scenario checked cleanup crossing the callback boundary:
     it should transfer its managed error to the lifecycle:
         async f(): void errors ParseError =>
+            defer propagate await close('last')
             defer propagate await close('cleanup')
             return void

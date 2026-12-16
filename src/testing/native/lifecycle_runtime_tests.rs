@@ -62,6 +62,10 @@ static size_t log_count;
 static int scenario;
 static int token;
 static int dropped_values, released_errors;
+void opal_error_visit_cleanup_notes(uint64_t origin, const char *error,
+    void (*record)(uint64_t, const char *)) {
+    if (scenario == 7 && !strcmp(error, "ApplicationError")) record(origin, "secondary");
+}
 void opal_string_release(char *error) {
     if (!strcmp(error, "ApplicationError")) ++released_errors;
 }
@@ -108,6 +112,10 @@ int main(int argc, char **argv) {
     if (scenario == 2 && result.initialized_worlds != 1) return 6;
     if (dropped_values != (scenario == 1 ? 0 : scenario == 2 ? 1 : 2)) return 13;
     if (scenario == 3 && result.entered_scopes != 1) return 7;
+    if (scenario == 7) {
+        if (opal_test_failure_count() != 2) return 16;
+        if (opal_test_failure_at(1)->parent_failure_id != opal_test_failure_at(0)->id) return 17;
+    }
     if (scenario == 8) {
         if (opal_test_failure_count() != 3) return 8;
         const OpalTestFailure *first = opal_test_failure_at(0);
