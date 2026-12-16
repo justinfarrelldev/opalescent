@@ -55,6 +55,54 @@ impl<'ctx> CodegenEnv<'ctx> {
             .any(|frame| !frame.deferred.is_empty())
     }
 
+    /// Keep evaluated results outside the exiting scopes. Only the normal
+    /// path transfers these owners; a native abort sees them as live slots.
+    pub(in crate::codegen) fn cleanup_success(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        value: inkwell::values::BasicValueEnum<'ctx>,
+        types: &[CoreType],
+        transfers: &[String],
+    ) -> Result<(), CodegenError> {
+        if !self.has_deferred_since(0) {
+            return super::cleanup_return_scopes_preserving_codegen_env(cg, self, transfers);
+        }
+        self.enter_operand_scope();
+        for (index, ty) in types.iter().enumerate() {
+            let field = if types.len() == 1 {
+                value
+            } else {
+                let position =
+                    u32::try_from(index).map_err(|e| CodegenError::new(e.to_string()))?;
+                cg.builder.build_extract_value(
+                    value.into_struct_value(),
+                    position,
+                    "return.staged",
+                )?
+            };
+            // A direct local return normally transfers its slot without a
+            // retain. Give it a separate share so the original can retire
+            // in lexical order, even before the first cleanup suspension.
+            let local = types.len() == 1
+                && transfers
+                    .iter()
+                    .any(|name| self.scope_stack.iter().any(|frame| frame.contains(name)));
+            crate::codegen::binding_store::hold_managed_initializer(cg, self, ty, field, local)?;
+        }
+        let staged = self
+            .scope_stack
+            .pop()
+            .ok_or_else(|| CodegenError::new("missing staged return"))?;
+        let owners = staged.transfers.clone();
+        self.scope_stack.insert(0, staged);
+        let result = super::cleanup_return_scopes_preserving_codegen_env(cg, self, &owners);
+        self.scope_stack.remove(0);
+        for name in owners {
+            self.variables.remove(&name);
+        }
+        result
+    }
+
     /// A break's destinations are initialized but not yet visible in the
     /// outer scope. Give them temporary lexical identities on this edge only.
     pub(in crate::codegen) fn cleanup_staged_break(

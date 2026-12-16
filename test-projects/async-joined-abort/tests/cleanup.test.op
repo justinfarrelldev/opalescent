@@ -34,7 +34,40 @@ let supervised = async f(): void errors ParseError, InvalidDurationError =>
     let _number = await failed
     return void
 
+let make_reply = async f(): string =>
+    defer await fail()
+    return 'unpublished {42}'
+
+let make_local = async f(): string errors ParseError =>
+    defer await fail()
+    let number = propagate string_to_int64('42')
+    let local = 'held {number}'
+    return local
+
+let make_pair = async f(): name: string, items: string[] =>
+    defer await fail()
+    return name: 'not returned {1}', items: ['also held {2}']
+
 scenario assertion while joining:
+    it should drop a fresh managed return displaced by an assertion:
+        async f(): void =>
+            let _reply = await make_reply()
+            expect false to be true
+            return void
+
+    it should retire a direct local from a fallible function:
+        async f(): void errors ParseError =>
+            let _reply = propagate await make_local()
+            expect false to be true
+            return void
+
+    it should drop every unpublished field in a multi result:
+        async f(): void =>
+            let name, items = await make_pair()
+            expect name to be 'not reached'
+            expect items.length to be 0
+            return void
+
     it should release a competing supervised error:
         async f(): void =>
             guard await supervised() else err =>

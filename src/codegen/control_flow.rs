@@ -635,10 +635,11 @@ pub(super) fn codegen_return_statement_reusing<'context>(
             let _ret = codegen_context.emit_application_return(None)?;
             return Ok(());
         }
-        cleanup_return_scopes_preserving_codegen_env(
+        env.cleanup_success(
             codegen_context,
-            env,
-            transferred_names.as_slice(),
+            value,
+            &expected_return_types,
+            &transferred_names,
         )?;
         let _ret = codegen_context.emit_application_return(Some(value))?;
         return Ok(());
@@ -664,10 +665,11 @@ pub(super) fn codegen_return_statement_reusing<'context>(
             )?
             .into_struct_value();
     }
-    cleanup_return_scopes_preserving_codegen_env(
+    env.cleanup_success(
         codegen_context,
-        env,
-        transferred_names.as_slice(),
+        aggregate.into(),
+        &expected_return_types,
+        &transferred_names,
     )?;
     let _ret = codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
     Ok(())
@@ -792,10 +794,11 @@ fn codegen_error_aware_return_statement<'context>(
         aggregate.as_basic_value_enum()
     };
     let aggregate = build_success_aggregate(codegen_context, success_value)?;
-    cleanup_return_scopes_preserving_codegen_env(
+    env.cleanup_success(
         codegen_context,
-        env,
-        transferred_names.as_slice(),
+        success_value,
+        &expected_success_types,
+        &transferred_names,
     )?;
     let _ret = codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
     Ok(())

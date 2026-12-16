@@ -31,7 +31,7 @@ run() {
     export OPAL_NATIVE_BALANCE="$tmp/$case.checked"
     timeout 30 "$compiler" test --root "$root/test-projects/async-$case" >"$tmp/log" 2>&1 || status=$?
     output=$(<"$tmp/log")
-    if [[ $status != "$expected" || $output != *"$message"* || ! -s $OPAL_NATIVE_BALANCE ]] || compgen -G "$tmp/*san.*" >/dev/null; then
+    if [[ $status != "$expected" || $output != *"$message"* || $output == *worker_crashed* || ! -s $OPAL_NATIVE_BALANCE ]] || compgen -G "$tmp/*san.*" >/dev/null; then
         printf '%s\n' "$output" >&2
         for log in "$tmp/"*san.*; do if [[ -e $log ]]; then head -60 "$log" >&2; fi; done
         echo "$case: expected status $expected and a balanced worker" >&2; exit 1
@@ -51,7 +51,7 @@ run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
-awk '/worker_crashed/{exit 1} /actual=.joined cleanup., expected string=.deliberate failure./{n++} END{if (n != 3) exit 1}' "$tmp/log"
+awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 6}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '1 passed'
 run callback 0 '2 passed'
