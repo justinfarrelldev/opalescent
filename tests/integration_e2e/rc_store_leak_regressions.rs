@@ -41,8 +41,7 @@ fn link_rc_counter_harness(
     if fixture_name == "perceus_host_observer.op" {
         compile_command.arg("tests/integration_e2e/fixtures/perceus_host_observer.c");
     }
-    let _runtime =
-        super::runtime_objects::counters(&mut compile_command, RC_STORE_HARNESS_TIMEOUT)?;
+    let runtime = super::runtime_objects::counters(&mut compile_command, RC_STORE_HARNESS_TIMEOUT)?;
     compile_command
         .args(object_paths)
         .arg(&fixture_path)
@@ -52,7 +51,7 @@ fn link_rc_counter_harness(
 
     let compile = run_command_output_with_timeout(
         &mut compile_command,
-        RC_STORE_HARNESS_TIMEOUT,
+        runtime.budget.remaining()?,
         "rc store leak harness compile command",
     )?;
 

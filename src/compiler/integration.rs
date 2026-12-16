@@ -6,6 +6,58 @@
 //! path into another test's workspace. A new process always starts cold.
 use super::{CompileError, CompileRunPolicy, TargetTriple};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// One original link-command budget, including cache contention and a cold compile.
+#[derive(Clone, Copy)]
+pub struct LinkBudget {
+    /// Shared start time for all phases of this fixture's link.
+    start: Instant,
+    /// Original limit before separating the runtime compilation.
+    limit: Duration,
+}
+
+impl LinkBudget {
+    /// Start the finite integration-harness deadline.
+    #[must_use]
+    pub fn start(timeout: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            limit: timeout,
+        }
+    }
+
+    /// Time available for the next subprocess.
+    ///
+    /// # Errors
+    /// Returns a timeout instead of starting a command after the deadline.
+    pub fn remaining(self) -> Result<Duration, &'static str> {
+        self.limit
+            .checked_sub(self.start.elapsed())
+            .filter(|d| !d.is_zero())
+            .ok_or("runtime compile/link budget exhausted")
+    }
+
+    /// Wait for a cold build without queuing indefinitely behind retries.
+    ///
+    /// # Errors
+    /// Returns a timeout when a competing build consumes the entire budget.
+    pub fn lock<T>(
+        self,
+        slot: &std::sync::Mutex<T>,
+    ) -> Result<std::sync::MutexGuard<'_, T>, &'static str> {
+        loop {
+            let left = self.remaining()?;
+            match slot.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(left.min(Duration::from_millis(5)));
+                }
+            }
+        }
+    }
+}
 
 /// Compile one fixture with the same pipeline as the CLI.
 ///
@@ -58,18 +110,41 @@ fn link(
 #[cfg(target_os = "linux")]
 mod host {
     extern crate alloc;
-    use super::{CompileError, CompileRunPolicy, Path, PathBuf, TargetTriple};
+    use super::{CompileError, CompileRunPolicy, LinkBudget, Path, PathBuf, TargetTriple};
+    use crate::bounded_proc::RunPolicy;
     use crate::compiler::{RuntimeTempFile, build_linker_command, run_subprocess_for_phase};
     use alloc::sync::Arc;
     use std::sync::Mutex;
 
+    /// Preserve the original link policy's process-group and grace settings.
+    fn remaining(mut policy: RunPolicy, budget: LinkBudget) -> Result<RunPolicy, CompileError> {
+        if let RunPolicy::Bounded {
+            ref mut timeout, ..
+        } = policy
+        {
+            *timeout = budget.remaining().map_err(expired)?;
+        }
+        Ok(policy)
+    }
+
+    /// Report deadline exhaustion even if no new child was launched.
+    fn expired(message: &str) -> CompileError {
+        CompileError::Linker {
+            phase: "link object files",
+            timed_out: true,
+            stderr: message.to_owned(),
+        }
+    }
+
     /// Hold the lock through the first compile, not through subsequent links.
     /// An unsuccessful compile or read leaves the slot empty for retry.
-    fn runtime(target: &TargetTriple, policy: CompileRunPolicy) -> Result<Arc<[u8]>, CompileError> {
+    fn runtime(
+        target: &TargetTriple,
+        policy: RunPolicy,
+        budget: LinkBudget,
+    ) -> Result<Arc<[u8]>, CompileError> {
         static OBJECT: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
-        let mut slot = OBJECT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot = budget.lock(&OBJECT).map_err(expired)?;
         if let Some(bytes) = slot.as_ref() {
             return Ok(Arc::clone(bytes));
         }
@@ -82,7 +157,7 @@ mod host {
         command.arg("-c");
         run_subprocess_for_phase(
             &mut command,
-            policy.runtime_compile,
+            remaining(policy, budget)?,
             "compile fixture runtime",
         )?;
         let bytes = Arc::from(std::fs::read(object).map_err(CompileError::Io)?);
@@ -99,7 +174,11 @@ mod host {
         target: &TargetTriple,
         policy: CompileRunPolicy,
     ) -> Result<PathBuf, CompileError> {
-        let bytes = runtime(target, policy)?;
+        let Some(timeout) = policy.link.timeout() else {
+            return crate::compiler::link_object_files_with_policy(objects, output, target, policy);
+        };
+        let budget = LinkBudget::start(timeout);
+        let bytes = runtime(target, policy.link, budget)?;
         let dir = tempfile::tempdir().map_err(CompileError::Io)?;
         let object = dir.path().join("opal_runtime.o");
         std::fs::write(&object, bytes).map_err(CompileError::Io)?;
@@ -109,7 +188,7 @@ mod host {
             target,
             &object,
             dir.path(),
-            policy.link,
+            remaining(policy.link, budget)?,
         )
     }
 }

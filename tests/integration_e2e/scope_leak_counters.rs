@@ -81,7 +81,7 @@ fn compile_scope_leak_binary(
     let repo_root = repo_root();
 
     let mut compile_command = Command::new("cc");
-    let _runtime =
+    let runtime =
         super::runtime_objects::counters(&mut compile_command, SCOPE_LEAK_HARNESS_TIMEOUT)?;
     compile_command
         .arg(&object_path)
@@ -92,7 +92,7 @@ fn compile_scope_leak_binary(
 
     let compile = run_command_output_with_timeout(
         &mut compile_command,
-        SCOPE_LEAK_HARNESS_TIMEOUT,
+        runtime.budget.remaining()?,
         "scope leak counter harness compile command",
     )?;
 

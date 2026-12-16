@@ -36,7 +36,8 @@ for arg in "$@"; do
                     [[ $symbols != *__asan_* ]]
                 fi
             fi
-            echo "$mode ${arg##*.}" >> "$CALLS" ;;
+            echo "$mode ${arg##*.}" >> "$CALLS"
+            if [[ ${SLOW_PROBE:-} == yes ]]; then sleep 6 >/dev/null 2>&1; fi ;;
     esac
 done
 exec "$REAL_CC" "$@"
@@ -73,3 +74,10 @@ for mode in filesystem counter sanitized; do
     awk -v mode="$mode" '$1==mode && $2=="c" {c++} $1==mode && $2=="o" {o++}
         END {print mode, c+0, "compiles,", o+0, "links"; exit !(c==1 && o==2)}' "$CALLS"
 done
+
+# Each command alone fits in ten seconds; together they must time out.
+if SLOW_PROBE=yes "$exe" --test-threads=1 read_file_to_lines_lf >"$tmp/slow" 2>&1; then
+    echo 'cold compile and link exceeded the shared 10s budget without failing' >&2
+    exit 1
+fi
+awk '/timed_out: true/ {timeout=1} END {exit !timeout}' "$tmp/slow" || { head -40 "$tmp/slow"; exit 1; }

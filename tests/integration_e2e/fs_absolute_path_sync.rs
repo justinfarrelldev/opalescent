@@ -36,11 +36,11 @@ fn build_harness(temp_dir: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("task6 absolute_path_sync harness source should be written: {e}"))?;
 
     let mut compile_command = Command::new("cc");
-    let _runtime = super::runtime_objects::filesystem(&mut compile_command)?;
+    let runtime = super::runtime_objects::filesystem(&mut compile_command)?;
     compile_command.arg(&harness_c).arg("-o").arg(&harness_bin);
     let compile = run_command_output_with_timeout(
         &mut compile_command,
-        std::time::Duration::from_secs(10),
+        runtime.budget.remaining()?,
         "task6 absolute_path_sync harness compile command",
     )?;
 

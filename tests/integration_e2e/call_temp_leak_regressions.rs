@@ -30,7 +30,7 @@ fn compile_call_temp_binary(
     let repo_root = repo_root();
 
     let mut compile_command = Command::new("cc");
-    let _runtime =
+    let runtime =
         super::runtime_objects::sanitized(&mut compile_command, CALL_TEMP_HARNESS_TIMEOUT)?;
     compile_command
         .arg(&object_path)
@@ -40,7 +40,7 @@ fn compile_call_temp_binary(
 
     let compile = run_command_output_with_timeout(
         &mut compile_command,
-        CALL_TEMP_HARNESS_TIMEOUT,
+        runtime.budget.remaining()?,
         "call temp leak harness compile command",
     )?;
 
