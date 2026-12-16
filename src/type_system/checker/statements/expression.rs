@@ -37,7 +37,25 @@ impl TypeChecker {
         }
         // A guard is not a legal deferred action. Only redirect diagnostics
         // for the delayed call itself, never an eager registration operand.
-        match self.type_check_expr(expr) {
+        let checked = match *expr {
+            Expr::Call {
+                ref generic_args,
+                span,
+                ..
+            } => {
+                self.validate_call_preconditions(callee)?;
+                self.resolve_call_type(callee, generic_args.as_deref(), args, span)
+                    .map(|call| call.return_types)
+            }
+            Expr::Unary {
+                operator: crate::ast::UnaryOp::Await,
+                ref operand,
+                span,
+                ..
+            } => self.bare_await(operand, span).map(|call| call.return_types),
+            _ => self.type_check_expr(expr).map(|ty| vec![ty]),
+        };
+        match checked {
             Err(TypeError::UnhandledCallError {
                 error_types, span, ..
             }) if span == TypeError::span_from_span(expr.span()) => {
@@ -57,6 +75,16 @@ impl TypeChecker {
                     &format!(
                         "unhandled cleanup errors ({error_types}); use `{policy}` and declare the errors, or handle them in a named cleanup helper"
                     ),
+                ))
+            }
+            Ok(types)
+                if types
+                    .iter()
+                    .any(crate::type_system::async_types::contains_operation) =>
+            {
+                Err(super::super::async_effects::invalid(
+                    expr.span(),
+                    "defer cannot discard an operation; use `defer await` for a cold cleanup call",
                 ))
             }
             result => result.map(|_| ()),

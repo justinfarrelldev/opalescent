@@ -1,0 +1,19 @@
+import yield_now, diagnostic from standard.async
+
+let fresh = f(): text: string, items: string[] =>
+    diagnostic('sync')
+    return text: 'saved {1}', items: ['nested {2}']
+
+let later = async f(): items: string[], text: string =>
+    await yield_now()
+    diagnostic('async')
+    return items: ['nested {3}'], text: 'saved {4}'
+
+##
+  Description: Cleanup discards every owned result, irrespective of field order.
+##
+entry main = async f(): void =>
+    defer fresh()
+    defer await later()
+    diagnostic('body')
+    return void

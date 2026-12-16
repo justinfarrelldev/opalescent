@@ -47,6 +47,45 @@ fn capture<'ctx>(
     Ok(cold.then_some(alloca))
 }
 
+/// Recover the ordered success fields from the callable, not the erased
+/// packet layout. In particular an array and a string are both pointers.
+fn cleanup_results<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    action: &Expr,
+) -> Option<Vec<CoreType>> {
+    if let Expr::Unary {
+        operator: crate::ast::UnaryOp::Await,
+        ref operand,
+        ..
+    } = *action
+    {
+        let handle = infer_core_type_from_expr(cg, env, operand);
+        let (results, _) = crate::type_system::async_types::outcome(&handle)?;
+        return Some(results.to_vec());
+    }
+    let Expr::Call { ref callee, .. } = *action else {
+        return None;
+    };
+    let CoreType::Function { return_types, .. } = infer_core_type_from_expr(cg, env, callee) else {
+        return None;
+    };
+    Some(return_types)
+}
+
+/// Discard each initialized field of a deferred multi-result call.
+fn invoke_cleanup<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    action: &Expr,
+) -> Result<(), CodegenError> {
+    if let Some(results) = cleanup_results(cg, env, action).filter(|fields| fields.len() > 1) {
+        let packet = codegen_expression(cg, env, action, None)?;
+        return suspension::completed::drop_success(cg, packet, &results, false);
+    }
+    codegen_discarded_expression(cg, env, action)
+}
+
 impl<'ctx> CodegenEnv<'ctx> {
     /// Does the exiting prefix invoke any user cleanup?
     pub(in crate::codegen) fn has_deferred_since(&self, depth: usize) -> bool {
@@ -339,7 +378,7 @@ impl<'ctx> CodegenEnv<'ctx> {
                     suspension::shield(cg, true)?;
                 }
                 let previous = core::mem::replace(&mut self.shielded_cleanup, shielded);
-                let result = codegen_discarded_expression(cg, self, &action);
+                let result = invoke_cleanup(cg, self, &action);
                 self.shielded_cleanup = previous;
                 result?;
                 if shielded {

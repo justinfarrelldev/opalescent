@@ -192,7 +192,7 @@ pub(super) fn dispose_packet<'ctx>(
 
 /// Use semantic result identities, not the erased pointer representation.
 /// Never read success fields on the failure edge (they may be undef).
-fn drop_success<'ctx>(
+pub(in crate::codegen) fn drop_success<'ctx>(
     cg: &CodegenContext<'ctx>,
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],

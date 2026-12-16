@@ -25,7 +25,7 @@ use inkwell::{
 pub(super) mod captures;
 pub(super) mod closure;
 pub(super) mod cold;
-mod completed;
+pub(super) mod completed;
 pub(super) mod ownership;
 pub(super) mod polling;
 pub(super) mod start;
