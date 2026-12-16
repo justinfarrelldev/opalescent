@@ -193,8 +193,14 @@ impl TypeChecker {
     }
 
     /// Attach eventual labels to the new lexical owner.
-    pub(super) fn bind_labels(&mut self, span: Span, expr: &Expr) {
-        let labels = self.read_labels(expr);
+    pub(super) fn bind_labels(&mut self, span: Span, expr: &Expr, operation: bool) {
+        // A callback copy is not a call. Its symbolic edge is available at
+        // the actual invocation, unless an intervening assignment kills it.
+        let labels = if operation {
+            self.read_labels(expr)
+        } else {
+            self.eventual_labels(expr)
+        };
         self.context
             .operations
             .labels

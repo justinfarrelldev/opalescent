@@ -399,7 +399,7 @@ impl TypeChecker {
                 self.record_output_alias(binding, expr);
             }
             if crate::type_system::async_types::is_async_callable(&final_type) || operation {
-                self.bind_labels(binding.span, expr);
+                self.bind_labels(binding.span, expr, operation);
             }
         }
 

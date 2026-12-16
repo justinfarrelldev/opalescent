@@ -26,6 +26,16 @@ fn later_writes_do_not_retroactively_change_await_sources() {
 }
 
 #[test]
+fn unobserved_callback_copies_do_not_constrain_labels() {
+    let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
+    let copied = source.replace("        selected = other", "        selected = original")
+        .replace("        let first:", "        selected = other\n        let mutable copy = selected\n        copy = original\n        let first:")
+        .replace("await selected()", "await copy()");
+    accepted(&copied);
+    ambiguous(&copied.replace("        copy = original\n", ""));
+}
+
+#[test]
 fn only_reaching_copies_can_change_loop_header_labels() {
     let copies = SOURCE.replace(
         "    let mutable turn",
