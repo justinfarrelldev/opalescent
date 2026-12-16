@@ -1,0 +1,9 @@
+let poll = f(): void =>
+    expect eventually 7 to be 8 within 10 seconds
+    return void
+
+scenario scheduler restrictions:
+    it should reject transitive synchronous waits:
+        async f(): void =>
+            poll()
+            return void

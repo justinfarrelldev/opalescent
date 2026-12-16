@@ -110,6 +110,7 @@ impl TypeChecker {
             .assertion_operands
             .insert((extent.start.offset, extent.end.offset), actual);
         if let Some(ref deadline) = expectation.eventually_seconds {
+            self.record_polling_effect();
             let deadline_type = self.type_check_expr(deadline)?;
             if !is_numeric_type(&deadline_type) {
                 return Err(native_error(

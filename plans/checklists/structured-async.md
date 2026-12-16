@@ -4,6 +4,8 @@
 
 ## Phase 1 review follow-up after integration speedup
 
+- [x] Native synchronous `expect eventually` reached from async: baseline exceeded a four-second watchdog on a ten-second wait. Record a synchronous helper effect and suggest moving the assertion or awaiting an async helper. Refactored indirect-call advice; 76 expected diagnostics and 11 sanitizer/counter-balanced workers including direct virtual retry passed.
+
 - [x] Blocking system and PTY calls: baseline built the aliased system wait and passed the native scenario containing an async helper calling `terminal_process_stop`. Resolve scheduler exports separately from root intrinsics, including `standard.system` and `standard.testing`; trace blocking launch, send and stop calls. Consolidated origin lookup, 75 expected diagnostics passed including both full helper chains.
 
 - [x] Native synchronous `println`: direct, imported alias and function value all failed to link (`undefined reference to println`). Register the export and reuse the synchronous `print_string` implementation and its terminal rules. Compare executable output, excluding the CLI path banner, with explicit bytes and the independent checked `println_async` project (interpolation, empty line, UTF-8). Output parity and async diagnostics passed after refactoring.

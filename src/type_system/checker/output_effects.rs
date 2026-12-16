@@ -16,6 +16,10 @@ extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 mod projection;
 
+/// Synchronous native retries sleep on the caller's thread. This statement
+/// cannot collide with an identifier or an imported export.
+const POLLING: &str = "expect eventually";
+
 /// A known blocking export may or may not have an owner-safe counterpart.
 enum Remedy {
     /// No replacement can safely borrow the terminal.
@@ -366,10 +370,7 @@ impl Graph {
                         .cloned()
                         .unwrap_or_else(|| "async callback".to_owned()),
                 );
-                let remedy = blocking(&sink).and_then(Remedy::replacement).map_or_else(
-                    || "move the blocking call outside the scheduler".to_owned(),
-                    |name| format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
-                );
+                let remedy = helper_remedy(&sink);
                 errors.push(diagnostic(
                     &sink,
                     format!("{}; {remedy}", path.join(" -> ")),
@@ -379,6 +380,17 @@ impl Graph {
         }
         errors
     }
+}
+
+/// At an indirect call the original operands belong to the helper, not the caller.
+fn helper_remedy(sink: &str) -> String {
+    if sink == POLLING {
+        return "make the polling helper async and await it, or move the assertion into the async callback".to_owned();
+    }
+    blocking(sink).and_then(Remedy::replacement).map_or_else(
+        || "move the blocking call outside the scheduler".to_owned(),
+        |name| format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
+    )
 }
 
 /// Use the same sink name and remedy for direct and transitive effects.
@@ -632,6 +644,20 @@ impl TypeChecker {
             return None;
         }
         actuals.get(&index).cloned()
+    }
+
+    /// Direct async assertions already suspend via the scheduler. Only the
+    /// synchronous lowering needs to be traced through helper calls.
+    pub(super) fn record_polling_effect(&mut self) {
+        if !self.context.is_async {
+            if let Some(owner) = self.symbol_table.current_function_span() {
+                self.context
+                    .output
+                    .sinks
+                    .entry(owner.start.offset)
+                    .or_insert_with(|| POLLING.to_owned());
+            }
+        }
     }
 
     /// Resolve aliases before choosing a replacement; never infer effects from
