@@ -1,0 +1,36 @@
+import yield_now from standard.async
+import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let close = async f(input: string): void errors ParseError =>
+    await yield_now()
+    let _n = propagate string_to_int64(input)
+    return void
+
+let work = async f(input: string): void errors ParseError =>
+    defer propagate await close('alpha')
+    defer propagate await close('beta')
+    let _n = propagate string_to_int64(input)
+    return void
+
+scenario checked cleanup:
+    it should preserve the body error before both cleanup failures:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await work('zero') else err =>
+                expect '{err}' to be 'invalid digit \'z\' in input'
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let second = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'b\' in input'
+                expect '{second}' to be 'invalid digit \'a\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should propagate a failing cleanup after a successful void return:
+        async f(): void =>
+            guard await work('1') else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                expect error_suppressed_length(err) to be 1
+                return void
+            expect false to be true
+            return void

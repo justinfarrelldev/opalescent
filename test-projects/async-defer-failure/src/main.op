@@ -1,0 +1,36 @@
+import yield_now, diagnostic from standard.async
+import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let clean = f(text: string): string errors ParseError =>
+    let n = propagate string_to_int64(text)
+    return 'unused {n}'
+
+let later = async f(text: string): string[] errors ParseError =>
+    await yield_now()
+    let n = propagate string_to_int64(text)
+    return ['unused {n}']
+
+let run = async f(input: string): string errors ParseError =>
+    defer propagate clean('alpha')
+    defer propagate await later('beta')
+    defer propagate await later('42')
+    defer propagate clean('7')
+    let n = propagate string_to_int64(input)
+    return 'displaced {n}'
+
+let inspect = async f(input: string): void errors IndexOutOfBoundsError =>
+    guard await run(input) into _value else err =>
+        let count = error_suppressed_length(err)
+        diagnostic('{err}: {count}')
+        let first = propagate error_suppressed_at(err, 0)
+        diagnostic('{first}')
+        return void
+    return void
+
+##
+  Description: First cleanup failure wins on success; propagated body failure stays primary.
+##
+entry main = async f(): void errors IndexOutOfBoundsError =>
+    propagate await inspect('1')
+    propagate await inspect('zero')
+    return void

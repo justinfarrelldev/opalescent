@@ -1,0 +1,156 @@
+//! Error ownership while executing checked cleanup. The accumulator is an
+//! ordinary provisional string owner, outside the lexical prefix it drains.
+use super::{CodegenContext, CodegenEnv, CodegenError, Expr};
+use crate::codegen::{binding_store, expressions::current_function, functions_call, suspension};
+use crate::type_system::types::CoreType;
+use inkwell::values::{BasicValueEnum, PointerValue};
+
+impl<'ctx> CodegenEnv<'ctx> {
+    /// Check the remaining action list, not already consumed registrations.
+    pub(in crate::codegen) fn has_checked_cleanup(&self, depth: usize) -> bool {
+        self.scope_stack.iter().skip(depth).any(|frame| {
+            frame
+                .deferred
+                .iter()
+                .any(|entry| matches!(entry.1, Expr::Propagate { .. }))
+        })
+    }
+
+    /// Keep an initialized, nullable error slot live through every wait. An
+    /// assertion sees the slot on its own cleanup edge; only a completed
+    /// drain transfers the final primary back to the enclosing return.
+    fn drain_checked(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        depth: usize,
+        transfers: &[String],
+        body: Option<PointerValue<'ctx>>,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        let initial = body.unwrap_or_else(|| {
+            cg.context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::default())
+                .const_null()
+        });
+        self.enter_operand_scope();
+        let slot =
+            binding_store::hold_managed_value(cg, self, &CoreType::String, initial.into(), false)?
+                .ok_or_else(|| CodegenError::new("missing cleanup error owner"))?;
+        let frame = self
+            .scope_stack
+            .pop()
+            .ok_or_else(|| CodegenError::new("missing cleanup accumulator frame"))?;
+        self.scope_stack.insert(depth, frame);
+        self.drain_frames(
+            cg,
+            depth.saturating_add(1),
+            transfers,
+            Some(slot),
+            depth == 0,
+        )?;
+        let error = cg
+            .builder
+            .build_load(slot, "cleanup.outgoing")?
+            .into_pointer_value();
+        self.finish_construction(cg)?;
+        Ok(error)
+    }
+
+    /// A source return emits a terminal edge, not a change in the compiler's
+    /// view of sibling paths.
+    pub(in crate::codegen) fn checked_return(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        transfers: &[String],
+        body: Option<PointerValue<'ctx>>,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, body))
+    }
+
+    /// Preserve the compile-time lexical prefix while emitting an exit branch.
+    pub(super) fn preserving_owners<R>(&mut self, emit: impl FnOnce(&mut Self) -> R) -> R {
+        let variables = self.variables.clone();
+        let indices = self.variable_field_indices.clone();
+        let aliases = self.variable_field_aliases.clone();
+        let scopes = self.scope_stack.clone();
+        let obligations = self.using_cleanup_obligations.clone();
+        let result = emit(self);
+        self.variables = variables;
+        self.variable_field_indices = indices;
+        self.variable_field_aliases = aliases;
+        self.scope_stack = scopes;
+        self.using_cleanup_obligations = obligations;
+        result
+    }
+
+    /// A failing cleanup displaces every staged success share. A nested
+    /// lexical exit instead propagates through the still-live outer scopes.
+    pub(super) fn checked_success(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        depth: usize,
+        transfers: &[String],
+        staged: Option<(BasicValueEnum<'ctx>, &[CoreType])>,
+    ) -> Result<(), CodegenError> {
+        let error = if depth == 0 {
+            self.checked_return(cg, transfers, None)?
+        } else {
+            self.drain_checked(cg, depth, transfers, None)?
+        };
+        let function = current_function(cg)?;
+        let failed = cg.context.append_basic_block(function, "cleanup.failed");
+        let success = cg.context.append_basic_block(function, "cleanup.success");
+        let ok = cg.builder.build_is_null(error, "cleanup.ok")?;
+        cg.builder.build_conditional_branch(ok, success, failed)?;
+        cg.builder.position_at_end(failed);
+        if let Some((value, types)) = staged {
+            suspension::completed::drop_success(cg, value, types, false)?;
+        }
+        if depth == 0 {
+            functions_call::emit_function_default_return(cg, function, Some(error))?;
+        } else {
+            functions_call::emit_cleanup_aware_error_return(cg, self, function, Some(error), &[])?;
+        }
+        cg.builder.position_at_end(success);
+        Ok(())
+    }
+
+    /// A checked action can replace the pointer with a private identity.
+    /// Infallible actions preserve the original aggregate unchanged.
+    pub(in crate::codegen) fn emit_error_return(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        error: PointerValue<'ctx>,
+        aggregate: BasicValueEnum<'ctx>,
+    ) -> Result<(), CodegenError> {
+        if self.has_checked_cleanup(0) {
+            return functions_call::emit_cleanup_aware_error_return(
+                cg,
+                self,
+                current_function(cg)?,
+                Some(error),
+                &[],
+            );
+        }
+        self.cleanup_error(
+            cg,
+            error,
+            &[],
+            super::cleanup_return_scopes_preserving_codegen_env,
+        )?;
+        cg.emit_application_return(Some(aggregate))?;
+        Ok(())
+    }
+
+    /// Void returns have no displaced success payload to drop.
+    pub(in crate::codegen) fn cleanup_void(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+    ) -> Result<(), CodegenError> {
+        if self.has_checked_cleanup(0) {
+            self.checked_success(cg, 0, &[], None)
+        } else {
+            super::cleanup_return_scopes_preserving_codegen_env(cg, self, &[])
+        }
+    }
+}

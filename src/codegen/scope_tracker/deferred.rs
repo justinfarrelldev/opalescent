@@ -78,7 +78,14 @@ fn invoke_cleanup<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     action: &Expr,
+    primary: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
+    if let Expr::Propagate { ref call, .. } = *action {
+        let results = cleanup_results(cg, env, call)
+            .unwrap_or_else(|| vec![infer_core_type_from_expr(cg, env, call)]);
+        let packet = codegen_expression(cg, env, call, None)?;
+        return suspension::completed::discard_outcome(cg, packet, &results, true, primary);
+    }
     if let Some(results) = cleanup_results(cg, env, action).filter(|fields| fields.len() > 1) {
         let packet = codegen_expression(cg, env, action, None)?;
         return suspension::completed::drop_success(cg, packet, &results, false);
@@ -129,7 +136,13 @@ impl<'ctx> CodegenEnv<'ctx> {
                     .any(|name| self.scope_stack.iter().any(|frame| frame.contains(name)));
             crate::codegen::binding_store::hold_managed_initializer(cg, self, ty, field, local)?;
         }
-        self.drain_staged(cg, &[], super::cleanup_return_scopes_preserving_codegen_env)
+        self.drain_staged(cg, &[], |context, env, owners| {
+            if env.has_checked_cleanup(0) {
+                env.checked_success(context, 0, owners, Some((value, types)))
+            } else {
+                super::cleanup_return_scopes_preserving_codegen_env(context, env, owners)
+            }
+        })
     }
 
     /// An outgoing error owns one string share, including when it is a
@@ -274,13 +287,17 @@ impl<'ctx> CodegenEnv<'ctx> {
         expr: &Expr,
     ) -> Result<(), CodegenError> {
         let mut action = expr.clone();
-        let call = match action {
+        let delayed = match action {
+            Expr::Propagate { ref mut call, .. } => call.as_mut(),
+            _ => &mut action,
+        };
+        let call = match *delayed {
             Expr::Unary {
                 operator: crate::ast::UnaryOp::Await,
                 ref mut operand,
                 ..
             } => operand.as_mut(),
-            _ => &mut action,
+            _ => delayed,
         };
         let Expr::Call {
             ref mut callee,
@@ -289,7 +306,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             ..
         } = *call
         else {
-            return Err(CodegenError::new("expected infallible cleanup call"));
+            return Err(CodegenError::new("expected a deferred call"));
         };
         let signature = self.defer_callee(cg, callee, generic_args, args)?;
         let mut cleanup_inputs = Vec::new();
@@ -378,7 +395,7 @@ impl<'ctx> CodegenEnv<'ctx> {
                     suspension::shield(cg, true)?;
                 }
                 let previous = core::mem::replace(&mut self.shielded_cleanup, shielded);
-                let result = invoke_cleanup(cg, self, &action);
+                let result = invoke_cleanup(cg, self, &action, error);
                 self.shielded_cleanup = previous;
                 result?;
                 if shielded {

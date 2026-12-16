@@ -52,12 +52,12 @@ use self::error_propagation::{
     attach_requested_error_cause, is_direct_error_value_expression, lower_error_pointer_expression,
     propagate_error_value_return,
 };
-pub(super) use self::functions_call_helpers::guard_payload;
 use self::functions_call_helpers::normalize_guard_success_value_for_core_type;
 use self::functions_call_helpers::{
     caller_returns_error_aggregate, current_function, expected_argument_core_type,
     lower_array_argument, uses_aggregate_result_dispatch,
 };
+pub(super) use self::functions_call_helpers::{emit_function_default_return, guard_payload};
 use self::string_array_calls::maybe_lower_specialized_string_array_call;
 pub(crate) use self::tail::declare_external_imported_function;
 pub(crate) use self::using_cleanup::emit_cleanup_aware_error_return;

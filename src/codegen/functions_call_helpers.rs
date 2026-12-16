@@ -63,7 +63,7 @@ pub(super) fn lower_array_argument<'context>(
 }
 
 #[doc = "Emit early-return default for propagate error path."]
-pub(super) fn emit_function_default_return<'context>(
+pub(in crate::codegen) fn emit_function_default_return<'context>(
     codegen_context: &CodegenContext<'context>,
     function: FunctionValue<'context>,
     forwarded_error: Option<PointerValue<'context>>,

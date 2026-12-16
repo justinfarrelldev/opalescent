@@ -684,7 +684,7 @@ fn codegen_error_aware_return_statement<'context>(
 ) -> Result<(), CodegenError> {
     if values.is_empty() {
         let aggregate = build_void_success_aggregate(codegen_context)?;
-        cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+        env.cleanup_void(codegen_context)?;
         let _ret =
             codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
         return Ok(());
@@ -716,15 +716,7 @@ fn codegen_error_aware_return_statement<'context>(
                     error_ptr,
                 )?
             };
-            env.cleanup_error(
-                codegen_context,
-                error_ptr,
-                &[],
-                cleanup_return_scopes_preserving_codegen_env,
-            )?;
-            let _ret =
-                codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
-            return Ok(());
+            return env.emit_error_return(codegen_context, error_ptr, aggregate.into());
         }
 
         if labeled_value.label.is_empty() {
@@ -747,15 +739,7 @@ fn codegen_error_aware_return_statement<'context>(
                         error_ptr,
                     )?
                 };
-                env.cleanup_error(
-                    codegen_context,
-                    error_ptr,
-                    &[],
-                    cleanup_return_scopes_preserving_codegen_env,
-                )?;
-                let _ret = codegen_context
-                    .emit_application_return(Some(aggregate.as_basic_value_enum()))?;
-                return Ok(());
+                return env.emit_error_return(codegen_context, error_ptr, aggregate.into());
             }
         }
     }
@@ -772,7 +756,7 @@ fn codegen_error_aware_return_statement<'context>(
         let value = lowered[0];
         if value.is_struct_value() && value.into_struct_value().get_type().count_fields() == 0 {
             let aggregate = build_void_success_aggregate(codegen_context)?;
-            cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+            env.cleanup_void(codegen_context)?;
             let _ret =
                 codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
             return Ok(());

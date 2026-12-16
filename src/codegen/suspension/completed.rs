@@ -153,6 +153,18 @@ pub(super) fn dispose_packet<'ctx>(
     success: &[CoreType],
     fallible: bool,
 ) -> Result<(), CodegenError> {
+    discard_outcome(cg, packet, success, fallible, None)
+}
+
+/// A checked cleanup transfers the error share into the lexical accumulator.
+/// Packetless cancellation instead reports a private copy on the owning task.
+pub(in crate::codegen) fn discard_outcome<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    packet: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    fallible: bool,
+    primary: Option<inkwell::values::PointerValue<'ctx>>,
+) -> Result<(), CodegenError> {
     let ctx = cg.context;
     let b = &cg.builder;
     let function = current_function(cg)?;
@@ -167,18 +179,28 @@ pub(super) fn dispose_packet<'ctx>(
         let join = ctx.append_basic_block(function, "cancel.released");
         b.build_conditional_branch(b.build_is_null(error, "completed.ok")?, succeeded, failed)?;
         b.position_at_end(failed);
-        let report = declare(
-            &cg.module,
-            "opal_async_suppress",
-            ctx.void_type().fn_type(&[error.get_type().into()], false),
-        );
-        b.build_call(report, &[error.into()], "")?;
-        binding_store::release_binding_value_if_needed(
-            cg,
-            &CoreType::String,
-            error.into(),
-            "interrupted error",
-        )?;
+        if let Some(slot) = primary {
+            let record = declare(
+                &cg.module,
+                "opal_error_record_cleanup",
+                ctx.void_type()
+                    .fn_type(&[slot.get_type().into(), error.get_type().into()], false),
+            );
+            b.build_call(record, &[slot.into(), error.into()], "")?;
+        } else {
+            let report = declare(
+                &cg.module,
+                "opal_async_suppress",
+                ctx.void_type().fn_type(&[error.get_type().into()], false),
+            );
+            b.build_call(report, &[error.into()], "")?;
+            binding_store::release_binding_value_if_needed(
+                cg,
+                &CoreType::String,
+                error.into(),
+                "interrupted error",
+            )?;
+        }
         b.build_unconditional_branch(join)?;
         b.position_at_end(succeeded);
         drop_success(cg, packet, success, true)?;

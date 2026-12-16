@@ -6,6 +6,7 @@
 )]
 
 extern crate alloc;
+mod checked;
 mod deferred;
 #[cfg(test)]
 mod identity_tests;
@@ -485,12 +486,16 @@ impl<'context> CodegenEnv<'context> {
         // A nonterminal cleanup may have suspended with a pending stop.
         // Retire the entire exiting prefix before polling the remaining one.
         let resume = target_depth != 0 && self.has_deferred_since(target_depth);
-        self.cleanup_scopes_to_depth_with_error_slot(
-            codegen_context,
-            target_depth,
-            transferred_names,
-            None,
-        )?;
+        if target_depth != 0 && self.has_checked_cleanup(target_depth) {
+            self.checked_success(codegen_context, target_depth, transferred_names, None)?;
+        } else {
+            self.cleanup_scopes_to_depth_with_error_slot(
+                codegen_context,
+                target_depth,
+                transferred_names,
+                None,
+            )?;
+        }
         if resume {
             super::suspension::loop_checkpoint(codegen_context, self)?;
         }
@@ -504,6 +509,24 @@ impl<'context> CodegenEnv<'context> {
         transferred_names: &[String],
         primary_cleanup_error: Option<inkwell::values::PointerValue<'context>>,
     ) -> Result<(), CodegenError> {
+        self.drain_frames(
+            codegen_context,
+            target_depth,
+            transferred_names,
+            primary_cleanup_error,
+            target_depth == 0,
+        )
+    }
+
+    /// A checked exit leaves its accumulator alive below the retiring prefix.
+    fn drain_frames(
+        &mut self,
+        codegen_context: &CodegenContext<'context>,
+        target_depth: usize,
+        transferred_names: &[String],
+        primary_cleanup_error: Option<inkwell::values::PointerValue<'context>>,
+        terminal: bool,
+    ) -> Result<(), CodegenError> {
         // Normalizing one name to its current slot distinguishes a returned
         // shadow from an outer owner that becomes visible during unwinding.
         let transferred_slots: Vec<_> = transferred_names
@@ -514,7 +537,7 @@ impl<'context> CodegenEnv<'context> {
                     .map(|binding| (name, binding.alloca))
             })
             .collect();
-        if target_depth == 0 {
+        if terminal {
             self.retire_abandoned_cold(codegen_context, &transferred_slots)?;
             if self.has_started_bindings() {
                 super::suspension::start::drain(codegen_context)?;
@@ -591,25 +614,15 @@ pub(crate) fn cleanup_return_scopes_preserving_codegen_env_with_error<'context>(
         .builder
         .build_store(primary_cleanup_error, i8_ptr.const_null())?;
 
-    let original_variables = env.variables.clone();
-    let original_field_indices = env.variable_field_indices.clone();
-    let original_field_aliases = env.variable_field_aliases.clone();
-    let original_scope_stack = env.scope_stack.clone();
-    let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
-
-    let cleanup_result = cleanup_scopes_to_depth_with_error_slot(
-        codegen_context,
-        env,
-        0,
-        transferred_names,
-        Some(primary_cleanup_error),
-    );
-    env.variables = original_variables;
-    env.variable_field_indices = original_field_indices;
-    env.variable_field_aliases = original_field_aliases;
-    env.scope_stack = original_scope_stack;
-    env.using_cleanup_obligations = original_using_cleanup_obligations;
-    cleanup_result?;
+    env.preserving_owners(|exit| {
+        cleanup_scopes_to_depth_with_error_slot(
+            codegen_context,
+            exit,
+            0,
+            transferred_names,
+            Some(primary_cleanup_error),
+        )
+    })?;
     codegen_context
         .builder
         .build_load(
@@ -978,22 +991,7 @@ pub(crate) fn cleanup_scopes_to_depth_preserving_codegen_env<'context>(
     target_depth: usize,
     transferred_names: &[String],
 ) -> Result<(), CodegenError> {
-    let original_variables = env.variables.clone();
-    let original_field_indices = env.variable_field_indices.clone();
-    let original_field_aliases = env.variable_field_aliases.clone();
-    let original_scope_stack = env.scope_stack.clone();
-    let original_using_cleanup_obligations = env.using_cleanup_obligations.clone();
-
-    let cleanup_result = cleanup_scopes_to_depth_with_malloc_string_release(
-        codegen_context,
-        env,
-        target_depth,
-        transferred_names,
-    );
-    env.variables = original_variables;
-    env.variable_field_indices = original_field_indices;
-    env.variable_field_aliases = original_field_aliases;
-    env.scope_stack = original_scope_stack;
-    env.using_cleanup_obligations = original_using_cleanup_obligations;
-    cleanup_result
+    env.preserving_owners(|exit| {
+        exit.cleanup_scopes_to_depth(codegen_context, target_depth, transferred_names)
+    })
 }

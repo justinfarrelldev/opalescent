@@ -216,6 +216,10 @@ pub fn emit_cleanup_aware_error_return<'context>(
     body_error: Option<PointerValue<'context>>,
     transferred_names: &[String],
 ) -> Result<(), CodegenError> {
+    if body_error.is_some() && env.has_checked_cleanup(0) {
+        let primary = env.checked_return(codegen_context, transferred_names, body_error)?;
+        return emit_function_default_return(codegen_context, current_fn, Some(primary));
+    }
     let drain = cleanup_return_scopes_preserving_codegen_env_with_error;
     let cleanup_error = if let Some(error) = body_error {
         env.cleanup_error(codegen_context, error, transferred_names, drain)?

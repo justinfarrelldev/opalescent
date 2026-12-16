@@ -27,7 +27,7 @@ use crate::codegen::error_abi::build_error_aggregate;
 use crate::codegen::expressions::{CodegenEnv, VariableBinding, codegen_expression};
 use crate::codegen::expressions_array::codegen_identifier_indexed_array_assignment;
 use crate::codegen::scope_tracker::{
-    cleanup_return_scopes_preserving_codegen_env, cleanup_scopes_to_depth_preserving_codegen_env,
+    cleanup_scopes_to_depth_preserving_codegen_env,
     infer_loop_break_binding_requires_malloc_string_cleanup, mark_binding_malloc_string_cleanup,
 };
 use crate::codegen::types::core_type_to_llvm;
@@ -1202,14 +1202,11 @@ fn codegen_guard_error_propagation_statement<'context>(
         error_slot,
         loaded_error.into_pointer_value().get_type().const_null(),
     )?;
-    env.cleanup_error(
+    env.emit_error_return(
         codegen_context,
         loaded_error.into_pointer_value(),
-        &[],
-        cleanup_return_scopes_preserving_codegen_env,
-    )?;
-    let _ret = codegen_context.emit_application_return(Some(aggregate.as_basic_value_enum()))?;
-    Ok(())
+        aggregate.into(),
+    )
 }
 
 fn current_function<'context>(
