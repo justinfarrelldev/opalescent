@@ -13,6 +13,60 @@ use inkwell::{
     values::{BasicValueEnum, PointerValue},
 };
 
+/// Only checked async signatures have an application error field. Never
+/// infer one from an unrelated aggregate that happens to end in a pointer.
+const FALLIBLE: &str = "opal.async.fallible";
+
+/// Mark the resumer, not its infallible cold factory or a test abort.
+pub(in crate::codegen) fn mark_fallible(
+    cg: &CodegenContext<'_>,
+    function: inkwell::values::FunctionValue<'_>,
+) {
+    function.add_attribute(
+        inkwell::attributes::AttributeLoc::Function,
+        cg.context.create_string_attribute(FALLIBLE, ""),
+    );
+}
+
+/// Attach failures from the just-completed join before wrapping a native
+/// outcome. The other fields may be undef on failure; never extract them.
+pub(in crate::codegen) fn finish_return<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    function: inkwell::values::FunctionValue<'ctx>,
+    value: Option<BasicValueEnum<'ctx>>,
+) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    if function
+        .get_string_attribute(inkwell::attributes::AttributeLoc::Function, FALLIBLE)
+        .is_none()
+    {
+        return Ok(value);
+    }
+    let packet = value
+        .ok_or_else(|| CodegenError::new("missing fallible async packet"))?
+        .into_struct_value();
+    let index = error_abi::error_field_index(packet.get_type().count_fields());
+    let error = cg
+        .builder
+        .build_extract_value(packet, index, "outgoing.error")?
+        .into_pointer_value();
+    let ptr = error.get_type();
+    let finish = declare(
+        &cg.module,
+        "opal_async_finish_error",
+        ptr.fn_type(&[ptr.into()], false),
+    );
+    let owned = cg
+        .builder
+        .build_call(finish, &[error.into()], "joined.error")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing joined error"))?;
+    let result = cg
+        .builder
+        .build_insert_value(packet, owned, index, "joined.packet")?;
+    Ok(Some(result.into_struct_value().into()))
+}
+
 /// Record a source location without copying argument literals into reports.
 fn site<'ctx>(
     cg: &CodegenContext<'ctx>,

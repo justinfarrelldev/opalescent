@@ -185,6 +185,9 @@ pub fn codegen_function_declaration<'context>(
     if is_entry && metadata.is_async {
         super::suspension::mark_root(codegen_context, function);
     }
+    if metadata.is_async && !error_core_types.is_empty() {
+        super::suspension::supervision::mark_fallible(codegen_context, function);
+    }
     if function_returns_owned_string {
         env.owned_string_functions.insert(name.clone(), true);
     }

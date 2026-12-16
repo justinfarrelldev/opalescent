@@ -171,6 +171,9 @@ fn emit_body<'context>(
         function.get_name().to_string_lossy().into_owned(),
         signature.clone(),
     );
+    if !error_types.is_empty() && super::suspension::needs_frame(function) {
+        super::suspension::supervision::mark_fallible(codegen, function);
+    }
     env.enter_function_frame(!error_types.is_empty());
     let previous = bind_parameters(codegen, env, function, parameters, parameter_types)?;
     env.current_function_return_types.push(return_types.clone());

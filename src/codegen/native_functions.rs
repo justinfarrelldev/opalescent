@@ -100,6 +100,7 @@ impl<'context> CodegenContext<'context> {
             .ok_or_else(|| {
                 CodegenError::new("application return requires an enclosing function")
             })?;
+        let value = super::suspension::supervision::finish_return(self, function, value)?;
         if let Some(outcome) = self.native_function_outcome(function) {
             let completed = outcome.build_completed(self, value)?;
             return Ok(self.builder.build_return(Some(&completed))?);

@@ -1,0 +1,28 @@
+import yield_now, println_async from standard.async
+import string_to_int64, error_suppressed_at, error_suppressed_length from standard
+import type StdoutWriteErrors from standard.errors
+
+let parse = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+let compute = async f(): int64 errors ParseError =>
+    let first = start independent parse('alpha')
+    let second = start independent parse('beta')
+    await yield_now()
+    let number = propagate string_to_int64('zero')
+    let a = propagate await first
+    let b = propagate await second
+    return number + a + b
+
+##
+  Description: A recovered propagation carries unread child failures in creation order.
+##
+entry main = async f(): void errors StdoutWriteErrors, IndexOutOfBoundsError =>
+    guard await compute() into _number else err =>
+        let count = error_suppressed_length(err)
+        propagate await println_async('{err}: {count}')
+        let first = propagate error_suppressed_at(err, 0)
+        let second = propagate error_suppressed_at(err, 1)
+        propagate await println_async('{first}; {second}')
+        return void
+    return void

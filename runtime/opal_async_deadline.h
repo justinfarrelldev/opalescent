@@ -99,17 +99,12 @@ static int32_t opal_deadline_step(void *frame) {
         return owner->test_failure ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;
     }
     if (wrapper->expired) {
-        const char *timeout = "TimeoutError";
-#ifdef OPAL_ERROR_MAX_SUPPRESSED
-        if (job->result && wrapper->fallible) {
-            OpalErrorMeta *meta = NULL;
-            owner->outgoing_error = opal_error_clone_identity(timeout, &meta);
-            if (!owner->outgoing_error) abort();
-            timeout = owner->outgoing_error;
-        }
-#endif
         opal_async_dispose(job);
-        owner->outgoing_error = NULL;
+        char *timeout = "TimeoutError";
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+        /* A cancelled child can carry failures even without a packet. */
+        timeout = opal_async_finish_error(timeout);
+#endif
         return opal_deadline_failure(wrapper, timeout);
     }
     if (job->cancelled) abort();

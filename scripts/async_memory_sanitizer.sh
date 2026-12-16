@@ -30,7 +30,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 if [[ $# == 0 ]]; then
-    set -- label-export branch-labels start start-drain cancel cancel-report timeout loop-deadline generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+    set -- label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
 fi
 for project in "$@"; do
     echo "async-$project"
@@ -75,6 +75,9 @@ for project in "$@"; do
         done
     fi
     case "$project" in
+        propagate-suppression)
+            printf "target/program\ninvalid digit 'z' in input: 2\ninvalid digit 'a' in input; invalid digit 'b' in input\n" | cmp - output.log
+            [[ $(<audit.log) != *'async cancellation report'* ]] ;;
         cancel) printf "target/program\nargument\nobserved invalid digit 'i' in input\n" | cmp - output.log ;;
         console) printf 'target/program\nanswer: 42\nhello\ntrue\n0.500000\nwriter 42' | cmp - output.log ;;
         shadow-yield) printf 'target/program\ncalled actual\n' | cmp - output.log ;;

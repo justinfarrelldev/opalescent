@@ -317,24 +317,20 @@ int8_t error_attachment_truncation_bytes(OpalErrorTruncation* truncation) {
     return truncation != NULL ? truncation->bytes : 0;
 }
 
-/* The supervisor holds an unpublished private clone. Attach actual failures
- * without converting the first one into a cause. Never retain borrowed image
- * storage past the disposing child's lifetime, even for literal variants. */
-void opal_error_suppress_owned(char *primary, const char *secondary) {
+/* Consume an independently owned secondary into a private, unpublished
+ * primary. Exceeding an attachment bound still retires the incoming share. */
+void opal_error_suppress_owned(char *primary, char *secondary) {
     OpalErrorMeta *meta = opal_error_find_meta(primary);
     if (!meta || !secondary) abort();
     if (meta->suppressed_count >= OPAL_ERROR_MAX_SUPPRESSED) {
         meta->truncation.suppressed_count = 1;
-        return;
-    }
-    if (opal_error_graph_bytes(primary) + opal_error_graph_bytes(secondary) > OPAL_ERROR_MAX_BYTES) {
+    } else if (opal_error_graph_bytes(primary) + opal_error_graph_bytes(secondary) > OPAL_ERROR_MAX_BYTES) {
         meta->truncation.bytes = 1;
+    } else {
+        meta->suppressed[meta->suppressed_count++] = secondary;
         return;
     }
-    OpalErrorMeta *copy_meta = NULL;
-    char *copy = opal_error_clone_identity(secondary, &copy_meta);
-    if (!copy) opal_runtime_error("out of memory preserving child failure");
-    meta->suppressed[meta->suppressed_count++] = copy;
+    opal_string_release(secondary);
 }
 
 /* Consume the application's original error share and return a private

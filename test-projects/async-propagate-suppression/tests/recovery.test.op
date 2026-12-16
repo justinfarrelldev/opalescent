@@ -1,0 +1,47 @@
+import sleep_ms, timeout, yield_now from standard.async
+import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let parse = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+let group = async f(text: string): int64 errors ParseError =>
+    let job = start independent parse('inner')
+    await yield_now()
+    let value = propagate string_to_int64(text)
+    return value + propagate await job
+
+let parent = async f(): int64 errors ParseError =>
+    let job = start independent group('outer')
+    await yield_now()
+    await yield_now()
+    await yield_now()
+    let value = propagate string_to_int64('primary')
+    return value + propagate await job
+
+let interrupted = async f(): void errors InvalidDurationError, ParseError =>
+    let job = start independent parse('failed')
+    propagate await sleep_ms(60000)
+    let _value = propagate await job
+    return void
+
+scenario recovering a joined group:
+    it should attach genuine cancellation failures to the winning timeout:
+        async f(): void =>
+            guard await timeout(interrupted(), 1) else err =>
+                let count = error_suppressed_length(err)
+                expect count to be 1
+                return void
+            expect false to be true
+            return void
+
+    it should keep the nested suppression tree on the returned error:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await parent() into _result else err =>
+                let count = error_suppressed_length(err)
+                expect count to be 1
+                let child = propagate error_suppressed_at(err, 0)
+                let nested = error_suppressed_length(child)
+                expect nested to be 1
+                return void
+            expect false to be true
+            return void

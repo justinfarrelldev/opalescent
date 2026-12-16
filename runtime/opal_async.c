@@ -41,7 +41,11 @@ typedef struct {
  * the child frame, its string registry entries or its code provider. */
 typedef struct {
     size_t count, omitted;
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+    char *names[OPAL_ERROR_MAX_SUPPRESSED];
+#else
     char names[8][192];
+#endif
 } OpalAsyncSuppressed;
 
 typedef struct OpalAsyncProvider {
@@ -71,7 +75,6 @@ struct OpalAsyncTask {
      * The transferred failure, unlike the sites, is an owned share. */
     const char *supervision_site, *wait_site, *origin;
     char *supervised_error;
-    char *outgoing_error; /* Private during joined packet disposal. */
     size_t error_offset;
     int supervised_void;
     int joining;
@@ -264,6 +267,16 @@ void opal_async_pin_string(OpalAsyncTask *task, const char *text) {
     opal_async_adopt_provider(task, opal_pin_string_image(text));
 }
 
+static void opal_async_drop_notes(OpalAsyncTask *task) {
+    OpalAsyncSuppressed *notes = task->suppressed;
+    if (!notes) return;
+    task->suppressed = NULL;
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+    for (size_t i = 0; i < notes->count; ++i) opal_string_release(notes->names[i]);
+#endif
+    free(notes);
+}
+
 static void opal_async_free_frame(OpalAsyncTask *task) {
     if (task->owner || task->first_child || task->last_child || task->registration.generation || task->supervised_error) abort();
     while (task->providers) {
@@ -274,7 +287,7 @@ static void opal_async_free_frame(OpalAsyncTask *task) {
     }
     opal_unpin_address(task->drop_module);
     opal_unpin_address(task->resume_module);
-    free(task->suppressed);
+    opal_async_drop_notes(task);
     free(task);
 }
 
@@ -324,13 +337,8 @@ int32_t opal_async_stop_after_wait(void) {
 void opal_async_suppress(const char *error) {
     OpalAsyncTask *task = opal_current_task;
     if (!task || !error) abort();
-    while (task->owner && !task->supervised_error && !task->outgoing_error) task = task->owner;
-#ifdef OPAL_ERROR_MAX_SUPPRESSED
-    if (task->supervised_error || task->outgoing_error) {
-        opal_error_suppress_owned(task->supervised_error ? task->supervised_error : task->outgoing_error, error);
-        return;
-    }
-#endif
+    /* Stage on the disposing task. Its owner might not observe this result
+     * until much later, and may recover the error without propagating it. */
     if (!task->suppressed) {
         task->suppressed = calloc(1, sizeof(*task->suppressed));
         if (!task->suppressed) abort();
@@ -340,9 +348,37 @@ void opal_async_suppress(const char *error) {
         ++notes->omitted;
         return;
     }
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+    OpalErrorMeta *metadata = NULL;
+    char *copy = opal_error_clone_identity(error, &metadata);
+    if (!copy) abort();
+    notes->names[notes->count++] = copy;
+#else
     char *slot = notes->names[notes->count++];
     snprintf(slot, sizeof(notes->names[0]), "%s", error);
+#endif
 }
+
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+/* Called on the typed application return edge after all children have
+ * joined. Never mutate a shared, literal or already published identity. */
+char *opal_async_finish_error(char *primary) {
+    OpalAsyncTask *task = opal_current_task;
+    if (!task || task->first_child) abort();
+    OpalAsyncSuppressed *notes = task->suppressed;
+    if (!primary || !notes) return primary;
+    OpalErrorMeta *meta = NULL;
+    char *owned = opal_error_clone_identity(primary, &meta);
+    if (!owned) abort();
+    opal_string_release(primary);
+    for (size_t i = 0; i < notes->count; ++i)
+        opal_error_suppress_owned(owned, notes->names[i]);
+    notes->count = 0; /* Each share was transferred or dropped at the bound. */
+    if (notes->omitted) meta->truncation.suppressed_count = 1;
+    opal_async_drop_notes(task);
+    return owned;
+}
+#endif
 
 int32_t opal_async_child_cancelled(OpalAsyncTask *task) {
     if (task->state != OPAL_COMPLETE) abort();
@@ -756,6 +792,14 @@ void opal_async_run_virtual(OpalAsyncTask *root) { opal_async_drive(root, 1); }
  * consumes the outcome before reclaiming this raw allocation. */
 void opal_async_release(OpalAsyncTask *task) {
     if (task->state != OPAL_COMPLETE || task->result || task->waiter) abort();
+    /* A cooperative stop has no application packet. Forward its unread
+     * failures at observation, not at completion in scheduler order. */
+    if (opal_current_task && task->suppressed) {
+        OpalAsyncSuppressed *notes = task->suppressed;
+        for (size_t i = 0; i < notes->count; ++i) opal_async_suppress(notes->names[i]);
+        if (notes->omitted && opal_current_task->suppressed)
+            opal_current_task->suppressed->omitted += notes->omitted;
+    }
     opal_async_free_frame(task);
 }
 

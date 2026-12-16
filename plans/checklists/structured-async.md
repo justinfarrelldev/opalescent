@@ -84,12 +84,12 @@
 - [x] Awaited string `.at` red failed receiver inference. Dispatch and lowering now share `receiver_type`. Green direct and suspended indices, including an out-of-range fallback and seven injected cancellations across `await-receiver` and `short-guard`.
 - [x] Check synchronous native polling helpers, testing PTY effects, synchronous println parity, test warning delivery and published scheduler controls.
 - [x] `2ddaf94b`: full unmodified hook passed (1,901 library, 307 integration, 68 editor). Serial local aggregate passed all nine gates, including 81 expected diagnostics, 12 balanced native workers, 446 injected cancellations and weather 14/14. Cleaned 2.7 GiB in this worktree.
-- [ ] Obtain fresh independent sign-offs after fixes and verification.
+- [x] Obtained fresh independent sign-offs after fixes and verification (scoped receipts below).
 
 ### Phase 1 review `5bca1c0f` at `2ddaf94b`
 
 - [x] Execution ABI approved. Scheduler/timers, backpressure machinery and weather component approved individually, not the whole phase.
-- [ ] Finish language and Perceus reviews in focused scopes: provider failed for language and ownership review was incomplete, not approvals.
+- [x] Replacement focused language (`f7f9634e`) and Perceus (`461b6d2b`, `a3671642`) reviews approved. Prior provider failures and incomplete reviews are not approvals.
 - [x] Skipped short-circuit writeback red: `false and replace(mutable ref render)` compiled and printed `blocked`. Join callback facts after the unconditional left operand with the evaluated right side. Both operators, evaluated write and definite left replacement covered. Extracted optional operand handling; 29 signature tests, 83 diagnostics and five injected cancellations passed.
 - [x] Array methods: push/pop fixtures both printed `blocked` before the fix. Mapper invocation and loop-carried reducer tests separately reproduced missing effects. Preserve elements through edits and callback projections; substitute the element for the transform formal and feed prior results into reductions. Shared transform result helper; 32 signature tests and 85 diagnostics passed.
 - [x] Native workspace effects: baseline incorrectly passed the async test with direct creation and aliased removal through a helper. Both now diagnose with synchronous World setup/cleanup guidance, shared for direct and indirect uses. 87 diagnostics and the existing explicit-workspace cleanup/abort test passed.
@@ -100,7 +100,7 @@
 - [x] `461b6d2b`: ownership dataflow/emission and capture/result/operand balance separately APPROVED (inspected compiler sources unchanged from `7371ec1b`). Output BLOCK on stale borrowed sibling substitution; by-value order and nested push fixes confirmed.
 - [x] `461b6d2b` lifetime reviewer BLOCK: audited `builtin-values` leaked two specialized closure owners on push/append; adding index assignment and insert raised kind 12 to allocated 9, freed 5. Classify each operand against the concrete element destination; share `lower_initializer` between literal, replacement and insert. Green: balanced specialization owners, calls after suspension, all nine local gates (`aggregate55.log`).
 - [x] Borrowed sibling red: both mutable no-op writeback and read-only callback invocation compiled and printed `blocked` at `faee593c`. Defer pointee substitution to callee entry; still snapshot ordinary arguments in evaluation order. Both inverse safe cases passed alongside 35 signature tests and 91 diagnostics after refactor.
-- [ ] Obtain remaining Phase 1 sign-offs for lifetime and output.
+- [x] `a3671642` at `c16f4b18`: lifetime reviewer `ff2b4077` APPROVED the closure/array fixes including exceptional paths. Output reviewer `809821e7` APPROVED callback effect ordering and borrowed writebacks. Both prior blockers resolved.
 
 ## 2. Structured lifetimes
 
@@ -150,6 +150,7 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [ ] 818–821 Cold argument/body timing, two overlapping reads, missing policy and uncovered leaves.
 - [ ] 822–824 Supervision versus independence, interrupted wait vs no stale wait, three exact source sites.
 - [x] Explicit cancellation fallback: `async-cancel-report` returned success silently despite two unread descendant errors. Report both in order after root drain, preserving exit success. Supervision watchdog, four sanitizer projects and nine injected cancellation edges passed after shared report formatting. Outgoing identity attachment and cross-subtree ordering still require separate coverage.
+- [x] Ordinary failure publication: red recovered propagation had zero attachments, a separate cancellation report and `IndexOutOfBoundsError`; native nested errors and expired child each showed zero instead of one. Stage owned identities per joining task, attach only to the checked error field before publication, and transfer cancellation reports on observation. Reuse the same finish path for timeout; bounded metadata retires omitted shares. All nine gates passed including 13 balanced workers and recovered nested source assertions (`aggregate57.log`).
 - [ ] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.
 - [ ] 827–829 Settled reads, early break obligation and 100 operations with eight permits.
 - [ ] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
