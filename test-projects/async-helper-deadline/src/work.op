@@ -1,0 +1,22 @@
+import exit_process from process
+
+let spin = f(ref message: string): string errors ParseError =>
+    let values = ['first {message}', 'retained {message}']
+    let mutable turn: int64 = 0
+    while turn < 1000000000000000:
+        turn = turn + 1
+        if turn % 2 is 0:
+            continue
+    exit_process(3)
+    return 'unreachable {values.length}'
+
+##
+  Description: Neither the success path nor the error handler may intercept a stop.
+##
+public calculate = f(text: string): string errors ParseError =>
+    let input = 'held {text}'
+    guard spin(ref input) into result else err =>
+        exit_process(4)
+        propagate err
+    exit_process(5)
+    return result

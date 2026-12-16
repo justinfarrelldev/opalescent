@@ -271,6 +271,7 @@ pub fn compile_to_module_for_target<'context>(
             (codegen_report, normalized_source.clone())
         })?;
     codegen_context.weak_free = compiler_helpers::standalone_weak_free(&program);
+    codegen_context.scheduler_helpers = compiler_helpers::local_helpers(&checker, source_path);
     let mut env = CodegenEnv::new(true);
     env.current_source_path = source_path.display().to_string();
     env.current_source_text.clone_from(&normalized_source);
@@ -789,6 +790,7 @@ fn compile_project_with_linker(
         module_sources.insert(module_path.clone(), module_source);
     }
     let mut discovered_interfaces = BTreeMap::new();
+    let mut scheduled = compiler_helpers::Scheduled::default();
     let mut imported_signatures_by_module = BTreeMap::new();
     let mut imported_adt_aliases_by_module: BTreeMap<PathBuf, BTreeMap<String, String>> =
         BTreeMap::new();
@@ -852,6 +854,7 @@ fn compile_project_with_linker(
                 span: TypeError::unknown_span(),
             }));
         };
+        scheduled.include(&first_checker);
         discovered_interfaces.insert(first_module_path.clone(), first_module_interface);
         let first_imported_signatures =
             collect_imported_symbol_signatures(&first_checker, first_program);
@@ -944,6 +947,7 @@ fn compile_project_with_linker(
                 span: TypeError::unknown_span(),
             }));
         };
+        scheduled.include(&checker);
         discovered_interfaces.insert(module_path.clone(), module_interface);
 
         let imported_signatures = collect_imported_symbol_signatures(&checker, program);
@@ -988,6 +992,7 @@ fn compile_project_with_linker(
             .remove(module_path)
             .unwrap_or_default();
         imported_signatures.weak_free = weak_free;
+        imported_signatures.scheduler_helpers = scheduled.take(module_path);
         imported_signatures.cold_requests = requests.clone();
         let module_symbol_signatures = discovered_interfaces
             .get(module_path)

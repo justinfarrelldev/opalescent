@@ -156,6 +156,27 @@ fn windows_exports_the_callable_factory() {
 }
 
 #[test]
+fn recursive_helpers_poll_but_unreachable_synchronous_loops_do_not() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/async-recursive-deadline/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile recursive helper");
+    let body = |name| {
+        module
+            .get_function(name)
+            .expect("declared helper")
+            .print_to_string()
+            .to_string()
+    };
+    assert!(!body("_synchronous_only").contains("opal_async_"));
+    let recursive = body("count");
+    assert_eq!(recursive.matches("@opal_async_helper_poll").count(), 1);
+    assert_eq!(recursive.matches("@opal_async_helper_stopped").count(), 2);
+    assert!(body("__opal.cold.body.compute").contains("@opal_async_take_helper_stop"));
+}
+
+#[test]
 fn ordinary_source_has_no_async_slots_or_polling() {
     let context = Context::create();
     let source = include_str!("../../../test-projects/print-types/src/main.op");

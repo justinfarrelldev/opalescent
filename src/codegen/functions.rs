@@ -251,6 +251,9 @@ pub fn codegen_function_declaration<'context>(
     }
 
     env.current_function_return_types.push(returns.clone());
+    if !metadata.is_async && codegen_context.scheduler_helpers.contains(name) {
+        super::suspension::enter_helper(codegen_context, env)?;
+    }
     let body_result = codegen_statement(codegen_context, env, body);
     env.current_function_return_types.pop();
     body_result?;

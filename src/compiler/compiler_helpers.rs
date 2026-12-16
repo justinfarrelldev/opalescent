@@ -608,6 +608,32 @@ pub fn collect_imported_symbol_signatures(
     imported_signatures
 }
 
+/// Union scheduler demand before emitting any provider, including those
+/// discovered before the module containing the async root.
+#[derive(Default)]
+pub(super) struct Scheduled(BTreeMap<String, BTreeSet<String>>);
+
+impl Scheduled {
+    /// Merge independent async roots, preserving their canonical providers.
+    pub(super) fn include(&mut self, checker: &TypeChecker) {
+        for (module, names) in checker.scheduler_helpers() {
+            self.0.entry(module).or_default().extend(names);
+        }
+    }
+
+    /// Each discovered module is emitted once.
+    pub(super) fn take(&mut self, module: &Path) -> BTreeSet<String> {
+        self.0
+            .remove(module.to_string_lossy().as_ref())
+            .unwrap_or_default()
+    }
+}
+
+/// Apply the same selection to a standalone compilation.
+pub(super) fn local_helpers(checker: &TypeChecker, module: &Path) -> BTreeSet<String> {
+    Scheduled(checker.scheduler_helpers()).take(module)
+}
+
 /// Types and passing modes captured from imported module interfaces.
 #[derive(Clone, Default)]
 pub struct ImportedSymbolSignatures {
@@ -625,6 +651,8 @@ pub struct ImportedSymbolSignatures {
     pub product_layouts: BTreeSet<String>,
     /// Proof from discovery of the entire application, never just this module.
     pub weak_free: bool,
+    /// Named helpers invoked under a local scheduler.
+    pub scheduler_helpers: BTreeSet<String>,
 }
 
 /// A standalone source has no discovery graph. Do not infer the effects of
@@ -715,6 +743,7 @@ pub fn compile_checked_program_to_module<'context>(
     let mut codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
     codegen_context.weak_free = imported_signatures.weak_free;
+    codegen_context.scheduler_helpers = imported_signatures.scheduler_helpers;
     let mut env = CodegenEnv::new(true);
     env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;

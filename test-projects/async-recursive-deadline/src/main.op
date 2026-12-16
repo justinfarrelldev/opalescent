@@ -1,0 +1,27 @@
+import timeout from standard.async
+import exit_process from process
+
+let _synchronous_only = f(n: int64): int64 =>
+    let mutable i: int64 = 0
+    while i < n:
+        i = i + 1
+    return i
+
+let count = f(n: int64, label: string): int64 =>
+    if n is 0:
+        return 1
+    return count(n - 1, label) + count(n - 1, label)
+
+let compute = async f(text: string): int64 =>
+    let answer = count(50, 'retained {text}')
+    exit_process(3)
+    return answer
+
+##
+  Description: A recursive cycle must check and unwind without explicit suspension.
+##
+entry main = async f(): void =>
+    guard await timeout(compute('input {42}'), 5) into _value else _err =>
+        return void
+    exit_process(2)
+    return void

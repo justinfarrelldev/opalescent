@@ -80,6 +80,7 @@ struct OpalAsyncTask {
     int joining;
     OpalAsyncState state;
     int stop_requested;
+    int helper_unwinding;
     int activated;
     int cancelled;
     /* Borrow the earliest enclosing alarm. The wrapper joins this entire
@@ -322,6 +323,25 @@ int32_t opal_async_loop_stop(void) {
     if (!opal_current_task->stop_requested && opal_current_task->deadline_owner)
         opal_deadline_poll(opal_current_task);
     return opal_current_task->stop_requested;
+}
+
+/* A synchronous body can also be called outside a scheduler. A stopped
+ * helper returns an unused ABI placeholder after lexical cleanup; only the
+ * owning async boundary consumes the separate unwind indication. */
+int32_t opal_async_helper_poll(void) {
+    if (!opal_current_task || !opal_async_loop_stop()) return 0;
+    opal_current_task->helper_unwinding = 1;
+    return 1;
+}
+
+int32_t opal_async_helper_stopped(void) {
+    return opal_current_task && opal_current_task->helper_unwinding;
+}
+
+int32_t opal_async_take_helper_stop(void) {
+    if (!opal_async_helper_stopped()) return 0;
+    opal_current_task->helper_unwinding = 0;
+    return 1;
 }
 
 int32_t opal_async_cancel_requested(void) {

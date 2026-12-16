@@ -22,14 +22,55 @@ pub(super) fn checkpoint<'ctx>(
     emit_checkpoint(cg, env, child, "opal_async_cancel_requested")
 }
 
+/// The helper retains its ordinary ABI. Only synchronous stack frames need
+/// to forward the task-local stop bit; async bodies own the terminal edge.
+const HELPER: &str = "opal.async.helper";
+
+/// Check on entry after parameter initialization, including recursive calls.
+pub(in crate::codegen) fn enter_helper<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    current_function(cg)?.add_attribute(
+        inkwell::attributes::AttributeLoc::Function,
+        cg.context.create_string_attribute(HELPER, ""),
+    );
+    loop_checkpoint(cg, env)
+}
+
+/// Do not infer this from a symbol prefix shared with lifted functions.
+fn is_helper(function: inkwell::values::FunctionValue<'_>) -> bool {
+    function
+        .get_string_attribute(inkwell::attributes::AttributeLoc::Function, HELPER)
+        .is_some()
+}
+
+/// Check only the callee's decision. Polling the clock here could abandon
+/// a real returned value before it has been registered with its caller.
+pub(in crate::codegen) fn after_helper<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    let function = current_function(cg)?;
+    if super::needs_frame(function) {
+        emit_checkpoint(cg, env, None, "opal_async_take_helper_stop")?;
+    } else if is_helper(function) {
+        emit_checkpoint(cg, env, None, "opal_async_helper_stopped")?;
+    }
+    Ok(())
+}
+
 /// Poll before evaluating an operand or publishing the iteration binding.
 /// This does not return to the dispatcher or introduce a resume point.
 pub(in crate::codegen) fn loop_checkpoint<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
 ) -> Result<(), CodegenError> {
-    if super::needs_frame(current_function(cg)?) {
+    let function = current_function(cg)?;
+    if super::needs_frame(function) {
         emit_checkpoint(cg, env, None, "opal_async_loop_stop")?;
+    } else if is_helper(function) {
+        emit_checkpoint(cg, env, None, "opal_async_helper_poll")?;
     }
     Ok(())
 }
@@ -68,7 +109,18 @@ fn emit_checkpoint<'ctx>(
     let resume = ctx.append_basic_block(function, "resume.live");
     builder.build_conditional_branch(stop, unwind, resume)?;
     builder.position_at_end(unwind);
-    cancel(cg, env, child)?;
+    if is_helper(function) {
+        cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
+        // This is neither a success nor an error. Return a defined placeholder
+        // through the unchanged ABI; the caller tests the separate bit first.
+        if let Some(ty) = function.get_type().get_return_type() {
+            builder.build_return(Some(&ty.const_zero()))?;
+        } else {
+            builder.build_return(None)?;
+        }
+    } else {
+        cancel(cg, env, child)?;
+    }
     builder.position_at_end(resume);
     Ok(())
 }
