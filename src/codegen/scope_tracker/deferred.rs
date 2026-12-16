@@ -147,17 +147,32 @@ impl<'ctx> CodegenEnv<'ctx> {
         };
         let Expr::Call {
             ref mut callee,
+            ref mut generic_args,
             ref mut args,
             ..
         } = *call
         else {
             return Err(CodegenError::new("expected infallible cleanup call"));
         };
-        let Expr::Identifier { ref name, .. } = **callee else {
+        let Expr::Identifier { ref mut name, .. } = **callee else {
             return Err(CodegenError::new("expected named cleanup function"));
         };
+        // Infer before replacing nested calls with hidden slots. The declared
+        // Promise<T> is a pattern, never a concrete owner or destructor ABI.
+        if let Some(alias) = crate::codegen::native_generics::call_alias(
+            cg,
+            self,
+            name,
+            generic_args.as_deref(),
+            args,
+            None,
+        )? {
+            *name = alias;
+            *generic_args = None;
+        }
+        let local = self.variables.contains_key(name);
         let signature = infer_core_type_from_expr(cg, self, callee);
-        if self.variables.contains_key(name) {
+        if local {
             capture(cg, self, callee, Some(&signature))?;
         }
         for (index, arg) in args.iter_mut().enumerate() {

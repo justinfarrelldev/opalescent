@@ -1,0 +1,19 @@
+import yield_now, diagnostic from standard.async
+
+let identity = async f<T>(value: T): T =>
+    await yield_now()
+    return value
+
+let receive = async f<T>(pending: Promise<T>): T =>
+    diagnostic('receive')
+    return await pending
+
+##
+  Description: Deferred generic calls retain concrete nested promise types.
+##
+entry main = async f(): void =>
+    defer await receive(identity('saved {42}'))
+    defer await receive(identity(['nested {7}']))
+    await yield_now()
+    diagnostic('body')
+    return void
