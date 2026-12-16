@@ -157,6 +157,26 @@ fn missing_observation_advice_tracks_remaining_errors_and_first_move() {
 }
 
 #[test]
+fn short_circuit_preserves_both_callback_states_after_the_left_operand() {
+    let source = include_str!("../../../test-projects/async-blocking-skipped-write/src/main.op");
+    for condition in ["false and", "true or"] {
+        let skipped = source.replace("false and", condition);
+        let error = check(&skipped).err().unwrap_or_default();
+        assert!(error.contains("main -> display -> print"), "{error}");
+        accepted(&skipped.replace(condition, "replace(mutable ref render) and"));
+    }
+    let evaluated = source
+        .replace("render = silent", "render = display")
+        .replace("mutable render = display", "mutable render = silent")
+        .replace("false and", "true and");
+    let error = check(&evaluated).err().unwrap_or_default();
+    assert!(
+        error.contains("main -> replace -> display -> print"),
+        "{error}"
+    );
+}
+
+#[test]
 fn mutable_callback_effects_are_projected_at_exits_not_every_store() {
     let source = include_str!("../../../test-projects/async-blocking-ref-write/src/main.op");
     accepted(&source.replace("render = display", "render = display\n    render = silent"));

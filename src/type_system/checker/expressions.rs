@@ -538,7 +538,7 @@ impl TypeChecker {
 
         let left_type = self.type_check_expr(left)?;
         let right_type = if matches!(operator, BinaryOp::And | BinaryOp::Or) {
-            self.within_new_scope(|checker| checker.type_check_expr(right))?
+            self.check_optional_operand(right)?
         } else {
             self.type_check_expr(right)?
         };

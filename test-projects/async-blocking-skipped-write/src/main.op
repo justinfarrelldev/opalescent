@@ -1,0 +1,19 @@
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+let silent = f(message: string): void =>
+    return void
+
+let replace = f(mutable ref render: f(string): void): boolean =>
+    render = silent
+    return true
+
+##
+  Description: The skipped right operand cannot replace the original callback.
+##
+entry main = async f(): void =>
+    let mutable render = display
+    let ignored = false and replace(mutable ref render)
+    render('blocked')
+    return void

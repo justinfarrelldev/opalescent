@@ -46,6 +46,18 @@ impl TypeChecker {
         }
     }
 
+    /// The left operand has already run. Only the evaluated path can
+    /// observe mutable-reference writebacks from the right operand.
+    pub(in crate::type_system::checker) fn check_optional_operand(
+        &mut self,
+        right: &crate::ast::Expr,
+    ) -> Result<CoreType, super::TypeError> {
+        let skipped = self.binding_state();
+        let evaluated = self.within_new_scope(|checker| checker.type_check_expr(right));
+        self.join_bindings(skipped);
+        evaluated
+    }
+
     /// At a guard the saved edge is success. At an if it is the then arm.
     pub(in crate::type_system::checker) fn merge_continuing_bindings(
         &mut self,
