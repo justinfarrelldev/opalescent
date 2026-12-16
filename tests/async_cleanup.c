@@ -25,6 +25,33 @@ static void child_priority_at_capacity(void) {
     opal_current_task = NULL;
 }
 
+/* Exercise all three exits from a full suspended accumulator: propagated,
+ * cancelled, and displaced by an assertion before a decision. */
+static void pending_capacity(void) {
+    for (int mode = 0; mode < 3; ++mode) {
+        char *slot = NULL;
+        opal_error_stage_cleanup(&slot, opal_error_new("First"));
+        for (int i = 0; i < OPAL_ERROR_MAX_SUPPRESSED + 3; ++i)
+            opal_error_stage_cleanup(&slot, opal_error_new("Later"));
+        assert(!error_suppressed_length(slot));
+        if (mode == 0) {
+            opal_error_commit_cleanup(slot);
+            assert(error_suppressed_length(slot) == OPAL_ERROR_MAX_SUPPRESSED);
+            assert(opal_error_find_meta(slot)->truncation.suppressed_count);
+        } else if (mode == 1) {
+            OpalAsyncTask owner = {0};
+            opal_current_task = &owner;
+            opal_async_cancel_cleanup(slot);
+            assert(owner.suppressed->omitted == 4);
+            slot = opal_async_finish_error(opal_error_new("Timeout"));
+            assert(opal_error_find_meta(slot)->truncation.suppressed_count);
+            opal_current_task = NULL;
+        }
+        opal_string_release(slot);
+        assert(!opal_runtime_live_heap_bytes());
+    }
+}
+
 static int reported;
 static void report(const char *failure) {
     if (!reported) {
@@ -40,9 +67,11 @@ int main(void) {
     char *nested = opal_error_new("Nested");
     opal_error_record_cleanup(&nested, opal_error_new("Descendant"));
     char *scope = NULL;
-    opal_error_record_cleanup(&scope, nested);
-    opal_error_record_cleanup(&scope, opal_error_new("Sibling"));
-    opal_error_report_cleanup(scope, report);
+    opal_error_stage_cleanup(&scope, nested);
+    opal_error_stage_cleanup(&scope, opal_error_new("Sibling"));
+    assert(!opal_error_report_cleanup(scope, report));
+    assert(error_suppressed_length(scope) == 1);
+    opal_error_commit_cleanup(scope);
     assert(reported == 2 && error_suppressed_length(scope) == 2);
     opal_string_release(scope);
     char *outgoing = NULL;
@@ -68,5 +97,6 @@ int main(void) {
     opal_string_release(third.value);
     opal_string_release(alias);
     child_priority_at_capacity();
+    pending_capacity();
     assert(!opal_runtime_live_heap_bytes());
 }

@@ -164,6 +164,22 @@ pub(super) fn dispose_packet<'ctx>(
     })
 }
 
+/// No pending stop: siblings now belong under the outgoing primary.
+pub(in crate::codegen) fn commit_cleanup<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    error: PointerValue<'ctx>,
+) -> Result<(), CodegenError> {
+    let commit = declare(
+        &cg.module,
+        "opal_error_commit_cleanup",
+        cg.context
+            .void_type()
+            .fn_type(&[error.get_type().into()], false),
+    );
+    cg.builder.build_call(commit, &[error.into()], "")?;
+    Ok(())
+}
+
 /// A checked cleanup transfers the error share into the lexical accumulator.
 /// Packetless cancellation instead reports a private copy on the owning task.
 pub(in crate::codegen) fn discard_cleanup<'ctx>(
@@ -171,6 +187,7 @@ pub(in crate::codegen) fn discard_cleanup<'ctx>(
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],
     primary: Option<PointerValue<'ctx>>,
+    pending: bool,
     map_failure: impl FnOnce(PointerValue<'ctx>) -> Result<PointerValue<'ctx>, CodegenError>,
 ) -> Result<(), CodegenError> {
     discard_outcome(cg, packet, success, |error| {
@@ -178,7 +195,11 @@ pub(in crate::codegen) fn discard_cleanup<'ctx>(
         if let Some(slot) = primary {
             let record = declare(
                 &cg.module,
-                "opal_error_record_cleanup",
+                if pending {
+                    "opal_error_stage_cleanup"
+                } else {
+                    "opal_error_record_cleanup"
+                },
                 cg.context
                     .void_type()
                     .fn_type(&[slot.get_type().into(), error.get_type().into()], false),

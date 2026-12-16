@@ -89,20 +89,34 @@ fn invoke_cleanup<'ctx>(
         let results = cleanup_results(cg, env, call)
             .unwrap_or_else(|| vec![infer_core_type_from_expr(cg, env, call)]);
         let packet = codegen_expression(cg, env, call, None)?;
-        return suspension::completed::discard_cleanup(cg, packet, &results, primary, |failure| {
-            let prior = cause
-                .as_deref()
-                .map(|expr| {
-                    crate::codegen::functions_call::lower_error_pointer_expression(
-                        cg,
-                        env,
-                        expr,
-                        "deferred cause",
-                    )
-                })
-                .transpose()?;
-            crate::codegen::functions_call::attach_requested_error_cause(cg, env, failure, prior)
-        });
+        return suspension::completed::discard_cleanup(
+            cg,
+            packet,
+            &results,
+            primary,
+            primary.is_some()
+                && env
+                    .scope_stack
+                    .iter()
+                    .rev()
+                    .any(|frame| frame.pending_cleanup == primary),
+            |failure| {
+                let prior = cause
+                    .as_deref()
+                    .map(|expr| {
+                        crate::codegen::functions_call::lower_error_pointer_expression(
+                            cg,
+                            env,
+                            expr,
+                            "deferred cause",
+                        )
+                    })
+                    .transpose()?;
+                crate::codegen::functions_call::attach_requested_error_cause(
+                    cg, env, failure, prior,
+                )
+            },
+        );
     }
     if let Some(results) = cleanup_results(cg, env, action).filter(|fields| fields.len() > 1) {
         let packet = codegen_expression(cg, env, action, None)?;

@@ -36,6 +36,8 @@ pub struct OwnershipFrame<'context> {
     bindings: Vec<(String, Option<inkwell::values::PointerValue<'context>>)>,
     /// Deferred actions paired with the owner prefix at registration.
     deferred: Vec<(usize, Expr)>,
+    /// Accumulator whose sibling destinations depend on a pending stop poll.
+    pending_cleanup: Option<inkwell::values::PointerValue<'context>>,
     /// Cold operands committed to cleanup, not abandoned body work.
     cleanup_inputs: Vec<inkwell::values::PointerValue<'context>>,
     /// Already retired before joining. Keep lexical positions for action order.

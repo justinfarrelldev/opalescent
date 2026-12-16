@@ -406,7 +406,8 @@ void opal_async_suppress_cleanup(const char *error) {
 
 /* Consume a failed nonterminal accumulator when a stop wins the race. */
 void opal_async_cancel_cleanup(char *error) {
-    opal_error_report_cleanup(error, opal_async_suppress_cleanup);
+    size_t omitted = opal_error_report_cleanup(error, opal_async_suppress_cleanup);
+    opal_current_task->suppressed->omitted += omitted;
     opal_string_release(error);
 }
 

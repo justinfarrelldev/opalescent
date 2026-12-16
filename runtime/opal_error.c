@@ -40,14 +40,19 @@ typedef struct OpalErrorTruncation {
 #define OPAL_ERROR_TRUNCATION_DEFINED 1
 #endif
 
+/* Private to a nonterminal lexical drain. These shares are not part of
+ * the first failure's public graph and must not be cloned with it. */
+typedef struct {
+    char *siblings[OPAL_ERROR_MAX_SUPPRESSED];
+    size_t count, omitted;
+} OpalPendingCleanup;
+
 typedef struct OpalErrorMeta {
     const char* cause;
     const char* suppressed[OPAL_ERROR_MAX_SUPPRESSED];
     int64_t suppressed_count;
     OpalErrorTruncation truncation;
-    /* Prefix already attached when the first failing cleanup entered this
-     * accumulator. Later siblings are separate notes on inherited stop. */
-    uint8_t cleanup_prefix;
+    OpalPendingCleanup *pending;
     /* Rendering context is not a cause and does not alter variant matching.
      * Copy the text before retiring the producer's code image. */
     char *supervision;
@@ -73,6 +78,11 @@ static void drop_error_metadata(void *data, void ***stack, size_t *top, size_t *
     opal_string_drop_child((char*)meta->cause, stack, top, cap);
     for (int64_t i = 0; i < meta->suppressed_count; ++i)
         opal_string_drop_child((char*)meta->suppressed[i], stack, top, cap);
+    if (meta->pending) {
+        for (size_t i = 0; i < meta->pending->count; ++i)
+            opal_string_drop_child(meta->pending->siblings[i], stack, top, cap);
+        free(meta->pending);
+    }
     free(meta->supervision);
     free(meta);
 }
@@ -100,7 +110,6 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
         meta->suppressed[index] = opal_string_retain((char*)source->suppressed[index]);
     }
     meta->truncation = source->truncation;
-    meta->cleanup_prefix = source->cleanup_prefix;
     if (source->supervision) {
         size_t length = strlen(source->supervision) + 1;
         meta->supervision = malloc(length);
@@ -362,8 +371,6 @@ void opal_error_record_cleanup(char **outgoing, char *failure) {
     if (!outgoing) abort();
     char *owned = opal_cleanup_private_identity(failure);
     if (!*outgoing) {
-        OpalErrorMeta *meta = opal_error_find_meta(owned);
-        meta->cleanup_prefix = (uint8_t)meta->suppressed_count;
         *outgoing = owned;
         return;
     }
@@ -371,23 +378,49 @@ void opal_error_record_cleanup(char **outgoing, char *failure) {
     opal_error_suppress_owned(*outgoing, owned);
 }
 
-/* Split only this scope's cleanup siblings. Preserve the first failure's
- * own descendants, and never edit the original owned attachment graph. */
-void opal_error_report_cleanup(const char *error, void (*report)(const char *)) {
-    const OpalErrorMeta *source = opal_error_find_meta(error);
-    if (!source || source->cleanup_prefix >= source->suppressed_count) {
-        report(error);
+/* The slot starts empty and is exclusively owned until the stop poll.
+ * Keep siblings separate: the first error may already have a full graph. */
+void opal_error_stage_cleanup(char **slot, char *failure) {
+    if (!failure) return;
+    if (!*slot) {
+        *slot = opal_cleanup_private_identity(failure);
         return;
     }
-    OpalErrorMeta *meta = NULL;
-    char *first = opal_error_clone_identity(error, &meta);
-    if (!first) opal_runtime_error("out of memory preserving cancelled cleanup");
-    while (meta->suppressed_count > source->cleanup_prefix)
-        opal_string_release((char *)meta->suppressed[--meta->suppressed_count]);
-    report(first);
-    opal_string_release(first);
-    for (int64_t i = source->cleanup_prefix; i < source->suppressed_count; ++i)
-        report(source->suppressed[i]);
+    OpalErrorMeta *meta = opal_error_find_meta(*slot);
+    if (!meta->pending) {
+        meta->pending = calloc(1, sizeof(*meta->pending));
+        if (!meta->pending) opal_runtime_error("out of memory staging cleanup failures");
+    }
+    OpalPendingCleanup *pending = meta->pending;
+    if (pending->count == OPAL_ERROR_MAX_SUPPRESSED) {
+        ++pending->omitted;
+        opal_string_release(failure);
+        return;
+    }
+    pending->siblings[pending->count++] = opal_cleanup_private_identity(failure);
+}
+
+/* Normal propagation transfers the staged shares to the first failure,
+ * enforcing graph bounds only now that the destination is known. */
+void opal_error_commit_cleanup(char *error) {
+    OpalErrorMeta *meta = opal_error_find_meta(error);
+    if (!meta || !meta->pending) return;
+    OpalPendingCleanup *pending = meta->pending;
+    meta->pending = NULL;
+    for (size_t i = 0; i < pending->count; ++i)
+        opal_error_suppress_owned(error, pending->siblings[i]);
+    if (pending->omitted) meta->truncation.suppressed_count = 1;
+    free(pending);
+}
+
+/* Cancellation borrows the independent failures before retiring the slot. */
+size_t opal_error_report_cleanup(const char *error, void (*report)(const char *)) {
+    const OpalErrorMeta *meta = opal_error_find_meta(error);
+    report(error);
+    if (!meta || !meta->pending) return 0;
+    for (size_t i = 0; i < meta->pending->count; ++i)
+        report(meta->pending->siblings[i]);
+    return meta->pending->omitted;
 }
 
 /* Consume the application's original error share and return a private

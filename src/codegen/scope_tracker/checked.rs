@@ -36,10 +36,11 @@ impl<'ctx> CodegenEnv<'ctx> {
         let slot =
             binding_store::hold_managed_value(cg, self, &CoreType::String, initial.into(), false)?
                 .ok_or_else(|| CodegenError::new("missing cleanup error owner"))?;
-        let frame = self
+        let mut frame = self
             .scope_stack
             .pop()
             .ok_or_else(|| CodegenError::new("missing cleanup accumulator frame"))?;
+        frame.pending_cleanup = (depth != 0).then_some(slot);
         self.scope_stack.insert(depth, frame);
         self.drain_frames(
             cg,
@@ -110,6 +111,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             functions_call::emit_function_default_return(cg, function, Some(error))?;
         } else {
             suspension::poll_scope_exit(cg, self, Some(error))?;
+            suspension::completed::commit_cleanup(cg, error)?;
             functions_call::emit_cleanup_aware_error_return(cg, self, function, Some(error), &[])?;
         }
         cg.builder.position_at_end(success);

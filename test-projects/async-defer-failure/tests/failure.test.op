@@ -41,6 +41,13 @@ let interrupted = async f(): void errors InvalidDurationError, ParseError =>
     return void
 
 let delayed = async f(): void errors InvalidDurationError, ParseError =>
+    defer propagate await close('a')
+    defer propagate await close('b')
+    defer propagate await close('c')
+    defer propagate await close('d')
+    defer propagate await close('e')
+    defer propagate await close('f')
+    defer propagate await close('g')
     propagate await sleep_ms(50)
     propagate await close('inner')
     return void
@@ -50,6 +57,7 @@ let staged = async f(): string errors InvalidDurationError, ParseError =>
     let job = start independent child('child')
     await yield_now()
     let value, suffix = loop =>
+        defer propagate await close('next')
         defer propagate await close('middle')
         defer propagate await delayed()
         break value: 'staged {42}', suffix: 'next {1}'
@@ -92,11 +100,14 @@ scenario checked cleanup:
         async f(): void errors IndexOutOfBoundsError =>
             guard await timeout(staged(), 5) into _reply else err =>
                 expect '{err}' to be 'TimeoutError'
-                expect error_suppressed_length(err) to be 4
+                expect error_suppressed_length(err) to be 5
                 let joined_error = propagate error_suppressed_at(err, 0)
                 let first = propagate error_suppressed_at(err, 1)
                 let middle = propagate error_suppressed_at(err, 2)
-                let last = propagate error_suppressed_at(err, 3)
+                let next = propagate error_suppressed_at(err, 3)
+                let last = propagate error_suppressed_at(err, 4)
+                expect error_suppressed_length(first) to be 7
+                expect '{next}' to be 'invalid digit \'n\' in input'
                 expect '{joined_error}' to be 'invalid digit \'c\' in input'
                 expect '{first}' to be 'invalid digit \'i\' in input'
                 expect '{middle}' to be 'invalid digit \'m\' in input'
