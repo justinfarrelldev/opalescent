@@ -103,7 +103,9 @@ impl TypeChecker {
             } => self.type_check_assignment(target, value, span),
             Stmt::Return {
                 ref values, span, ..
-            } => self.type_check_return(values.as_slice(), expected_return, span),
+            } => self
+                .type_check_return(values.as_slice(), expected_return, span)
+                .map(|()| self.record_writebacks()),
             Stmt::Expression { ref expr, .. } => {
                 self.type_check_expression_statement(expr, expected_return)
             }
@@ -861,9 +863,7 @@ impl TypeChecker {
         })?;
 
         self.record_callable_return(expected, values);
-        let pass_through_call = self.resolve_return_shape(values, span)?;
-
-        if let Some(resolved) = pass_through_call {
+        if let Some(resolved) = self.resolve_return_shape(values, span)? {
             if resolved.return_types.len() != expected.len() {
                 return Err(TypeError::ArityMismatch {
                     expected: expected.len(),

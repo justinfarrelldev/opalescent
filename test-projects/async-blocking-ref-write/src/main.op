@@ -1,0 +1,19 @@
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+let silent = f(message: string): void =>
+    return void
+
+let replace = f(mutable ref render: f(string): void): void =>
+    render = display
+    return void
+
+##
+  Description: An indirect write can replace the callback before it runs.
+##
+entry main = async f(): void =>
+    let mutable render = silent
+    replace(mutable ref render)
+    render('blocked')
+    return void

@@ -139,6 +139,7 @@ impl TypeChecker {
 
     /// Finish return-shape tracking for a function or lambda body.
     pub(super) fn end_return_context(&mut self) {
+        self.record_writebacks();
         let popped = self.context.return_label_modes.pop();
         debug_assert!(
             popped.is_some(),

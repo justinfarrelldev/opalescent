@@ -1,0 +1,17 @@
+import update as replace from ./adapter
+
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+let silent = f(message: string): void =>
+    return void
+
+##
+  Description: Imported callback writebacks use the correct formal positions.
+##
+entry main = async f(): void =>
+    let mutable render = silent
+    replace(42, mutable ref render, display)
+    render('blocked')
+    return void

@@ -1,7 +1,7 @@
 //! Resolve a value obtained by invoking one or more callable factories.
 //! This is separate from executing the factories: constructing a closure
 //! does not imply executing its body. Each application has its own actuals.
-use super::{Arguments, BTreeSet, Edge, Graph};
+use super::{Arguments, BTreeSet, Edge, Graph, Output};
 
 /// A factory expression, the applications still needed to produce the
 /// requested callable, and the bindings captured by those applications.
@@ -10,7 +10,7 @@ struct Projection {
     /// Current unresolved callable.
     target: Edge,
     /// Pending applications in reverse evaluation order.
-    sites: Vec<(usize, usize)>,
+    sites: Vec<(usize, Output)>,
     /// Formal bindings retained by the projected closure.
     environment: Arguments,
     /// Source names on the path to this result.
@@ -34,7 +34,7 @@ impl Graph {
     pub(super) fn project(
         &self,
         factory: Edge,
-        initial_site: (usize, usize),
+        initial_site: (usize, Output),
         environment: Arguments,
         witness: Vec<String>,
     ) -> Vec<(Edge, Arguments, Vec<String>)> {

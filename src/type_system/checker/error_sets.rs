@@ -242,6 +242,9 @@ impl TypeChecker {
 
     /// Record error leaves that can escape through a checked propagation path.
     pub(super) fn record_escaping_error_types(&mut self, error_types: &[CoreType]) {
+        if !error_types.is_empty() {
+            self.record_writebacks();
+        }
         let Some(active_errors) = self.escaping_error_stack.last_mut() else {
             return;
         };

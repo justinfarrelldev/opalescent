@@ -1,0 +1,10 @@
+let install = f(mutable ref target: f(string): void, next: f(string): void): void =>
+    target = next
+    return void
+
+##
+  Description: Forward the caller's callback through a private mutable borrow.
+##
+public let update = f(unused: int64, mutable ref selected: f(string): void, next: f(string): void): void =>
+    install(mutable ref selected, next)
+    return void

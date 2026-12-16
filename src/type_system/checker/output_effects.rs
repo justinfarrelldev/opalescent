@@ -15,6 +15,16 @@ mod linking;
 extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 mod projection;
+mod writeback;
+
+/// A normal result and a mutable argument may have the same ordinal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Output {
+    /// Declared success position.
+    Result(usize),
+    /// Caller binding updated through this argument.
+    Writeback(usize),
+}
 
 /// Synchronous native retries sleep on the caller's thread. This statement
 /// cannot collide with an identifier or an imported export.
@@ -70,7 +80,7 @@ enum Edge {
     /// Body offset in the current module.
     Local(usize),
     /// Project a specific result position after resolving aliases and formals.
-    ResultOf(Box<Self>, usize, usize),
+    ResultOf(Box<Self>, usize, Output),
     /// An imported value, before linking the diagnostic traversal.
     Foreign(String, usize),
     /// A resolved blocking standard function used as a value.
@@ -151,7 +161,9 @@ pub(in crate::type_system) struct Graph {
     /// Cyclic alias equations, indexed by loop and lexical binding.
     backedges: BTreeMap<(usize, usize), Edge>,
     /// Possible callable results keyed by the body returning them.
-    returned: BTreeMap<(usize, usize), BTreeSet<Edge>>,
+    returned: BTreeMap<(usize, Output), BTreeSet<Edge>>,
+    /// Body to mutable formal argument positions and binding offsets.
+    writable: BTreeMap<usize, BTreeMap<usize, usize>>,
     /// Arguments supplied at each invocation.
     arguments: BTreeMap<usize, Arguments>,
     /// Outgoing edges by caller and site, retaining the diagnostic span.
@@ -218,6 +230,12 @@ impl Graph {
     /// identities. Never attribute a nested invocation to the outer body.
     pub(super) fn parameters(&mut self, body: Span, params: &[crate::ast::Parameter]) {
         for (index, param) in params.iter().enumerate() {
+            if param.borrow_kind == crate::ast::BorrowKind::MutableRef {
+                self.writable
+                    .entry(body.start.offset)
+                    .or_default()
+                    .insert(index, param.span.start.offset);
+            }
             if matches!(
                 param.param_type,
                 crate::ast::Type::Function { .. }
@@ -484,7 +502,7 @@ impl TypeChecker {
             return Some(Edge::ResultOf(
                 Box::new(self.output_argument(callee)?),
                 callee.node_id().0,
-                0,
+                Output::Result(0),
             ));
         }
         if let Expr::Guard {
@@ -551,14 +569,14 @@ impl TypeChecker {
             self.output_argument(expr),
         ) {
             if forwarded {
-                if let Edge::ResultOf(_, _, index) = &mut edge {
+                if let Edge::ResultOf(_, _, Output::Result(index)) = &mut edge {
                     *index = position;
                 }
             }
             self.context
                 .output
                 .returned
-                .entry((owner.start.offset, position))
+                .entry((owner.start.offset, Output::Result(position)))
                 .or_default()
                 .insert(edge);
         }
@@ -584,7 +602,7 @@ impl TypeChecker {
             .labels
             .insert(span.start.offset, Vec::new());
         if let Some(mut edge) = self.output_argument(expr) {
-            if let Edge::ResultOf(_, _, index) = &mut edge {
+            if let Edge::ResultOf(_, _, Output::Result(index)) = &mut edge {
                 *index = position;
             }
             self.context.output.aliases.insert(span.start.offset, edge);
@@ -691,6 +709,7 @@ impl TypeChecker {
             .filter_map(|(i, arg)| self.output_argument(arg).map(|edge| (i, edge)))
             .collect();
         let callback = self.intrinsic_callback(callee, &actuals);
+        self.apply_writebacks(callee, args);
         // Module initializers have no caller body, but the result projection
         // still requires the concrete inputs to this factory.
         if !actuals.is_empty() {

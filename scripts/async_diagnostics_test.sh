@@ -39,6 +39,8 @@ reject blocking-for build 'display -> print' 'print_async'
 reject blocking-at build 'main -> display -> print' 'print_async'
 reject blocking-at-write build 'main -> display -> print' 'print_async'
 reject blocking-ref build 'main -> invoke -> display -> print' 'print_async'
+reject blocking-ref-write build 'main -> replace -> display -> print' 'print_async'
+reject blocking-ref-import build 'main -> update -> install -> display -> print' 'print_async'
 reject blocking-handler build 'main -> display -> print' 'print_async'
 reject label-handler build "expected label 'first'"
 reject blocking-destructure-loop build 'main -> display -> print' 'print_async'

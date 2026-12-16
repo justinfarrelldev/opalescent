@@ -123,6 +123,28 @@ fn blocking_console_instantiates_only_executed_callbacks() {
 }
 
 #[test]
+fn mutable_callback_effects_are_projected_at_exits_not_every_store() {
+    let source = include_str!("../../../test-projects/async-blocking-ref-write/src/main.op");
+    accepted(&source.replace("render = display", "render = display\n    render = silent"));
+    accepted(&source.replace("render('blocked')", "render = silent\n    render('safe')"));
+    let initially_blocking = source.replace("mutable render = silent", "mutable render = display");
+    accepted(&initially_blocking.replace(
+        "render = display\n    return void",
+        "render = silent\n    return void",
+    ));
+    for program in [
+        initially_blocking.replace("    render = display\n", ""),
+        source.replace(
+            "render = display",
+            "if true:\n        render = display\n        return void\n    render = silent",
+        ),
+    ] {
+        let error = check(&program).err().unwrap_or_default();
+        assert!(error.contains("replace -> display -> print"), "{error}");
+    }
+}
+
+#[test]
 fn callback_reads_are_not_invocations_or_whole_array_replacements() {
     let array = include_str!("../../../test-projects/async-blocking-at-write/src/main.op");
     accepted(&array.replace("render('blocked')", "let unused = render"));
