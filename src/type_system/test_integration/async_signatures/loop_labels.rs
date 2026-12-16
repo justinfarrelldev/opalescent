@@ -47,6 +47,27 @@ fn only_reaching_copies_can_change_loop_header_labels() {
 }
 
 #[test]
+fn definite_writebacks_follow_the_supplied_callback_not_the_old_pointee() {
+    let source = format!(
+        "let install = f<T>(mutable ref dst: T, src: T): void =>\n    dst = src\n    return void\n\n{}",
+        SOURCE.replace(
+            "        break",
+            "        install(mutable ref selected, original)\n        break"
+        )
+    );
+    accepted(&source);
+    let changed = source.replace("selected, original", "selected, replacement");
+    accepted(&changed.replace("first: a, second: b", "left: a, right: b"));
+    assert!(check(&changed).is_err());
+    let conditional = source.replace("    dst = src", "    if true:\n        dst = src");
+    ambiguous(&conditional);
+    let uncertain = source
+        .replace("    dst = src", "    if true:\n        dst = src")
+        .replace("selected, original", "selected, replacement");
+    ambiguous(&uncertain);
+}
+
+#[test]
 fn identity_writeback_preserves_loop_header_labels() {
     let keep = format!(
         "let keep = f<T>(mutable ref value: T): void =>\n    return void\n\n{}",

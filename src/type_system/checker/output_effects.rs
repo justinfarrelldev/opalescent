@@ -103,7 +103,7 @@ type Arguments = BTreeMap<usize, Edge>;
 
 /// Per-call snapshots, isolated from recursively checked operands.
 #[derive(Default)]
-pub(super) struct CallInputs(Arguments);
+pub(super) struct CallInputs(Arguments, BTreeMap<usize, Vec<String>>);
 
 impl Edge {
     /// Keep absent proof distinct from both pure code and known blocking work.
@@ -836,6 +836,7 @@ impl TypeChecker {
         }
         if let Some(edge) = self.output_argument(expr) {
             inputs.0.insert(index, edge);
+            inputs.1.insert(index, self.eventual_labels(expr));
         }
     }
 
@@ -854,7 +855,7 @@ impl TypeChecker {
                 self.snapshot_input(&mut inputs, index, target);
             }
         }
-        let CallInputs(mut actuals) = inputs;
+        let CallInputs(mut actuals, labels) = inputs;
         let site = callee.node_id().0;
         if let Some(callback) = self.intrinsic_callback(callee, &mut actuals) {
             if let Some(owner) = self.symbol_table.current_function_span() {
@@ -871,7 +872,7 @@ impl TypeChecker {
         if !actuals.is_empty() {
             self.context.output.arguments.insert(site, actuals);
         }
-        self.apply_writebacks(callee, args);
+        self.apply_writebacks(callee, args, &labels);
     }
 
     /// Resolve aliases before choosing a replacement; never infer effects from

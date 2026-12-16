@@ -1,7 +1,65 @@
 //! A mutable callback parameter is an implicit output. Snapshot it at each
 //! exit and project it at the call site with the pre-call actual arguments.
-use super::{Edge, Output, TypeChecker};
+use super::super::operation_flow::AMBIGUOUS;
+use super::{BTreeMap, BTreeSet, Edge, Graph, Output, TypeChecker};
 use crate::ast::{AstNode, BorrowKind, Expr};
+
+impl Graph {
+    /// Preserve the actual positions of every formal reaching a mutable
+    /// exit. Resolve the callee, but never expand the caller's loop headers
+    /// while mapping its arguments: the loop may not yet be closed.
+    pub(super) fn writeback_sources(
+        &self,
+        factory: &Edge,
+        index: usize,
+    ) -> Option<BTreeSet<usize>> {
+        let Edge::Local(body) = factory.resolve(self, &BTreeMap::new())? else {
+            return None;
+        };
+        let formals = self.formals.get(&body)?;
+        let mut pending: Vec<_> = self
+            .returned
+            .get(&(body, Output::Writeback(index)))?
+            .iter()
+            .collect();
+        let mut sources = BTreeSet::new();
+        while let Some(edge) = pending.pop() {
+            match *edge {
+                Edge::Alternatives(ref values) => pending.extend(values),
+                Edge::Formal(id) => {
+                    let position = formals
+                        .iter()
+                        .find_map(|(&pos, &slot)| (slot == id).then_some(pos))?;
+                    sources.insert(position);
+                }
+                _ => return None,
+            }
+        }
+        (!sources.is_empty()).then_some(sources)
+    }
+}
+
+/// Only a single agreed order can be used for named destructuring. An
+/// unresolved provider cannot prove that it preserved the old pointee.
+fn writeback_labels(
+    sources: Option<BTreeSet<usize>>,
+    labels: &BTreeMap<usize, Vec<String>>,
+) -> Vec<String> {
+    if labels.values().all(Vec::is_empty) {
+        return Vec::new();
+    }
+    if let Some(sources) = sources {
+        let mut orders = sources
+            .iter()
+            .map(|i| labels.get(i).map_or(&[][..], Vec::as_slice));
+        if let Some(first) = orders.next() {
+            if orders.all(|order| order == first) {
+                return first.to_vec();
+            }
+        }
+    }
+    vec![AMBIGUOUS.to_owned()]
+}
 
 impl TypeChecker {
     /// Cover explicit returns, propagation and fallthrough. The unchanged
@@ -28,7 +86,12 @@ impl TypeChecker {
 
     /// Resolve the callee before changing any caller bindings. Imported and
     /// forwarded helpers are linked later, like ordinary callable returns.
-    pub(super) fn apply_writebacks(&mut self, callee: &Expr, args: &[Expr]) {
+    pub(super) fn apply_writebacks(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        labels: &BTreeMap<usize, Vec<String>>,
+    ) {
         for (index, argument) in args.iter().enumerate() {
             let Expr::BorrowArgument {
                 target,
@@ -50,15 +113,18 @@ impl TypeChecker {
             let Some(factory) = self.output_argument(callee) else {
                 continue;
             };
+            let slot = symbol.source_location.start.offset;
+            let sources = self.context.output.writeback_sources(&factory, index);
+            self.context
+                .operations
+                .labels
+                .insert(slot, writeback_labels(sources, labels));
             let projection = Edge::ResultOf(
                 Box::new(factory),
                 callee.node_id().0,
                 Output::Writeback(index),
             );
-            self.context
-                .output
-                .aliases
-                .insert(symbol.source_location.start.offset, projection);
+            self.context.output.aliases.insert(slot, projection);
         }
     }
 }

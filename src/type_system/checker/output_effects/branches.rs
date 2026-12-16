@@ -52,10 +52,14 @@ impl Graph {
                     }
                     pending.extend(self.backedges.get(&(header, slot)));
                 }
-                // A mutable formal may return the unchanged pointee. Follow
-                // the argument at entry, not its post-call projection.
-                Edge::ResultOf(_, call, Output::Writeback(index)) => {
-                    pending.extend(self.arguments.get(&call).and_then(|args| args.get(&index)));
+                Edge::ResultOf(ref factory, call, Output::Writeback(index)) => {
+                    if let Some(args) = self.arguments.get(&call) {
+                        if let Some(sources) = self.writeback_sources(factory, index) {
+                            pending.extend(sources.iter().filter_map(|i| args.get(i)));
+                        } else {
+                            pending.extend(args.values());
+                        }
+                    }
                 }
                 Edge::Alternatives(ref options) => pending.extend(options),
                 _ => {}
