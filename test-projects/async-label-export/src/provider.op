@@ -1,0 +1,10 @@
+import yield_now from standard.async
+
+let pair = async f(): first: string, second: int64 =>
+    await yield_now()
+    return first: 'answer {42}', second: 42
+
+##
+  Description: An exported alias knows its producer's source labels.
+##
+public let alias = pair

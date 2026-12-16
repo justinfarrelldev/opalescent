@@ -311,6 +311,8 @@ pub struct ModuleInterface {
     pub adt_fields: BTreeMap<String, BTreeMap<String, CoreType>>,
     /// Ordered function return-label metadata keyed by exported/local symbol name.
     pub function_return_labels: BTreeMap<String, Vec<String>>,
+    /// Function-typed module values are loaded by accessor, not direct symbols.
+    pub callable_values: alloc::collections::BTreeSet<String>,
     /// Symbolic effects shared across imports; invocation and construction
     /// stay distinct until the caller supplies actual arguments.
     pub effects: Option<ModuleEffects>,
@@ -348,6 +350,7 @@ impl ModuleInterface {
             module_path,
             adt_fields: BTreeMap::new(),
             function_return_labels: BTreeMap::new(),
+            callable_values: alloc::collections::BTreeSet::new(),
             effects: None,
             function_borrow_kinds: BTreeMap::new(),
             availability,

@@ -894,7 +894,12 @@ impl TypeChecker {
             is_pure: false,
         });
         if let Some(registered_symbol) = self.symbol_table.lookup(&binding.name).cloned() {
+            let accessor = matches!(registered_symbol.core_type, CoreType::Function { .. })
+                && !matches!(*initializer, Expr::Lambda { .. });
             self.register_current_module_symbol(registered_symbol, visibility)?;
+            if accessor {
+                self.register_callable_value(binding);
+            }
         }
 
         Ok(())

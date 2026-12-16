@@ -4,6 +4,8 @@
 
 ## Phase 1 review follow-up after integration speedup
 
+- [x] Exported producer aliases: initial rejection as ambiguous, then missing `alias` and `forwarded` link symbols. Publish immutable label provenance and distinguish function-valued accessors from direct factories, including the first symbol in a re-exporting module. Invoke via the existing typed closure path so provisional ownership covers arguments and unwind. Check both suspended calls and both post-wait boundaries without counting a cancelled child's parent unwind as another injection. Refactored accessor declaration, 16 cancellation injections and five sanitizer/counter fixtures passed.
+
 - [x] Mutable callback writeback: baseline linked both direct replacement and a transitive imported helper. Record symbolic mutable outputs at returns, fallthrough and escaping errors. Reuse projection and graph relocation with distinct result/parameter ordinals. Controls cover identity, early return and overwritten transient writes. 27 async signature tests, 81 expected diagnostics including `main -> update -> install -> display -> print`.
 
 - [x] Baseline accepted blocking calls through `.at`, an indexed replacement and a `ref` callback. Preserve receiver and borrow provenance, union possible array members on indexed writes, replace on definite whole-array assignment. Share intrinsic member lookup with higher-order array methods. Positive controls for unused callbacks and negative sibling retention: 26 async signature tests and 79 expected diagnostics passed. Mutable-ref writeback is separate.

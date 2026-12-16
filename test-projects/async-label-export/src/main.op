@@ -1,0 +1,15 @@
+import alias as get from ./provider
+import forwarded as again from ./adapter
+import exit_process from process
+
+##
+  Description: Importing an alias preserves the original result order.
+##
+entry main = async f(): void =>
+    let first: text, second: number = await get()
+    if text is not 'answer 42' or number is not 42:
+        exit_process(2)
+    let first: other, second: count = await again()
+    if other is not text or count is not number:
+        exit_process(3)
+    return void

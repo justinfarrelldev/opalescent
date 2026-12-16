@@ -30,7 +30,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 if [[ $# == 0 ]]; then
-    set -- branch-labels start start-drain cancel timeout loop-deadline generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+    set -- label-export branch-labels start start-drain cancel timeout loop-deadline generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
 fi
 for project in "$@"; do
     echo "async-$project"
@@ -38,7 +38,7 @@ for project in "$@"; do
     cd "$tmp/$project"
     cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
     unset CANCEL_AUDIT CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY
-    if [[ $project == late-stop || $project == start-drain ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
+    if [[ $project == late-stop || $project == start-drain || $project == label-export ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
     case "$project" in
@@ -46,7 +46,7 @@ for project in "$@"; do
         closure-abi|argument-unwind|forward-void|guarded-factory|sync-callback) edges=1 ;;
         break-owners|wait-owners|guard-pair|return-prefix|recover|short-circuit) edges=2 ;;
         guard-array|short-guard|variant) edges=3 ;;
-        weak-result|start-drain|forward-fallible|await-receiver) edges=4 ;;
+        label-export|weak-result|start-drain|forward-fallible|await-receiver) edges=4 ;;
         closure) edges=7 ;;
         repeat-guard|generic-continuation) edges=2 ;;
         generic-import) edges=3 ;;

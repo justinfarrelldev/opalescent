@@ -585,34 +585,38 @@ fn codegen_local_import_declaration<'context>(
                     // Symbol not found in signatures — may be a type-only import; skip.
                     continue;
                 };
-                let CoreType::Function {
-                    ref parameters,
-                    ref return_types,
-                    ref error_types,
-                    ..
-                } = core_type
-                else {
-                    let accessor_name = top_level_value_accessor_name(name.as_str());
-                    let accessor_type =
-                        core_type_to_llvm(codegen_context.context, &core_type).fn_type(&[], false);
-                    let _extern_accessor = codegen_context
-                        .module
-                        .get_function(accessor_name.as_str())
-                        .unwrap_or_else(|| {
-                            codegen_context.module.add_function(
-                                accessor_name.as_str(),
-                                accessor_type,
-                                Some(Linkage::External),
-                            )
+                let (parameters, return_types, error_types) = match core_type {
+                    CoreType::Function {
+                        ref parameters,
+                        ref return_types,
+                        ref error_types,
+                        ..
+                    } if !env.value_accessors.contains_key(&local_name) => {
+                        (parameters, return_types, error_types)
+                    }
+                    _ => {
+                        let binding = env.value_accessors.entry(local_name).or_insert_with(|| {
+                            ValueAccessorBinding {
+                                accessor_name: top_level_value_accessor_name(name),
+                                core_type,
+                            }
                         });
-                    env.value_accessors.insert(
-                        local_name,
-                        ValueAccessorBinding {
-                            accessor_name,
-                            core_type,
-                        },
-                    );
-                    continue;
+                        let accessor_name = &binding.accessor_name;
+                        let accessor_type =
+                            core_type_to_llvm(codegen_context.context, &binding.core_type)
+                                .fn_type(&[], false);
+                        let _extern_accessor = codegen_context
+                            .module
+                            .get_function(accessor_name.as_str())
+                            .unwrap_or_else(|| {
+                                codegen_context.module.add_function(
+                                    accessor_name.as_str(),
+                                    accessor_type,
+                                    Some(Linkage::External),
+                                )
+                            });
+                        continue;
+                    }
                 };
                 let modes = env
                     .source_borrow_modes

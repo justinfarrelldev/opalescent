@@ -1,0 +1,6 @@
+import alias as producer from ./provider
+
+##
+  Description: An immutable re-export preserves the ordered labels and closure ABI.
+##
+public let forwarded = producer

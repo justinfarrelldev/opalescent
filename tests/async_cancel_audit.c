@@ -17,7 +17,10 @@ __attribute__((destructor)) static void check_entry_teardown(void) {
 }
 
 int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
-    if (getenv("OPAL_TEST_AFTER_WAIT") && ++visited_edges == selected_edge) {
+    /* A stop injected into a yielding child also resumes its parent. That
+     * unwind is not another candidate for the same injection. */
+    if (getenv("OPAL_TEST_AFTER_WAIT") && visited_edges < selected_edge &&
+        ++visited_edges == selected_edge) {
         assert(child->state == OPAL_COMPLETE && !child->waiter);
         assert(opal_current_task == selected_root && !selected_root->child);
         opal_async_request_stop(selected_root);

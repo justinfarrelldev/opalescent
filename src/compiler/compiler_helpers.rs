@@ -7,9 +7,10 @@ use crate::ast::{
     BorrowKind, Decl, Expr, ImportItem, LabeledValue, LambdaBody, NodeId, Program, Stmt, TypeDef,
 };
 use crate::codegen::context::CodegenContext;
-use crate::codegen::expressions::CodegenEnv;
+use crate::codegen::expressions::{CodegenEnv, ValueAccessorBinding};
 use crate::codegen::functions::{
     codegen_import_declaration, codegen_top_level_value_declaration, emit_checked_function,
+    top_level_value_accessor_name,
 };
 use crate::error::LexError;
 use crate::lexer::Lexer;
@@ -562,6 +563,15 @@ pub fn collect_imported_symbol_signatures(
                                 }
                             }
                             if let Some(exported_symbol) = interface.exports.get(name) {
+                                if source_abi && interface.callable_values.contains(name) {
+                                    let binding = ValueAccessorBinding {
+                                        accessor_name: top_level_value_accessor_name(name),
+                                        core_type: exported_symbol.core_type.clone(),
+                                    };
+                                    imported_signatures
+                                        .callable_values
+                                        .insert(import_name.clone(), binding);
+                                }
                                 if let Some(modes) =
                                     interface.function_borrow_kinds(name).filter(|_| source_abi)
                                 {
@@ -601,6 +611,8 @@ pub fn collect_imported_symbol_signatures(
 /// Types and passing modes captured from imported module interfaces.
 #[derive(Clone, Default)]
 pub struct ImportedSymbolSignatures {
+    /// Callable bindings with a value accessor rather than a direct entry point.
+    pub callable_values: BTreeMap<String, ValueAccessorBinding>,
     /// Shared by all provider objects in this build only.
     pub cold_requests: crate::codegen::cold_templates::Requests,
     /// Core types keyed by the name visible at the call site.
@@ -706,6 +718,7 @@ pub fn compile_checked_program_to_module<'context>(
     let mut env = CodegenEnv::new(true);
     env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;
+    env.value_accessors = imported_signatures.callable_values;
     env.source_borrow_modes = imported_signatures.borrow_modes;
     env.current_source_path = source_path.display().to_string();
     env.current_source_text = source.replace('\t', "    ");

@@ -39,6 +39,27 @@ impl TypeChecker {
         Some(interface)
     }
 
+    /// A callable stored as a module value has an accessor ABI. An immutable
+    /// alias also preserves its producer's ordered labels across re-exports.
+    pub(super) fn register_callable_value(&mut self, binding: &crate::ast::LetBinding) {
+        let Some(mut interface) = self
+            .module_resolver
+            .module_interface(&self.current_module_path)
+        else {
+            return;
+        };
+        interface.callable_values.insert(binding.name.clone());
+        let labels = self
+            .context
+            .operations
+            .labels
+            .get(&binding.span.start.offset);
+        if let Some(labels) = labels.filter(|labels| !binding.is_mutable && !labels.is_empty()) {
+            interface.register_function_return_labels(binding.name.clone(), labels.clone());
+        }
+        self.module_resolver.register_module_interface(interface);
+    }
+
     /// Register an explicit dependency edge between two modules.
     pub fn register_module_dependency(&mut self, module: &str, dependency: &str) {
         self.module_resolver.register_dependency(module, dependency);

@@ -44,7 +44,24 @@ pub(super) fn lower<'ctx>(
     args: &[Expr],
 ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
     let Some(binding) = env.variables.get(name).cloned() else {
-        return Ok(None);
+        let Some(signature @ CoreType::Function { .. }) = env
+            .value_accessors
+            .get(name)
+            .map(|value| value.core_type.clone())
+        else {
+            return Ok(None);
+        };
+        let value =
+            crate::codegen::expressions::codegen_expression(ctx, env, callee, Some(&signature))?;
+        return invoke(
+            ctx,
+            env,
+            callee,
+            &signature,
+            value.into_pointer_value(),
+            args,
+        )
+        .map(Some);
     };
     if !matches!(binding.core_type, CoreType::Function { .. }) {
         return Ok(None);
