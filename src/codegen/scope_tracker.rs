@@ -35,6 +35,10 @@ pub struct OwnershipFrame<'context> {
     bindings: Vec<(String, Option<inkwell::values::PointerValue<'context>>)>,
     /// Deferred actions paired with the owner prefix at registration.
     deferred: Vec<(usize, Expr)>,
+    /// Cold operands committed to cleanup, not abandoned body work.
+    cleanup_inputs: Vec<inkwell::values::PointerValue<'context>>,
+    /// Already retired before joining. Keep lexical positions for action order.
+    retired_cold: Vec<inkwell::values::PointerValue<'context>>,
     /// Synthetic frames protect temporaries but never introduce lexical names.
     operand_frame: bool,
     /// Initial jump into a repeated expression, before its first evaluation.
@@ -500,9 +504,6 @@ impl<'context> CodegenEnv<'context> {
         transferred_names: &[String],
         primary_cleanup_error: Option<inkwell::values::PointerValue<'context>>,
     ) -> Result<(), CodegenError> {
-        if target_depth == 0 && self.has_started_bindings() {
-            super::suspension::start::drain(codegen_context)?;
-        }
         // Normalizing one name to its current slot distinguishes a returned
         // shadow from an outer owner that becomes visible during unwinding.
         let transferred_slots: Vec<_> = transferred_names
@@ -513,6 +514,12 @@ impl<'context> CodegenEnv<'context> {
                     .map(|binding| (name, binding.alloca))
             })
             .collect();
+        if target_depth == 0 {
+            self.retire_abandoned_cold(codegen_context, &transferred_slots)?;
+            if self.has_started_bindings() {
+                super::suspension::start::drain(codegen_context)?;
+            }
+        }
         while self.scope_stack.len() > target_depth {
             let active_transfers: Vec<_> = transferred_slots
                 .iter()

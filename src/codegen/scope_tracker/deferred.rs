@@ -17,13 +17,14 @@ fn capture<'ctx>(
     env: &mut CodegenEnv<'ctx>,
     expr: &mut Expr,
     expected: Option<&CoreType>,
-) -> Result<(), CodegenError> {
+) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
     let ty = expected
         .filter(|ty| !matches!(**ty, CoreType::Variable(_)))
         .cloned()
         .unwrap_or_else(|| infer_core_type_from_expr(cg, env, expr));
     let value = codegen_expression(cg, env, expr, Some(&ty))?;
     let retain = result_ownership(cg, env, expr, &ty) == Ownership::Borrowed;
+    let cold = crate::type_system::async_types::outcome(&ty).is_some();
     let name = env.next_name("defer.capture");
     let alloca = cg.builder.build_alloca(value.get_type(), &name)?;
     env.variables.insert(
@@ -43,7 +44,7 @@ fn capture<'ctx>(
         span: expr.span(),
         id: expr.node_id(),
     };
-    Ok(())
+    Ok(cold.then_some(alloca))
 }
 
 impl<'ctx> CodegenEnv<'ctx> {
@@ -215,6 +216,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             return Err(CodegenError::new("expected infallible cleanup call"));
         };
         let signature = self.defer_callee(cg, callee, generic_args, args)?;
+        let mut cleanup_inputs = Vec::new();
         for (index, arg) in args.iter_mut().enumerate() {
             if matches!(*arg, Expr::BorrowArgument { .. }) {
                 return Err(CodegenError::new("defer requires owned arguments"));
@@ -223,13 +225,55 @@ impl<'ctx> CodegenEnv<'ctx> {
                 CoreType::Function { ref parameters, .. } => parameters.get(index),
                 _ => None,
             };
-            capture(cg, self, arg, expected)?;
+            cleanup_inputs.extend(capture(cg, self, arg, expected)?);
         }
         let frame = self
             .scope_stack
             .last_mut()
             .ok_or_else(|| CodegenError::new("defer outside a scope"))?;
+        // A failed later operand must not protect the incomplete prefix.
+        frame.cleanup_inputs.extend(cleanup_inputs);
         frame.deferred.push((frame.bindings.len(), action));
+        Ok(())
+    }
+
+    /// Retire body work before any join can suspend or a cleanup can
+    /// observe a weak alias. Match shadowed owners by storage, not spelling.
+    pub(super) fn retire_abandoned_cold(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        transfers: &[(&String, inkwell::values::PointerValue<'ctx>)],
+    ) -> Result<(), CodegenError> {
+        use crate::type_system::async_types::{is_started, outcome};
+        use inkwell::values::AsValueRef;
+        let mut cold = self
+            .variables
+            .values()
+            .chain(
+                self.scope_stack
+                    .iter()
+                    .flat_map(|frame| frame.shadows.values().map(|saved| &saved.binding)),
+            )
+            .filter(|binding| {
+                outcome(&binding.core_type).is_some() && !is_started(&binding.core_type)
+            })
+            .filter(|binding| !transfers.iter().any(|&(_, slot)| slot == binding.alloca))
+            .map(|binding| (binding.alloca.as_value_ref(), binding.clone()))
+            .collect::<super::BTreeMap<_, _>>();
+        if cold.is_empty() {
+            return Ok(());
+        }
+        for frame in self.scope_stack.iter_mut().rev() {
+            for slot in frame.bindings.iter().rev().filter_map(|entry| entry.1) {
+                if frame.cleanup_inputs.contains(&slot) || frame.retired_cold.contains(&slot) {
+                    continue;
+                }
+                if let Some(binding) = cold.remove(&slot.as_value_ref()) {
+                    crate::codegen::binding_store::retire_binding(cg, &binding)?;
+                    frame.retired_cold.push(slot);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -277,6 +321,10 @@ impl<'ctx> CodegenEnv<'ctx> {
                 return Err(CodegenError::new(format!(
                     "missing or replaced cleanup slot: {name}"
                 )));
+            }
+            if expected.is_some_and(|slot| frame.retired_cold.contains(&slot)) {
+                self.variables.remove(&name);
+                continue;
             }
             self.release_using_cleanup_obligation(cg, &name, transfers, error)?;
             self.release_scope_binding_value(cg, &name, transfers)?;
