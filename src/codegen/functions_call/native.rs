@@ -13,6 +13,20 @@ use inkwell::values::{
 #[path = "native_indirect.rs"]
 pub(in crate::codegen) mod indirect;
 
+/// Grouping a name does not convert it to an owned-only function value.
+/// Leave computed expressions intact for indirect dispatch and ownership.
+pub(in crate::codegen) fn direct_callee(callee: &Expr) -> &Expr {
+    let mut inner = callee;
+    while let Expr::Parenthesized { ref expr, .. } = *inner {
+        inner = expr;
+    }
+    if matches!(*inner, Expr::Identifier { .. } | Expr::Member { .. }) {
+        inner
+    } else {
+        callee
+    }
+}
+
 /// Resolve edge interception and concrete generic calls before ordinary call lowering.
 pub(super) fn redirect<'ctx>(
     ctx: &CodegenContext<'ctx>,

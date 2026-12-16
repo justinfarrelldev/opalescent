@@ -308,6 +308,9 @@ impl<'ctx> CodegenEnv<'ctx> {
         else {
             return Err(CodegenError::new("expected a deferred call"));
         };
+        if matches!(**callee, Expr::Parenthesized { .. }) {
+            **callee = crate::codegen::functions_call::native::direct_callee(callee).clone();
+        }
         let signature = self.defer_callee(cg, callee, generic_args, args)?;
         let mut cleanup_inputs = Vec::new();
         for (index, arg) in args.iter_mut().enumerate() {

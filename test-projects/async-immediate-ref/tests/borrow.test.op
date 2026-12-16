@@ -1,4 +1,19 @@
+let read = f(ref n: int64): int64 => n + 1
+
+let adjust = f(mutable ref n: int64): void =>
+    n = n + 3
+    return void
+
 scenario immediate callback borrows:
+    it should preserve direct dispatch through grouping:
+        async f(): void =>
+            let mutable n: int64 = 9
+            let next = ((read))(ref n)
+            (adjust)(mutable ref n)
+            expect next to be 10
+            expect n to be 12
+            return void
+
     it should use the original slot for mutable and readonly arguments:
         async f(): void =>
             let mutable n: int64 = 7

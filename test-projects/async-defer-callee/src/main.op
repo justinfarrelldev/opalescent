@@ -5,7 +5,7 @@ let actual = async f(): void =>
     return void
 
 let choose = async f(): async f(): void =>
-    defer await tick()
+    defer await (tick)()
     let tick = actual
     return tick
 

@@ -1,5 +1,11 @@
 import exit_process from process
 
+let read = f(ref n: int64): int64 => n + 1
+
+let adjust = f(mutable ref n: int64): void =>
+    n = n + 3
+    return void
+
 ##
   Description: Immediate synchronous lambdas receive addresses for explicit borrows.
 ##
@@ -12,4 +18,8 @@ entry main = async f(): void =>
     )(mutable ref n)
     if before is not 8 or after is not 10 or n is not 9:
         exit_process(2)
+    let next = ((read))(ref n)
+    (adjust)(mutable ref n)
+    if next is not 10 or n is not 12:
+        exit_process(3)
     return void
