@@ -257,13 +257,7 @@ impl TypeChecker {
             function_modifier_stack: Vec::new(),
         };
         checker.register_standard_builtins();
-        if let Some(standard_interface) = checker.module_resolver.module_interface("standard") {
-            checker.register_module_interface(standard_interface);
-        }
-        checker.register_terminal_public_api_prerequisite_types();
-        checker.register_core_prerequisite_affine_resources();
-        checker.register_terminal_proposal_affine_resources();
-        checker.register_terminal_affine_aggregates();
+        checker.initialize_standard_types();
         checker
     }
     /// Create a type checker with a specific environment
@@ -296,14 +290,20 @@ impl TypeChecker {
             function_modifier_stack: Vec::new(),
         };
         checker.register_standard_builtins();
-        if let Some(standard_interface) = checker.module_resolver.module_interface("standard") {
-            checker.register_module_interface(standard_interface);
-        }
-        checker.register_terminal_public_api_prerequisite_types();
-        checker.register_core_prerequisite_affine_resources();
-        checker.register_terminal_proposal_affine_resources();
-        checker.register_terminal_affine_aggregates();
+        checker.initialize_standard_types();
         checker
+    }
+    /// Import field metadata without replacing the compiler-installed interface.
+    fn initialize_standard_types(&mut self) {
+        if let Some(interface) = self.module_resolver.module_interface("standard") {
+            for (owner, fields) in interface.adt_fields {
+                self.register_adt_fields(owner, fields);
+            }
+        }
+        self.register_terminal_public_api_prerequisite_types();
+        self.register_core_prerequisite_affine_resources();
+        self.register_terminal_proposal_affine_resources();
+        self.register_terminal_affine_aggregates();
     }
     /// Register field metadata for a nominal owner type.
     pub(super) fn register_adt_fields(

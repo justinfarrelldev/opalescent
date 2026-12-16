@@ -72,6 +72,45 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn missing_provider_effects_cannot_authorize_scheduler_execution() {
+    let mut provider = TypeChecker::new();
+    provider.set_current_module_path("pkg/work.op".to_owned());
+    let library =
+        "public work = f(): int64 =>\n    return 1\n\nentry main = f(): void =>\n    return void\n";
+    provider
+        .type_check_program(&parse_pipeline(library))
+        .expect("checked dependency");
+    let mut view = provider.module_interface("pkg/work.op").expect("interface");
+    view.effects = None;
+    view.module_path = "./work".to_owned();
+    for (effect, invocation, reject) in [
+        ("async ", "run()", true),
+        ("async ", "invoke(run)", true),
+        ("", "run()", false),
+    ] {
+        let mut caller = TypeChecker::new();
+        caller.register_module_interface(view.clone());
+        let source = format!(
+            "import work as run from ./work\n\nlet invoke = f(callback: f(): int64): int64 =>\n    return callback()\n\nentry main = {effect}f(): void =>\n    let _value = {invocation}\n    return void\n"
+        );
+        let result = caller.type_check_program(&parse_pipeline(&source));
+        if reject {
+            let errors = result.expect_err("unverified execution");
+            let text = errors.first().expect("scheduler diagnostic").to_string();
+            assert!(
+                text.contains("unverified scheduler") && text.contains("./work::work"),
+                "{text}"
+            );
+            if invocation == "invoke(run)" {
+                assert!(text.contains("invoke -> ./work::work"), "{text}");
+            }
+        } else {
+            result.expect("ordinary synchronous caller");
+        }
+    }
+}
+
+#[test]
 fn diagnostic_is_not_a_scheduler_checkpoint() {
     for (effect, body, warned) in [
         ("async ", "diagnostic('busy')", true),

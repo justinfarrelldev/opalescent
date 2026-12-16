@@ -7,7 +7,7 @@ use crate::token::{Position, Span};
 use crate::type_system::errors::TypeError;
 use crate::type_system::symbol_table::{SymbolInfo, SymbolType, Visibility};
 use crate::type_system::types::CoreType;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{format, string::String, vec::Vec};
 
 use super::checker::output_effects::Graph;
@@ -472,6 +472,8 @@ struct ImportOrigin {
 pub struct ModuleResolver {
     /// Known interfaces keyed by module path.
     modules: BTreeMap<String, ModuleInterface>,
+    /// Only interfaces installed by the compiler have intrinsic contracts.
+    builtins: BTreeSet<String>,
     /// Directed import graph: module -> imported modules.
     dependency_graph: BTreeMap<String, Vec<String>>,
     /// Imported local bindings per module for conflict detection.
@@ -484,10 +486,12 @@ impl ModuleResolver {
     pub fn new() -> Self {
         let mut resolver = Self {
             modules: BTreeMap::new(),
+            builtins: BTreeSet::new(),
             dependency_graph: BTreeMap::new(),
             import_name_bindings: BTreeMap::new(),
         };
         resolver.register_standard_modules();
+        resolver.builtins.extend(resolver.modules.keys().cloned());
         resolver
     }
 
@@ -498,6 +502,7 @@ impl ModuleResolver {
 
     /// Register a complete module interface.
     pub fn register_module_interface(&mut self, interface: ModuleInterface) {
+        self.builtins.remove(&interface.module_path);
         self.modules
             .insert(interface.module_path.clone(), interface);
     }
@@ -675,12 +680,21 @@ impl ModuleResolver {
     }
 
     /// Only resolve public identities. An offset alone is module-local.
-    pub(super) fn imported_effect(&self, module: &str, local: &str) -> Option<(String, usize)> {
+    pub(super) fn imported_effect(
+        &self,
+        module: &str,
+        local: &str,
+    ) -> Option<Result<(String, usize), String>> {
         let origin = self.import_name_bindings.get(module)?.get(local)?;
-        let interface = self.modules.get(&origin.module)?;
-        let provider = &interface.effects.as_ref()?.0.provider;
-        let symbol = interface.exports.get(&origin.export)?;
-        Some((provider.clone(), symbol.source_location.start.offset))
+        if self.builtins.contains(&origin.module) {
+            return None;
+        }
+        let summary = self.modules.get(&origin.module).and_then(|interface| {
+            let provider = &interface.effects.as_ref()?.0.provider;
+            let symbol = interface.exports.get(&origin.export)?;
+            Some((provider.clone(), symbol.source_location.start.offset))
+        });
+        Some(summary.ok_or_else(|| format!("{}::{}", origin.module, origin.export)))
     }
 
     /// Read the shared graph without cloning the interface or declaration ASTs.

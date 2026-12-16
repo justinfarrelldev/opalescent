@@ -83,6 +83,8 @@ enum Edge {
     ResultOf(Box<Self>, usize, Output),
     /// An imported value, before linking the diagnostic traversal.
     Foreign(String, usize),
+    /// No checked implementation or compiler-installed contract.
+    Unverified(String),
     /// A resolved blocking standard function used as a value.
     Sink(String),
     /// Source identity distinguishes a captured outer formal from an inner
@@ -102,6 +104,14 @@ type Arguments = BTreeMap<usize, Edge>;
 pub(super) struct CallInputs(Arguments);
 
 impl Edge {
+    /// Keep absent proof distinct from both pure code and known blocking work.
+    fn imported(summary: Result<(String, usize), String>) -> Self {
+        match summary {
+            Ok((provider, slot)) => Self::Foreign(provider, slot),
+            Err(name) => Self::Unverified(name),
+        }
+    }
+
     /// Keep recursive substitutions finite even when a parameter itself
     /// resolves to multiple branch alternatives.
     fn alternatives(candidates: impl IntoIterator<Item = Self>) -> Self {
@@ -336,7 +346,7 @@ impl Graph {
         from: Edge,
         args: Arguments,
         reached: &mut BTreeSet<usize>,
-    ) -> Option<Vec<String>> {
+    ) -> Option<(Vec<String>, Boundary)> {
         let mut seen = BTreeSet::new();
         let mut queue = VecDeque::from([(from, args, Arguments::new(), Vec::new())]);
         while let Some((edge, arguments, mut environment, mut path)) = queue.pop_front() {
@@ -360,9 +370,13 @@ impl Graph {
                     }
                 }
                 Edge::Formal(_) | Edge::Foreign(..) => {}
+                Edge::Unverified(name) => {
+                    path.push(name);
+                    return Some((path, Boundary::Unverified));
+                }
                 Edge::Sink(sink) => {
                     path.push(sink);
-                    return Some(path);
+                    return Some((path, Boundary::Blocking));
                 }
                 Edge::ResultOf(factory, site, position) => {
                     for (target, captured, witness) in
@@ -383,7 +397,7 @@ impl Graph {
                     if let Some(sink) = self.sinks.get(&node) {
                         let mut witness = path.clone();
                         witness.push(sink.clone());
-                        return Some(witness);
+                        return Some((witness, Boundary::Blocking));
                     }
                     for (&site, (target, _)) in self.calls.get(&node).into_iter().flatten() {
                         if let Some(next) = target.resolve(self, &environment) {
@@ -410,7 +424,7 @@ impl Graph {
             };
             for (&site, (target, span)) in edges {
                 let args = self.actuals(site, &Arguments::new());
-                let Some(mut path) = self.witness(target.clone(), args, reached) else {
+                let Some((mut path, boundary)) = self.witness(target.clone(), args, reached) else {
                     continue;
                 };
                 let Some(sink) = path.last().cloned() else {
@@ -423,6 +437,14 @@ impl Graph {
                         .cloned()
                         .unwrap_or_else(|| "async callback".to_owned()),
                 );
+                if matches!(boundary, Boundary::Unverified) {
+                    errors.push(TypeError::UnverifiedSchedulerCall {
+                        path: path.join(" -> "),
+                        help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
+                        span: TypeError::span_from_span(*span),
+                    });
+                    continue;
+                }
                 let remedy = helper_remedy(&sink);
                 errors.push(diagnostic(
                     &sink,
@@ -433,6 +455,14 @@ impl Graph {
         }
         errors
     }
+}
+
+/// Different evidence requires different remediation at the root call.
+enum Boundary {
+    /// Known synchronous operation.
+    Blocking,
+    /// Missing dependency summary.
+    Unverified,
 }
 
 /// At an indirect call the original operands belong to the helper, not the caller.
@@ -584,11 +614,11 @@ impl TypeChecker {
                 return Some(Edge::Local(node));
             }
         }
-        if let Some((module, slot)) = self
+        if let Some(summary) = self
             .module_resolver
             .imported_effect(&self.current_module_path, name)
         {
-            return Some(Edge::Foreign(module, slot));
+            return Some(Edge::imported(summary));
         }
         let export = self.output_export(name, symbol.source_location)?;
         blocking(export)?;
@@ -818,7 +848,7 @@ impl TypeChecker {
                 return Ok(());
             }
         }
-        if let Some((module, slot)) = self
+        if let Some(summary) = self
             .module_resolver
             .imported_effect(&self.current_module_path, name)
         {
@@ -826,7 +856,7 @@ impl TypeChecker {
                 .calls
                 .entry(id)
                 .or_default()
-                .insert(site, (Edge::Foreign(module, slot), span));
+                .insert(site, (Edge::imported(summary), span));
             return Ok(());
         }
         let Some(export) = self

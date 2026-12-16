@@ -45,7 +45,7 @@ impl Linker {
             Edge::Alternatives(options) => {
                 Edge::alternatives(options.iter().map(|item| self.edge(resolver, module, item)))
             }
-            Edge::Sink(_) => edge.clone(),
+            Edge::Sink(_) | Edge::Unverified(_) => edge.clone(),
             Edge::Foreign(provider, slot) => {
                 let key = (provider.clone(), *slot);
                 if !self.expanding.insert(key.clone()) {
@@ -65,7 +65,7 @@ impl Linker {
                         })
                 });
                 self.expanding.remove(&key);
-                linked.unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()))
+                linked.unwrap_or_else(|| Edge::Unverified(format!("{provider} at byte {slot}")))
             }
         }
     }
