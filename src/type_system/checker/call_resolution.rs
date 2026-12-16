@@ -573,6 +573,7 @@ impl TypeChecker {
                 }
                 self.validate_weak_construction(callee, &resolved_return_types, span)?;
                 crate::type_system::async_types::construct(&mut resolved_return_types);
+                self.check_acquisition_site(callee, &resolved_return_types, span)?;
 
                 let mut inferred_generic_type_args = Vec::new();
                 let mut has_unresolved_generic = false;

@@ -32,6 +32,7 @@ fn array_callbacks_cannot_request_addresses_of_by_value_elements() {
     }
 }
 
+mod acquisition;
 mod loop_labels;
 
 #[test]

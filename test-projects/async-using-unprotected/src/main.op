@@ -1,0 +1,11 @@
+import cancellation_source_new, cancellation_request from standard.system
+import yield_now from standard.async
+
+##
+  Description: A stop before manual disposal must not strand a source.
+##
+entry main = async f(): void errors AllocationFailureError =>
+    let source = propagate cancellation_source_new()
+    await yield_now()
+    cancellation_request(mutable ref source)
+    return void

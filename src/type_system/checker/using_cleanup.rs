@@ -123,7 +123,83 @@ const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
     },
 ];
 
+/// Exact acquisition expression allowed to transfer a close obligation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Acquisition {
+    /// Synchronous construction at the registration site.
+    Immediate(crate::ast::NodeId),
+    /// A cold producer directly observed by `propagate await`.
+    Awaited(crate::ast::NodeId),
+}
+
+/// Grant authority only to the outer call, never its arguments or a
+/// nested timeout. An asynchronous acquisition also needs propagation.
+fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
+    let propagated = matches!(*expr, Expr::Propagate { .. });
+    let call = match *expr {
+        Expr::Propagate { ref call, .. } => call.as_ref(),
+        _ => expr,
+    };
+    let (direct, awaited) = match *call {
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            ref operand,
+            ..
+        } if propagated => (operand.as_ref(), true),
+        _ => (call, false),
+    };
+    let Expr::Call { ref callee, .. } = *direct else {
+        return None;
+    };
+    let id = callee.direct_callee().node_id();
+    Some(if awaited {
+        Acquisition::Awaited(id)
+    } else {
+        Acquisition::Immediate(id)
+    })
+}
+
 impl TypeChecker {
+    /// Only the lexical owner can accept a registered close obligation.
+    pub(super) fn check_acquisition_site(
+        &self,
+        callee: &Expr,
+        results: &[CoreType],
+        span: Span,
+    ) -> Result<(), TypeError> {
+        for result in results {
+            let outcome = crate::type_system::async_types::outcome(result);
+            let awaited = outcome.is_some();
+            if !awaited && !self.context.is_async {
+                continue;
+            }
+            let fields =
+                outcome.map_or_else(|| core::slice::from_ref(result), |(success, _)| success);
+            if !fields.iter().any(|ty| {
+                direct_resource_type_name(ty)
+                    .and_then(cleanup_registration)
+                    .is_some()
+            }) {
+                continue;
+            }
+            let id = callee.direct_callee().node_id();
+            let (required, form) = if awaited {
+                (Acquisition::Awaited(id), "using source = propagate await")
+            } else {
+                (Acquisition::Immediate(id), "using source = propagate")
+            };
+            if self.context.operations.acquisition != Some(required) {
+                return Err(super::async_effects::invalid(
+                    span,
+                    &format!(
+                        "resource acquisition requires a scoped close; use `{form} open(...)` directly"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Type-check a scoped affine `using` statement.
     pub(super) fn type_check_using_statement(
         &mut self,
@@ -144,17 +220,23 @@ impl TypeChecker {
             });
         };
 
-        let acquisition_type = self.type_check_expr(acquisition)?;
+        let site = acquisition_site(acquisition);
+        let previous = core::mem::replace(&mut self.context.operations.acquisition, site);
+        let checked = self.type_check_expr(acquisition);
+        self.context.operations.acquisition = previous;
+        let acquisition_type = checked?;
         let binding_type =
             self.reconcile_using_binding_type(binding, acquisition, acquisition_type)?;
         let registration = self.cleanup_registration_for_using(&binding_type, span)?;
         self.ensure_using_cleanup_errors_allowed(registration, span)?;
-        self.check_value_escape(
-            acquisition,
-            &binding_type,
-            "escape through using acquisition",
-            true,
-        )?;
+        if !matches!(site, Some(Acquisition::Awaited(_))) {
+            self.check_value_escape(
+                acquisition,
+                &binding_type,
+                "escape through using acquisition",
+                true,
+            )?;
+        }
 
         self.push_using_cleanup_obligation(binding.name.clone(), registration);
         let result = self.within_new_scope(|checker| {

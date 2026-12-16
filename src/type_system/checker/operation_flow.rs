@@ -24,6 +24,8 @@ pub(super) struct Facts {
     pub(super) progress_points: usize,
     /// Unlike return and suspension, break only makes its own loop finite.
     pub(super) break_seen: bool,
+    /// Exact callee and observation mode of the active using acquisition.
+    pub(super) acquisition: Option<super::using_cleanup::Acquisition>,
     /// Promises transferred by the caller before the body begins.
     parameters: Slots,
     /// Eventual labels for local promises and callable aliases, by binding
