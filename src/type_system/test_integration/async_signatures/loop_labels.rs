@@ -9,6 +9,23 @@ fn ambiguous(source: &str) {
 }
 
 #[test]
+fn later_writes_do_not_retroactively_change_await_sources() {
+    let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
+    let read = source
+        .replace("        selected = other", "        selected = original")
+        .replace(
+            "        let first:",
+            "        selected = other\n        let first:",
+        );
+    ambiguous(&read);
+    let definite = source.replace(
+        "        let first:",
+        "        selected = original\n        let first:",
+    );
+    accepted(&definite);
+}
+
+#[test]
 fn only_reaching_copies_can_change_loop_header_labels() {
     let copies = SOURCE.replace(
         "    let mutable turn",

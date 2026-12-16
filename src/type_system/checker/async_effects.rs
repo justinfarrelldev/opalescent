@@ -148,19 +148,14 @@ impl TypeChecker {
         let mut breaks = self.close_jumps(first_jump);
         self.context.output.end_loop(site);
         self.context.operations.join_labels(&labels);
-        self.close_header_labels(site, &mut breaks);
+        let ambiguous = self.close_header_labels(site, &mut breaks, first_read);
         let exited = core::mem::replace(&mut self.context.operations.break_seen, outer);
         result?;
-        let facts = &self.context.operations;
-        for &(ref slot, ref span, ref observed) in facts.label_reads.iter().skip(first_read) {
-            if labels.get(slot) == Some(observed)
-                && facts.labels.get(slot).is_some_and(|next| next != observed)
-            {
-                return Err(invalid(
-                    *span,
-                    "ambiguous awaited result labels across a loop backedge",
-                ));
-            }
+        if let Some(span) = ambiguous {
+            return Err(invalid(
+                span,
+                "ambiguous awaited result labels across a loop backedge",
+            ));
         }
         self.merge_loop_exits(breaks, unbounded.is_some());
         if let Some(span) = unbounded.filter(|_| !exited) {
@@ -186,11 +181,11 @@ impl TypeChecker {
             }
             if let Expr::Identifier { ref name, .. } = *target {
                 if let Some(symbol) = self.symbol_table.lookup(name) {
-                    self.context.operations.label_reads.push((
-                        symbol.source_location.start.offset,
-                        target.span(),
-                        labels.clone(),
-                    ));
+                    let read = self
+                        .context
+                        .output
+                        .label_read(symbol.source_location.start.offset, target.span());
+                    self.context.operations.label_reads.push(read);
                 }
             }
         }

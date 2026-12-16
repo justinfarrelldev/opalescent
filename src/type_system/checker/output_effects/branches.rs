@@ -15,7 +15,30 @@ pub(in crate::type_system::checker) struct State {
     labels: BTreeMap<usize, Vec<String>>,
 }
 
+/// A later assignment cannot change the producer used by an earlier await.
+pub(in crate::type_system::checker) struct LabelRead {
+    /// Lexical origin for direct operations without a symbolic alias.
+    slot: usize,
+    /// Diagnostic location of the observation.
+    span: crate::token::Span,
+    /// Callable source before any subsequent assignment or writeback.
+    source: Option<Edge>,
+}
+
 impl Graph {
+    /// Only a direct operation without a callable edge needs slot fallback.
+    pub(in crate::type_system::checker) fn label_read(
+        &self,
+        slot: usize,
+        span: crate::token::Span,
+    ) -> LabelRead {
+        LabelRead {
+            slot,
+            span,
+            source: self.aliases.get(&slot).cloned(),
+        }
+    }
+
     /// A break snapshot predates the fixed point. Follow only the symbolic
     /// headers it actually read; a definite replacement has its own source.
     fn ambiguous_header(&self, edge: &Edge, site: usize, ambiguous: &BTreeSet<usize>) -> bool {
@@ -147,7 +170,8 @@ impl TypeChecker {
         &mut self,
         site: usize,
         breaks: &mut [State],
-    ) {
+        first_read: usize,
+    ) -> Option<crate::token::Span> {
         let ambiguous: BTreeSet<_> = self
             .context
             .operations
@@ -161,7 +185,7 @@ impl TypeChecker {
             })
             .collect();
         if ambiguous.is_empty() {
-            return;
+            return None;
         }
         let graph = &self.context.output;
         let resolve = |labels: &mut BTreeMap<usize, Vec<String>>,
@@ -179,6 +203,18 @@ impl TypeChecker {
         for state in breaks {
             resolve(&mut state.labels, &state.aliases);
         }
+        self.context
+            .operations
+            .label_reads
+            .iter()
+            .skip(first_read)
+            .find_map(|read| {
+                let direct = Edge::Header(site, read.slot);
+                let source = read.source.as_ref().unwrap_or(&direct);
+                graph
+                    .ambiguous_header(source, site, &ambiguous)
+                    .then_some(read.span)
+            })
     }
 
     /// An unconditional loop has no zero-trip successor. Its first break

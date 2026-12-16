@@ -31,7 +31,7 @@ pub(super) struct Facts {
     pub(super) labels: BTreeMap<usize, Vec<String>>,
     /// Ordered reads of labeled operations. A backedge may change the
     /// shape seen at a use which was checked against the first iteration.
-    pub(super) label_reads: Vec<(usize, Span, Vec<String>)>,
+    pub(super) label_reads: Vec<super::output_effects::branches::LabelRead>,
     /// Individual promise-valued fields of a labeled production.
     pub(super) destructured: BTreeMap<usize, Observation>,
     /// Checked result requirements, keyed by producer node, including moves.

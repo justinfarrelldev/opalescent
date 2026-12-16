@@ -11,7 +11,7 @@ use crate::formatter::printer::Formatter;
 use crate::token::Span;
 use crate::type_system::module_resolver::{ImportedEffect, ModuleResolver};
 mod arrays;
-mod branches;
+pub(super) mod branches;
 mod linking;
 extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
