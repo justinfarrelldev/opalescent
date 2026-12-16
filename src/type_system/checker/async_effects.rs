@@ -164,20 +164,41 @@ impl TypeChecker {
         Ok(())
     }
 
+    /// Snapshot the producer before arguments can reassign it. The original
+    /// symbolic read, not the wrapper name, participates in loop checks.
+    pub(super) fn snapshot_producer(&mut self, callee: &Expr, source: &Expr) {
+        let labels = self.read_labels(source);
+        self.context
+            .operations
+            .call_labels
+            .insert(callee.direct_callee().node_id().0, labels);
+    }
+
+    /// Retrieve only the snapshot for this invocation, never an earlier alias.
+    fn producer_snapshot(&self, callee: &Expr) -> Option<&Vec<String>> {
+        self.context
+            .operations
+            .call_labels
+            .get(&callee.direct_callee().node_id().0)
+    }
+
     /// Preserve the original read, including copies into local operation
     /// aliases. A loop backedge must agree with every first-trip use.
     fn read_labels(&mut self, expr: &Expr) -> Vec<String> {
         let labels = self.eventual_labels(expr);
         if !labels.is_empty() {
             let mut target = expr;
-            while let Expr::Call {
-                callee: ref inner, ..
-            }
-            | Expr::Parenthesized {
+            while let Expr::Parenthesized {
                 expr: ref inner, ..
             } = *target
             {
                 target = inner;
+            }
+            if let Expr::Call { ref callee, .. } = *target {
+                if self.producer_snapshot(callee).is_some() {
+                    return labels;
+                }
+                target = callee.direct_callee();
             }
             if let Expr::Identifier { ref name, .. } = *target {
                 if let Some(symbol) = self.symbol_table.lookup(name) {
@@ -265,6 +286,9 @@ impl TypeChecker {
                 ref args,
                 ..
             } => {
+                if let Some(labels) = self.producer_snapshot(callee) {
+                    return labels.clone();
+                }
                 if matches!(
                     self.consumer(callee),
                     Some((_, async_types::Consumer::Timeout))

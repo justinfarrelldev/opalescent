@@ -300,6 +300,22 @@ impl TypeChecker {
             .ok_or_else(|| type_mismatch_error(target, None, &argument, expr.span()))
     }
 
+    /// Freeze the callable before evaluating arguments that can replace it.
+    fn record_callee(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        ty: &CoreType,
+    ) -> Result<bool, TypeError> {
+        self.validate_array_callback_modes(callee, args)?;
+        self.record_output_call(callee, args)?;
+        let cold = crate::type_system::async_types::is_async_callable(ty);
+        if cold {
+            self.snapshot_producer(callee, callee);
+        }
+        Ok(cold)
+    }
+
     /// Handling belongs to this call only, never to nested argument expressions.
     pub(super) fn resolve_call_with_handling(
         &mut self,
@@ -318,9 +334,7 @@ impl TypeChecker {
             });
         }
         let callee_type = self.type_check_expr(callee)?;
-        self.validate_array_callback_modes(callee, args)?;
-        self.record_output_call(callee, args)?;
-        let cold_factory = crate::type_system::async_types::is_async_callable(&callee_type);
+        let cold_factory = self.record_callee(callee, args, &callee_type)?;
         match callee_type {
             CoreType::Function {
                 generic_params,

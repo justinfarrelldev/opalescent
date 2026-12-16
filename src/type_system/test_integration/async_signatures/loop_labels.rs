@@ -26,6 +26,48 @@ fn later_writes_do_not_retroactively_change_await_sources() {
 }
 
 #[test]
+fn timeout_preserves_the_wrapped_producer_before_duration_writebacks() {
+    let body = SOURCE
+        .split("    let mutable turn")
+        .next()
+        .expect("producer declarations");
+    let source = format!("import timeout as deadline from standard.async
+let install = f<T>(mutable ref dst: T, src: T): int32 =>
+    dst = src
+    return 5000 as int32
+
+{body}    let first: a, second: b = propagate await ((deadline))(selected(), install(mutable ref selected, replacement))
+    let left: x, right: y = await selected()
+    return void
+").replace("entry main = async f(): void =>", "entry main = async f(): void errors TimeoutError, InvalidDurationError =>");
+    accepted(&source);
+    assert!(check(&source.replace("first: a, second: b", "left: a, right: b")).is_err());
+    accepted(
+        &source
+            .replace(
+                "propagate await ((deadline))(",
+                "propagate await deadline((deadline)(",
+            )
+            .replace("replacement))", "replacement)), 12)"),
+    );
+}
+
+#[test]
+fn grouped_timeout_observes_wrapped_loop_reads() {
+    let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
+    let source = format!("import timeout as deadline from standard.async\n{source}")
+        .replace(
+            "entry main = async f(): void =>",
+            "entry main = async f(): void errors TimeoutError, InvalidDurationError =>",
+        )
+        .replace(
+            "await selected()",
+            "propagate await ((deadline))(selected(), 5000)",
+        );
+    ambiguous(&source);
+}
+
+#[test]
 fn unobserved_callback_copies_do_not_constrain_labels() {
     let source = include_str!("../../../../test-projects/async-label-loop/src/main.op");
     let copied = source.replace("        selected = other", "        selected = original")

@@ -29,6 +29,8 @@ pub(super) struct Facts {
     /// Eventual labels for local promises and callable aliases, by binding
     /// identity. Labels do not contribute to structural type or ABI identity.
     pub(super) labels: BTreeMap<usize, Vec<String>>,
+    /// Frozen producer labels keyed by callee node, before later operands run.
+    pub(super) call_labels: BTreeMap<usize, Vec<String>>,
     /// Ordered reads of labeled operations. A backedge may change the
     /// shape seen at a use which was checked against the first iteration.
     pub(super) label_reads: Vec<super::output_effects::branches::LabelRead>,

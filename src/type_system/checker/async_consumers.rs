@@ -61,6 +61,7 @@ impl TypeChecker {
                     "timeout requires a cold promise, not started work",
                 )
             })?;
+            self.snapshot_producer(callee, operation);
             let ms = self.type_check_expr(duration)?;
             if ms != CoreType::Int32
                 && super::helpers::extract_integer_constant(duration)
