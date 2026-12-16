@@ -41,11 +41,11 @@ use compiler_helpers::{
     merge_standard_adt_field_layouts, parse_source_to_program,
     validate_entry_declarations_for_module,
 };
+pub(crate) use embedded::RuntimeTempFile;
 use inkwell::context::Context;
 use inkwell::module::Module;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Build the structured linker error used when Linux→MSVC xwin paths are missing.
 #[cfg(not(windows))]
@@ -93,60 +93,8 @@ const RUNTIME_SOURCE: &str = concat!(
 );
 
 mod embedded;
-
-/// Temporary runtime source file materialized for the system C compiler.
-pub(crate) struct RuntimeTempFile {
-    /// Path to the temporary directory containing the runtime source and headers.
-    dir: PathBuf,
-    /// Path to the generated temporary C runtime source file.
-    source_file: PathBuf,
-}
-
-impl RuntimeTempFile {
-    /// Create a uniquely named temporary directory with runtime source and headers.
-    pub(crate) fn create() -> Result<Self, CompileError> {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| CompileError::Io(std::io::Error::other(error)))?
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "opal_runtime_{}_{}/",
-            std::process::id(),
-            timestamp
-        ));
-        std::fs::create_dir_all(&dir).map_err(CompileError::Io)?;
-
-        // Write the C runtime source file
-        let source_file = dir.join("opal_runtime.c");
-        let runtime = Self { dir, source_file };
-        embedded::write(runtime.path(), runtime.include_dir()).map_err(CompileError::Io)?;
-        Ok(runtime)
-    }
-
-    /// Borrow the filesystem path for this temporary runtime source file.
-    #[expect(
-        clippy::missing_const_for_fn,
-        reason = "PathBuf deref to Path is not const on stable"
-    )]
-    pub(crate) fn path(&self) -> &Path {
-        &self.source_file
-    }
-
-    /// Borrow the filesystem path for the temporary directory containing headers.
-    #[expect(
-        clippy::missing_const_for_fn,
-        reason = "PathBuf deref to Path is not const on stable"
-    )]
-    pub(crate) fn include_dir(&self) -> &Path {
-        &self.dir
-    }
-}
-
-impl Drop for RuntimeTempFile {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.dir));
-    }
-}
+#[cfg(feature = "integration")]
+pub mod integration;
 
 /// Error type spanning every stage of compiler orchestration.
 #[derive(Debug, thiserror::Error)]
@@ -589,15 +537,28 @@ pub fn link_object_files_with_policy(
         runtime_temp_file.path().to_path_buf()
     };
 
-    let mut command = build_linker_command(
-        target,
+    link_with_runtime(
         object_paths,
-        &runtime_path,
         output_path,
+        target,
+        &runtime_path,
         runtime_temp_file.include_dir(),
-    );
+        policy.link,
+    )
+}
 
-    run_subprocess_for_phase(&mut command, policy.link, "link object files")?;
+/// All paths use the production link command, timeout and diagnostics, whether
+/// the runtime is a translation unit or an already compiled object.
+fn link_with_runtime(
+    object_paths: &[PathBuf],
+    output_path: &Path,
+    target: &TargetTriple,
+    runtime: &Path,
+    include: &Path,
+    policy: RunPolicy,
+) -> Result<PathBuf, CompileError> {
+    let mut command = build_linker_command(target, object_paths, runtime, output_path, include);
+    run_subprocess_for_phase(&mut command, policy, "link object files")?;
     Ok(output_path.to_path_buf())
 }
 
@@ -653,6 +614,23 @@ pub fn compile_program_with_run_policy(
     target: &TargetTriple,
     run_policy: CompileRunPolicy,
 ) -> Result<PathBuf, CompileError> {
+    compile_program_with_linker(
+        source_path,
+        source,
+        output_dir,
+        target,
+        |objects, output| link_object_files_with_policy(objects, output, target, run_policy),
+    )
+}
+
+/// Only the final link varies between normal and integration builds.
+fn compile_program_with_linker(
+    source_path: &Path,
+    source: &str,
+    output_dir: &Path,
+    target: &TargetTriple,
+    link: impl FnOnce(&[PathBuf], &Path) -> Result<PathBuf, CompileError>,
+) -> Result<PathBuf, CompileError> {
     std::fs::create_dir_all(output_dir).map_err(CompileError::Io)?;
 
     let context = Context::create();
@@ -681,7 +659,7 @@ pub fn compile_program_with_run_policy(
     let binary_path = output_dir.join(binary_name);
 
     emit_object_file(&module, &object_path, target).map_err(CompileError::Codegen)?;
-    link_object_file_with_policy(&object_path, &binary_path, target, run_policy)
+    link(&[object_path], &binary_path)
 }
 
 pub fn compile_program(
@@ -746,6 +724,18 @@ pub fn compile_program_host(
 /// # Errors
 /// Returns `CompileError` when discovery, parsing, validation, type-checking, codegen,
 /// object emission, or linking fails.
+pub fn compile_project_with_run_policy(
+    project_dir: &Path,
+    output_dir: &Path,
+    target: &TargetTriple,
+    run_policy: CompileRunPolicy,
+) -> Result<PathBuf, CompileError> {
+    compile_project_with_linker(project_dir, output_dir, target, |objects, output| {
+        link_object_files_with_policy(objects, output, target, run_policy)
+    })
+}
+
+/// Discover, check and emit all modules before requesting a runtime.
 #[expect(
     clippy::too_many_lines,
     reason = "Project compilation orchestrates discovery, parsing, typing, codegen, and linking in one flow"
@@ -754,11 +744,11 @@ pub fn compile_program_host(
     clippy::needless_borrowed_reference,
     reason = "borrowed declaration matching avoids the repo's pattern-type-mismatch lint"
 )]
-pub fn compile_project_with_run_policy(
+fn compile_project_with_linker(
     project_dir: &Path,
     output_dir: &Path,
     target: &TargetTriple,
-    run_policy: CompileRunPolicy,
+    link: impl FnOnce(&[PathBuf], &Path) -> Result<PathBuf, CompileError>,
 ) -> Result<PathBuf, CompileError> {
     std::fs::create_dir_all(output_dir).map_err(CompileError::Io)?;
 
@@ -1035,7 +1025,7 @@ pub fn compile_project_with_run_policy(
 
     let binary_name = executable_filename("program", target);
     let binary_path = output_dir.join(binary_name);
-    link_object_files_with_policy(&object_paths, &binary_path, target, run_policy)
+    link(&object_paths, &binary_path)
 }
 
 pub fn compile_project(

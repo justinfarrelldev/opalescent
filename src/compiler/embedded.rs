@@ -1,7 +1,9 @@
 //! Materialize the same C sources and private headers for application and
 //! native scenario linking. The compiler need not run in the source tree.
-use std::io::{Result, Write};
-use std::path::Path;
+use super::CompileError;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Keep the installed filename and embedded path in one place.
 macro_rules! header {
@@ -14,7 +16,7 @@ macro_rules! header {
 }
 
 /// Include long-turn diagnostics by default only in debug compiler builds.
-pub(super) fn write(source_file: &Path, dir: &Path) -> Result<()> {
+fn write(source_file: &Path, dir: &Path) -> std::io::Result<()> {
     let mut source = std::fs::File::create(source_file)?;
     if cfg!(debug_assertions) {
         source.write_all(b"#define OPAL_ASYNC_DEBUG\n")?;
@@ -33,4 +35,58 @@ pub(super) fn write(source_file: &Path, dir: &Path) -> Result<()> {
         std::fs::write(dir.join(name), contents)?;
     }
     Ok(())
+}
+
+/// Temporary runtime source file materialized for the system C compiler.
+pub struct RuntimeTempFile {
+    /// Path to the temporary directory containing the runtime source and headers.
+    dir: PathBuf,
+    /// Path to the generated temporary C runtime source file.
+    source_file: PathBuf,
+}
+
+impl RuntimeTempFile {
+    /// Create a uniquely named temporary directory with runtime source and headers.
+    pub(crate) fn create() -> Result<Self, CompileError> {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| CompileError::Io(std::io::Error::other(error)))?
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "opal_runtime_{}_{}/",
+            std::process::id(),
+            timestamp
+        ));
+        std::fs::create_dir_all(&dir).map_err(CompileError::Io)?;
+
+        // Write the C runtime source file
+        let source_file = dir.join("opal_runtime.c");
+        let runtime = Self { dir, source_file };
+        write(runtime.path(), runtime.include_dir()).map_err(CompileError::Io)?;
+        Ok(runtime)
+    }
+
+    /// Borrow the filesystem path for this temporary runtime source file.
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "PathBuf deref to Path is not const on stable"
+    )]
+    pub(crate) fn path(&self) -> &Path {
+        &self.source_file
+    }
+
+    /// Borrow the filesystem path for the temporary directory containing headers.
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "PathBuf deref to Path is not const on stable"
+    )]
+    pub(crate) fn include_dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for RuntimeTempFile {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.dir));
+    }
 }

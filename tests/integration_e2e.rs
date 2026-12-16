@@ -1,9 +1,11 @@
 #![cfg(feature = "integration")]
 
 use opalescent::build_system::targets::TargetTriple;
+use opalescent::compiler::integration::{
+    compile_program as compile_program_for_tests, compile_project as compile_project_for_tests,
+};
 use opalescent::compiler::{
-    CompileError, CompileRunPolicy, compile_program_with_run_policy,
-    compile_project_with_run_policy, compile_to_module, emit_object_file,
+    CompileError, CompileRunPolicy, compile_to_module, emit_object_file,
     link_object_file_with_policy,
 };
 use opalescent::errors::reporter::CompilerError;
@@ -38,34 +40,7 @@ fn cleanup_dir(path: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-fn compile_program_for_tests(
-    source_path: &Path,
-    source: &str,
-    output_dir: &Path,
-    target: &TargetTriple,
-) -> Result<PathBuf, CompileError> {
-    compile_program_with_run_policy(
-        source_path,
-        source,
-        output_dir,
-        target,
-        CompileRunPolicy::bounded_for_test_harness(),
-    )
-}
-
-fn compile_project_for_tests(
-    project_dir: &Path,
-    output_dir: &Path,
-    target: &TargetTriple,
-) -> Result<PathBuf, CompileError> {
-    compile_project_with_run_policy(
-        project_dir,
-        output_dir,
-        target,
-        CompileRunPolicy::bounded_for_test_harness(),
-    )
-}
-
+// The standalone link test deliberately exercises the production source link.
 fn link_object_file_for_tests(
     object_path: &Path,
     output_path: &Path,
