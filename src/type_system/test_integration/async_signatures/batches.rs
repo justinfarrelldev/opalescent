@@ -87,6 +87,25 @@ fn shift_counts_do_not_narrow_a_limit() {
 }
 
 #[test]
+fn narrow_shift_count_peers_must_fit_before_folding_or_emission() {
+    let project = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
+    for count in ["(32 as int8) / 257", "257 / (32 as int8)"] {
+        let dynamic = format!(
+            "entry main = f(): void =>\n    let n: int32 = 1\n    let _x = n bshr ({count})\n    return void\n"
+        );
+        let folded = project.replace(
+            "4294967296 / 2147483647",
+            &format!("(1 as int32) bshr ({count})"),
+        );
+        for source in [dynamic, folded] {
+            let error = check(&source).expect_err("257 cannot be represented by int8");
+            assert!(error.contains("int8"), "{error}");
+            accepted(&source.replace("257", if count.starts_with('2') { "16" } else { "64" }));
+        }
+    }
+}
+
+#[test]
 fn arithmetic_shift_fills_unsigned_sign_bit() {
     let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
     accepted(&source.replace(
@@ -277,6 +296,41 @@ let forward = f<U>(xs: U[], ys: U[], swap: boolean): U[] =>
             )
     );
     let err = check(&source).unwrap_err();
+    assert!(err.contains("synchronous callback provider"), "{err}");
+}
+
+#[test]
+fn recursive_projection_resolves_the_invoked_formal_at_each_call() {
+    let wrappers = "let passthrough = f<V>(ys: V[]): V[] => ys
+let forward = f<U>(transform: f(U[]): U[], xs: U[], again: boolean): U[] =>
+    if again:
+        return forward(transform, xs, false)
+    return transform(xs)
+";
+    let source = GENERIC_MAPPER
+        .replace("let prepare", &format!("{wrappers}let prepare"))
+        .replace(
+            "map_concurrent(items,",
+            "map_concurrent(forward(passthrough, items, true),",
+        );
+    let err = check(&source).expect_err("the named transform returns the retained array");
+    assert!(err.contains("synchronous callback provider"), "{err}");
+    let discarded = source.replace("let passthrough", "let empty = f<V>(ys: V[]): V[] => clear(ys)\nlet passthrough")
+        .replace("discard_promise(map_concurrent(forward(passthrough, items, true)", "let _local = forward(passthrough, items, true)\n    discard_promise(map_concurrent(forward(empty, items, true)");
+    accepted(&format!("import clear from standard\n{discarded}"));
+}
+
+#[test]
+fn mapper_inside_a_higher_order_wrapper_checks_transform_inputs() {
+    let source = GENERIC_MAPPER
+        .replace(
+            "let prepare",
+            "let passthrough = f<V>(ys: V[]): V[] => ys\nlet prepare",
+        )
+        .replace("items: T[]", "transform: f(T[]): T[], items: T[]")
+        .replace("map_concurrent(items,", "map_concurrent(transform(items),")
+        .replace("prepare([identity]", "prepare(passthrough, [identity]");
+    let err = check(&source).expect_err("the mapped transform preserves a raw callback array");
     assert!(err.contains("synchronous callback provider"), "{err}");
 }
 

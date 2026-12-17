@@ -122,6 +122,9 @@ fn evaluate(expr: &Expr) -> Option<(i128, Word)> {
                 lhs
             };
             word.checked(a)?;
+            if !operator.is_shift() {
+                word.checked(b)?;
+            }
             word.checked(word.binary(operator, a, b)?)
         }
         _ => None,

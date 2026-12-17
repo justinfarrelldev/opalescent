@@ -97,8 +97,10 @@ pub(super) fn coerce_literal_to_expected(
 ) -> Option<CoreType> {
     match *expr {
         Expr::Literal { ref value, .. } => match *value {
-            LiteralValue::Integer(_) => {
-                (is_integer_type(expected) && is_integer_type(actual)).then(|| expected.clone())
+            LiteralValue::Integer(value) => {
+                let (min, max) = integer_bounds(expected)?;
+                (is_integer_type(actual) && (min..=max).contains(&i128::from(value)))
+                    .then(|| expected.clone())
             }
             LiteralValue::Float(_) => {
                 (is_float_type(expected) && is_float_type(actual)).then(|| expected.clone())

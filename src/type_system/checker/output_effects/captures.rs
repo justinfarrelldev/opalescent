@@ -48,24 +48,71 @@ impl TypeChecker {
     }
 }
 
-/// A finite set of symbolic sources for each expression. Projecting a result
-/// substitutes its actuals *once*, in the caller's namespace. A recursive
-/// invocation cannot overwrite the environment of a deferred argument.
+/// An invocation freezes actuals as leaves, not expressions that could be
+/// re-evaluated under a recursive binding of the same formal.
+type Bindings = BTreeMap<usize, BTreeSet<Edge>>;
+
+/// Each projection has separate equations for distinct argument origins.
+/// In particular, two calls with different transform functions do not merge.
 #[derive(Default)]
-struct Origins(BTreeMap<Edge, BTreeSet<Edge>>);
+struct Origins {
+    /// Lazily requested result equations, partitioned by actual arguments.
+    equations: BTreeMap<Bindings, BTreeMap<Edge, BTreeSet<Edge>>>,
+    /// Possible implementations when a mapper invokes an outer formal whose
+    /// enclosing call is not itself part of the result expression.
+    targets: BTreeMap<usize, BTreeSet<usize>>,
+}
 
 impl Origins {
     /// Only formal slots and named or literal function bodies reach the leaves.
     fn values(&self, edge: &Edge) -> impl Iterator<Item = &Edge> {
-        self.0.get(edge).into_iter().flatten()
+        self.equations
+            .get(&Bindings::new())
+            .and_then(|values| values.get(edge))
+            .into_iter()
+            .flatten()
     }
 
     /// Resolve the currently known local implementations of a callee.
     fn bodies(&self, edge: &Edge) -> impl Iterator<Item = usize> {
-        self.values(edge).filter_map(|value| match *value {
-            Edge::Local(body) => Some(body),
-            _ => None,
-        })
+        self.values(edge)
+            .flat_map(|value| self.implementations(value))
+    }
+
+    /// Only callable targets travel across invocation boundaries here; raw
+    /// data origins remain symbolic until the specific call substitutes them.
+    fn implementations(&self, value: &Edge) -> BTreeSet<usize> {
+        match *value {
+            Edge::Local(body) => BTreeSet::from([body]),
+            Edge::Formal(slot) => self.targets.get(&slot).cloned().unwrap_or_default(),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// Propagate named functions through actual-to-formal bindings, including
+    /// wrappers which execute a mapper without returning its result.
+    fn propagate_targets(&mut self, graph: &Graph) -> bool {
+        let mut pending = BTreeMap::<usize, BTreeSet<usize>>::new();
+        for (&site, (callee, _)) in graph.calls.values().flatten() {
+            let Some(args) = graph.arguments.get(&site) else {
+                continue;
+            };
+            for body in self.bodies(callee) {
+                for (index, slot) in graph.formals.get(&body).into_iter().flatten() {
+                    if let Some(arg) = args.get(index) {
+                        pending.entry(*slot).or_default().extend(self.bodies(arg));
+                    }
+                }
+            }
+        }
+        let mut changed = false;
+        for (slot, additions) in pending {
+            let targets = self.targets.entry(slot).or_default();
+            let previous = targets.len();
+            targets.extend(additions);
+            changed |= targets.len() != previous;
+        }
+        changed
     }
 
     /// Project retained values back to their lexical parameter slots.
@@ -76,71 +123,66 @@ impl Origins {
         })
     }
 
-    /// Register every dependency, including a factory within an application.
-    fn include(&mut self, edge: &Edge) {
-        if self.0.contains_key(edge) {
-            return;
-        }
-        let mut values = BTreeSet::new();
-        match edge {
-            Edge::Formal(_) | Edge::Local(_) => {
-                values.insert(edge.clone());
+    /// Read the current approximation and schedule any unseen equation.
+    fn demand(&mut self, bindings: &Bindings, edge: &Edge) -> BTreeSet<Edge> {
+        if let Edge::Formal(slot) = edge {
+            if let Some(actual) = bindings.get(slot) {
+                return actual.clone();
             }
-            Edge::Alternatives(options) => {
-                for option in options {
-                    self.include(option);
-                }
-            }
-            Edge::ResultOf(factory, ..) => self.include(factory),
-            _ => {}
         }
-        self.0.insert(edge.clone(), values);
+        if matches!(edge, Edge::Formal(_) | Edge::Local(_)) {
+            return BTreeSet::from([edge.clone()]);
+        }
+        self.equations
+            .entry(bindings.clone())
+            .or_default()
+            .entry(edge.clone())
+            .or_default()
+            .clone()
     }
 
     /// Evaluate a single equation. Captured outer formals retain their own
     /// identities; only a formal of this exact body maps to an actual.
-    fn evaluate(&self, graph: &Graph, edge: &Edge) -> BTreeSet<Edge> {
+    fn evaluate(&mut self, graph: &Graph, bindings: &Bindings, edge: &Edge) -> BTreeSet<Edge> {
         let mut result = BTreeSet::new();
         match edge {
             Edge::ResultOf(factory, site, position) => {
-                for body in self.bodies(factory) {
+                let bodies = self
+                    .demand(bindings, factory)
+                    .iter()
+                    .flat_map(|value| self.implementations(value))
+                    .collect::<BTreeSet<_>>();
+                for body in bodies {
+                    let mut invocation = bindings.clone();
+                    for (index, slot) in graph.formals.get(&body).into_iter().flatten() {
+                        let actual = graph.arguments.get(site).and_then(|args| args.get(index));
+                        let values = actual
+                            .map(|arg| self.demand(bindings, arg))
+                            .unwrap_or_default();
+                        invocation.insert(*slot, values);
+                    }
                     for returned in graph.returned.get(&(body, *position)).into_iter().flatten() {
-                        for source in self.values(returned) {
-                            if let Edge::Formal(slot) = source {
-                                if let Some((index, _)) = graph
-                                    .formals
-                                    .get(&body)
-                                    .into_iter()
-                                    .flatten()
-                                    .find(|(_, id)| *id == slot)
-                                {
-                                    if let Some(actual) =
-                                        graph.arguments.get(site).and_then(|args| args.get(index))
-                                    {
-                                        result.extend(self.values(actual).cloned());
-                                    }
-                                    continue;
-                                }
-                            }
-                            result.insert(source.clone());
-                        }
+                        result.extend(self.demand(&invocation, returned));
                     }
                 }
             }
             Edge::Alternatives(options) => {
                 for item in options {
-                    result.extend(self.values(item).cloned());
+                    result.extend(self.demand(bindings, item));
                 }
             }
             Edge::Header(site, slot) => {
                 if let Some(value) = graph.backedges.get(&(*site, *slot)) {
-                    result.extend(self.values(value).cloned());
+                    result.extend(self.demand(bindings, value));
                 }
             }
             Edge::Forward(slot) => {
                 if let Some(value) = graph.initializers.get(slot) {
-                    result.extend(self.values(value).cloned());
+                    result.extend(self.demand(bindings, value));
                 }
+            }
+            Edge::Local(_) | Edge::Formal(_) => {
+                result.extend(self.demand(bindings, edge));
             }
             _ => {}
         }
@@ -167,32 +209,42 @@ impl Origins {
             .chain(graph.backedges.values())
             .chain(graph.initializers.values())
         {
-            origins.include(edge);
+            origins
+                .equations
+                .entry(Bindings::new())
+                .or_default()
+                .entry(edge.clone())
+                .or_default();
         }
-        let equations = origins
-            .0
-            .keys()
-            .filter(|edge| {
-                matches!(
-                    edge,
-                    Edge::ResultOf(..)
-                        | Edge::Header(..)
-                        | Edge::Forward(_)
-                        | Edge::Alternatives(_)
-                )
-            })
-            .cloned()
-            .collect::<Vec<_>>();
         loop {
-            let mut changed = false;
-            for edge in &equations {
-                let additions = origins.evaluate(graph, edge);
-                let values = origins.0.entry(edge.clone()).or_default();
-                let previous = values.len();
-                values.extend(additions);
-                changed |= values.len() != previous;
+            let equations = origins
+                .equations
+                .iter()
+                .map(|(bindings, edges)| {
+                    (bindings.clone(), edges.keys().cloned().collect::<Vec<_>>())
+                })
+                .collect::<Vec<_>>();
+            let mut changed = origins.propagate_targets(graph);
+            for (bindings, edges) in &equations {
+                for edge in edges {
+                    let additions = origins.evaluate(graph, bindings, edge);
+                    let values = origins
+                        .equations
+                        .entry(bindings.clone())
+                        .or_default()
+                        .entry(edge.clone())
+                        .or_default();
+                    let previous = values.len();
+                    values.extend(additions);
+                    changed |= values.len() != previous;
+                }
             }
-            if !changed {
+            if !changed
+                && equations.len() == origins.equations.len()
+                && equations
+                    .iter()
+                    .all(|(bindings, edges)| origins.equations[bindings].len() == edges.len())
+            {
                 return origins;
             }
         }
