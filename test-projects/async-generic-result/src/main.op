@@ -1,6 +1,9 @@
 import yield_now from standard.async
 import exit_process from process
 
+let make = f<T>(): string[] errors ParseError =>
+    return ['owned {42}']
+
 ##
   Description: A discarded guard still owns the concrete result type.
 ##
@@ -18,10 +21,17 @@ public let identity = async f<T>(value: T): T =>
   Description: Use the same template with managed and scalar results.
 ##
 entry main = async f(): void errors ParseError =>
+    let string_to_int32 = make
+    propagate string_to_int32<int64>()
+    if true:
+        let string_to_int32 = checked
+        guard string_to_int32('unused {42}') else _failure =>
+            exit_process(4)
+            propagate _failure
     let copy = checked
-    guard copy(['owned {42}']) else err =>
+    guard copy(['owned {42}']) else _err =>
         exit_process(3)
-        propagate err
+        propagate _err
     let pending = identity('saved {42}')
     let text = await pending
     let value = await identity(42)

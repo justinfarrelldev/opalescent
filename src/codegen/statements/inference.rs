@@ -111,6 +111,9 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
         Expr::Propagate { ref call, .. } => {
             if let Expr::Call { ref callee, .. } = *call.as_ref() {
                 if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
+                    if env.shadows_import(name) {
+                        return infer_core_type_from_expr(codegen_context, env, call);
+                    }
                     if let Some(runtime_name) = env.imported_functions.get(name) {
                         if let Some(success_type) = known_guard_success_type(runtime_name.as_str())
                         {

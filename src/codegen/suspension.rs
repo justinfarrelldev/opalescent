@@ -134,16 +134,6 @@ pub(super) fn import_scheduler<'ctx>(
     env.imported_functions.insert(local, symbol);
 }
 
-/// Compile-time templates shadow imports just like runtime variables.
-fn shadowed(env: &CodegenEnv<'_>, name: &str) -> bool {
-    env.variables.contains_key(name)
-        || env
-            .scope_stack
-            .iter()
-            .rev()
-            .any(|frame| frame.templates.contains_key(name))
-}
-
 /// Intrinsics are resolved by import identity. Lexical shadows are ordinary
 /// callable values, even if their spelling matches a scheduler function.
 pub(super) fn consumer(
@@ -151,7 +141,7 @@ pub(super) fn consumer(
     callee: &Expr,
 ) -> Option<crate::type_system::async_types::Consumer> {
     let name = crate::type_system::async_types::Consumer::lexical_key(callee)?;
-    if shadowed(env, &name) {
+    if env.shadows_import(&name) {
         return None;
     }
     crate::type_system::async_types::Consumer::from_type(env.imported_signatures.get(&name)?)
@@ -227,7 +217,7 @@ pub(super) fn emit_await<'ctx>(
                 .imported_functions
                 .get(name)
                 .is_some_and(|target| target == YIELD_FACTORY)
-                && !shadowed(env, name)
+                && !env.shadows_import(name)
                 // Keep even a cleanup yield on the shielded child wait path.
                 && !env.shielded_cleanup
                 && args.is_empty()

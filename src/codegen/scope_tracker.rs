@@ -98,6 +98,17 @@ impl<'context> CodegenEnv<'context> {
         self.scope_stack.len()
     }
 
+    /// Static template aliases and runtime variables both take precedence
+    /// over intrinsics and builtin result types with the same spelling.
+    pub(super) fn shadows_import(&self, name: &str) -> bool {
+        self.variables.contains_key(name)
+            || self
+                .scope_stack
+                .iter()
+                .rev()
+                .any(|frame| frame.templates.contains_key(name))
+    }
+
     pub fn enter_function_frame(&mut self, fallible: bool) {
         self.scope_stack.push(OwnershipFrame {
             fallible: Some(fallible),

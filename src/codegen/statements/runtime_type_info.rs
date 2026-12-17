@@ -43,7 +43,8 @@ pub(in crate::codegen) fn infer_guard_success_core_type<'context>(
     if let Some(ty) = super::inference::producer_types(codegen, env, expression)
         .and_then(|types| types.into_iter().next())
     {
-        if crate::type_system::async_types::outcome(&ty).is_some()
+        if matches!(*callee.direct_callee(), Expr::Identifier { ref name, .. } if env.shadows_import(name))
+            || crate::type_system::async_types::outcome(&ty).is_some()
             || crate::codegen::binding_store::inline_fields(&ty).is_some()
             || (crate::codegen::binding_store::binding_requires_rc_cleanup(codegen, &ty)
                 && ty != CoreType::String)
