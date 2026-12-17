@@ -28,8 +28,9 @@ chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 run() {
     local case=$1 expected=$2 message=$3 status=0 output
+    local project=${4:-$root/test-projects/async-$case}
     export OPAL_NATIVE_BALANCE="$tmp/$case.checked"
-    timeout 30 "$compiler" test --root "$root/test-projects/async-$case" >"$tmp/log" 2>&1 || status=$?
+    timeout 30 "$compiler" test --root "$project" >"$tmp/log" 2>&1 || status=$?
     output=$(<"$tmp/log")
     if [[ $status != "$expected" || $output != *"$message"* || $output == *worker_crashed* || ! -s $OPAL_NATIVE_BALANCE ]] || compgen -G "$tmp/*san.*" >/dev/null; then
         printf '%s\n' "$output" >&2
@@ -41,7 +42,15 @@ run() {
 for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done
-OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" OPAL_EXPECT_NESTED_CLEANUP=1 run helper-cleanup 0 '1 passed'
+run helper-cleanup 0 '1 passed'
+# Select the expected primary independently of the observed runtime outcome.
+helper_project="$root/test-projects/async-helper-cleanup"
+mkdir -p "$tmp/injected/tests"
+cp "$helper_project/opal.toml" "$tmp/injected/"
+awk '{n+=sub(/let injected = false/, "let injected = true"); print} END{exit n != 1}' \
+    "$helper_project/tests/stop.test.op" >"$tmp/injected/tests/stop.test.op"
+OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" OPAL_EXPECT_NESTED_CLEANUP=1 \
+    run helper-cleanup-injected 0 '1 passed' "$tmp/injected"
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'
 run timeout 0 '2 passed'

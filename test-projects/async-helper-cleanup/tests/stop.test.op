@@ -16,7 +16,9 @@ scenario helper cleanup:
     it should preserve a stop at nested scope exit while carrying both real errors:
         async f(): void errors IndexOutOfBoundsError =>
             guard await timeout(compute(), 5) into _value else err =>
-                if '{err}' is 'TimeoutError':
+                let injected = false
+                if injected:
+                    expect '{err}' to be 'TimeoutError'
                     expect error_suppressed_length(err) to be 2
                     let first = propagate error_suppressed_at(err, 0)
                     let second = propagate error_suppressed_at(err, 1)
@@ -25,6 +27,8 @@ scenario helper cleanup:
                     return void
                 expect '{err}' to be 'invalid digit \'i\' in input'
                 expect error_suppressed_length(err) to be 1
+                let outer = propagate error_suppressed_at(err, 0)
+                expect '{outer}' to be 'invalid digit \'o\' in input'
                 return void
             expect false to be true
             return void
