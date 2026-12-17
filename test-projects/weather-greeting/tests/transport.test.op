@@ -1,0 +1,75 @@
+import fetch_scene from ../src/lookup
+import exchange, mock_get from ./transport
+import bytes_from_hex, bytes_to_hex from standard
+
+double Requests replaces route from ./routes
+    as used by ./transport
+
+double Releases replaces release_request from ./routes
+    as used by ./transport
+
+scenario scripted offline exchanges:
+    it should verify one exact weather request:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let scene = await fetch_scene('Orlando,FL', mock_get, 20)
+            expect scene to be 'rain'
+            expect calls to have been called once
+            verify calls
+            return void
+
+    it should preserve method order binary payload status headers and response bytes:
+        async f(): void errors HexDecodeError =>
+            let calls = new Requests
+            stub calls('POST', 'https://example.invalid/items', '00ff', 512) returns 2
+            stub calls('GET', 'https://example.invalid/items', '', 512) returns 3
+            let data = propagate bytes_from_hex('00ff')
+            let created = await exchange('POST', 'https://example.invalid/items', data, 512)
+            expect calls to have been called once
+            expect calls to have been called with ('POST', 'https://example.invalid/items', '00ff', 512)
+            expect created.status to be 201
+            expect created.headers to be ['Content-Type', 'application/octet-stream']
+            expect bytes_to_hex(created.body) to be 'ff00'
+            let missing = await exchange('GET', 'https://example.invalid/items', new Bytes, 512)
+            expect missing.status to be 404
+            expect calls to have been called exactly 2 times
+            expect calls to have been called with ('GET', 'https://example.invalid/items', '', 512)
+            verify calls
+            return void
+
+    it should distinguish a transport error from an early disconnect:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://example.invalid/a', '', 128) returns 4
+            stub calls('GET', 'https://example.invalid/b', '', 128) returns 5
+            let failed = await exchange('GET', 'https://example.invalid/a', new Bytes, 128)
+            let dropped = await exchange('GET', 'https://example.invalid/b', new Bytes, 128)
+            expect failed.outcome to be 'error'
+            expect dropped.outcome to be 'disconnect'
+            verify calls
+            return void
+
+    it should cancel before dispatch without recording a request:
+        async f(): void =>
+            let calls = new Requests
+            stub calls:
+                otherwise fail the test
+            let scene = await fetch_scene('Orlando,FL', mock_get, 0)
+            expect scene to be 'neutral'
+            expect calls to have never been called
+            return void
+
+    it should join cancellation after dispatch and release the request exactly once:
+        async f(): void =>
+            let calls = new Requests
+            let releases = new Releases
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 6
+            stub releases(6) returns 6
+            let scene = await fetch_scene('Orlando,FL', mock_get, 5)
+            expect scene to be 'neutral'
+            expect calls to have been called once
+            expect releases to have been called once
+            verify calls
+            verify releases
+            return void

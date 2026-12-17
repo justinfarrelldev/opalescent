@@ -1,0 +1,30 @@
+import fetch_scene from ../src/lookup
+import mock_get from ./transport
+
+double Requests replaces route from ./routes
+    as used by ./transport
+
+scenario request contract violations:
+    it should fail a wrong URI:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let _scene = await fetch_scene('Tampa,FL', mock_get, 20)
+            return void
+
+    it should fail an extra call:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let _first = await fetch_scene('Orlando,FL', mock_get, 20)
+            let _second = await fetch_scene('Orlando,FL', mock_get, 20)
+            expect calls to have been called once
+            return void
+
+    it should fail an unmet expectation:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let _scene = await fetch_scene('', mock_get, 20)
+            verify calls
+            return void

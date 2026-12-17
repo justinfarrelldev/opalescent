@@ -1,0 +1,8 @@
+##
+  Description: One scripted transport completion, including non-HTTP outcomes.
+##
+public type Exchange:
+    outcome: string
+    status: int32
+    headers: string[]
+    body: Bytes

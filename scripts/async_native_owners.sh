@@ -39,7 +39,22 @@ run() {
     fi
     echo "async-$case: native worker balanced"
 }
-run weather-greeting 0 '33 passed' "$root/test-projects/weather-greeting"
+weather="$root/test-projects/weather-greeting"
+run weather-greeting 0 '38 passed' "$weather"
+# Keep intentional failures outside discovery. Exercise precisely the same
+# transport and application sources as the passing cases, under the RC audit.
+negative="$tmp/weather-negative"
+mkdir -p "$negative/tests"
+cp -R "$weather/src" "$weather/opal.toml" "$negative/"
+cp "$weather"/{negative/requests.test.op,tests/routes.op,tests/transport.op,tests/transport.types.op} "$negative/tests/"
+run weather-contracts 1 '0 passed, 0 flaky, 3 failed' "$negative"
+awk '
+    /^assertion_failed:/ { ++cases; name=$0 }
+    /unexpected invocation of active double/ && name ~ /wrong URI$/ { ++uri }
+    /call count failed: actual \(uint64\) 2; expected \(uint64\) 1/ && name ~ /extra call$/ { ++extra }
+    /configured exact double rule was never exercised/ && name ~ /unmet expectation$/ { ++unmet }
+    END { exit !(cases == 3 && uri == 1 && extra == 1 && unmet == 1) }
+' "$tmp/log" || { echo 'weather mock failed for an unexpected reason' >&2; exit 1; }
 for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done

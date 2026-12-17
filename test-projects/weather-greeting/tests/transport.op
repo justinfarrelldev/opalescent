@@ -1,0 +1,51 @@
+import route, release_request from ./routes
+import type Exchange from ./transport.types
+import type WeatherReply from ../src/request.types
+import bytes_from_hex, bytes_to_hex from standard
+import sleep_ms from standard.async
+
+let reply = f(outcome: string, status: int32, headers: string[], hex: string): Exchange =>
+    let bytes = guard bytes_from_hex(hex) into data else new Bytes
+    let result: Exchange = new Exchange:
+        outcome: outcome
+        status: status
+        headers: headers
+        body: bytes
+    return result
+
+##
+  Description: Dispatch against an exact request history. The script chooses
+    the outcome, never the request. There is no live transport in this module.
+##
+public let exchange = async f(method: string, uri: string, body: Bytes, limit: int32): Exchange =>
+    let step = route(method, uri, bytes_to_hex(body), limit)
+    defer release_request(step)
+    if step is 1:
+        guard await sleep_ms(3) else err =>
+            return reply('error', 0, [], '')
+        return reply('response', 200, ['Content-Type', 'text/plain'], '5261696e')
+    if step is 2:
+        return reply('response', 201, ['Content-Type', 'application/octet-stream'], 'ff00')
+    if step is 3:
+        return reply('response', 404, [], '')
+    if step is 4:
+        return reply('error', 0, [], '')
+    if step is 5:
+        return reply('disconnect', 0, [], '')
+    if step is 6:
+        guard await sleep_ms(60000) else err =>
+            return reply('error', 0, [], '')
+        # A timeout must actually stop this body. If time advanced without
+        # cancellation, the active mock rejects the unexpected completion.
+        let _late = route('LATE', uri, '', limit)
+    return reply('unexpected', 0, [], '')
+
+##
+  Description: Exercise the same application seam as a bounded weather GET.
+##
+public let mock_get = async f(uri: string, limit: int32): WeatherReply =>
+    let result = await exchange('GET', uri, new Bytes, limit)
+    let weather: WeatherReply = new WeatherReply:
+        status: result.status
+        body: result.body
+    return weather
