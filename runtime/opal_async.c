@@ -505,6 +505,7 @@ static OpalAsyncTask *opal_async_take_ready(OpalAsyncQueue *queue) {
 static void opal_deadline_decide(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_deadline_fire(OpalAsyncTask *);
 static int32_t opal_deadline_step(void *);
+static int32_t opal_batch_step(void *);
 
 /* Clear both edges before making the continuation runnable. It may consume
  * and free the child as its very first operation. */
@@ -512,6 +513,10 @@ static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (task->child || task->first_child || task->last_child) abort();
     task->state = OPAL_COMPLETE;
     opal_scope_decide(task);
+    /* An assertion is not a domain outcome. Interrupt the group even when
+     * it is parked on an earlier member; disposal still follows input order. */
+    if (task->test_failure && task->owner && task->owner->resume == opal_batch_step)
+        opal_async_request_stop(task->owner);
     OpalAsyncTask *parent = task->waiter;
     if (!parent) return;
     if (parent->child != task || parent->state != OPAL_WAITING) abort();
@@ -656,6 +661,7 @@ static void opal_timer_wake(OpalAsyncQueue *q) {
 }
 
 #include "opal_async_deadline.h"
+#include "opal_async_batch.h"
 
 static void opal_timer_poll(OpalAsyncQueue *q) {
     if (!q->timer_count) return;

@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -DPROVIDER -shared -fPIC tests/async_module.c -o "$tmp/poll.so"
 cp "$tmp/poll.so" "$tmp/drop.so"
-if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline shield cleanup; fi
+if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline shield cleanup batch; fi
 for case in "$@"; do
     echo "async-$case"
     extra=()
