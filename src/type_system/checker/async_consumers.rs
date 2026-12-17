@@ -67,7 +67,11 @@ impl TypeChecker {
             }
             let members = elements
                 .iter()
-                .map(|item| self.type_check_expr(item))
+                .map(|item| {
+                    let member = self.type_check_expr(item)?;
+                    self.freeze_operand(item);
+                    Ok::<_, TypeError>(member)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let operation = async_types::batch(&members).ok_or_else(|| {
                 invalid(
@@ -94,6 +98,7 @@ impl TypeChecker {
                 )
             })?;
             self.snapshot_producer(callee, operation);
+            self.freeze_operand(operation);
             let ms = self.type_check_expr(duration)?;
             if ms != CoreType::Int32
                 && super::helpers::extract_integer_constant(duration)
@@ -139,6 +144,7 @@ impl TypeChecker {
         };
         let array = self.consume_argument(name, generics, core::slice::from_ref(source), span)?;
         self.check_async_capture_shape(&array, source.span())?;
+        self.record_mapper_capture(source);
         let CoreType::Array(element) = array else {
             return Err(invalid(
                 source.span(),

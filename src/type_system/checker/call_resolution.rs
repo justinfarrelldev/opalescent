@@ -545,11 +545,17 @@ impl TypeChecker {
                     }
                 }
 
-                if cold_factory {
-                    // Validate concrete argument layouts even when a synchronous
-                    // helper constructs cold work from a generic declaration.
-                    for (param, arg) in instantiated_parameters.iter().zip(args) {
-                        self.check_async_capture_shape(&local_inference.apply(param), arg.span())?;
+                if cold_factory || !generic_params.is_empty() {
+                    for (index, (param, arg)) in
+                        instantiated_parameters.iter().zip(args).enumerate()
+                    {
+                        self.validate_capture_argument(
+                            callee,
+                            index,
+                            arg.span(),
+                            &local_inference.apply(param),
+                            cold_factory,
+                        )?;
                     }
                 }
                 let mut resolved_return_types = instantiated_return_types

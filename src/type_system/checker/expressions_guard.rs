@@ -138,7 +138,7 @@ impl TypeChecker {
             // The fallback reads the old name. Only the merged result owns
             // the new binding, in lockstep with publish_guard_binding.
             self.clear_binding_ownership(binding.name);
-            self.record_projected_binding(binding.span, expr, 0, &success_type);
+            self.record_projected_binding(binding.span, expr, None, &success_type);
             if let Some(observation) = operation.filter(|_| usage == GuardUsage::Statement) {
                 self.context
                     .operations

@@ -110,13 +110,21 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
             crate::ast::LiteralValue::Boolean(_) => CoreType::Boolean,
             crate::ast::LiteralValue::Void => CoreType::Unit,
         },
-        Expr::Array { ref elements, .. } => elements.first().map_or_else(
-            || CoreType::Array(alloc::boxed::Box::new(CoreType::Int64)),
-            |first| {
-                let element_core = infer_core_type_from_expr(codegen_context, env, first);
-                CoreType::Array(alloc::boxed::Box::new(element_core))
-            },
-        ),
+        Expr::Cast {
+            ref target_type, ..
+        } => lower_let_annotation(env, target_type).unwrap_or(CoreType::Int64),
+        Expr::Array { ref elements, .. } => {
+            // A leading literal takes its width from the first typed peer.
+            // The resulting stride must also be used by indirect consumers.
+            let representative = elements
+                .iter()
+                .find(|item| !matches!(item, Expr::Literal { .. }))
+                .or_else(|| elements.first());
+            let element = representative.map_or(CoreType::Int64, |item| {
+                infer_core_type_from_expr(codegen_context, env, item)
+            });
+            CoreType::Array(alloc::boxed::Box::new(element))
+        }
         Expr::StringInterpolation { .. } => CoreType::String,
         Expr::Unary {
             operator: crate::ast::UnaryOp::Start(policy),

@@ -147,7 +147,7 @@ impl TypeChecker {
                 if let Some(element_core) = self.iterable_element_type_for(&iterable_type) {
                     self.within_new_scope(move |checker| {
                         checker.clear_binding_ownership(variable);
-                        checker.record_projected_binding(span, iterable, 0, &element_core);
+                        checker.record_projected_binding(span, iterable, None, &element_core);
                         checker.symbol_table.register(SymbolInfo {
                             name: variable.clone(),
                             symbol_type: SymbolType::Variable,
@@ -600,7 +600,7 @@ impl TypeChecker {
     ) -> Result<(), TypeError> {
         let initializer_span = initializer.span();
         for (index, (binding, value_type)) in bindings.iter().zip(value_types.iter()).enumerate() {
-            self.record_projected_binding(binding.span, initializer, index, value_type);
+            self.record_projected_binding(binding.span, initializer, Some(index), value_type);
             if let Some(annotation) = binding.type_annotation.as_ref() {
                 let annotated = self.native_annotation_type(annotation)?;
                 if !self.types_compatible(&annotated, value_type) {

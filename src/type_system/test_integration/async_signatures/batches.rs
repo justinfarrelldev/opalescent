@@ -72,11 +72,116 @@ fn mapper_bitwise_limits_have_checked_width() {
         "(0 as int32) band (1 as int32)",
         "(1 as int32) bxor (1 as int32)",
         "(1 as int32) bshl (31 as int32)",
+        "(((0 as int32) - 1) bushr (31 as int32)) band (2 as int32)",
     ] {
         let error = check(&source.replace(constant, limit)).unwrap_err();
         assert!(error.contains("positive int32"), "{limit}: {error}");
     }
     accepted(&source.replace(constant, "(0 as int32) bor (1 as int32)"));
+}
+
+#[test]
+fn intermediate_integer_widths_preserve_limit_proofs() {
+    let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
+    let constant = "4294967296 / 2147483647";
+    for ty in ["int16", "uint8", "int8", "uint32"] {
+        let zero = source.replace(constant, &format!("(0 as {ty}) as int32"));
+        assert!(check(&zero).unwrap_err().contains("positive int32"));
+        accepted(&source.replace(constant, &format!("(1 as {ty}) as int32")));
+    }
+}
+
+const FACTORIES: &str = "import timeout, all_settled, map_concurrent from standard.async
+let display = f(text: string): void =>
+    print(text)
+    return void
+let silent = f(_text: string): void =>
+    return void
+let select = async f(_n: int64): f(string): void =>
+    return display
+let safe = async f(_n: int64): f(string): void =>
+    return silent
+let install = f<T>(mutable ref dst: T, src: T): int32 =>
+    dst = src
+    return 10
+let split = f<T>(a: T, b: T): left: T, right: T =>
+    return left: a, right: b
+entry main = async f(): void errors TimeoutError, InvalidDurationError =>";
+
+#[test]
+fn batch_result_effect_precedes_timeout_writeback() {
+    for batch in [
+        "all_settled([selected(1)])",
+        "map_concurrent([1], 1, selected)",
+    ] {
+        let source = format!(
+            "{FACTORIES}
+    let mutable selected = select
+    let results = propagate await timeout({batch}, install(mutable ref selected, safe))
+    for item in results:
+        guard item into render else err =>
+            continue
+        render('blocked')
+    return void\n"
+        );
+        assert!(check(&source).unwrap_err().contains("print_async"));
+        accepted(
+            &source
+                .replace("selected = select", "selected = safe")
+                .replace("selected, safe", "selected, select"),
+        );
+    }
+}
+
+#[test]
+fn iteration_keeps_destructured_factory_ordinal() {
+    for batch in ["all_settled([chosen(1)])", "map_concurrent([1], 1, chosen)"] {
+        let source = format!(
+            "{FACTORIES}
+    let left, right = split([safe], [select])
+    for chosen in right:
+        let results = await {batch}
+        for item in results:
+            guard item into render else err =>
+                continue
+            render('blocked')
+    return void\n"
+        );
+        assert!(check(&source).unwrap_err().contains("print_async"));
+        accepted(&source.replace("chosen in right", "chosen in left"));
+    }
+}
+
+#[test]
+fn generic_mapper_checks_concrete_capture() {
+    let source = "import map_concurrent, discard_promise from standard.async
+let apply = async f(callback: f(string): string): string =>
+    return callback('value')
+let identity = f(text: string): string => text
+let prepare = f<T>(items: T[], mapper: async f(T): string): void =>
+    discard_promise(map_concurrent(items, 1, mapper))
+    return void
+entry main = async f(): void =>
+    prepare([identity], apply)
+    return void\n";
+    let err = check(source).unwrap_err();
+    assert!(err.contains("synchronous callback provider"), "{err}");
+    let through = source.replace("entry main", "let relay = f<T>(xs: T[], transform: async f(T): string): void =>\n    prepare(xs, transform)\n    return void\nentry main").replace("prepare([identity]", "relay([identity]");
+    assert!(
+        check(&through)
+            .unwrap_err()
+            .contains("synchronous callback provider")
+    );
+    accepted(&through.replace(
+        "discard_promise(map_concurrent(items, 1, mapper))",
+        "let _size = items.length",
+    ));
+    accepted(
+        &source
+            .replace("callback: f(string): string", "callback: string")
+            .replace("callback('value')", "callback")
+            .replace("[identity]", "['value']"),
+    );
 }
 
 #[test]

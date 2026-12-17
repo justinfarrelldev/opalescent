@@ -85,6 +85,20 @@ impl Linker {
         source: &Graph,
         target: &mut Graph,
     ) {
+        for edge in &source.captures.sources {
+            target
+                .captures
+                .sources
+                .push(self.edge(resolver, module, edge));
+        }
+        if module.is_empty() {
+            for (callee, index, span) in &source.captures.checks {
+                target
+                    .captures
+                    .checks
+                    .push((self.edge(resolver, module, callee), *index, *span));
+            }
+        }
         for (&node, name) in &source.names {
             target.names.insert(self.id(module, node), name.clone());
         }
@@ -151,7 +165,7 @@ impl Graph {
         resolver: &ModuleResolver,
     ) -> Vec<super::TypeError> {
         self.scheduled.clear();
-        if self.roots.is_empty() {
+        if self.roots.is_empty() && self.captures.checks.is_empty() {
             return Vec::new();
         }
         let mut linker = Linker::default();
@@ -169,7 +183,8 @@ impl Graph {
             }
         }
         let mut reached = BTreeSet::new();
-        let errors = graph.root_diagnostics(&mut reached);
+        let mut errors = graph.root_diagnostics(&mut reached);
+        errors.extend(graph.capture_diagnostics());
         for (module, ids) in linker.ids {
             let names = ids
                 .into_values()

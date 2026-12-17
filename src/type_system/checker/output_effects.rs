@@ -12,6 +12,7 @@ use crate::token::Span;
 use crate::type_system::module_resolver::{ImportedEffect, ModuleResolver};
 mod arrays;
 pub(super) mod branches;
+mod captures;
 mod helper;
 mod linking;
 extern crate alloc;
@@ -191,6 +192,10 @@ pub(in crate::type_system) struct Graph {
     pub(in crate::type_system) revision: Revision,
     /// Canonical source identity, unaffected by relative import views.
     pub(in crate::type_system) provider: String,
+    /// Lexical operands frozen before later writebacks, not linked identities.
+    frozen: BTreeMap<usize, Edge>,
+    /// Deferred generic capture constraints.
+    captures: captures::Captures,
     /// Abrupt control-flow edges saved before checking later statements.
     jumps: Vec<(bool, branches::State)>,
     /// Innermost break target, distinct from outer expression loops.
@@ -594,6 +599,9 @@ impl TypeChecker {
 
     /// Preserve effects when an API is passed as a value instead of called.
     fn output_argument(&self, expr: &Expr) -> Option<Edge> {
+        if let Some(edge) = self.context.output.frozen.get(&expr.node_id().0) {
+            return Some(edge.clone());
+        }
         if let Expr::Loop { body, .. } = expr {
             return self.break_result(body, 0);
         }
@@ -726,28 +734,28 @@ impl TypeChecker {
         &mut self,
         span: Span,
         expr: &Expr,
-        position: usize,
+        position: Option<usize>,
         ty: &crate::type_system::types::CoreType,
     ) {
         if !Self::carries_callable(ty) {
             return;
         }
-        self.context
-            .operations
-            .labels
-            .insert(span.start.offset, Vec::new());
+        let slot = span.start.offset;
+        self.context.operations.labels.insert(slot, Vec::new());
         let projected = if let Expr::Loop { body, .. } = expr {
-            self.break_result(body, position)
+            self.break_result(body, position.unwrap_or_default())
         } else {
             self.output_argument(expr).map(|mut edge| {
-                if let Edge::ResultOf(_, _, Output::Result(index)) = &mut edge {
-                    *index = position;
+                if let (Some(field), Edge::ResultOf(_, _, Output::Result(index))) =
+                    (position, &mut edge)
+                {
+                    *index = field;
                 }
                 edge
             })
         };
         if let Some(edge) = projected {
-            self.context.output.aliases.insert(span.start.offset, edge);
+            self.context.output.aliases.insert(slot, edge);
         }
     }
 

@@ -28,6 +28,20 @@ let bounded = async f(): void =>
     return void
 
 scenario bounded mapping:
+    it should retain the inferred array stride after a leading literal:
+        async f(): void =>
+            let bad: int32 = -(1 as int32)
+            let delays = [10, bad]
+            let timers = await map_concurrent(delays, 1, sleep_ms)
+            let mutable count: int64 = 0
+            for timer in timers:
+                guard timer else err =>
+                    expect '{err}' to be 'InvalidDurationError'
+                    continue
+                count = count + 1
+            expect count to be 1
+            return void
+
     it should use the callback width for cast literal array elements:
         async f(): void =>
             let timers = await map_concurrent([10 as int32, 20 as int32], 1, sleep_ms)

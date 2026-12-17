@@ -55,6 +55,28 @@ impl TypeChecker {
         Ok(async_types::promise(result, leaves, started))
     }
 
+    /// Cold calls retain all parameters directly. A generic helper may
+    /// forward only a subset of its parameters into a captured aggregate.
+    pub(super) fn validate_capture_argument(
+        &mut self,
+        callee: &Expr,
+        index: usize,
+        span: Span,
+        parameter: &CoreType,
+        cold: bool,
+    ) -> Result<(), TypeError> {
+        if let Err(error) = self.check_async_capture_shape(parameter, span) {
+            if cold {
+                return Err(error);
+            }
+            self.record_capture_constraint(callee, index, span);
+        }
+        Ok(())
+    }
+
+    /// Diagnostic shared with the linked generic capture check.
+    pub(super) const RAW_CALLBACK_CAPTURE: &'static str = "aggregate cannot own a synchronous callback provider across suspension; pass the callback directly";
+
     /// A direct function has a provider token in a frame or closure. Raw
     /// callback fields in a collection or nominal payload have no such owner.
     /// Do not let one escape by retaining only the outer RC allocation.
@@ -71,10 +93,7 @@ impl TypeChecker {
         while let Some(child) = pending.pop() {
             match *child {
                 CoreType::Function { .. } if !async_types::is_async_callable(child) => {
-                    return Err(invalid(
-                        span,
-                        "aggregate cannot own a synchronous callback provider across suspension; pass the callback directly",
-                    ));
+                    return Err(invalid(span, Self::RAW_CALLBACK_CAPTURE));
                 }
                 CoreType::Array(ref item) => pending.push(item),
                 CoreType::Generic {

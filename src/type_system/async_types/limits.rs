@@ -1,22 +1,76 @@
 //! A proven concurrency limit is part of the return ABI. Evaluate only
-//! side-effect-free integer trees and preserve the width of bit operations.
+//! side-effect-free integer trees, preserving the checker's operand widths.
 use crate::ast::{BinaryOp, Expr, LiteralValue, Type, UnaryOp};
 use crate::type_system::arithmetic::fold_integer_binary_values;
 
-/// Return the exact value the compiler will emit, or require validation at
-/// admission. Wider operands must not be narrowed before folding division.
+/// Never narrow operands to the destination width before folding division.
 pub fn constant_limit(expr: &Expr) -> Option<i128> {
     evaluate(expr).map(|(value, _)| value)
 }
 
-/// Integer literals default to int64. An explicit cast fixes the word size
-/// for subsequent shifts, including arithmetic versus logical right shift.
-fn evaluate(expr: &Expr) -> Option<(i128, u32)> {
+/// Width and signedness after contextual literal conversion.
+#[derive(Clone, Copy)]
+struct Word {
+    /// Number of value and sign bits combined.
+    bits: u32,
+    /// Whether to sign extend a bit pattern after a shift.
+    signed: bool,
+}
+
+impl Word {
+    /// Casts are proofs only when the value is exactly representable.
+    fn checked(self, value: i128) -> Option<(i128, Self)> {
+        let magnitude = self.bits.checked_sub(u32::from(self.signed))?;
+        let end = 1_i128.checked_shl(magnitude)?;
+        let start = if self.signed { end.checked_neg()? } else { 0 };
+        (start..end).contains(&value).then_some((value, self))
+    }
+
+    /// Retain low bits and extend according to the operand's signedness.
+    fn extend(self, value: i128) -> Option<i128> {
+        let shift = 128_u32.checked_sub(self.bits)?;
+        if self.signed {
+            value.checked_shl(shift)?.checked_shr(shift)
+        } else {
+            Some(value & self.mask()?)
+        }
+    }
+
+    /// A bit mask with exactly the declared number of low bits set.
+    fn mask(self) -> Option<i128> {
+        1_i128.checked_shl(self.bits)?.checked_sub(1)
+    }
+
+    /// A shift count never widens its left operand.
+    fn binary(self, operator: &BinaryOp, a: i128, b: i128) -> Option<i128> {
+        let count = || u32::try_from(b).ok().filter(|n| *n < self.bits);
+        match *operator {
+            BinaryOp::BitAnd => Some(a & b),
+            BinaryOp::BitOr => Some(a | b),
+            BinaryOp::BitXor => Some(a ^ b),
+            BinaryOp::BitShiftLeft => self.extend(a.checked_shl(count()?)?),
+            BinaryOp::BitShiftRight => a.checked_shr(count()?),
+            BinaryOp::BitUnsignedShiftRight => {
+                self.extend((a & self.mask()?).checked_shr(count()?)?)
+            }
+            _ => fold_integer_binary_values(operator, a, b),
+        }
+    }
+}
+
+/// Only a direct literal takes its peer's type, matching `coerce_literal_to_expected`.
+fn evaluate(expr: &Expr) -> Option<(i128, Word)> {
     match *expr {
         Expr::Literal {
             value: LiteralValue::Integer(n),
             ..
-        } => Some((i128::from(n), 64)),
+        } => Some((
+            i128::from(n),
+            Word {
+                bits: 64,
+                signed: true,
+            },
+        )),
         Expr::Parenthesized { ref expr, .. } => evaluate(expr),
         Expr::Cast {
             ref expr,
@@ -24,26 +78,28 @@ fn evaluate(expr: &Expr) -> Option<(i128, u32)> {
             ..
         } => {
             let (value, _) = evaluate(expr)?;
-            let bits = match name.as_str() {
-                "int32" => 32,
-                "int64" => 64,
-                _ => return None,
-            };
-            checked(value, bits)
+            let signed = !name.starts_with('u');
+            let bits = name
+                .strip_prefix('u')
+                .unwrap_or(name)
+                .strip_prefix("int")?
+                .parse()
+                .ok()?;
+            Word { bits, signed }.checked(value)
         }
         Expr::Unary {
             ref operand,
             ref operator,
             ..
         } => {
-            let (value, bits) = evaluate(operand)?;
-            let result = match operator {
+            let (value, word) = evaluate(operand)?;
+            let result = match *operator {
                 UnaryOp::Plus => value,
                 UnaryOp::Negate => value.checked_neg()?,
-                UnaryOp::BitNot => !value,
+                UnaryOp::BitNot => word.extend(!value)?,
                 _ => return None,
             };
-            checked(result, bits)
+            word.checked(result)
         }
         Expr::Binary {
             ref left,
@@ -51,42 +107,16 @@ fn evaluate(expr: &Expr) -> Option<(i128, u32)> {
             ref operator,
             ..
         } => {
-            let (a, bits) = evaluate(left)?;
-            let (b, width) = evaluate(right)?;
-            let value = match operator {
-                BinaryOp::BitAnd => a & b,
-                BinaryOp::BitOr => a | b,
-                BinaryOp::BitXor => a ^ b,
-                BinaryOp::BitShiftLeft
-                | BinaryOp::BitShiftRight
-                | BinaryOp::BitUnsignedShiftRight => {
-                    let n = u32::try_from(b).ok().filter(|n| *n < bits)?;
-                    let shift = 128_u32.checked_sub(bits)?;
-                    let result = match operator {
-                        BinaryOp::BitShiftLeft => {
-                            a.checked_shl(n)?.checked_shl(shift)?.checked_shr(shift)?
-                        }
-                        BinaryOp::BitShiftRight => a.checked_shr(n)?,
-                        _ if n == 0 => a,
-                        _ => (a & i128::MAX.checked_shr(127_u32.checked_sub(bits)?)?)
-                            .checked_shr(n)?,
-                    };
-                    return Some((result, bits));
-                }
-                _ => fold_integer_binary_values(operator, a, b)?,
+            let (a, lhs) = evaluate(left)?;
+            let (b, rhs) = evaluate(right)?;
+            let word = if matches!(**left, Expr::Literal { .. }) {
+                rhs
+            } else {
+                lhs
             };
-            checked(value, bits.max(width))
+            word.checked(a)?;
+            word.checked(word.binary(operator, a, b)?)
         }
         _ => None,
     }
-}
-
-/// Do not suppress a runtime arithmetic error for an overflowing expression.
-fn checked(value: i128, bits: u32) -> Option<(i128, u32)> {
-    if bits == 32 {
-        i32::try_from(value).ok()?;
-    } else {
-        i64::try_from(value).ok()?;
-    }
-    Some((value, bits))
 }
