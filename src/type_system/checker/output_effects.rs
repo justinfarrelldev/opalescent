@@ -305,6 +305,7 @@ impl Graph {
                 }
                 _ => continue,
             };
+            graph.captures.module_bodies.insert(body.start.offset);
             graph.parameters(*body, params);
             graph.names.insert(body.start.offset, name.clone());
             graph

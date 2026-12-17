@@ -8,6 +8,9 @@ use crate::type_system::checker::async_effects::invalid;
 /// current module produce diagnostics, keeping their spans local.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Captures {
+    /// Only module-level bodies lack a defining lexical invocation. Local
+    /// lambdas have captures even when bound to a diagnostic display name.
+    pub(super) module_bodies: BTreeSet<usize>,
     /// Mapper inputs by the body that executes the mapping operation.
     pub(super) sources: BTreeMap<usize, Vec<Edge>>,
     /// Each concrete argument whose type contains a raw callback provider.
@@ -60,8 +63,8 @@ impl TypeChecker {
 /// Only retaining the latter constitutes a violation, not invoking it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
-    /// Named function or literal body.
-    Body(usize),
+    /// Callable body and the lexical environment in which it was created.
+    Body(usize, usize),
     /// Concrete argument identified by call site and position.
     Provider(usize, usize),
 }
@@ -78,18 +81,64 @@ type Bindings = BTreeMap<usize, Values>;
 struct Origins {
     /// Projected values keyed by invocation, including recursive results.
     equations: BTreeMap<(Bindings, Edge), Values>,
-    /// Bodies reachable from concrete checks with these exact arguments.
+    /// Intern by direct and transitively reachable leaves per slot, not by a
+    /// chain of enclosing contexts. Recursive closure construction converges.
+    environments: BTreeMap<(Bindings, Bindings), usize>,
+    /// Finite summaries of the bindings reachable from each environment.
+    reachable: Vec<Bindings>,
+    /// Full closure values for each ID. Merge nested alternatives rather than
+    /// dropping provider provenance when two abstract environments coincide.
+    captures: Vec<Bindings>,
+    /// Bodies reached with these exact arguments.
     invocations: BTreeSet<(usize, Bindings)>,
     /// New equation, invocation, or leaf discovered on this pass.
     changed: bool,
 }
 
 impl Origins {
+    /// Freeze the defining environment. Nested closure IDs are erased only
+    /// in the interning key; the stored bindings retain the callable edges.
+    fn environment(&mut self, bindings: &Bindings) -> usize {
+        let mut direct = Bindings::new();
+        let mut reachable = Bindings::new();
+        for (&slot, values) in bindings {
+            for &value in values {
+                let leaf = match value {
+                    Origin::Body(body, context) => {
+                        for (&outer, origins) in &self.reachable[context] {
+                            reachable.entry(outer).or_default().extend(origins);
+                        }
+                        Origin::Body(body, 0)
+                    }
+                    provider @ Origin::Provider(..) => provider,
+                };
+                direct.entry(slot).or_default().insert(leaf);
+                reachable.entry(slot).or_default().insert(leaf);
+            }
+        }
+        let id = *self
+            .environments
+            .entry((direct, reachable.clone()))
+            .or_insert_with(|| {
+                let next = self.captures.len();
+                self.captures.push(Bindings::new());
+                self.reachable.push(reachable);
+                next
+            });
+        for (&slot, values) in bindings {
+            let known = self.captures[id].entry(slot).or_default();
+            let previous = known.len();
+            known.extend(values);
+            self.changed |= previous != known.len();
+        }
+        id
+    }
+
     /// Read the current solution and schedule unseen projections.
     fn demand(&mut self, bindings: &Bindings, edge: &Edge) -> Values {
         match *edge {
             Edge::Formal(slot) => bindings.get(&slot).cloned().unwrap_or_default(),
-            Edge::Local(body) => Values::from([Origin::Body(body)]),
+            Edge::Local(body) => Values::from([Origin::Body(body, self.environment(bindings))]),
             _ => self
                 .equations
                 .entry((bindings.clone(), edge.clone()))
@@ -101,20 +150,25 @@ impl Origins {
         }
     }
 
-    /// Bind all parameters simultaneously. A concrete check begins when its
-    /// call executes, not when projecting a value returned to the caller.
+    /// Bind parameters simultaneously in the defining scope. Argument
+    /// expressions still evaluate in the caller, including recursive actuals.
     fn invoke(
         &mut self,
         graph: &Graph,
         bindings: &Bindings,
         callee: &Edge,
         site: usize,
-        executing: bool,
     ) -> Vec<(usize, Bindings)> {
         let mut calls = Vec::new();
         for target in self.demand(bindings, callee) {
-            let Origin::Body(body) = target else { continue };
-            let mut next = bindings.clone();
+            let Origin::Body(body, context) = target else {
+                continue;
+            };
+            let mut next = if graph.captures.module_bodies.contains(&body) {
+                Bindings::new()
+            } else {
+                self.captures[context].clone()
+            };
             for (&index, &slot) in graph.formals.get(&body).into_iter().flatten() {
                 let mut actual = graph
                     .arguments
@@ -122,7 +176,7 @@ impl Origins {
                     .and_then(|args| args.get(&index))
                     .map(|edge| self.demand(bindings, edge))
                     .unwrap_or_default();
-                if executing && graph.captures.checks.contains_key(&(site, index)) {
+                if graph.captures.checks.contains_key(&(site, index)) {
                     actual.insert(Origin::Provider(site, index));
                 }
                 next.insert(slot, actual);
@@ -137,7 +191,7 @@ impl Origins {
         let mut result = Values::new();
         match edge {
             Edge::ResultOf(factory, site, position) => {
-                for (body, invocation) in self.invoke(graph, bindings, factory, *site, false) {
+                for (body, invocation) in self.invoke(graph, bindings, factory, *site) {
                     for returned in graph.returned.get(&(body, *position)).into_iter().flatten() {
                         result.extend(self.demand(&invocation, returned));
                     }
@@ -166,7 +220,7 @@ impl Origins {
     /// Follow calls even when the mapper owner returns void. Never pool the
     /// possible targets of a formal across independent invocations.
     fn execute(&mut self, graph: &Graph, bindings: &Bindings, callee: &Edge, site: usize) {
-        for call in self.invoke(graph, bindings, callee, site, true) {
+        for call in self.invoke(graph, bindings, callee, site) {
             self.changed |= self.invocations.insert(call);
         }
     }
@@ -188,6 +242,10 @@ impl Origins {
     /// discovered when a previously unknown higher-order callee resolves.
     fn retained(mut self, graph: &Graph) -> BTreeSet<(usize, usize)> {
         let mut retained = BTreeSet::new();
+        // Ordinary nongeneric callers can supply a transform, and invoking
+        // a returned closure may require no arguments or checks of its own.
+        self.invocations
+            .extend(graph.calls.keys().map(|&owner| (owner, Bindings::new())));
         loop {
             self.changed = false;
             for (&(site, _), (callee, _)) in &graph.captures.checks {

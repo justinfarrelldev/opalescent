@@ -344,6 +344,75 @@ fn mapper_inside_a_higher_order_wrapper_checks_transform_inputs() {
     );
 }
 
+const DEFERRED_MAPPER: &str = "import map_concurrent, discard_promise from standard.async
+import clear from standard
+let identity = f(text: string): string => text
+let apply = async f(callback: f(string): string): string => callback('value')
+let passthrough = f<V>(ys: V[]): V[] => ys
+let empty = f<V>(ys: V[]): V[] => clear(ys)
+let prepare = f<T>(transform: f(T[]): T[], items: T[], mapper: async f(T): string): f(): void =>
+    return f(): void =>
+        discard_promise(map_concurrent(transform(items), 1, mapper))
+        return void
+entry main = async f(): void =>
+    let launch = prepare(passthrough, [identity], apply)
+    launch()
+    return void\n";
+
+#[test]
+fn mapper_closure_remembers_its_factory_arguments_until_invoked() {
+    accepted(&DEFERRED_MAPPER.replace("    launch()\n", ""));
+    accepted(&DEFERRED_MAPPER.replace("prepare(passthrough,", "prepare(empty,"));
+    let error = check(DEFERRED_MAPPER).expect_err("launch retains the concrete provider");
+    assert!(error.contains("synchronous callback provider"), "{error}");
+}
+
+#[test]
+fn named_mapper_closure_keeps_lexical_captures() {
+    let named = DEFERRED_MAPPER
+        .replace("return f(): void =>", "let run = f(): void =>")
+        .replace(
+            "        return void\nentry main",
+            "        return void\n    return run\nentry main",
+        );
+    accepted(&named.replace("prepare(passthrough,", "prepare(empty,"));
+    let error = check(&named).expect_err("binding a local lambda does not erase captures");
+    assert!(error.contains("synchronous callback provider"), "{error}");
+}
+
+#[test]
+fn wrapped_launches_keep_distinct_capture_environments() {
+    let wrapped = DEFERRED_MAPPER.replace("entry main", "let inspect = f(action: f(): void): void =>\n    return void\nlet wrap = f(action: f(): void): f(): void =>\n    return f(): void =>\n        action()\n        return void\nentry main")
+        .replace("    launch()", "    let unused = wrap(launch)\n    inspect(unused)\n    let safe = wrap(prepare(empty, [identity], apply))\n    safe()");
+    accepted(&wrapped);
+    let error =
+        check(&wrapped.replace("    safe()", "    unused()")).expect_err("nested retaining launch");
+    assert!(error.contains("synchronous callback provider"), "{error}");
+}
+
+#[test]
+fn nongeneric_enclosing_call_supplies_the_mapper_transform() {
+    let source = "import map_concurrent, discard_promise from standard.async
+let identity = f(text: string): string => text
+let apply = async f(callback: f(string): string): string => callback('value')
+let passthrough = f<V>(value: V): V => value
+let prepare = f<T>(transform: f(T): T, item: T, mapper: async f(T): string): void =>
+    discard_promise(map_concurrent([transform(item)], 1, mapper))
+    return void
+let relay = f(transform: f(f(string): string): f(string): string): void =>
+    prepare(transform, identity, apply)
+    return void
+entry main = async f(): void =>
+    relay(passthrough)
+    return void\n";
+    accepted(&source.replace(
+        "discard_promise(map_concurrent([transform(item)], 1, mapper))",
+        "discard_promise(mapper(transform(item)))",
+    ));
+    let error = check(source).expect_err("relay supplies a retaining transform");
+    assert!(error.contains("synchronous callback provider"), "{error}");
+}
+
 #[test]
 fn generic_mapper_checks_returned_capture() {
     let projected = GENERIC_MAPPER

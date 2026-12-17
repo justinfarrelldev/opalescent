@@ -225,7 +225,7 @@
 - [x] Keep mapper-owner transform bindings separate across concrete wrapper invocations (59b4ad0f).
 - [x] Close initialized late acquisition packets before cancellation unwind without reading failure payloads.
 - [x] Exercise owned failures from acquisition and fallible close before and after interrupted delivery (9424642e).
-- [ ] Preserve mapper capture origins through returned closures and nongeneric enclosing callers (cc4ff422).
+- [x] Preserve mapper capture origins through returned closures and nongeneric enclosing callers (cc4ff422).
 - [x] Release scoped process control leases and owned wait registrations on normal exit and cancellation.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

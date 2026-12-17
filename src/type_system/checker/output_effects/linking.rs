@@ -85,6 +85,9 @@ impl Linker {
         source: &Graph,
         target: &mut Graph,
     ) {
+        for &body in &source.captures.module_bodies {
+            target.captures.module_bodies.insert(self.id(module, body));
+        }
         for (&body, edges) in &source.captures.sources {
             let sources = edges
                 .iter()
