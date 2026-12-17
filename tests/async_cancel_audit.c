@@ -80,6 +80,17 @@ static int32_t stop_parked(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
+#ifdef CHECK_REGISTRATION
+static int closed_sets;
+void __wrap___opal_using_cleanup_system_wait_set_drop(void *handle) {
+    OpalSystemWaitSet *set = handle;
+    assert(set && set->count == 1);
+    assert(!set->entries[0].active && !set->entries[0].source);
+    ++closed_sets;
+    system_wait_set_drop(set);
+}
+#endif
+
 void __wrap_opal_async_run(OpalAsyncTask *root) {
     selected_root = root;
     const char *edge = getenv("OPAL_TEST_CANCEL_EDGE");
@@ -97,6 +108,12 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
         opal_async_drain(&q);
         opal_async_release(peer);
     } else opal_async_drive(root, 0);
+#ifdef CHECK_REGISTRATION
+    assert(closed_sets == (selected_edge == 1 || selected_edge == 2 ? 1 : 2));
+#if !OPAL_WINDOWS
+    assert(!OPAL_PROCESS_CONTROL_BACKEND_ACTIVE);
+#endif
+#endif
     if (!selected_edge) {
         assert(!root->cancelled);
         return;

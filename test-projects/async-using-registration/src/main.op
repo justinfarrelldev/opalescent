@@ -1,0 +1,23 @@
+import yield_now from standard.async
+import process_control_source_new, monotonic_timer_new, monotonic_timer_readiness_source from standard.system
+import system_wait_set_new, system_wait_set_register_owned, system_owned_wait_registration_remove from standard.system
+
+let monitor = async f(remove_early: boolean): void errors AllocationFailureError, ProcessControlUnavailableError, SystemWaitSetError =>
+    using _control = propagate process_control_source_new()
+    using timer = propagate monotonic_timer_new()
+    using wait_set = propagate system_wait_set_new()
+    let readiness = monotonic_timer_readiness_source(ref timer)
+    using registration = propagate system_wait_set_register_owned(mutable ref wait_set, readiness)
+    await yield_now()
+    if remove_early:
+        propagate system_owned_wait_registration_remove(mutable ref registration)
+    await yield_now()
+    return void
+
+##
+  Description: Release the process control lease and owned registrations before reacquisition.
+##
+entry main = async f(): void errors AllocationFailureError, ProcessControlUnavailableError, SystemWaitSetError =>
+    propagate await monitor(false)
+    propagate await monitor(true)
+    return void

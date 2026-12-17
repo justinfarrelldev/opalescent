@@ -9,6 +9,13 @@ public let use_source = async f(open: f(): Promise<CancellationSource errors All
     return void
 
 ##
+  Description: Exercise a fallible close with a synthetic provider, never a physical terminal.
+##
+public let use_session = async f(open: f(): Promise<TerminalSession errors AllocationFailureError>): void errors AllocationFailureError, TerminalSessionRestoreError =>
+    using _session = propagate await open()
+    return void
+
+##
   Description: Compile the acquisition consumer independently of its provider.
 ##
 entry main = f(): void =>

@@ -1099,6 +1099,24 @@ void __opal_using_cleanup_cancellation_source_drop(void *source) {
   cancellation_source_drop(source);
 }
 
+void __opal_using_cleanup_process_control_source_drop(void *source) {
+  process_control_source_drop(source);
+}
+
+/* A scoped registration is younger than its wait set. Disarm the entry
+ * before the readiness provider can leave scope. Explicit removal disarms
+ * it early, but the lexical owner still has to release the handle. */
+void __opal_using_cleanup_system_owned_wait_registration_drop(void *handle) {
+  OpalSystemOwnedWaitRegistration *registration = handle;
+  if (!registration) {
+    return;
+  }
+  if (!registration->removed && system_owned_wait_registration_remove(handle).error) {
+    abort();
+  }
+  free(registration);
+}
+
 void __opal_using_cleanup_system_wait_set_drop(void *set) {
   system_wait_set_drop(set);
 }
