@@ -1,0 +1,13 @@
+import map_concurrent, discard_promise from standard.async
+
+let identity = f(text: string): string => text
+let apply = async f(callback: f(string): string): string => callback('value')
+let prepare = f<T>(items: T[], mapper: async f(T): string): void =>
+    discard_promise(map_concurrent(items, 1, mapper))
+    return void
+
+scenario mapper captures:
+    it should reject retained callbacks from a native entry:
+        async f(): void =>
+            prepare([identity], apply)
+            return void

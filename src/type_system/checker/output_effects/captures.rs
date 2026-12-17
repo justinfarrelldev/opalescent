@@ -18,6 +18,15 @@ pub(super) struct Captures {
 }
 
 impl TypeChecker {
+    /// Test harness callbacks execute independently of ordinary call edges.
+    pub(in crate::type_system::checker) fn register_native_capture_root(&mut self, span: Span) {
+        self.context
+            .output
+            .captures
+            .module_bodies
+            .insert(span.start.offset);
+    }
+
     /// Later arguments cannot mutate the result of an evaluated operand.
     pub(in crate::type_system::checker) fn freeze_operand(&mut self, expr: &Expr) {
         let edge = self
@@ -81,9 +90,9 @@ type Bindings = BTreeMap<usize, Values>;
 struct Origins {
     /// Projected values keyed by invocation, including recursive results.
     equations: BTreeMap<(Bindings, Edge), Values>,
-    /// Intern by direct and transitively reachable leaves per slot, not by a
-    /// chain of enclosing contexts. Recursive closure construction converges.
-    environments: BTreeMap<(Bindings, Bindings), usize>,
+    /// Keep exact nested identities on acyclic paths. Summarize only a
+    /// recursive capture, retaining its reachable origins by argument slot.
+    environments: BTreeMap<(Bindings, BTreeMap<usize, Bindings>), usize>,
     /// Finite summaries of the bindings reachable from each environment.
     reachable: Vec<Bindings>,
     /// Full closure values for each ID. Merge nested alternatives rather than
@@ -96,29 +105,47 @@ struct Origins {
 }
 
 impl Origins {
-    /// Freeze the defining environment. Nested closure IDs are erased only
-    /// in the interning key; the stored bindings retain the callable edges.
-    fn environment(&mut self, bindings: &Bindings) -> usize {
+    /// A repeated closure body closes a recursive context path. Never grow
+    /// the interning key across this edge, but keep the full callable edges
+    /// in the stored environment for subsequent invocation.
+    fn environment(&mut self, defining_body: usize, bindings: &Bindings) -> usize {
         let mut direct = Bindings::new();
+        let mut nested = BTreeMap::<usize, Bindings>::new();
         let mut reachable = Bindings::new();
         for (&slot, values) in bindings {
             for &value in values {
+                let mut key = value;
                 let leaf = match value {
                     Origin::Body(body, context) => {
+                        let recursive = body == defining_body
+                            || self.reachable[context]
+                                .values()
+                                .any(|leaves| leaves.contains(&Origin::Body(defining_body, 0)));
+                        if recursive {
+                            key = Origin::Body(body, 0);
+                        }
                         for (&outer, origins) in &self.reachable[context] {
+                            if recursive {
+                                nested
+                                    .entry(slot)
+                                    .or_default()
+                                    .entry(outer)
+                                    .or_default()
+                                    .extend(origins);
+                            }
                             reachable.entry(outer).or_default().extend(origins);
                         }
                         Origin::Body(body, 0)
                     }
                     provider @ Origin::Provider(..) => provider,
                 };
-                direct.entry(slot).or_default().insert(leaf);
+                direct.entry(slot).or_default().insert(key);
                 reachable.entry(slot).or_default().insert(leaf);
             }
         }
         let id = *self
             .environments
-            .entry((direct, reachable.clone()))
+            .entry((direct, nested))
             .or_insert_with(|| {
                 let next = self.captures.len();
                 self.captures.push(Bindings::new());
@@ -138,7 +165,9 @@ impl Origins {
     fn demand(&mut self, bindings: &Bindings, edge: &Edge) -> Values {
         match *edge {
             Edge::Formal(slot) => bindings.get(&slot).cloned().unwrap_or_default(),
-            Edge::Local(body) => Values::from([Origin::Body(body, self.environment(bindings))]),
+            Edge::Local(body) => {
+                Values::from([Origin::Body(body, self.environment(body, bindings))])
+            }
             _ => self
                 .equations
                 .entry((bindings.clone(), edge.clone()))
@@ -244,12 +273,25 @@ impl Origins {
         let mut retained = BTreeSet::new();
         // Ordinary nongeneric callers can supply a transform, and invoking
         // a returned closure may require no arguments or checks of its own.
-        self.invocations
-            .extend(graph.calls.keys().map(|&owner| (owner, Bindings::new())));
+        self.invocations.extend(
+            graph
+                .captures
+                .module_bodies
+                .iter()
+                .map(|&owner| (owner, Bindings::new())),
+        );
+        let owned_sites = graph
+            .calls
+            .values()
+            .flat_map(|calls| calls.keys().copied())
+            .collect::<BTreeSet<_>>();
         loop {
             self.changed = false;
             for (&(site, _), (callee, _)) in &graph.captures.checks {
-                self.execute(graph, &Bindings::new(), callee, site);
+                // Only ownerless initializers need a synthetic invocation.
+                if !owned_sites.contains(&site) {
+                    self.execute(graph, &Bindings::new(), callee, site);
+                }
             }
             for (body, bindings) in self.invocations.clone() {
                 for edge in graph.captures.sources.get(&body).into_iter().flatten() {

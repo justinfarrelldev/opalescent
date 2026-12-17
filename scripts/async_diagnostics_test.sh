@@ -127,6 +127,7 @@ reject blocking-capture build 'main -> forward -> invoke -> display -> print' 'p
 reject blocking-reassign build 'main -> forward -> display -> print' 'print_async'
 reject blocking-cold build 'main -> forward -> display -> print' 'print_async'
 reject blocking-cold-import build 'main -> forward -> call_render -> display -> print' 'print_async'
+reject native-mapper-capture test 'aggregate cannot own a synchronous callback provider'
 reject native-blocking test 'identity -> render -> print' 'print_async'
 reject compare-operation build 'unobserved promise'
 reject world-borrow test 'async parameters must be owned'

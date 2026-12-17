@@ -194,6 +194,7 @@ impl TypeChecker {
             required,
             used: BTreeSet::new(),
         });
+        self.register_native_capture_root(callback.function.span());
         let result = self.type_check_expr(&callback.function);
         let active = self.native_testing.active.take();
         self.native_testing.active = previous;

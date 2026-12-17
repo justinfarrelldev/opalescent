@@ -391,6 +391,33 @@ fn wrapped_launches_keep_distinct_capture_environments() {
 }
 
 #[test]
+fn swapped_mapper_closures_preserve_argument_positions() {
+    let wrapped = DEFERRED_MAPPER.replace("entry main", "let inspect = f(action: f(): void): void =>\n    return void\nlet wrap = f(first: f(): void, second: f(): void): f(): void =>\n    return f(): void =>\n        first()\n        return void\nentry main")
+        .replace("    launch()", "    let cleared = prepare(empty, [identity], apply)\n    let unused = wrap(launch, cleared)\n    inspect(unused)\n    let safe = wrap(cleared, launch)\n    safe()");
+    accepted(&wrapped);
+    let error =
+        check(&wrapped.replace("    safe()", "    unused()")).expect_err("first slot retains");
+    assert!(error.contains("synchronous callback provider"), "{error}");
+}
+
+#[test]
+fn unused_mapper_launcher_is_not_an_invocation_root() {
+    let unused = DEFERRED_MAPPER.replace(
+        "    launch()",
+        "    let delayed = f(): void =>\n        launch()\n        return void",
+    );
+    accepted(&unused);
+    let error = check(&format!(
+        "{}    delayed()\n    return void\n",
+        unused
+            .strip_suffix("    return void\n")
+            .expect("main return")
+    ))
+    .expect_err("invoked local lambda retains");
+    assert!(error.contains("synchronous callback provider"), "{error}");
+}
+
+#[test]
 fn nongeneric_enclosing_call_supplies_the_mapper_transform() {
     let source = "import map_concurrent, discard_promise from standard.async
 let identity = f(text: string): string => text
