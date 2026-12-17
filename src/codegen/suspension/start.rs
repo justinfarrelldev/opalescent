@@ -14,7 +14,7 @@ use inkwell::{
 /// Attach typed cleanup before the child can run. Never infer ownership
 /// from the pointer ABI: string literals, managed arrays and cold results
 /// require different destructors despite their identical LLVM types.
-fn visitor<'ctx>(
+pub(super) fn visitor<'ctx>(
     cg: &CodegenContext<'ctx>,
     success: &[CoreType],
     fallible: &[CoreType],

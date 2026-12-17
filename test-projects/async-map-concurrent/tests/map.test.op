@@ -1,0 +1,64 @@
+import map_concurrent, timeout, sleep_ms, yield_now from standard.async
+
+let forbidden = async f(text: string): string =>
+    expect false to be true
+    return text
+
+let checked = async f(limit: int32): void errors InvalidConcurrencyLimitError =>
+    let results = propagate await map_concurrent(['unused {1}'], limit, forbidden)
+    for result in results:
+        guard result into _text else err =>
+            continue
+    return void
+
+let slow_cleanup = async f(): void errors InvalidDurationError =>
+    propagate await sleep_ms(10)
+    return void
+
+let work = async f(text: string): string errors InvalidDurationError =>
+    defer propagate await slow_cleanup()
+    expect text to be 'first'
+    return 'owned {text}'
+
+let bounded = async f(): void =>
+    let results = await map_concurrent(['first', 'forbidden'], 1, work)
+    for result in results:
+        guard result into _text else err =>
+            continue
+    return void
+
+scenario bounded mapping:
+    it should validate before invoking a callback:
+        async f(): void =>
+            guard await checked(0) else err =>
+                expect '{err}' to be 'InvalidConcurrencyLimitError'
+                return void
+            expect false to be true
+            return void
+
+    it should keep the permit until cleanup completes:
+        async f(): void =>
+            guard await timeout(bounded(), 5) else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void
+
+    it should capture inputs and closures before admission:
+        async f(): void =>
+            let prefix = 'saved {42}'
+            let callback = async f(text: string): string =>
+                await yield_now()
+                return '{prefix}: {text}'
+            let mutable names = ['one {1}', 'one {1}']
+            let pending = map_concurrent(names, 1, callback)
+            names[0] = 'replaced'
+            let replies = await pending
+            let mutable count: int64 = 0
+            for reply in replies:
+                guard reply into text else err =>
+                    continue
+                expect text to be 'saved 42: one 1'
+                count = count + 1
+            expect count to be 2
+            return void

@@ -1,0 +1,212 @@
+//! Bounded mapper adapters borrow the source snapshot and captured closure
+//! only while constructing one child. The cold factory takes its own shares.
+use super::{CodegenContext, CodegenEnv, CodegenError, closure, declare, start};
+use crate::ast::Expr;
+use crate::codegen::{
+    binding_store, expressions, expressions_array, functions_call::native::indirect,
+    native_callable, statements::inference,
+};
+use crate::type_system::{async_types, types::CoreType};
+use inkwell::{
+    AddressSpace,
+    module::Linkage,
+    values::{BasicValueEnum, CallableValue, FunctionValue, PointerValue},
+};
+
+/// Generated adapters have fixed argument lists; never substitute a null
+/// capture when the signature and wrapper disagree.
+fn parameter(function: FunctionValue<'_>, index: u32) -> Result<BasicValueEnum<'_>, CodegenError> {
+    function
+        .get_nth_param(index)
+        .ok_or_else(|| CodegenError::new("missing map adapter parameter"))
+}
+
+/// Both normal completion and abandonment of the cold wrapper own exactly
+/// one share of each captured operand.
+fn drop_inputs<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    source: &CoreType,
+    callback: &CoreType,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    let ty = cg
+        .context
+        .void_type()
+        .fn_type(&[raw.into(), raw.into()], false);
+    let drop = cg
+        .module
+        .add_function("__opal.map.drop", ty, Some(Linkage::Internal));
+    cg.builder
+        .position_at_end(cg.context.append_basic_block(drop, "entry"));
+    for (index, capture) in [(1, callback), (0, source)] {
+        binding_store::release_binding_value_if_needed(
+            cg,
+            capture,
+            parameter(drop, index)?,
+            "map capture",
+        )?;
+    }
+    cg.builder.build_return(None)?;
+    Ok(drop.as_global_value().as_pointer_value())
+}
+
+/// The owner has already reserved a permit. Read exactly one element and
+/// invoke the closure thunk through its actual application or native ABI.
+fn factory<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    callback: &CoreType,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let CoreType::Function {
+        ref parameters,
+        ref return_types,
+        ref error_types,
+        ..
+    } = *callback
+    else {
+        return Err(CodegenError::new("missing mapper signature"));
+    };
+    let [ref element] = *parameters.as_slice() else {
+        return Err(CodegenError::new("expected unary mapper"));
+    };
+    let (abi, outcome) = if native_callable::active(cg) {
+        let (ty, outcome) = indirect::abi(cg, parameters, return_types, error_types)?;
+        (ty, Some(outcome))
+    } else {
+        (
+            indirect::application_abi(cg, parameters, return_types, error_types)?,
+            None,
+        )
+    };
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let ty = raw.fn_type(&[raw.into(), raw.into(), ctx.i64_type().into()], false);
+    let make = cg
+        .module
+        .add_function("__opal.map.make", ty, Some(Linkage::Internal));
+    b.position_at_end(ctx.append_basic_block(make, "entry"));
+    let source = parameter(make, 0)?.into_pointer_value();
+    let receiver = parameter(make, 1)?.into_pointer_value();
+    let index = parameter(make, 2)?.into_int_value();
+    let data =
+        expressions_array::load_array_data_ptr_for_element_type(cg, env, source, element, "map")?;
+    // SAFETY: runtime admission bounds the index by the length of this
+    // same retained array. The array remains live until every join finishes.
+    let slot = unsafe { b.build_in_bounds_gep(data, &[index], "map.slot")? };
+    let value = b.build_load(slot, "map.value")?;
+    let code = closure::code(cg, receiver)?;
+    let signature = closure::signature(cg, abi, 1)?;
+    let typed = b.build_pointer_cast(
+        code,
+        signature.ptr_type(AddressSpace::default()),
+        "map.factory",
+    )?;
+    let function =
+        CallableValue::try_from(typed).map_err(|()| CodegenError::new("invalid mapper ABI"))?;
+    let result = b
+        .build_call(function, &[value.into(), receiver.into()], "map.result")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing mapper result"))?;
+    let job = if let Some(native) = outcome {
+        let packet = result.into_struct_value();
+        let edges = native.branch_after_call(cg, packet)?;
+        b.position_at_end(edges.aborted);
+        let abort = declare(
+            &cg.module,
+            "opal_async_map_factory_abort",
+            ctx.void_type().fn_type(&[ctx.i64_type().into()], false),
+        );
+        b.build_call(abort, &[edges.failure_identity.into()], "")?;
+        b.build_return(Some(&raw.const_null()))?;
+        b.position_at_end(edges.completed);
+        native
+            .completed_application_value(cg, packet)?
+            .ok_or_else(|| CodegenError::new("missing native mapper result"))?
+    } else {
+        result
+    };
+    b.build_return(Some(&job))?;
+    Ok(make.as_global_value().as_pointer_value())
+}
+
+/// Capture in source order under an operand frame. Neither validation nor
+/// member construction occurs until the scheduler starts this cold wrapper.
+pub(in crate::codegen) fn emit<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    args: &[Expr],
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let [ref source, ref limit, ref mapper] = *args else {
+        return Err(CodegenError::new("invalid bounded mapping"));
+    };
+    let source_type = inference::infer_core_type_from_expr(cg, env, source);
+    let callback = inference::infer_core_type_from_expr(cg, env, mapper);
+    let CoreType::Function {
+        return_types,
+        error_types,
+        ..
+    } = async_types::root_signature(callback.clone())
+    else {
+        return Err(CodegenError::new("invalid mapper callback"));
+    };
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let caller = b
+        .get_insert_block()
+        .ok_or_else(|| CodegenError::new("missing map capture block"))?;
+    let make = factory(cg, env, &callback)?;
+    let release = drop_inputs(cg, &source_type, &callback)?;
+    b.position_at_end(caller);
+    let dispose = start::visitor(cg, &return_types, &error_types)?;
+    env.enter_operand_scope();
+    let inputs = binding_store::lower_initializer(cg, env, source, &source_type)?;
+    let length = expressions_array::load_array_length_from_value(
+        cg,
+        env,
+        inputs.into_pointer_value(),
+        "map",
+    )?;
+    let capacity = expressions::codegen_expression(cg, env, limit, Some(&CoreType::Int32))?;
+    let capacity = b.build_int_cast(capacity.into_int_value(), ctx.i32_type(), "map.limit")?;
+    let receiver = binding_store::lower_initializer(cg, env, mapper, &callback)?;
+    let flag = |value| ctx.i32_type().const_int(u64::from(value), false);
+    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let ty = raw.fn_type(
+        &[
+            raw.into(),
+            ctx.i64_type().into(),
+            ctx.i32_type().into(),
+            raw.into(),
+            make.get_type().into(),
+            release.get_type().into(),
+            dispose.get_type().into(),
+            ctx.i32_type().into(),
+            ctx.i32_type().into(),
+        ],
+        false,
+    );
+    let constructor = declare(&cg.module, "opal_async_map_concurrent", ty);
+    let job = b
+        .build_call(
+            constructor,
+            &[
+                inputs.into(),
+                length.into(),
+                capacity.into(),
+                receiver.into(),
+                make.into(),
+                release.into(),
+                dispose.into(),
+                flag(!error_types.is_empty()).into(),
+                flag(async_types::constant_limit(limit).is_none()).into(),
+            ],
+            "map.cold",
+        )?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing map handle"))?;
+    env.finish_construction(cg)?;
+    Ok(job)
+}

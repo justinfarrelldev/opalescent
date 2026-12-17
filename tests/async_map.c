@@ -23,6 +23,19 @@ static void dispose(void *packet) {
     assert(!((OpalAsyncVoidResult *)packet)->error);
     ++disposed;
 }
+static OpalAsyncTask *aborted_make(void *values, void *fn, uint64_t index) {
+    if (!index) return make(values, fn, index);
+    assert(index == 1);
+    opal_async_map_factory_abort(71);
+    return NULL;
+}
+static void abort_during_construction(void) {
+    OpalAsyncTask *task = opal_async_map_concurrent(&inputs, 4, 2, &callback, aborted_make, drop, dispose, 1, 0);
+    opal_async_run_virtual(task);
+    assert(task->test_failure == 71 && !task->result && !task->cancelled);
+    assert(made == 1 && released == 1 && !disposed);
+    opal_async_release(task);
+}
 static OpalAsyncTask *mapping(int32_t limit, int checked) {
     made = released = disposed = 0;
     return opal_async_map_concurrent(&inputs, 4, limit, &callback, make, drop, dispose, 1, checked);
@@ -68,6 +81,7 @@ static int32_t cancel(void *data) {
     return OPAL_ASYNC_DONE;
 }
 int main(void) {
+    abort_during_construction();
     opal_async_drop_cold(mapping(2, 0));
     assert(!made && released == 1);
     for (int limit = -1; limit <= 0; ++limit) {

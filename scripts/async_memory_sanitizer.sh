@@ -30,14 +30,14 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 if [[ $# == 0 ]]; then
-    set -- error-inspect settled batch-cold using import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+    set -- map-concurrent error-inspect settled batch-cold using import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
 fi
 for project in "$@"; do
     echo "async-$project"
     mkdir -p "$tmp/$project"
     cd "$tmp/$project"
     cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
-    unset CANCEL_AUDIT CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
+    unset CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
     if [[ $project == late-stop || $project == start-drain || $project == label-export ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
@@ -52,6 +52,7 @@ for project in "$@"; do
         closure) edges=7 ;;
         repeat-guard|generic-continuation) edges=2 ;;
         generic-import) edges=3 ;;
+        map-concurrent) export OPAL_TEST_MAPPER=1; edges=6 ;;
         settled) edges=4 ;;
         batch-cold|using) edges=2 ;;
         timeout) edges=1 ;;
@@ -79,6 +80,7 @@ for project in "$@"; do
         done
     fi
     case "$project" in
+        map-concurrent) printf 'target/program\nvalue 1\nvalue 3\nvalue 1\nfailed\nvalue 3\nInvalidConcurrencyLimitError\n' | cmp - output.log ;;
         settled) printf 'target/program\nresult 1\nfallback 4\nresult 10\nfailed: InvalidDurationError\nready 3\n' | cmp - output.log ;;
         defer) printf 'target/program\nbody\nsecond 2\nfirst 1\n' | cmp - output.log ;;
         sync-immediate-ref) printf 'target/program\nnumber 7\n' | cmp - output.log ;;

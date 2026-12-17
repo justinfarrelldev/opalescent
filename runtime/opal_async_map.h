@@ -37,6 +37,15 @@ static void opal_map_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
     else if (owner->state != OPAL_READY && owner->state != OPAL_RUNNING) abort();
 }
 
+/* The native factory has no task pointer on its assertion edge. Let the
+ * mapper drain its previously admitted prefix before forwarding the abort. */
+void opal_async_map_factory_abort(uint64_t failure) {
+    OpalAsyncTask *owner = opal_current_task;
+    if (!owner || owner->resume != opal_map_step || !failure || owner->test_failure) abort();
+    owner->test_failure = failure;
+    opal_async_request_stop(owner);
+}
+
 static int32_t opal_map_step(void *data) {
     OpalAsyncTask *owner = opal_async_owner(data);
     OpalMap *map = data;
@@ -57,6 +66,10 @@ static int32_t opal_map_step(void *data) {
         --budget;
         ++map->active;
         OpalAsyncTask *job = map->make(map->inputs, map->callback, items->count);
+        if (!job && owner->test_failure) {
+            --map->active;
+            break;
+        }
         opal_settled_append(items, job, map->dispose, map->fallible);
         opal_async_start(job);
     }

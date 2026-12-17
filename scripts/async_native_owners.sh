@@ -55,6 +55,7 @@ OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and aw
 run immediate-ref 0 '3 passed'
 run timeout 0 '4 passed'
 run settled 0 '6 passed'
+run map-concurrent 0 '3 passed'
 run defer-await 0 '4 passed'
 run defer-failure 0 '8 passed'
 run propagate-suppression 0 '2 passed'

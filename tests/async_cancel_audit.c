@@ -55,6 +55,10 @@ int32_t __wrap_opal_async_cancel_requested(void) {
     assert(prefix.pc && !prefix.text);
 #endif
     if (++visited_edges == selected_edge) opal_async_request_stop(selected_root);
+    else if (selected_edge && visited_edges > selected_edge) {
+        assert(getenv("OPAL_TEST_MAPPER") && opal_current_task->stop_requested);
+        assert(opal_current_task->owner && opal_current_task->owner->resume == opal_map_step);
+    }
     return opal_async_cancel_requested();
 }
 
@@ -97,7 +101,10 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
         assert(!root->cancelled);
         return;
     }
-    assert(visited_edges == selected_edge);
+    /* Both slots in the first wave may already have yielded. A stopped
+     * sibling must resume once to retire its live activation. */
+    int sibling = getenv("OPAL_TEST_MAPPER") && (selected_edge == 1 || selected_edge == 4);
+    assert(visited_edges == selected_edge + sibling);
     assert(root->cancelled && !root->result && !root->child && !root->waiter);
     /* Return normally. Only generated driver code may consume the root. */
     selected_root = NULL;

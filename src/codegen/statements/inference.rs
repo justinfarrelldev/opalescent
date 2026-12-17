@@ -373,6 +373,15 @@ pub(super) fn producer_types<'ctx>(
         } => {
             let callee = callee.direct_callee();
             let consumer = crate::codegen::suspension::consumer(env, callee);
+            if consumer == Some(crate::type_system::async_types::Consumer::Map) {
+                let [_, limit, mapper] = args.as_slice() else {
+                    return None;
+                };
+                let signature = infer_core_type_from_expr(cg, env, mapper);
+                return Some(vec![crate::type_system::async_types::mapped(
+                    &signature, limit,
+                )?]);
+            }
             if consumer == Some(crate::type_system::async_types::Consumer::Batch) {
                 let [Expr::Array { elements, .. }] = args.as_slice() else {
                     return None;
