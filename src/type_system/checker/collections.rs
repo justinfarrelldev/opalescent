@@ -23,6 +23,9 @@ impl TypeChecker {
             return Some(element_type.as_ref().clone());
         }
 
+        if let Some(item) = crate::type_system::async_types::settled_item(core_type) {
+            return Some(item);
+        }
         let marker_name = alloc::format!("{core_type}.__iter_element_type");
         let marker = self.symbol_table().lookup(&marker_name)?;
         if let CoreType::Function {

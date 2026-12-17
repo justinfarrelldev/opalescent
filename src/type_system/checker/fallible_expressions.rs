@@ -332,6 +332,21 @@ impl TypeChecker {
     /// Treat an ordinary `Weak<T>` value as a fallible upgrade, not a fallible call.
     fn classify_weak_guard(&mut self, expr: &Expr) -> Result<FallibleExpressionInfo, TypeError> {
         let weak = self.type_check_expr(expr)?;
+        if let Some((success, errors)) = crate::type_system::async_types::settled_fields(&weak) {
+            let [value] = success else {
+                return Err(TypeError::ArityMismatch {
+                    expected: 1,
+                    found: success.len(),
+                    span: TypeError::span_from_span(expr.span()),
+                });
+            };
+            return Ok(FallibleExpressionInfo {
+                success_type: value.clone(),
+                error_types: errors.to_vec(),
+                expression_kind: FallibleExpressionKind::Call,
+                constructor_entry: None,
+            });
+        }
         let target = crate::type_system::heap_class::weak_target_type(&weak).ok_or_else(|| {
             Self::non_error_expression_type_error(FallibleExpressionContext::Guard, expr.span())
         })?;

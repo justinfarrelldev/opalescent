@@ -19,6 +19,56 @@ const COLD: &str = "$promise";
 /// A single-use observation right owned by the admitting scope.
 const STARTED: &str = "$started";
 
+/// Checked outcomes are neither copyable collections nor awaitable operations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Settlement {
+    /// A single pass in input order.
+    Collection,
+    /// The current iteration's synchronous guard obligation.
+    Item,
+}
+
+/// Distinguish checked values from executable handles, including in aliases.
+pub fn settlement(ty: &CoreType) -> Option<Settlement> {
+    let CoreType::Generic { name, .. } = ty else {
+        return None;
+    };
+    match name.as_str() {
+        "$settled_collection" => Some(Settlement::Collection),
+        "$settled_item" => Some(Settlement::Item),
+        _ => None,
+    }
+}
+
+/// Iteration projects the result signature without exposing a reusable callback.
+pub fn settled_item(ty: &CoreType) -> Option<CoreType> {
+    let CoreType::Generic { name, type_args } = ty else {
+        return None;
+    };
+    (name == "$settled_collection").then(|| CoreType::Generic {
+        name: "$settled_item".to_owned(),
+        type_args: type_args.clone(),
+    })
+}
+
+/// The same ordered fields and error union are used for checking and lowering.
+pub fn settled_fields(ty: &CoreType) -> Option<(&[CoreType], &[CoreType])> {
+    let CoreType::Generic { name, type_args } = ty else {
+        return None;
+    };
+    let [
+        CoreType::Function {
+            return_types,
+            error_types,
+            ..
+        },
+    ] = type_args.as_slice()
+    else {
+        return None;
+    };
+    (name == "$settled_item").then_some((return_types, error_types))
+}
+
 /// Builtins shared by type resolution and standalone code generation.
 pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
@@ -60,7 +110,8 @@ pub fn contains_operation(ty: &CoreType) -> bool {
     match ty {
         CoreType::Array(item) => contains_operation(item),
         CoreType::Generic { name, type_args } => {
-            matches!(name.as_str(), COLD | STARTED | ASYNC_RESULT)
+            settlement(ty).is_some()
+                || matches!(name.as_str(), COLD | STARTED | ASYNC_RESULT)
                 || type_args.iter().any(contains_operation)
         }
         _ => false,

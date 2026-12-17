@@ -9,6 +9,7 @@ extern crate alloc;
 use super::{TypeError, async_effects::invalid};
 use crate::ast::{AstNode, BinaryOp, Expr, LambdaBody, Stmt, StringPart, UnaryOp};
 use crate::token::Span;
+use crate::type_system::async_types::{self, Settlement};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -52,6 +53,8 @@ pub(super) struct Facts {
 /// the start policy, not the underlying function's declaration.
 #[derive(Clone, Copy)]
 pub(super) struct Observation {
+    /// A collection or a synchronous element guard, neither of which can be awaited.
+    settled: Option<Settlement>,
     /// A local observation right rather than a cold promise.
     started: bool,
     /// Whether the observer still owes checked error handling.
@@ -61,15 +64,35 @@ pub(super) struct Observation {
 impl Observation {
     /// Keep only diagnostic facts, not a copy of the full structural type.
     pub(super) fn of(ty: &crate::type_system::types::CoreType) -> Option<Self> {
-        let (_, errors) = crate::type_system::async_types::outcome(ty)?;
+        if let Some(kind) = async_types::settlement(ty) {
+            return Some(Self::checked(kind));
+        }
+        let (_, errors) = async_types::outcome(ty)?;
         Some(Self {
+            settled: None,
             started: crate::type_system::async_types::is_started(ty),
             fallible: !errors.is_empty(),
         })
     }
 
+    /// Guard obligations are independent of the size of the error union.
+    const fn checked(kind: Settlement) -> Self {
+        Self {
+            settled: Some(kind),
+            started: false,
+            fallible: false,
+        }
+    }
+
     /// Suggest a valid observation for this particular obligation.
     pub(super) fn advice(self, name: &str) -> String {
+        match self.settled {
+            Some(Settlement::Collection) => {
+                return format!("iterate all unread outcomes in `{name}`");
+            }
+            Some(Settlement::Item) => return format!("use `guard {name}`"),
+            None => {}
+        }
         let observe = if self.fallible {
             format!("use `guard await {name}` or `propagate await {name}`")
         } else {
@@ -114,6 +137,8 @@ struct Flow<'body> {
     reachable: bool,
     /// Header states for innermost break/continue validation.
     loops: Vec<Slots>,
+    /// Loop depths with unread tails; nested ordinary loops can still break.
+    batches: Vec<usize>,
     /// First open argument borrow in this evaluation prefix. Nested calls
     /// inherit it; only returning from its owning call closes the borrow.
     borrowed: Option<Span>,
@@ -160,6 +185,7 @@ impl Facts {
             slots: self.parameters.clone(),
             reachable: true,
             loops: Vec::new(),
+            batches: Vec::new(),
             borrowed: None,
         };
         match body {
@@ -255,10 +281,37 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// Collection moves and synchronous guard transfers are distinct operations.
+    fn is_checked(&self, expr: &Expr, kind: Settlement) -> bool {
+        self.facts
+            .producers
+            .get(&expr.node_id().0)
+            .is_some_and(|o| o.settled == Some(kind))
+    }
+
+    /// The header owns only the unread tail. Each incoming element is a
+    /// fresh slot that must be discharged before a continuing edge.
+    fn enter_batch(&mut self, name: &str, span: Span) {
+        self.batches.push(self.loops.len());
+        self.slots.insert(
+            span.start.offset,
+            Obligation {
+                name: name.to_owned(),
+                created: span,
+                moved: None,
+                observation: Observation::checked(Settlement::Item),
+                consumed: None,
+            },
+        );
+    }
+
     /// A repeated iteration cannot consume an outer single-use binding.
-    fn loop_body(&self, body: &Stmt) -> Result<(), TypeError> {
+    fn loop_body(&self, body: &Stmt, batch: Option<(&str, Span)>) -> Result<(), TypeError> {
         let mut repeated = self.clone();
         repeated.loops.push(self.slots.clone());
+        if let Some((name, span)) = batch {
+            repeated.enter_batch(name, span);
+        }
         repeated.statement(body)?;
         if repeated.reachable {
             repeated.compatible(&self.slots, body.span(), "loop backedge")?;
@@ -291,8 +344,11 @@ impl Flow<'_> {
             .facts
             .producers
             .get(&value.node_id().0)
-            .filter(|o| o.started)
+            .filter(|o| o.started || o.settled.is_some())
         {
+            if observation.settled.is_some() {
+                return Err(invalid(value.span(), "cannot return unread batch outcomes"));
+            }
             return Err(invalid(
                 value.span(),
                 &format!(
@@ -316,6 +372,30 @@ impl Flow<'_> {
         self.slots.get(self.facts.uses.get(&span.start.offset)?)
     }
 
+    /// Move the original obligation's diagnostic sites with its ownership.
+    fn initialize(
+        &mut self,
+        binding: &crate::ast::LetBinding,
+        expr: &Expr,
+    ) -> Result<(), TypeError> {
+        let producer = self.facts.producers.get(&expr.node_id().0);
+        self.expression(expr, producer.is_some())?;
+        if let Some(&observation) = producer {
+            let previous = self.moved_from(expr);
+            self.slots.insert(
+                binding.span.start.offset,
+                Obligation {
+                    name: binding.name.clone(),
+                    created: previous.map_or_else(|| expr.span(), |slot| slot.created),
+                    moved: previous.and_then(|slot| slot.moved.or(slot.consumed)),
+                    observation,
+                    consumed: None,
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// Apply declaration, jump and return transfers in execution order.
     fn statement(&mut self, stmt: &Stmt) -> Result<(), TypeError> {
         match stmt {
@@ -323,23 +403,7 @@ impl Flow<'_> {
                 binding,
                 initializer: Some(expr),
                 ..
-            } => {
-                let producer = self.facts.producers.get(&expr.node_id().0);
-                self.expression(expr, producer.is_some())?;
-                if let Some(&observation) = producer {
-                    let previous = self.moved_from(expr);
-                    self.slots.insert(
-                        binding.span.start.offset,
-                        Obligation {
-                            name: binding.name.clone(),
-                            created: previous.map_or_else(|| expr.span(), |slot| slot.created),
-                            moved: previous.and_then(|slot| slot.moved.or(slot.consumed)),
-                            observation,
-                            consumed: None,
-                        },
-                    );
-                }
-            }
+            } => self.initialize(binding, expr)?,
             Stmt::Let { .. } | Stmt::Comment { .. } => {}
             Stmt::Defer { expr, .. } | Stmt::Expression { expr, .. } => {
                 self.expression(expr, false)?;
@@ -366,14 +430,24 @@ impl Flow<'_> {
                 let header = self.slots.clone();
                 self.expression(condition, false)?;
                 self.compatible(&header, condition.span(), "condition backedge")?;
-                self.loop_body(body)?;
+                self.loop_body(body, None)?;
             }
-            Stmt::For { iterable, body, .. } => {
-                self.expression(iterable, false)?;
-                self.loop_body(body)?;
+            Stmt::For {
+                iterable,
+                body,
+                span,
+                variable,
+                ..
+            } => {
+                let checked = self.is_checked(iterable, Settlement::Collection);
+                self.expression(iterable, checked)?;
+                self.loop_body(body, checked.then_some((variable, *span)))?;
             }
-            Stmt::Loop { body, .. } => self.loop_body(body)?,
+            Stmt::Loop { body, .. } => self.loop_body(body, None)?,
             Stmt::Return { values, span, .. } => {
+                if !self.batches.is_empty() {
+                    return Err(invalid(*span, "cannot return with unread batch outcomes"));
+                }
                 for value in values {
                     self.return_value(&value.value)?;
                 }
@@ -385,6 +459,11 @@ impl Flow<'_> {
             Stmt::Break { values, span, .. } | Stmt::Continue { values, span, .. } => {
                 for value in values {
                     self.expression(&value.value, false)?;
+                }
+                if matches!(stmt, Stmt::Break { .. })
+                    && self.batches.last() == Some(&self.loops.len())
+                {
+                    return Err(invalid(*span, "cannot break with unread batch outcomes"));
                 }
                 if let Some(header) = self.loops.last() {
                     self.compatible(header, *span, "loop exit or backedge")?;
@@ -399,7 +478,7 @@ impl Flow<'_> {
                 span,
                 ..
             } => {
-                self.expression(expression, false)?;
+                self.expression(expression, self.is_checked(expression, Settlement::Item))?;
                 self.branch(else_body, None, *span)?;
                 self.receive(success_bindings);
             }
@@ -538,7 +617,7 @@ impl Flow<'_> {
                 span,
                 ..
             } => {
-                self.expression(expr, false)?;
+                self.expression(expr, self.is_checked(expr, Settlement::Item))?;
                 self.branch(else_branch, None, *span)?;
             }
             Expr::Binary {
@@ -561,7 +640,7 @@ impl Flow<'_> {
                 span,
                 ..
             } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
-            Expr::Loop { body, .. } => self.loop_body(body)?,
+            Expr::Loop { body, .. } => self.loop_body(body, None)?,
             Expr::Array { elements, .. } => {
                 let batch = self.facts.batch_literals.contains(&expr.node_id().0);
                 for item in elements {

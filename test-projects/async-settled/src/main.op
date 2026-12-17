@@ -1,0 +1,22 @@
+import all_settled, sleep_ms, yield_now, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let read = async f(ms: int32): string errors InvalidDurationError =>
+    propagate await sleep_ms(ms)
+    return 'result {ms}'
+
+let ready = async f(): string =>
+    return 'ready {3}'
+
+##
+  Description: Read checked outcomes in input order despite differing completion times.
+##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let documents = await all_settled([read(10), read(-1), ready()])
+    for document in documents:
+        guard document into text else err =>
+            propagate await print_async('failed: {err}')
+            continue
+        await yield_now()
+        propagate await print_async(text)
+    return void

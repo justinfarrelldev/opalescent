@@ -448,7 +448,7 @@ impl TypeChecker {
         if let Some(info) = self.symbol_table_mut().lookup_mut(name) {
             info.read_count = info.read_count.saturating_add(1);
             let (core_type, binding_span) = (info.core_type.clone(), info.source_location);
-            if crate::type_system::async_types::outcome(&core_type).is_some() {
+            if super::operation_flow::Observation::of(&core_type).is_some() {
                 self.context
                     .operations
                     .uses
