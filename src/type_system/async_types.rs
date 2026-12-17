@@ -79,6 +79,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
     "discard_promise",
     "all_settled",
+    "map_concurrent",
     "cancel_operation",
     "timeout",
     "sleep_ms",
@@ -169,6 +170,8 @@ pub fn specialize_print(actual: &CoreType, expected: &CoreType) -> bool {
 /// Context-sensitive consumers cannot be passed as reusable functions.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Consumer {
+    /// A bounded cold mapper with an optional admission error.
+    Map,
     /// Transfer the members of a consuming batch literal.
     Batch,
     /// Release an unstarted frame synchronously.
@@ -210,6 +213,7 @@ impl Consumer {
             "$cancel_operation" => Some(Self::Cancel),
             "$timeout" => Some(Self::Timeout),
             "$all_settled" => Some(Self::Batch),
+            "$map_concurrent" => Some(Self::Map),
             _ => None,
         }
     }
@@ -219,7 +223,7 @@ impl Consumer {
 pub fn scheduler_signature(name: &str) -> CoreType {
     if matches!(
         name,
-        "discard_promise" | "cancel_operation" | "timeout" | "all_settled"
+        "discard_promise" | "cancel_operation" | "timeout" | "all_settled" | "map_concurrent"
     ) {
         return nominal(&format!("${name}"));
     }
@@ -258,6 +262,34 @@ pub fn scheduler_signature(name: &str) -> CoreType {
         },
         name != "diagnostic",
     )
+}
+
+/// Both checker and lowering must agree on whether validation can fail.
+pub fn constant_limit(limit: &crate::ast::Expr) -> Option<i128> {
+    super::arithmetic::extract_integer_constant(limit)
+}
+
+/// Project a unary async callback into the cold group signature. The
+/// mapper itself can only fail at admission; member failures stay inside.
+pub fn mapped(callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType> {
+    let CoreType::Function { return_types, .. } = callback else {
+        return None;
+    };
+    if !is_async_callable(callback) {
+        return None;
+    }
+    let mut jobs = return_types.clone();
+    construct(&mut jobs);
+    let group = batch(&jobs)?;
+    if constant_limit(limit).is_some() {
+        return Some(group);
+    }
+    let (fields, _) = outcome(&group)?;
+    Some(promise(
+        fields.first()?.clone(),
+        vec![nominal("InvalidConcurrencyLimitError")],
+        false,
+    ))
 }
 
 /// A homogeneous batch has one ordered success shape, but each member may

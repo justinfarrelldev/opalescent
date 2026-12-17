@@ -1,0 +1,34 @@
+import map_concurrent as concurrent, yield_now, print_async, discard_promise from standard.async
+import string_to_int64 from standard
+import type StdoutWriteErrors from standard.errors
+
+let parse = async f(text: string): string errors ParseError =>
+    await yield_now()
+    let n = propagate string_to_int64(text)
+    return 'value {n}'
+
+let run = async f(inputs: string[], limit: int32): void errors InvalidConcurrencyLimitError, StdoutWriteErrors =>
+    let values = propagate await concurrent(inputs, limit, parse)
+    for outcome in values:
+        guard outcome into text else _err =>
+            propagate await print_async('failed')
+            continue
+        propagate await print_async(text)
+    return void
+
+##
+  Description: Map strings through a bounded group and handle validation separately.
+##
+entry main = async f(): void errors InvalidConcurrencyLimitError, StdoutWriteErrors =>
+    let inputs = ['{1}', 'oops', '{3}']
+    discard_promise(concurrent(inputs, 1, parse))
+    let results = await concurrent(inputs, 2, parse)
+    for result in results:
+        guard result into text else _err =>
+            continue
+        propagate await print_async(text)
+    propagate await run(inputs, 2)
+    guard await run(inputs, 0) else err =>
+        propagate await print_async('{err}')
+        return void
+    return void

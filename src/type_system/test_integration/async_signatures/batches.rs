@@ -36,6 +36,34 @@ fn batch_rejects_multiple_success_fields_before_observation() {
     assert!(check(source).unwrap_err().contains("one success"));
 }
 
+#[test]
+fn mapper_checks_admission_and_deferred_validation() {
+    let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
+    accepted(source);
+    for (replacement, diagnostic) in [
+        ("inputs, 0, parse", "positive int32"),
+        ("inputs, -1, parse", "positive int32"),
+        ("inputs, 2147483648, parse", "positive int32"),
+        ("inputs, 1, string_to_int64", "async function"),
+        ("inputs, 1, yield_now", "async function"),
+        ("inputs, 1, start independent parse('1')", "async function"),
+        ("[1,2], 2, parse", "async function"),
+    ] {
+        let err =
+            check(&source.replace("inputs, 1, parse", replacement)).expect_err("invalid mapper");
+        assert!(err.contains(diagnostic), "{replacement}: {err}");
+    }
+    let unchecked = source.replace(
+        "propagate await concurrent(inputs, limit",
+        "await concurrent(inputs, limit",
+    );
+    assert!(
+        check(&unchecked)
+            .unwrap_err()
+            .contains("InvalidConcurrencyLimitError")
+    );
+}
+
 fn iteration(body: &str) -> String {
     format!(
         "import all_settled, sleep_ms from standard.async\n\nentry main = async f(): void =>\n    let results = await all_settled([sleep_ms(5)])\n    for item in results:\n        {body}\n    return void\n"

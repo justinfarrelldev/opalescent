@@ -352,7 +352,11 @@ impl TypeChecker {
 
     /// Structural function values have only owned parameter slots. A direct
     /// declaration keeps its borrow metadata, but an alias would erase it.
-    fn validate_callback_value(&self, expr: &Expr, ty: &CoreType) -> Result<(), TypeError> {
+    pub(super) fn validate_callback_value(
+        &self,
+        expr: &Expr,
+        ty: &CoreType,
+    ) -> Result<(), TypeError> {
         if let CoreType::Function { ref parameters, .. } = *ty {
             if (0..parameters.len()).any(|index| {
                 self.expected_borrow_kind_for_call(expr, index)

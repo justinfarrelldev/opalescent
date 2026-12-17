@@ -49,6 +49,9 @@ impl TypeChecker {
         let Some((name, kind)) = self.consumer(callee) else {
             return Ok(None);
         };
+        if kind == Consumer::Map {
+            return self.check_mapper(&name, generics, args, span).map(Some);
+        }
         if kind == Consumer::Batch {
             let [ref literal] = *args else {
                 return Err(invalid(span, "expected one batch literal"));
@@ -117,6 +120,69 @@ impl TypeChecker {
             ));
         }
         Ok(Some(CoreType::Unit))
+    }
+
+    /// Inputs and callback are captured now. Only the positive-limit proof
+    /// changes the result ABI; a dynamic limit is checked after admission.
+    fn check_mapper(
+        &mut self,
+        name: &str,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let [ref source, ref limit, ref mapper] = *args else {
+            return Err(invalid(
+                span,
+                "expected map_concurrent(inputs, limit, async_function)",
+            ));
+        };
+        let CoreType::Array(element) =
+            self.consume_argument(name, generics, core::slice::from_ref(source), span)?
+        else {
+            return Err(invalid(
+                source.span(),
+                "map_concurrent requires an input array",
+            ));
+        };
+        let mut inputs = super::output_effects::CallInputs::default();
+        self.snapshot_input(&mut inputs, 0, source);
+        let limit_type = self.type_check_expr(limit)?;
+        let valid = async_types::constant_limit(limit).map_or(limit_type == CoreType::Int32, |n| {
+            n > 0
+                && i32::try_from(n).is_ok()
+                && matches!(limit_type, CoreType::Int32 | CoreType::Int64)
+        });
+        if !valid {
+            return Err(invalid(
+                limit.span(),
+                "map_concurrent requires a positive int32 limit",
+            ));
+        }
+        let callback = self.type_check_expr(mapper)?;
+        self.validate_callback_value(mapper, &callback)?;
+        if !matches!(callback, CoreType::Function { ref parameters, .. } if parameters.as_slice() == core::slice::from_ref(element.as_ref()))
+            || !async_types::is_async_callable(&callback)
+        {
+            return Err(invalid(
+                mapper.span(),
+                "map_concurrent requires a unary async function matching the input elements",
+            ));
+        }
+        if super::using_cleanup::produces_resource(&async_types::root_signature(callback.clone())) {
+            return Err(invalid(
+                mapper.span(),
+                "resource acquisition requires a scoped close, not a batch",
+            ));
+        }
+        self.record_output_call(mapper, &[])?;
+        self.finish_output_call(mapper, &[], inputs);
+        async_types::mapped(&callback, limit).ok_or_else(|| {
+            invalid(
+                mapper.span(),
+                "map_concurrent requires one success value or void",
+            )
+        })
     }
 
     /// A cooperative stop has no payload. Only still-independent failures
