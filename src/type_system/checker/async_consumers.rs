@@ -49,6 +49,35 @@ impl TypeChecker {
         let Some((name, kind)) = self.consumer(callee) else {
             return Ok(None);
         };
+        if kind == Consumer::Batch {
+            let [ref literal] = *args else {
+                return Err(invalid(span, "expected one batch literal"));
+            };
+            let Expr::Array { ref elements, .. } = *literal else {
+                return Err(invalid(span, "all_settled requires a batch literal"));
+            };
+            if generics.is_some() {
+                return Err(invalid(span, "all_settled infers its member type"));
+            }
+            if let Some(binding) = self.symbol_table_mut().lookup_mut(&name) {
+                binding.read_count = binding.read_count.saturating_add(1);
+            }
+            let members = elements
+                .iter()
+                .map(|item| self.type_check_expr(item))
+                .collect::<Result<Vec<_>, _>>()?;
+            let operation = async_types::batch(&members).ok_or_else(|| {
+                invalid(
+                    span,
+                    "batch members must be cold promises with the same success types",
+                )
+            })?;
+            self.context
+                .operations
+                .batch_literals
+                .insert(literal.node_id().0);
+            return Ok(Some(operation));
+        }
         if kind == Consumer::Timeout {
             let [ref operation, ref duration] = *args else {
                 return Err(invalid(span, "expected timeout(operation, milliseconds)"));

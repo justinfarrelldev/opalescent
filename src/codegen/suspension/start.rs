@@ -50,6 +50,57 @@ fn visitor<'ctx>(
     Ok(drop.as_global_value().as_pointer_value())
 }
 
+/// A single provisional cold owner protects every completed member while
+/// later arguments evaluate. A push cannot suspend or fail recoverably.
+pub(in crate::codegen) fn batch<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    args: &[Expr],
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let [Expr::Array { ref elements, .. }] = *args else {
+        return Err(CodegenError::new("expected batch literal"));
+    };
+    let members = elements
+        .iter()
+        .map(|item| inference::infer_core_type_from_expr(cg, env, item))
+        .collect::<Vec<_>>();
+    let ty = async_types::batch(&members)
+        .ok_or_else(|| CodegenError::new("invalid cold member signature"))?;
+    let ctx = cg.context;
+    let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
+    let make = declare(
+        &cg.module,
+        "opal_async_all_settled",
+        ptr.fn_type(&[ctx.i64_type().into()], false),
+    );
+    let length = u64::try_from(elements.len()).map_err(|error| {
+        CodegenError::new(format!("batch length exceeds runtime capacity: {error}"))
+    })?;
+    let count = ctx.i64_type().const_int(length, false);
+    let group = cg
+        .builder
+        .build_call(make, &[count.into()], "batch")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing batch handle"))?;
+    env.enter_operand_scope();
+    crate::codegen::binding_store::hold_managed_initializer(cg, env, &ty, group, false)?;
+    for (item, member) in elements.iter().zip(&members) {
+        let (success, errors) = async_types::outcome(member)
+            .ok_or_else(|| CodegenError::new("missing batch member outcome"))?;
+        let dispose = visitor(cg, success, errors)?;
+        let child = expressions::codegen_expression(cg, env, item, Some(member))?;
+        let signature = ctx
+            .void_type()
+            .fn_type(&[ptr.into(), ptr.into(), dispose.get_type().into()], false);
+        let push = declare(&cg.module, "opal_async_batch_push", signature);
+        cg.builder
+            .build_call(push, &[group.into(), child.into(), dispose.into()], "")?;
+    }
+    env.finish_construction(cg)?;
+    Ok(group)
+}
+
 /// Construct an unarmed deadline. Keep the transferred child in a real
 /// provisional owner while evaluating the duration, which can itself wait
 /// or propagate. Its packet visitor remains pinned until observation.

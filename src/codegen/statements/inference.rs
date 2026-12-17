@@ -353,9 +353,18 @@ pub(super) fn producer_types<'ctx>(
             ..
         } => {
             let callee = callee.direct_callee();
-            if crate::codegen::suspension::consumer(env, callee)
-                == Some(crate::type_system::async_types::Consumer::Timeout)
-            {
+            let consumer = crate::codegen::suspension::consumer(env, callee);
+            if consumer == Some(crate::type_system::async_types::Consumer::Batch) {
+                let [Expr::Array { elements, .. }] = args.as_slice() else {
+                    return None;
+                };
+                let members = elements
+                    .iter()
+                    .map(|item| infer_core_type_from_expr(cg, env, item))
+                    .collect::<Vec<_>>();
+                return Some(vec![crate::type_system::async_types::batch(&members)?]);
+            }
+            if consumer == Some(crate::type_system::async_types::Consumer::Timeout) {
                 let ty = infer_core_type_from_expr(cg, env, args.first()?);
                 return Some(vec![crate::type_system::async_types::deadline(ty)?]);
             }

@@ -26,6 +26,8 @@ pub(super) struct Facts {
     pub(super) break_seen: bool,
     /// Exact callee and observation mode of the active using acquisition.
     pub(super) acquisition: Option<super::using_cleanup::Acquisition>,
+    /// Array syntax consumed by a batch, never lowered to a copyable array.
+    pub(super) batch_literals: BTreeSet<usize>,
     /// Promises transferred by the caller before the body begins.
     parameters: Slots,
     /// Eventual labels for local promises and callable aliases, by binding
@@ -561,8 +563,9 @@ impl Flow<'_> {
             } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
             Expr::Loop { body, .. } => self.loop_body(body)?,
             Expr::Array { elements, .. } => {
+                let batch = self.facts.batch_literals.contains(&expr.node_id().0);
                 for item in elements {
-                    self.expression(item, false)?;
+                    self.expression(item, batch)?;
                 }
             }
             Expr::Index { object, index, .. }

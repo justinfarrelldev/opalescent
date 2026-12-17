@@ -1,0 +1,21 @@
+import all_settled as collect, discard_promise, yield_now from standard.async
+import exit_process from process
+
+let forbidden = async f(text: string): string =>
+    exit_process(9)
+    return text
+
+let argument = async f(): string =>
+    await yield_now()
+    await yield_now()
+    return 'next {2}'
+
+##
+  Description: Discard the batch without polling any of the captured operations.
+##
+entry main = async f(): void =>
+    let first = forbidden('first {1}')
+    let group = collect([first, forbidden(await argument())])
+    discard_promise(group)
+    discard_promise(collect([]))
+    return void

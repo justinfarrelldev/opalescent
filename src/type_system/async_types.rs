@@ -23,6 +23,7 @@ const STARTED: &str = "$started";
 pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
     "discard_promise",
+    "all_settled",
     "cancel_operation",
     "timeout",
     "sleep_ms",
@@ -112,6 +113,8 @@ pub fn specialize_print(actual: &CoreType, expected: &CoreType) -> bool {
 /// Context-sensitive consumers cannot be passed as reusable functions.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Consumer {
+    /// Transfer the members of a consuming batch literal.
+    Batch,
     /// Release an unstarted frame synchronously.
     Discard,
     /// Request stop and join at the enclosing await.
@@ -150,6 +153,7 @@ impl Consumer {
             "$discard_promise" => Some(Self::Discard),
             "$cancel_operation" => Some(Self::Cancel),
             "$timeout" => Some(Self::Timeout),
+            "$all_settled" => Some(Self::Batch),
             _ => None,
         }
     }
@@ -157,7 +161,10 @@ impl Consumer {
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
-    if matches!(name, "discard_promise" | "cancel_operation" | "timeout") {
+    if matches!(
+        name,
+        "discard_promise" | "cancel_operation" | "timeout" | "all_settled"
+    ) {
         return nominal(&format!("${name}"));
     }
     let write = || vec![nominal("WriteFailureError"), nominal("SinkClosedError")];
@@ -195,6 +202,30 @@ pub fn scheduler_signature(name: &str) -> CoreType {
         },
         name != "diagnostic",
     )
+}
+
+/// A homogeneous batch has one ordered success shape, but each member may
+/// carry a different error set. Only the element guard observes that union.
+pub fn batch(members: &[CoreType]) -> Option<CoreType> {
+    let mut success = None;
+    let mut errors = Vec::new();
+    for member in members {
+        let (fields, leaves) = outcome(member)?;
+        if is_started(member) || *success.get_or_insert(fields) != fields {
+            return None;
+        }
+        errors.extend_from_slice(leaves);
+    }
+    let collection = CoreType::Generic {
+        name: "$settled_collection".to_owned(),
+        type_args: vec![CoreType::Function {
+            generic_params: Vec::new(),
+            parameters: Vec::new(),
+            return_types: success.unwrap_or(&[CoreType::Unit]).to_vec(),
+            error_types: canonical_errors(errors),
+        }],
+    };
+    Some(promise(collection, Vec::new(), false))
 }
 
 /// The source annotation describes an already constructed handle.
