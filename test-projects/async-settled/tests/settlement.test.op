@@ -15,7 +15,52 @@ let interrupted = async f(stop: boolean): void errors ParseError, InvalidDuratio
         let _n = propagate string_to_int64('primary')
     return void
 
+let before_guard = async f(): void errors ParseError =>
+    let results = await all_settled([parse('alpha'), parse('beta')])
+    for item in results:
+        defer propagate await parse('cleanup')
+        let _n = propagate string_to_int64('primary')
+        guard item into _value else err =>
+            continue
+    return void
+
+let unobserved = async f(): void errors ParseError, InvalidDurationError =>
+    let pending = start all_settled([parse('alpha'), parse('beta')])
+    propagate await sleep_ms(10)
+    let _n = propagate string_to_int64('primary')
+    let results = await pending
+    for item in results:
+        guard item into _value else err =>
+            continue
+    return void
+
 scenario checked outcomes:
+    it should drain checked outcomes inside completed unawaited handles:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await unobserved() else err =>
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let second = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{second}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should drain the current item and unread suffix before lexical cleanup:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await before_guard() else err =>
+                expect error_suppressed_length(err) to be 3
+                let first = propagate error_suppressed_at(err, 0)
+                let second = propagate error_suppressed_at(err, 1)
+                let last = propagate error_suppressed_at(err, 2)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{second}' to be 'invalid digit \'b\' in input'
+                expect '{last}' to be 'invalid digit \'c\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should handle empty and mixed void batches:
         async f(): void =>
             let empty = await all_settled([])

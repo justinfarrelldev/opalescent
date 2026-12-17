@@ -42,8 +42,8 @@ pub struct OwnershipFrame<'context> {
     pub(super) pending_cleanup: Option<inkwell::values::PointerValue<'context>>,
     /// Cold operands committed to cleanup, not abandoned body work.
     cleanup_inputs: Vec<inkwell::values::PointerValue<'context>>,
-    /// Already retired before joining. Keep lexical positions for action order.
-    retired_cold: Vec<inkwell::values::PointerValue<'context>>,
+    /// Already retired before lexical actions. Preserve registration positions.
+    retired_early: Vec<inkwell::values::PointerValue<'context>>,
     /// Synthetic frames protect temporaries but never introduce lexical names.
     operand_frame: bool,
     /// Initial jump into a repeated expression, before its first evaluation.
@@ -523,9 +523,19 @@ impl<'context> CodegenEnv<'context> {
             })
             .collect();
         if terminal {
-            self.retire_abandoned_cold(codegen_context, &transferred_slots)?;
-            if self.has_started_bindings() {
-                super::suspension::start::drain(codegen_context, primary_cleanup_error)?;
+            use crate::type_system::async_types::{is_started, outcome, settlement};
+            self.retire_unobserved(codegen_context, &transferred_slots, |ty| {
+                outcome(ty).is_some() && !is_started(ty)
+            })?;
+            let joined = self.has_started_bindings();
+            if joined {
+                super::suspension::start::drain(codegen_context)?;
+            }
+            let drained = self.retire_unobserved(codegen_context, &transferred_slots, |ty| {
+                settlement(ty).is_some()
+            })?;
+            if joined || drained {
+                super::suspension::start::commit_notes(codegen_context, primary_cleanup_error)?;
             }
         }
         while self.scope_stack.len() > target_depth {

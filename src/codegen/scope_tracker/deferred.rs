@@ -366,16 +366,17 @@ impl<'ctx> CodegenEnv<'ctx> {
         Ok(())
     }
 
-    /// Retire body work before any join can suspend or a cleanup can
-    /// observe a weak alias. Match shadowed owners by storage, not spelling.
-    pub(super) fn retire_abandoned_cold(
+    /// Drain selected linear slots before lexical actions. Reverse traversal
+    /// retires the current iteration's detached packet before its unread tail.
+    /// Match shadowed owners by storage, not spelling.
+    pub(super) fn retire_unobserved(
         &mut self,
         cg: &CodegenContext<'ctx>,
         transfers: &[(&String, inkwell::values::PointerValue<'ctx>)],
-    ) -> Result<(), CodegenError> {
-        use crate::type_system::async_types::{is_started, outcome};
+        selected: impl Fn(&CoreType) -> bool,
+    ) -> Result<bool, CodegenError> {
         use inkwell::values::AsValueRef;
-        let mut cold = self
+        let mut owners = self
             .variables
             .values()
             .chain(
@@ -383,27 +384,27 @@ impl<'ctx> CodegenEnv<'ctx> {
                     .iter()
                     .flat_map(|frame| frame.shadows.values().map(|saved| &saved.binding)),
             )
-            .filter(|binding| {
-                outcome(&binding.core_type).is_some() && !is_started(&binding.core_type)
-            })
+            .filter(|binding| selected(&binding.core_type))
             .filter(|binding| !transfers.iter().any(|&(_, slot)| slot == binding.alloca))
             .map(|binding| (binding.alloca.as_value_ref(), binding.clone()))
             .collect::<super::BTreeMap<_, _>>();
-        if cold.is_empty() {
-            return Ok(());
+        if owners.is_empty() {
+            return Ok(false);
         }
+        let mut retired = false;
         for frame in self.scope_stack.iter_mut().rev() {
             for slot in frame.bindings.iter().rev().filter_map(|entry| entry.1) {
-                if frame.cleanup_inputs.contains(&slot) || frame.retired_cold.contains(&slot) {
+                if frame.cleanup_inputs.contains(&slot) || frame.retired_early.contains(&slot) {
                     continue;
                 }
-                if let Some(binding) = cold.remove(&slot.as_value_ref()) {
+                if let Some(binding) = owners.remove(&slot.as_value_ref()) {
                     crate::codegen::binding_store::retire_binding(cg, &binding)?;
-                    frame.retired_cold.push(slot);
+                    frame.retired_early.push(slot);
+                    retired = true;
                 }
             }
         }
-        Ok(())
+        Ok(retired)
     }
 
     /// Actions and using owners share lexical order. Keep the unexecuted
@@ -454,7 +455,7 @@ impl<'ctx> CodegenEnv<'ctx> {
                     "missing or replaced cleanup slot: {name}"
                 )));
             }
-            if expected.is_some_and(|slot| frame.retired_cold.contains(&slot)) {
+            if expected.is_some_and(|slot| frame.retired_early.contains(&slot)) {
                 self.variables.remove(&name);
                 continue;
             }
