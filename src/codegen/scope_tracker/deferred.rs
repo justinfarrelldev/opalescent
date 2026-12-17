@@ -426,13 +426,16 @@ impl<'ctx> CodegenEnv<'ctx> {
                     .pop()
                     .ok_or_else(|| CodegenError::new("missing deferred action"))?;
                 self.scope_stack.push(frame);
-                let shielded = suspension::can_unwind(current_function(cg)?);
+                let function = current_function(cg)?;
+                let shielded = suspension::can_unwind(function);
                 if shielded {
                     suspension::shield(cg, true)?;
                 }
-                let previous = core::mem::replace(&mut self.shielded_cleanup, shielded);
-                let result = invoke_cleanup(cg, self, &action, error);
-                self.shielded_cleanup = previous;
+                let previous = self.cleanup;
+                let result = crate::codegen::native_abort::invoke_action(cg, self, |env| {
+                    invoke_cleanup(cg, env, &action, error)
+                });
+                self.cleanup = previous;
                 result?;
                 if shielded {
                     suspension::shield(cg, false)?;

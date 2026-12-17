@@ -57,7 +57,7 @@ pub(in crate::codegen) fn after_helper<'ctx>(
 ) -> Result<(), CodegenError> {
     // A shield masks every helper stop, including an inherited pending
     // unwind. Forking here would recursively duplicate the remaining actions.
-    if env.shielded_cleanup {
+    if env.cleanup.shielded() {
         return Ok(());
     }
     let function = current_function(cg)?;

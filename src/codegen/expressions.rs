@@ -127,8 +127,8 @@ pub struct CodegenEnv<'context> {
     /// Register every owned lexical variable (including guards and destructures)
     /// via `register_scope_binding`. Globals, function symbols and borrows are exempt.
     pub scope_stack: Vec<crate::codegen::scope_tracker::OwnershipFrame<'context>>,
-    /// Only true while emitting the invocation of a shielded cleanup.
-    pub shielded_cleanup: bool,
+    /// Lexical cleanup control state, local to this generated function.
+    pub cleanup: super::native_abort::CleanupContext<'context>,
     pub using_cleanup_obligations: Vec<UsingCleanupObligation<'context>>,
     pub loop_stack: Vec<LoopContext<'context>>,
     pub current_function_return_types: Vec<Vec<CoreType>>,
@@ -165,7 +165,7 @@ impl<'context> CodegenEnv<'context> {
             variable_field_aliases: BTreeMap::new(),
             emitted_specializations: BTreeMap::new(),
             scope_stack: Vec::new(),
-            shielded_cleanup: false,
+            cleanup: super::native_abort::CleanupContext::new(),
             using_cleanup_obligations: Vec::new(),
             loop_stack: Vec::new(),
             current_function_return_types: Vec::new(),

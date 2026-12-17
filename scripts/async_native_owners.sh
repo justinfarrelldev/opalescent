@@ -72,6 +72,9 @@ run unhandled-cleanup 1 "invalid digit 'c' in input"
 check_cleanup_order application_error
 run abort-cleanup 1 "actual='original', expected string='deliberate failure'"
 check_cleanup_order aborted
+awk '/actual=.original./{order=order "a"} /actual=.secondary 42./{order=order "b"}
+    /invalid digit .c. in input/{order=order "c"} /invalid digit .l. in input/{order=order "l"}
+    END{exit order != "abcl"}' "$tmp/log"
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
 awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 10}' "$tmp/log"
 awk '/4 passed, 0 flaky, 11 failed/{ok=1} END{exit !ok}' "$tmp/log"

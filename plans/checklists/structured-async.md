@@ -179,7 +179,10 @@
 - [x] Preserve managed break destination types across `using` and failed close (14130f48).
 - [x] Trace generic acquisition callbacks and instantiate dependent generic bounds per call (dc474069).
 - [x] Distinguish guard identities from tagged payloads in aliases, refinements and native matchers; release accessor shares (5bc9dd40).
-- [ ] Bound native code generation for repeated checked cleanup without losing assertion precedence.
+- [x] Bound native code generation for repeated checked cleanup without losing assertion precedence.
+- [ ] Infer managed awaited break destinations using loop-local bindings; verify transfer and release per edge (04967b20).
+- [ ] Rename imported bound variables simultaneously and recognize acquisition callbacks under all standard import paths (a059d5bd).
+- [ ] Reject identity-to-tagged argument and payload access mismatches; retire accessor-owned matcher operands (5ba0c729).
 - [x] Review 572c3f28 at 64c55b51: c437ca85 repeated writeback expansion; a4af86e3 template intrinsic shadowing, guard array disposal and explicit propagated type arguments. All three BLOCK.
 - [x] d1279c04 mixed staging: red LLVM stored a raw close error into the pending owner. Share `record_cleanup` between checked defer and using, ensuring static errors become private before appending siblings. Verified pending and terminal IR, mixed static and heap failure teardown, 24 cleanup tests, worker audits and using/defer-failure sanitizers.
 - [x] Direct acquisition checking: red accepted unprotected cancellation source and discarded acquisition callback. Authorize the exact immediate or propagated awaited callee only. Positive controls and six acquisition rejections, 560 type-system tests (four ignored) and diagnostic gate passed. Helper reachability, manual pairs and runtime late acquisition disposal remain separate.

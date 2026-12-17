@@ -6,8 +6,14 @@ let close = async f(text: string): void errors ParseError =>
     let _n = propagate string_to_int64(text)
     return void
 
+let check_close = async f(text: string): void =>
+    await yield_now()
+    expect text to be 'cleanup assertion'
+    return void
+
 let work = async f(): void errors ParseError =>
     defer propagate await close('last')
+    defer await check_close('secondary {42}')
     defer propagate await close('cleanup')
     expect 'original' to be 'deliberate failure'
     return void

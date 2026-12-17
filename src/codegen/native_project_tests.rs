@@ -30,6 +30,32 @@ fn checked_source_abort_runs_fresh_after_hook_and_declared_cleanup_boundaries() 
     compile_and_execute(&project, 1, 4, true);
 }
 
+#[test]
+fn native_checked_cleanup_shares_the_remaining_abort_path() {
+    let directory = tempfile::tempdir().expect("fixture");
+    let root = directory.path();
+    let file = root.join("tests/cleanup.test.op");
+    std::fs::create_dir_all(root.join("src")).expect("sources");
+    std::fs::create_dir_all(root.join("tests")).expect("tests");
+    std::fs::write(
+        root.join("opal.toml"),
+        "name = \"cleanup\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("manifest");
+    let actions = "            defer propagate await close()\n".repeat(6);
+    std::fs::write(&file, format!("let close = async f(): void errors ParseError =>\n    return void\n\nscenario cleanup:\n    it should drain the entire prefix:\n        async f(): void errors ParseError =>\n{actions}            return void\n")).expect("fixture");
+    let project = NativeTestProject::load(root, &[file]).expect("source");
+    let checked = check_project(&project).expect("checked");
+    let llvm = Context::create();
+    let cg = CodegenContext::new(&llvm, "cleanup");
+    super::native_project::emit_checked_project(&cg, &project, &checked).expect("compiled");
+    cg.module.verify().expect("well formed cleanup edges");
+    let ir = cg.module.print_to_string().to_string();
+    let calls = ir.matches("call void @opal_async_shield_enter").count();
+    // Six normal actions plus at most 5+4+3+2+1 on first assertion edges.
+    assert!((6..=21).contains(&calls), "{calls} cleanup invocations");
+}
+
 /// Compile one checked artifact, then run each descriptor in its own process.
 fn compile_and_execute(
     project: &NativeTestProject,
