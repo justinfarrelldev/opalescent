@@ -180,6 +180,28 @@ pub(in crate::codegen) fn commit_cleanup<'ctx>(
     Ok(())
 }
 
+/// A close adapter uses a nullable pointer rather than a tagged outcome.
+/// Never send its success sentinel to the cancellation reporter.
+pub(in crate::codegen) fn record_close<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    primary: Option<PointerValue<'ctx>>,
+    error: PointerValue<'ctx>,
+) -> Result<(), CodegenError> {
+    let function = current_function(cg)?;
+    let failed = cg
+        .context
+        .append_basic_block(function, "using.close.failed");
+    let done = cg.context.append_basic_block(function, "using.close.done");
+    let ok = cg.builder.build_is_null(error, "using.close.ok")?;
+    cg.builder.build_conditional_branch(ok, done, failed)?;
+    cg.builder.position_at_end(failed);
+    record_cleanup(cg, env, primary, error)?;
+    cg.builder.build_unconditional_branch(done)?;
+    cg.builder.position_at_end(done);
+    Ok(())
+}
+
 /// A checked cleanup transfers the error share into the lexical accumulator.
 /// Packetless cancellation instead reports a private copy on the owning task.
 pub(in crate::codegen) fn record_cleanup<'ctx>(

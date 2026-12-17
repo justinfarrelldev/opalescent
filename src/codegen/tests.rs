@@ -5603,6 +5603,66 @@ fn using_cleanup_guard_expression_close_uses_success_flag_for_lexical_cleanup() 
 }
 
 #[test]
+fn using_alone_selects_checked_exits_by_registered_storage() {
+    let context = Context::create();
+    let cg = CodegenContext::new(&context, "using_only");
+    let _function = create_codegen_function(&cg, "using_only_fn");
+    let mut env = CodegenEnv::new(false);
+    let _outer = env.enter_scope();
+    seed_using_cleanup_resource(
+        &context,
+        &cg,
+        &mut env,
+        "session",
+        "close",
+        &["CloseError"],
+        None,
+    );
+    let _inner = env.enter_scope();
+    env.prepare_binding_shadow("session");
+    seed_using_cleanup_resource(&context, &cg, &mut env, "session", "drop", &[], None);
+    assert!(!env.has_checked_cleanup(1));
+    assert!(env.has_checked_cleanup(0));
+    env.discard_scope();
+    assert!(env.has_checked_cleanup(0));
+    env.consume_using_cleanup_obligation("session");
+    assert!(!env.has_checked_cleanup(0));
+}
+
+#[test]
+fn using_alone_stages_fallthrough_and_reports_cancellation_failures() {
+    let context = Context::create();
+    let cg = CodegenContext::new(&context, "using_exit");
+    let _function = create_codegen_function(&cg, "using_exit_fn");
+    let mut env = CodegenEnv::new(false);
+    let _outer = env.enter_scope();
+    let _inner = env.enter_scope();
+    seed_using_cleanup_resource(
+        &context,
+        &cg,
+        &mut env,
+        "session",
+        "close",
+        &["CloseError"],
+        None,
+    );
+    crate::codegen::scope_tracker::cleanup_return_scopes_preserving_codegen_env(&cg, &mut env, &[])
+        .expect("cancel");
+    env.cleanup_scopes_to_depth(&cg, 1, &[])
+        .expect("fallthrough");
+    cg.builder.build_return(None).expect("end");
+    cg.module.verify().expect("valid cleanup edges");
+    let ir = cg.module.print_to_string().to_string();
+    assert!(ir.contains("call void @opal_error_stage_cleanup"), "{ir}");
+    assert!(ir.contains("call void @opal_error_commit_cleanup"), "{ir}");
+    assert!(
+        ir.contains("call void @opal_async_suppress_cleanup"),
+        "{ir}"
+    );
+    assert!(ir.contains("using.close.failed"), "{ir}");
+}
+
+#[test]
 fn using_failure_before_defer_enters_the_pending_accumulator() {
     let context = Context::create();
     let cg = CodegenContext::new(&context, "pending_using");

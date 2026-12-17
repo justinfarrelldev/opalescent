@@ -6,14 +6,40 @@ use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValueEnum, PointerValue};
 
 impl<'ctx> CodegenEnv<'ctx> {
+    /// A shadow hides the name, but not the close obligation on its storage.
+    pub(super) fn has_checked_close(&self, depth: usize) -> bool {
+        let exiting = |name: &str, slot| {
+            self.scope_stack
+                .iter()
+                .skip(depth)
+                .any(|frame| frame.owns(name, slot))
+        };
+        let active = |close: &crate::codegen::expressions::UsingCleanupObligation<'_>| {
+            !close.consumed && !close.cleanup_errors.is_empty()
+        };
+        self.using_cleanup_obligations.iter().any(|close| {
+            active(close)
+                && self
+                    .variables
+                    .get(&close.binding_name)
+                    .is_some_and(|binding| exiting(&close.binding_name, binding.alloca))
+        }) || self.scope_stack.iter().skip(depth).any(|frame| {
+            frame.shadows.iter().any(|(name, saved)| {
+                saved.using_cleanup.as_ref().is_some_and(active)
+                    && exiting(name, saved.binding.alloca)
+            })
+        })
+    }
+
     /// Check the remaining action list, not already consumed registrations.
     pub(in crate::codegen) fn has_checked_cleanup(&self, depth: usize) -> bool {
-        self.scope_stack.iter().skip(depth).any(|frame| {
-            frame
-                .deferred
-                .iter()
-                .any(|entry| matches!(entry.1, Expr::Propagate { .. }))
-        })
+        self.has_checked_close(depth)
+            || self.scope_stack.iter().skip(depth).any(|frame| {
+                frame
+                    .deferred
+                    .iter()
+                    .any(|entry| matches!(entry.1, Expr::Propagate { .. }))
+            })
     }
 
     /// Keep an initialized, nullable error slot live through every wait. An

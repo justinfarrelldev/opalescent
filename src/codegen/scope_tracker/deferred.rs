@@ -115,12 +115,13 @@ fn invoke_cleanup<'ctx>(
 }
 
 impl<'ctx> CodegenEnv<'ctx> {
-    /// Does the exiting prefix invoke any user cleanup?
-    pub(in crate::codegen) fn has_deferred_since(&self, depth: usize) -> bool {
+    /// Can an action suspend, assert, or displace a staged success?
+    pub(in crate::codegen) fn needs_staged_exit(&self, depth: usize) -> bool {
         self.scope_stack
             .iter()
             .skip(depth)
             .any(|frame| !frame.deferred.is_empty())
+            || self.has_checked_close(depth)
     }
 
     /// Keep evaluated results outside the exiting scopes. Only the normal
@@ -132,7 +133,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         types: &[CoreType],
         transfers: &[String],
     ) -> Result<(), CodegenError> {
-        if !self.has_deferred_since(0) {
+        if !self.needs_staged_exit(0) {
             return super::cleanup_return_scopes_preserving_codegen_env(cg, self, transfers);
         }
         self.enter_operand_scope();
@@ -176,7 +177,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         transfers: &[String],
         drain: impl FnOnce(&CodegenContext<'ctx>, &mut Self, &[String]) -> Result<R, CodegenError>,
     ) -> Result<R, CodegenError> {
-        if !self.has_deferred_since(0) {
+        if !self.needs_staged_exit(0) {
             return drain(cg, self, transfers);
         }
         self.enter_operand_scope();

@@ -468,7 +468,7 @@ fn codegen_break_statement<'context>(
         loop_context.break_slots.as_slice(),
         loop_context.break_labels.as_slice(),
     )?;
-    if !staged.is_empty() && env.has_deferred_since(loop_context.scope_depth) {
+    if !staged.is_empty() && env.needs_staged_exit(loop_context.scope_depth) {
         env.cleanup_staged_break(codegen_context, loop_context.scope_depth, staged)?;
     } else {
         cleanup_scopes_to_depth_preserving_codegen_env(

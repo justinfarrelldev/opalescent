@@ -375,14 +375,12 @@ impl<'context> CodegenEnv<'context> {
                     ))
                 })?
                 .into_pointer_value();
-            if primary_cleanup_error.is_some() {
-                super::suspension::completed::record_cleanup(
-                    codegen_context,
-                    self,
-                    primary_cleanup_error,
-                    cleanup_error,
-                )?;
-            }
+            super::suspension::completed::record_close(
+                codegen_context,
+                self,
+                primary_cleanup_error,
+                cleanup_error,
+            )?;
         }
         if let Some(merge_block) = cleanup_merge {
             codegen_context
@@ -472,7 +470,7 @@ impl<'context> CodegenEnv<'context> {
     ) -> Result<(), CodegenError> {
         // A nonterminal cleanup may have suspended with a pending stop.
         // Retire the entire exiting prefix before polling the remaining one.
-        let resume = target_depth != 0 && self.has_deferred_since(target_depth);
+        let resume = target_depth != 0 && self.needs_staged_exit(target_depth);
         if target_depth != 0 && self.has_checked_cleanup(target_depth) {
             self.checked_success(codegen_context, target_depth, transferred_names, None)?;
         } else {

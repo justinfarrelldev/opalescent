@@ -29,8 +29,14 @@ fn native_abort_runs_declared_lexical_cleanup_and_retains_primary_failure() {
 static int cleanup_count, released_after_copy;
 static char cleanup_error[] = "CleanupError";
 void opal_string_release(char *value) {
-    if (value == cleanup_error && opal_test_failure_count() == 2) ++released_after_copy;
+    if (value == cleanup_error && opal_test_failure_count() == 3) ++released_after_copy;
     value[0] = '!';
+}
+void opal_runtime_error(const char *message) { (void)message; __builtin_trap(); }
+void opal_error_visit_cleanup_notes(uint64_t origin, const char *primary,
+    void (*record)(uint64_t, const char *)) {
+    if (primary != cleanup_error || primary[0] != 'C') __builtin_trap();
+    record(origin, "LaterCloseError");
 }
 void opal_error_record_cleanup(char **slot, char *failure) {
     if (*slot || failure != cleanup_error) __builtin_trap();
@@ -46,9 +52,11 @@ int main(void) {
     if (!opal_test_attempt_begin("lexical cleanup", 1)) return 1;
     opal_test_set_phase(OPAL_TEST_PHASE_BODY);
     if (run_fixture()) return 2;
-    if (cleanup_count != 1 || opal_test_failure_count() != 2) return 3;
+    if (cleanup_count != 1 || opal_test_failure_count() != 3) return 3;
     const OpalTestFailure *first = opal_test_failure_at(0);
     const OpalTestFailure *second = opal_test_failure_at(1);
+    const OpalTestFailure *third = opal_test_failure_at(2);
+    if (third->parent_failure_id != first->id || third->message[0] != 'L') return 8;
     if (first->kind != OPAL_TEST_FAILURE_ASSERTION) return 4;
     if (second->kind != OPAL_TEST_FAILURE_APPLICATION_ERROR) return 5;
     if (released_after_copy != 1 || second->message[0] != 'C') return 7;
