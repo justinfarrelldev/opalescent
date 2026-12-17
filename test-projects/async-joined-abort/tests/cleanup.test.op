@@ -1,5 +1,6 @@
 import sleep_ms, timeout, yield_now from standard.async
 import string_to_int64 from standard
+import type CleanupError from ../src/cleanup.types
 
 let fail = async f(): void =>
     await yield_now()
@@ -60,7 +61,49 @@ let make_pair = async f(): name: string, items: string[] =>
     defer await fail()
     return name: 'not returned {1}', items: ['also held {2}']
 
+let raise_failure = f(): int64 errors CleanupError =>
+    let problem = new CleanupError.Failed
+    propagate problem
+    return 0
+
+let explicit_failure = async f(abort: boolean): void errors CleanupError =>
+    if abort:
+        defer await fail()
+        let problem = new CleanupError.Failed
+        propagate problem
+    let problem = new CleanupError.Failed
+    propagate problem
+    return void
+
+let wrapped_failure = async f(text: string): int64 errors CleanupError =>
+    defer await fail()
+    guard raise_failure() into value else err =>
+        return new CleanupError.Reading:
+            source: err
+            context: 'bad input {text}'
+    return value
+
 scenario assertion while joining:
+    it should publish a constructed variant as an error identity:
+        async f(): void =>
+            guard await explicit_failure(false) else err =>
+                expect err is CleanupError.Failed to be true
+                return void
+            expect false to be true
+            return void
+
+    it should retire an explicit error when cleanup aborts:
+        async f(): void errors CleanupError =>
+            propagate await explicit_failure(true)
+            expect false to be true
+            return void
+
+    it should retire a guard wrapper and its source when cleanup aborts:
+        async f(): void errors CleanupError =>
+            let _reply = propagate await wrapped_failure('bad {42}')
+            expect false to be true
+            return void
+
     it should release a propagated application error on cleanup abort:
         async f(): void errors ParseError =>
             let _reply = propagate await outgoing()

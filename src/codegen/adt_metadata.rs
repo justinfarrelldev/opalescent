@@ -2,7 +2,38 @@
 use super::expressions::CodegenEnv;
 use crate::type_system::types::CoreType;
 extern crate alloc;
+use super::{context::CodegenContext, error::CodegenError};
 use alloc::collections::BTreeMap;
+use inkwell::values::{BasicValueEnum, IntValue};
+
+/// Read the declaration tag while the caller keeps the nominal payload live.
+pub(super) fn variant_tag<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    value: BasicValueEnum<'ctx>,
+) -> Result<IntValue<'ctx>, CodegenError> {
+    if value.is_struct_value() {
+        return Ok(cg
+            .builder
+            .build_extract_value(value.into_struct_value(), 0, "variant.tag")?
+            .into_int_value());
+    }
+    if !value.is_pointer_value() {
+        return Err(CodegenError::new(
+            "nominal variant has no tagged value representation",
+        ));
+    }
+    let pointer = cg.builder.build_pointer_cast(
+        value.into_pointer_value(),
+        cg.context
+            .i64_type()
+            .ptr_type(inkwell::AddressSpace::default()),
+        "variant.tag.pointer",
+    )?;
+    Ok(cg
+        .builder
+        .build_load(pointer, "variant.tag")?
+        .into_int_value())
+}
 
 impl CodegenEnv<'_> {
     /// Resolve a local ADT owner or variant name to its canonical layout key.

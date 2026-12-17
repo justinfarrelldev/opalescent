@@ -92,35 +92,7 @@ pub(super) fn equal<'context>(
     }
 }
 
-/// Nominal enum tags are selected by real declaration metadata, never pointer bits.
-pub(super) fn variant_tag<'context>(
-    codegen: &CodegenContext<'context>,
-    value: BasicValueEnum<'context>,
-) -> Result<IntValue<'context>, CodegenError> {
-    if value.is_struct_value() {
-        return Ok(codegen
-            .builder
-            .build_extract_value(value.into_struct_value(), 0, "expect.variant.tag")?
-            .into_int_value());
-    }
-    if !value.is_pointer_value() {
-        return Err(CodegenError::new(
-            "nominal variant has no tagged value representation",
-        ));
-    }
-    let pointer = codegen.builder.build_pointer_cast(
-        value.into_pointer_value(),
-        codegen
-            .context
-            .i64_type()
-            .ptr_type(inkwell::AddressSpace::default()),
-        "expect.variant.tag.pointer",
-    )?;
-    Ok(codegen
-        .builder
-        .build_load(pointer, "expect.variant.tag")?
-        .into_int_value())
-}
+use crate::codegen::adt_metadata::variant_tag;
 
 /// Acyclic supported products compare declared fields; payloadless sums compare tags.
 fn nominal_equal<'context>(

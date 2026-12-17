@@ -63,7 +63,8 @@ check_cleanup_order application_error
 run abort-cleanup 1 "actual='original', expected string='deliberate failure'"
 check_cleanup_order aborted
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
-awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 8}' "$tmp/log"
+awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 10}' "$tmp/log"
+awk '/1 passed, 0 flaky, 10 failed/{ok=1} END{exit !ok}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '3 passed'
 run callback 0 '2 passed'

@@ -181,7 +181,7 @@ fn ensure_strcmp_function<'context>(
         })
 }
 
-pub(super) fn build_error_variant_match<'context>(
+pub(in crate::codegen) fn build_error_variant_match<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     error_ptr: PointerValue<'context>,

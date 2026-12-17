@@ -18,11 +18,63 @@ pub(in crate::codegen) fn lower_error_pointer_expression<'context>(
 ) -> Result<PointerValue<'context>, CodegenError> {
     let value = codegen_expression(codegen_context, env, expr, None)?;
     if value.is_pointer_value() {
+        if let Some(name) = constructed_variant(codegen_context, env, expr, value)? {
+            return Ok(name);
+        }
         return Ok(value.into_pointer_value());
     }
     Err(CodegenError::new(format!(
         "{role} must lower to an error pointer"
     )))
+}
+
+/// A source enum is an RC-owned tagged payload, not an error string.
+/// Borrow its discriminant while the slot is live and select a static name;
+/// the caller owns the error identity independently of that payload.
+fn constructed_variant<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expr: &Expr,
+    value: BasicValueEnum<'ctx>,
+) -> Result<Option<PointerValue<'ctx>>, CodegenError> {
+    let crate::type_system::types::CoreType::Generic { name, .. } =
+        crate::codegen::statements::inference::infer_core_type_from_expr(cg, env, expr)
+    else {
+        return Ok(None);
+    };
+    let prefix = format!("{}.", env.adt_layout_key(&name));
+    let mut variants = env
+        .adt_variant_discriminants
+        .iter()
+        .filter_map(|(key, tag)| key.strip_prefix(&prefix).map(|variant| (variant, *tag)));
+    let Some((first, _)) = variants.next() else {
+        return Ok(None);
+    };
+    let tag = crate::codegen::adt_metadata::variant_tag(cg, value)?;
+    let mut selected = cg
+        .builder
+        .build_global_string_ptr(first, "error.variant")?
+        .as_pointer_value();
+    for (variant, index) in variants {
+        let bits = crate::codegen::types::integer_literal_bits(index)
+            .map_err(|error| CodegenError::new(error.to_string()))?;
+        let constant = tag.get_type().const_int(bits, true);
+        let matches = cg.builder.build_int_compare(
+            inkwell::IntPredicate::EQ,
+            tag,
+            constant,
+            "error.matches",
+        )?;
+        let text = cg
+            .builder
+            .build_global_string_ptr(variant, "error.variant")?
+            .as_pointer_value();
+        selected = cg
+            .builder
+            .build_select(matches, text, selected, "error.name")?
+            .into_pointer_value();
+    }
+    Ok(Some(selected))
 }
 
 /// Return whether an expression is a direct error value accepted by the checker.
@@ -45,12 +97,21 @@ pub(super) fn propagate_error_value_return<'context>(
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let primary_error =
         lower_error_pointer_expression(codegen_context, env, error_expr, "propagate primary")?;
-    // Unlike a fallible call, the error expression reads an existing owner.
-    crate::codegen::string_ownership::emit_string_retain_pointer(
-        codegen_context,
-        primary_error,
-        "error.forward",
-    )?;
+    // Retain a published identity, but materialize a selected enum literal
+    // before its defining image or the original payload can be retired.
+    let ptr = primary_error.get_type();
+    let capture = crate::codegen::suspension::declare(
+        &codegen_context.module,
+        "opal_string_capture",
+        ptr.fn_type(&[ptr.into()], false),
+    );
+    let primary_error = codegen_context
+        .builder
+        .build_call(capture, &[primary_error.into()], "error.forward")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing forwarded error identity"))?
+        .into_pointer_value();
     let forwarded_error =
         attach_requested_error_cause(codegen_context, env, primary_error, requested_cause)?;
     emit_cleanup_aware_error_return(

@@ -49,7 +49,7 @@ pub(super) fn lower<'context>(
                 "variant matcher has no genuine nominal discriminant for {name}"
             ))
         })?;
-        let actual_tag = super::value_equality::variant_tag(codegen, actual)?;
+        let actual_tag = crate::codegen::adt_metadata::variant_tag(codegen, actual)?;
         codegen.builder.build_int_compare(
             inkwell::IntPredicate::EQ,
             actual_tag,

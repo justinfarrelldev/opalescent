@@ -300,7 +300,7 @@ fn nominal<'context>(
         .map(|(key, &tag)| (key.clone(), tag))
         .collect::<Vec<_>>();
     if !variants.is_empty() {
-        let tag = value_equality::variant_tag(ctx, value)?;
+        let tag = crate::codegen::adt_metadata::variant_tag(ctx, value)?;
         let mut label = ctx
             .builder
             .build_global_string_ptr("<unknown variant>", "snapshot.variant.unknown")?

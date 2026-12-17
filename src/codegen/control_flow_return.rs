@@ -180,8 +180,7 @@ pub(crate) fn extract_guard_wrapper_error_variant<'context>(
         if field.name == "source" {
             continue;
         }
-        let _unused: inkwell::values::BasicValueEnum<'_> =
-            codegen_expression(codegen_context, env, &field.value, None)?;
+        super::statements::codegen_discarded_expression(codegen_context, env, &field.value)?;
     }
 
     Ok(Some(extract_error_variant_name(callee.as_ref())?))

@@ -40,6 +40,33 @@ pub(super) fn codegen_variant_tag_compare<'context>(
         return Ok(None);
     };
 
+    // A guard receives a named error identity, not the original tagged
+    // payload. Never read an integer discriminator from its string bytes.
+    if let Expr::Identifier { ref name, .. } = *value_expr.direct_callee() {
+        if let Some(slot) = env
+            .variables
+            .get(name)
+            .map(|binding| binding.alloca)
+            .filter(|slot| env.active_guard_error_slots.contains(slot))
+        {
+            let error = codegen_context
+                .builder
+                .build_load(slot, "guard.identity")?
+                .into_pointer_value();
+            let matches = crate::codegen::functions_call::build_error_variant_match(
+                codegen_context,
+                env,
+                error,
+                variant_name,
+            )?;
+            let result = if invert {
+                codegen_context.builder.build_not(matches, "guard.not")?
+            } else {
+                matches
+            };
+            return Ok(Some(result.into()));
+        }
+    }
     let tag_value = read_variant_tag(codegen_context, env, value_expr)?;
     let expected_bits =
         integer_literal_bits(variant_tag).map_err(|error| CodegenError::new(error.to_string()))?;

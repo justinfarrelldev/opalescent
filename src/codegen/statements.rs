@@ -224,12 +224,14 @@ pub(super) fn codegen_statement_on_edge<'context>(
                 } else {
                     codegen_statement(codegen_context, env, statement)?;
                 }
-                if !step.merge.is_empty()
-                    && codegen_context
-                        .builder
-                        .get_insert_block()
-                        .is_some_and(|block| block.get_terminator().is_none())
+                if codegen_context
+                    .builder
+                    .get_insert_block()
+                    .is_none_or(|block| block.get_terminator().is_some())
                 {
+                    break;
+                }
+                if !step.merge.is_empty() {
                     super::reuse::release_dead_locals(codegen_context, env, step.merge)?;
                 }
             }
@@ -276,6 +278,15 @@ pub(super) fn codegen_discarded_expression<'context>(
     expr: &Expr,
 ) -> Result<(), CodegenError> {
     let value = codegen_expression(codegen, env, expr, None)?;
+    // Direct error propagation has already retired the lexical prefix and
+    // returned. Its unit placeholder is not another copy of the operand.
+    if codegen
+        .builder
+        .get_insert_block()
+        .is_some_and(|block| block.get_terminator().is_some())
+    {
+        return Ok(());
+    }
     if (value.is_pointer_value() || value.is_struct_value())
         && !crate::codegen::binding_store::value_expr_is_borrowed(env, expr)
     {

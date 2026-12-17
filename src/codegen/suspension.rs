@@ -241,7 +241,11 @@ pub(super) fn emit_await<'ctx>(
 }
 
 /// Declare an ABI function exactly once per module.
-fn declare<'ctx>(module: &Module<'ctx>, name: &str, ty: FunctionType<'ctx>) -> FunctionValue<'ctx> {
+pub(super) fn declare<'ctx>(
+    module: &Module<'ctx>,
+    name: &str,
+    ty: FunctionType<'ctx>,
+) -> FunctionValue<'ctx> {
     module
         .get_function(name)
         .unwrap_or_else(|| module.add_function(name, ty, None))
