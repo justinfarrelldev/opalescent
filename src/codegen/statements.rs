@@ -52,6 +52,7 @@ mod using_cleanup;
 use self::inference::{ast_type_to_core_type_for_let, infer_core_type_from_expr};
 pub(super) use self::runtime_type_info::infer_guard_success_core_type;
 use self::runtime_type_info::{known_guard_success_type, known_runtime_return_type};
+pub(super) use self::using_cleanup::cleanup_registration_for_type;
 use self::using_cleanup::{codegen_using_statement, mark_success, mark_transfer, prepare_flag};
 
 /// Lower one typed statement into LLVM IR side effects.

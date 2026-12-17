@@ -1,0 +1,15 @@
+import cancellation_request from standard.system
+
+##
+  Description: Request cancellation only after receiving a live source.
+##
+public let use_source = async f(open: f(): Promise<CancellationSource errors AllocationFailureError>): void errors AllocationFailureError =>
+    using source = propagate await open()
+    cancellation_request(mutable ref source)
+    return void
+
+##
+  Description: Compile the acquisition consumer independently of its provider.
+##
+entry main = f(): void =>
+    return void

@@ -289,7 +289,8 @@ fn register_using_cleanup_obligation<'context>(
     Ok(())
 }
 
-fn cleanup_registration_for_type(
+/// One semantic close registry for both delivery and cancellation.
+pub(in crate::codegen) fn cleanup_registration_for_type(
     resource_type: &str,
 ) -> Option<(
     &'static str,

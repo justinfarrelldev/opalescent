@@ -354,27 +354,12 @@ impl<'context> CodegenEnv<'context> {
             .map(|flag| self.enter_using_cleanup_runtime_guard(codegen_context, flag))
             .transpose()?;
 
-        let cleanup_fn = declare_using_cleanup_scaffold(
+        if let Some(cleanup_error) = emit_resource_close(
             codegen_context,
             obligation.cleanup_operation.as_str(),
             !obligation.cleanup_errors.is_empty(),
-        );
-        let call = codegen_context.builder.build_call(
-            cleanup_fn,
-            &[loaded_value.into_pointer_value().into()],
-            self.next_name("using.cleanup.call").as_str(),
-        )?;
-        if !obligation.cleanup_errors.is_empty() {
-            let cleanup_error = call
-                .try_as_basic_value()
-                .basic()
-                .ok_or_else(|| {
-                    CodegenError::new(format!(
-                        "fallible using cleanup '{}' did not return an error pointer",
-                        obligation.cleanup_operation
-                    ))
-                })?
-                .into_pointer_value();
+            loaded_value.into_pointer_value(),
+        )? {
             super::suspension::completed::record_close(
                 codegen_context,
                 self,
@@ -556,6 +541,28 @@ impl<'context> CodegenEnv<'context> {
         }
         Ok(())
     }
+}
+
+/// Shared close ABI for lexical registrations and late producer packets.
+pub(super) fn emit_resource_close<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    operation: &str,
+    fallible: bool,
+    handle: inkwell::values::PointerValue<'ctx>,
+) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
+    let close = declare_using_cleanup_scaffold(cg, operation, fallible);
+    let call = cg
+        .builder
+        .build_call(close, &[handle.into()], "using.cleanup.call")?;
+    if !fallible {
+        return Ok(None);
+    }
+    let error = call.try_as_basic_value().basic().ok_or_else(|| {
+        CodegenError::new(format!(
+            "fallible using cleanup '{operation}' did not return an error pointer"
+        ))
+    })?;
+    Ok(Some(error.into_pointer_value()))
 }
 
 fn declare_using_cleanup_scaffold<'context>(

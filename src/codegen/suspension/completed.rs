@@ -218,6 +218,15 @@ pub(in crate::codegen) fn record_close<'ctx>(
     primary: Option<PointerValue<'ctx>>,
     error: PointerValue<'ctx>,
 ) -> Result<(), CodegenError> {
+    on_close_error(cg, error, || record_cleanup(cg, env, primary, error))
+}
+
+/// A successful close returns null and contributes no diagnostic.
+fn on_close_error<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    error: PointerValue<'ctx>,
+    report: impl FnOnce() -> Result<(), CodegenError>,
+) -> Result<(), CodegenError> {
     let function = current_function(cg)?;
     let failed = cg
         .context
@@ -226,7 +235,7 @@ pub(in crate::codegen) fn record_close<'ctx>(
     let ok = cg.builder.build_is_null(error, "using.close.ok")?;
     cg.builder.build_conditional_branch(ok, done, failed)?;
     cg.builder.position_at_end(failed);
-    record_cleanup(cg, env, primary, error)?;
+    report()?;
     cg.builder.build_unconditional_branch(done)?;
     cg.builder.position_at_end(done);
     Ok(())
@@ -328,7 +337,16 @@ pub(in crate::codegen) fn drop_success<'ctx>(
 ) -> Result<(), CodegenError> {
     for (i, ty) in success.iter().enumerate().rev() {
         let linear = async_types::linear(ty);
-        if !linear && !binding_store::binding_requires_rc_cleanup(cg, ty) {
+        let resource = match *ty {
+            CoreType::Generic {
+                ref name,
+                ref type_args,
+            } if type_args.is_empty() => {
+                crate::codegen::statements::cleanup_registration_for_type(name)
+            }
+            _ => None,
+        };
+        if !linear && resource.is_none() && !binding_store::binding_requires_rc_cleanup(cg, ty) {
             continue;
         }
         let value = if success.len() > 1 {
@@ -343,7 +361,25 @@ pub(in crate::codegen) fn drop_success<'ctx>(
         } else {
             packet
         };
-        if linear {
+        if let Some((name, errors, _)) = resource {
+            // No lexical registration was installed: the initialized packet
+            // owns the handle until the synchronous close has returned.
+            let BasicValueEnum::PointerValue(handle) = value else {
+                return Err(CodegenError::new(
+                    "late acquisition requires an opaque resource pointer",
+                ));
+            };
+            if let Some(error) = crate::codegen::scope_tracker::emit_resource_close(
+                cg,
+                name,
+                !errors.is_empty(),
+                handle,
+            )? {
+                on_close_error(cg, error, || {
+                    suppress_failure(cg, error, "opal_async_suppress_cleanup")
+                })?;
+            }
+        } else if linear {
             super::settled::drop_linear(cg, ty, value)?;
         } else {
             binding_store::release_binding_value_if_needed(cg, ty, value, "interrupted success")?;

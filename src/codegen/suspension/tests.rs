@@ -41,6 +41,46 @@ fn guard_payloads_are_read_only_on_success() {
 }
 
 #[test]
+fn late_acquisition_closes_only_on_initialized_success() {
+    let context = Context::create();
+    let source = include_str!("../../../test-projects/async-using-late/src/main.op");
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile resource-producing callback");
+    place_fixed_slots(&module);
+    lower(&module, None).expect("lower acquisition");
+    module.verify().expect("valid lowered acquisition");
+    let mut closes = Vec::new();
+    for function in module.get_functions() {
+        for block in function.get_basic_block_iter() {
+            for inst in block.get_instructions() {
+                if inst.get_opcode() == InstructionOpcode::Call
+                    && inst
+                        .print_to_string()
+                        .to_string()
+                        .contains("@__opal_using_cleanup_cancellation_source_drop")
+                {
+                    closes.push(block.get_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    assert_eq!(
+        closes
+            .iter()
+            .filter(|block| block.starts_with("cancel.success"))
+            .count(),
+        1,
+        "{closes:?}"
+    );
+    assert_eq!(
+        closes.len(),
+        2,
+        "one ordinary close and one late close: {closes:?}"
+    );
+}
+
+#[test]
 fn resumed_slots_are_heap_resident_and_inputs_move_once() {
     let context = Context::create();
     let source = include_str!("../../../test-projects/async-cancel-prefix/src/main.op");

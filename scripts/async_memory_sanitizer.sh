@@ -17,6 +17,10 @@ printf '%s\n' '#!/usr/bin/env bash' \
     'for arg in "$@"; do' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > audit.c' \
+    '    if [[ -n ${ACQUISITION_AUDIT:-} ]]; then' \
+    '      printf "#include \"%s\"\n" "$ACQUISITION_AUDIT" >>audit.c' \
+    '      args+=(-Wl,--wrap=main -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=__opal_using_cleanup_cancellation_source_drop)' \
+    '    fi' \
     '    if [[ -n ${CANCEL_AUDIT:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$CANCEL_AUDIT" >>audit.c' \
     '      if [[ ${CHECK_CAPTURE_TRANSFER:-} == 1 ]]; then args+=(-DCHECK_CAPTURE_TRANSFER); fi' \
@@ -30,14 +34,14 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 if [[ $# == 0 ]]; then
-    set -- map-concurrent error-inspect settled batch-cold using import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+    set -- map-concurrent error-inspect settled batch-cold using using-late import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
 fi
 for project in "$@"; do
     echo "async-$project"
     mkdir -p "$tmp/$project"
     cd "$tmp/$project"
     cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
-    unset CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
+    unset ACQUISITION_AUDIT CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
     if [[ $project == late-stop || $project == start-drain || $project == label-export ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
@@ -55,6 +59,7 @@ for project in "$@"; do
         map-concurrent) export OPAL_TEST_MAPPER=1; edges=6 ;;
         settled) edges=4 ;;
         batch-cold|using) edges=2 ;;
+        using-late) export ACQUISITION_AUDIT="$root/tests/async_acquisition.c"; edges=0 ;;
         timeout) edges=1 ;;
         generic-result) edges=3 ;;
         cancel-prefix|late-stop) edges=5 ;;
@@ -101,6 +106,7 @@ for project in "$@"; do
         annotated-output) printf 'target/program\nhello\nagain\n' | cmp - output.log ;;
         diagnostic-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
         diagnostic) printf 'target/program\nhello\n42\ntrue\n' | cmp - output.log ;;
+        using-late) printf 'target/program\nfour acquisition decisions\n' | cmp - output.log ;;
         cold-argument) printf 'target/program\nsecond\nfirst 1\n' | cmp - output.log ;;
     esac
     awk '/^async RC audit passed$/{ok=1} END{exit !ok}' audit.log || { head -50 audit.log; exit 1; }
