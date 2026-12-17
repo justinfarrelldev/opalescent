@@ -1,0 +1,20 @@
+import timeout from standard.async
+
+let permitted_lookup = async f(prompt: async f(): boolean, lookup: async f(): string): string =>
+    let consent = await prompt()
+    if consent:
+        return await lookup()
+    return ''
+
+##
+  Description: Prefer an explicit locality. Otherwise share one deadline between
+    permission to disclose a city and its lookup. An empty result forbids a GET.
+##
+public let resolve_locality = async f(override: string, supported: boolean, prompt: async f(): boolean, lookup: async f(): string, budget_ms: int32): string =>
+    if override is not '':
+        return override
+    if not supported:
+        return ''
+    guard await timeout(permitted_lookup(prompt, lookup), budget_ms) into place else err =>
+        return ''
+    return place

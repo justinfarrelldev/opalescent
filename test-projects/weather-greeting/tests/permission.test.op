@@ -1,0 +1,91 @@
+import resolve_locality from ../src/location
+import sleep_ms, timeout from standard.async
+
+let forbidden_prompt = async f(): boolean =>
+    expect 'permission prompt' to be 'not invoked'
+    return false
+
+let forbidden_lookup = async f(): string =>
+    expect 'host provider' to be 'not invoked'
+    return ''
+
+let release = async f(): void =>
+    guard await sleep_ms(10) else err =>
+        expect false to be true
+        return void
+    return void
+
+let delayed_prompt = async f(): boolean =>
+    guard await sleep_ms(4) else err =>
+        return false
+    return true
+
+let stalled_prompt = async f(): boolean =>
+    defer await release()
+    guard await sleep_ms(60000) else err =>
+        return false
+    expect 'prompt' to be 'cancelled'
+    return true
+
+let stalled_lookup = async f(): string =>
+    defer await release()
+    guard await sleep_ms(60000) else err =>
+        return ''
+    expect 'lookup' to be 'cancelled'
+    return 'Orlando,FL'
+
+scenario locality permission:
+    it should prefer a user override without contacting the host:
+        async f(): void =>
+            let place = await resolve_locality('Orlando,FL', false, forbidden_prompt, forbidden_lookup, 5)
+            expect place to be 'Orlando,FL'
+            return void
+
+    it should skip a provider without bounded cancellation:
+        async f(): void =>
+            let place = await resolve_locality('', false, forbidden_prompt, forbidden_lookup, 5)
+            expect place to be ''
+            return void
+
+    it should skip the lookup after denial:
+        async f(): void =>
+            let deny = async f(): boolean => false
+            let place = await resolve_locality('', true, deny, forbidden_lookup, 5)
+            expect place to be ''
+            return void
+
+    it should spend a single budget on consent and lookup:
+        async f(): void =>
+            let lookup = async f(): string =>
+                guard await sleep_ms(2) else err =>
+                    return ''
+                return 'Orlando,FL'
+            let expired = await resolve_locality('', true, delayed_prompt, lookup, 5)
+            expect expired to be ''
+            let accepted = await resolve_locality('', true, delayed_prompt, lookup, 7)
+            expect accepted to be 'Orlando,FL'
+            return void
+
+    it should finish both stalled paths once the shared budget and cleanup elapse:
+        async f(): void errors TimeoutError, InvalidDurationError =>
+            let denied = propagate await timeout(resolve_locality('', true, stalled_prompt, forbidden_lookup, 5), 16)
+            expect denied to be ''
+            let missing = propagate await timeout(resolve_locality('', true, delayed_prompt, stalled_lookup, 5), 16)
+            expect missing to be ''
+            return void
+
+    it should join a stalled prompt and its shielded cleanup before fallback:
+        async f(): void =>
+            guard await timeout(resolve_locality('', true, stalled_prompt, forbidden_lookup, 5), 10) into _place else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void
+
+    it should join a stalled host and its shielded cleanup before fallback:
+        async f(): void =>
+            guard await timeout(resolve_locality('', true, delayed_prompt, stalled_lookup, 5), 10) into _place else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void
