@@ -1,0 +1,31 @@
+import condition_scene from ../src/condition
+
+scenario weather condition text:
+    it should normalize only known conditions to trusted scene names:
+        f(): void =>
+            expect condition_scene('  Clear\r\n') to be 'clear'
+            expect condition_scene('Sunny') to be 'clear'
+            expect condition_scene('Partly CLOUDY') to be 'partly cloudy'
+            expect condition_scene('Overcast') to be 'overcast'
+            expect condition_scene('Cloudy') to be 'overcast'
+            expect condition_scene('Light rain shower') to be 'rain'
+            expect condition_scene('Moderate rain') to be 'rain'
+            expect condition_scene('Patchy rain nearby') to be 'rain'
+            expect condition_scene('Moderate or heavy rain with thunder') to be 'thunder'
+            expect condition_scene('Thundery outbreaks possible') to be 'thunder'
+            expect condition_scene('Light snow') to be 'snow'
+            expect condition_scene('Blizzard') to be 'snow'
+            expect condition_scene('Freezing fog') to be 'fog'
+            expect condition_scene('Mist') to be 'fog'
+            return void
+
+    it should never return arbitrary provider text or terminal instructions:
+        f(): void =>
+            expect condition_scene('') to be 'neutral'
+            expect condition_scene('   ') to be 'neutral'
+            expect condition_scene('Clear\nRain') to be 'neutral'
+            expect condition_scene('Sunny[2J') to be 'neutral'
+            expect condition_scene('☀️') to be 'neutral'
+            expect condition_scene('Heavy rain at https://example.org') to be 'neutral'
+            expect condition_scene('Unknown') to be 'neutral'
+            return void

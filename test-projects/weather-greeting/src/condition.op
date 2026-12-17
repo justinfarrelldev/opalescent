@@ -1,0 +1,40 @@
+import string_trim_whitespace, string_to_ascii_lowercase, string_array_contains from standard
+
+let fog = ['fog', 'freezing fog', 'mist']
+let rain = [
+    'rain', 'light rain', 'moderate rain', 'heavy rain',
+    'patchy rain nearby', 'patchy rain possible', 'light rain shower',
+    'moderate or heavy rain shower', 'torrential rain shower', 'light drizzle'
+]
+let thunder = [
+    'thunder', 'thunderstorm', 'thundery outbreaks possible', 'thundery outbreaks nearby',
+    'patchy light rain with thunder', 'moderate or heavy rain with thunder',
+    'patchy light snow with thunder', 'moderate or heavy snow with thunder'
+]
+let snow = [
+    'snow', 'light snow', 'moderate snow', 'heavy snow', 'blowing snow',
+    'light snow showers', 'moderate or heavy snow showers', 'blizzard'
+]
+
+##
+  Description: Map a decoded English condition to a fixed scene. A partial
+    match is never sufficient and no response text reaches the frame sink.
+##
+public let condition_scene = f(response: string): string =>
+    let trimmed = guard string_trim_whitespace(response) into clean else ''
+    let text = guard string_to_ascii_lowercase(trimmed) into lower else ''
+    if text is 'clear' or text is 'sunny':
+        return 'clear'
+    if text is 'partly cloudy':
+        return 'partly cloudy'
+    if text is 'overcast' or text is 'cloudy':
+        return 'overcast'
+    if string_array_contains(fog, text):
+        return 'fog'
+    if string_array_contains(rain, text):
+        return 'rain'
+    if string_array_contains(thunder, text):
+        return 'thunder'
+    if string_array_contains(snow, text):
+        return 'snow'
+    return 'neutral'
