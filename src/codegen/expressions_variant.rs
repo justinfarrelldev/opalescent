@@ -46,8 +46,8 @@ pub(super) fn codegen_variant_tag_compare<'context>(
         if let Some(slot) = env
             .variables
             .get(name)
+            .filter(|binding| binding.core_type == crate::type_system::types::CoreType::String)
             .map(|binding| binding.alloca)
-            .filter(|slot| env.active_guard_error_slots.contains(slot))
         {
             let error = codegen_context
                 .builder

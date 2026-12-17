@@ -1,0 +1,24 @@
+import CleanupError from ./cleanup.types
+
+let raise_failure = f(): int64 errors CleanupError =>
+    let problem = new CleanupError.Failed
+    propagate problem
+    return 0
+
+let wrapped = async f(text: string): int64 errors CleanupError =>
+    guard raise_failure() into value else err =>
+        return new CleanupError.Reading:
+            source: err
+            context: 'bad input {text}'
+    return value
+
+##
+  Description: An error identity is not a variant payload.
+##
+entry main = async f(): void errors CleanupError =>
+    guard await wrapped('bad') into value else err =>
+        if err is CleanupError.Reading into reading:
+            let _message = reading.context
+            return void
+        return void
+    return void

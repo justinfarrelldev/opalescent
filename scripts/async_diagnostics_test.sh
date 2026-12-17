@@ -28,6 +28,7 @@ reject() {
     echo "async-$case: expected diagnostic"
 }
 reject using-unprotected build 'resource acquisition requires a scoped close' 'using source = propagate'
+reject error-payload build 'cannot extract a variant payload from an error identity'
 reject using-helper build 'main -> acquire' 'using source = propagate'
 reject double-await build "'pending' already consumed at line 8; created at line 7"
 reject missing-await build "'running' created at line 7, first moved at line 8" 'guard await running' 'propagate await running'

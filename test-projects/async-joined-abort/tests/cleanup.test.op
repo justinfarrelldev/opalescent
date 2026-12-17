@@ -61,6 +61,12 @@ let make_pair = async f(): name: string, items: string[] =>
     defer await fail()
     return name: 'not returned {1}', items: ['also held {2}']
 
+let published = new CleanupError.Failed
+
+let from_module = async f(): void errors CleanupError =>
+    propagate published
+    return void
+
 let raise_failure = f(): int64 errors CleanupError =>
     let problem = new CleanupError.Failed
     propagate problem
@@ -87,6 +93,46 @@ scenario assertion while joining:
     it should publish a constructed variant as an error identity:
         async f(): void =>
             guard await explicit_failure(false) else err =>
+                expect err is CleanupError.Failed to be true
+                return void
+            expect false to be true
+            return void
+
+    it should compare guard identities using native variant matchers:
+        async f(): void =>
+            guard await explicit_failure(false) else err =>
+                expect err to be the Failed variant of CleanupError
+                return void
+            expect false to be true
+            return void
+
+    it should snapshot the actual error identity when the variant differs:
+        async f(): void =>
+            guard await explicit_failure(false) else err =>
+                expect err to be the Reading variant of CleanupError
+                return void
+            expect false to be true
+            return void
+
+    it should preserve the representation through aliases and narrowing:
+        async f(): void =>
+            guard await explicit_failure(false) else err =>
+                let observed = err
+                let typed: CleanupError = observed
+                expect typed is CleanupError.Failed to be true
+                expect observed is CleanupError.Failed to be true
+                expect observed to be the Failed variant of CleanupError
+                if observed is CleanupError.Failed:
+                    let _narrowed = observed
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should retire the share returned by a module accessor:
+        async f(): void =>
+            guard await from_module() else err =>
                 expect err is CleanupError.Failed to be true
                 return void
             expect false to be true

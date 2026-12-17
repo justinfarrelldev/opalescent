@@ -5,6 +5,11 @@ import cancellation_source_new, cancellation_request, system_wait_set_new, monot
   Description: Keep system resources alive across suspension.
 ##
 entry main = async f(): void errors AllocationFailureError =>
+    let value, suffix = loop =>
+        using _nested = propagate cancellation_source_new():
+            break value: 'staged {42}', suffix: 'next {1}'
+    if value is 'staged 42' and suffix is 'next 1':
+        await yield_now()
     using _waits = propagate system_wait_set_new()
     using _timer = propagate monotonic_timer_new()
     using source = propagate cancellation_source_new()

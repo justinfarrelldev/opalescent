@@ -10,6 +10,55 @@ fn synchronous_system_resources_cannot_cross_a_stop_unprotected() {
 }
 
 #[test]
+fn generic_callback_acquisitions_require_a_scheduled_close() {
+    let source = "import cancellation_source_new from standard.system
+let acquire = f<T>(open: f(): T errors AllocationFailureError): void errors AllocationFailureError =>
+    propagate open()
+    return void
+entry main = async f(): void errors AllocationFailureError =>
+    let factory = cancellation_source_new
+    propagate acquire(factory)
+    return void
+";
+    for actual in ["factory", "cancellation_source_new"] {
+        let scheduled = source.replace("acquire(factory)", &format!("acquire({actual})"));
+        let error = check(&scheduled).expect_err("generic helper discards a resource");
+        assert!(error.contains("using source = propagate"), "{error}");
+        accepted(&scheduled.replace("async f()", "f()"));
+        accepted(&scheduled.replace("propagate open()", ""));
+        accepted(
+            &scheduled
+                .replace("f<T>(open: f(): T", "f(open: f(): CancellationSource")
+                .replace("propagate open()", "using source = propagate open()"),
+        );
+    }
+}
+
+#[test]
+fn explicit_dependent_bounds_are_local_to_each_call() {
+    let source = "let empty = async f<T, U: T>(): void =>
+    return void
+entry main = async f(): void =>
+    let call = empty
+    await call<int64, int64>()
+    await call<string, string>()
+    return void
+";
+    for calls in [
+        source.to_owned(),
+        source.replace("await call", "await empty"),
+    ] {
+        let error =
+            check(&calls.replace("int64, int64", "int64, string")).expect_err("bound mismatch");
+        assert!(
+            error.contains("int64") && error.contains("string"),
+            "{error}"
+        );
+        accepted(&calls);
+    }
+}
+
+#[test]
 fn helper_acquisition_is_checked_only_when_scheduled() {
     let source = include_str!("../../../../test-projects/async-using-helper/src/main.op");
     for call in [

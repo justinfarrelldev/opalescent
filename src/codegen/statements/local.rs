@@ -42,7 +42,18 @@ pub(super) fn codegen_let_statement<'context>(
         return Ok(());
     }
     let declared_type = match (binding.type_annotation.as_ref(), initializer) {
-        (Some(annotation), _) => lower_let_annotation(env, annotation)?,
+        (Some(annotation), _) => {
+            let ty = lower_let_annotation(env, annotation)?;
+            if env.is_tagged_sum(&ty)
+                && initializer.is_some_and(|expr| {
+                    infer_core_type_from_expr(codegen, env, expr) == CoreType::String
+                })
+            {
+                CoreType::String
+            } else {
+                ty
+            }
+        }
         (None, Some(expr)) => infer_core_type_from_expr(codegen, env, expr),
         (None, None) => CoreType::Unit,
     };

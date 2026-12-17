@@ -5603,6 +5603,56 @@ fn using_cleanup_guard_expression_close_uses_success_flag_for_lexical_cleanup() 
 }
 
 #[test]
+fn fallible_using_break_stages_both_managed_destinations() {
+    let context = Context::create();
+    let cg = CodegenContext::new(&context, "using_break");
+    let ptr = context.i8_type().ptr_type(AddressSpace::default());
+    let result = context.struct_type(&[ptr.into(), ptr.into()], false);
+    let function = cg
+        .module
+        .add_function("break_owner", result.fn_type(&[], false), None);
+    cg.builder
+        .position_at_end(context.append_basic_block(function, "entry"));
+    let mut env = CodegenEnv::new(false);
+    env.enter_function_frame(true);
+    let handle = cg.builder.build_alloca(ptr, "handle").expect("handle");
+    cg.builder
+        .build_store(handle, ptr.const_null())
+        .expect("initialize");
+    env.variables.insert(
+        "handle".to_owned(),
+        VariableBinding {
+            alloca: handle,
+            core_type: CoreType::Generic {
+                name: "TerminalSession".to_owned(),
+                type_args: Vec::new(),
+            },
+            length: None,
+            capacity: None,
+            is_mutable: false,
+        },
+    );
+    let body = super::native_function_tests::body(
+        "let test = f(): void =>\n    let value, suffix = loop =>\n        using session = handle:\n            break value: 'staged {42}', suffix: 'next {1}'\n",
+    );
+    super::statements::codegen_statement(&cg, &mut env, &body).expect("managed break");
+    env.cleanup_void(&cg)
+        .expect("retire successful destinations");
+    cg.builder
+        .build_return(Some(&result.const_zero()))
+        .expect("complete");
+    cg.module
+        .verify()
+        .expect("valid managed break destinations");
+    let ir = cg.module.print_to_string().to_string();
+    assert_eq!(
+        ir.matches("call void @opal_string_release").count(),
+        4,
+        "both destinations must retire on each of the success and failure paths: {ir}"
+    );
+}
+
+#[test]
 fn using_alone_selects_checked_exits_by_registered_storage() {
     let context = Context::create();
     let cg = CodegenContext::new(&context, "using_only");

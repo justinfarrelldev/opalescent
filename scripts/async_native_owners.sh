@@ -74,7 +74,8 @@ run abort-cleanup 1 "actual='original', expected string='deliberate failure'"
 check_cleanup_order aborted
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
 awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 10}' "$tmp/log"
-awk '/1 passed, 0 flaky, 10 failed/{ok=1} END{exit !ok}' "$tmp/log"
+awk '/4 passed, 0 flaky, 11 failed/{ok=1} END{exit !ok}' "$tmp/log"
+awk '/nominal variant failed: actual \(string\) "Failed"; expected \(string\) CleanupError.Reading/{n++} END{exit n != 1}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '4 passed'
 run callback 0 '2 passed'

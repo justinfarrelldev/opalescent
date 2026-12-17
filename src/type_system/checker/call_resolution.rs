@@ -337,7 +337,7 @@ impl TypeChecker {
         let cold_factory = self.record_callee(callee, args, &callee_type)?;
         match callee_type {
             CoreType::Function {
-                generic_params,
+                mut generic_params,
                 parameters,
                 return_types,
                 error_types,
@@ -402,6 +402,16 @@ impl TypeChecker {
                     )?;
                 }
 
+                // All consumers of bounds (including parameter coercion and
+                // return inference) must see the same call-local substitution.
+                let bounds = Substitution {
+                    mappings: instantiated_generic_variables.iter().cloned().collect(),
+                };
+                for parameter in &mut generic_params {
+                    for bound in &mut parameter.constraints {
+                        *bound = bounds.apply(bound);
+                    }
+                }
                 self.add_declared_generic_constraints(
                     generic_params.as_slice(),
                     instantiated_generic_variables.as_slice(),

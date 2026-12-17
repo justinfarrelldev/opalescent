@@ -123,6 +123,12 @@ const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
     },
 ];
 
+/// Recognize concrete acquisition callbacks even when the receiving
+/// helper erases the return type behind a generic parameter.
+pub(super) fn produces_resource(ty: &CoreType) -> bool {
+    matches!(*ty, CoreType::Function { ref return_types, .. } if return_types.iter().any(|result| direct_resource_type_name(result).and_then(cleanup_registration).is_some()))
+}
+
 /// Exact acquisition expression allowed to transfer a close obligation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Acquisition {
@@ -185,7 +191,9 @@ impl TypeChecker {
             } else {
                 (Acquisition::Immediate(id), "using source = propagate")
             };
-            if self.context.operations.acquisition != Some(required) {
+            if self.context.operations.acquisition == Some(required) {
+                self.context.output.protected_calls.insert(id.0);
+            } else {
                 if !awaited && !self.context.is_async {
                     self.record_unprotected_acquisition();
                     continue;

@@ -36,6 +36,18 @@ pub(super) fn variant_tag<'ctx>(
 }
 
 impl CodegenEnv<'_> {
+    /// A source annotation names the family of an error, not necessarily
+    /// its representation. The guard ABI delivers a string, not a sum.
+    pub(super) fn is_tagged_sum(&self, ty: &CoreType) -> bool {
+        let CoreType::Generic { ref name, .. } = *ty else {
+            return false;
+        };
+        let prefix = format!("{}.", self.adt_layout_key(name));
+        self.adt_variant_discriminants
+            .keys()
+            .any(|key| key.starts_with(&prefix))
+    }
+
     /// Resolve a local ADT owner or variant name to its canonical layout key.
     #[must_use]
     pub fn adt_layout_key<'name>(&'name self, owner: &'name str) -> &'name str {

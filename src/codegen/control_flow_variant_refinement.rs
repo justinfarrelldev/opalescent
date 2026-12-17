@@ -103,6 +103,21 @@ pub(super) fn apply_variant_refinement<'context>(
     let Some(request) = request else {
         return Ok(None);
     };
+    // A guard identity has only a name. A successful name comparison
+    // neither changes its destructor nor creates storage for payload fields.
+    if crate::codegen::statements::inference::infer_core_type_from_expr(
+        codegen_context,
+        env,
+        &request.value,
+    ) == CoreType::String
+    {
+        if request.payload_binding.is_some() {
+            return Err(CodegenError::new(
+                "cannot extract a variant payload from an error identity; compare its variant without `into`",
+            ));
+        }
+        return Ok(None);
+    }
     let variant_core_type = CoreType::Generic {
         name: request.variant_type_name.clone(),
         type_args: Vec::new(),

@@ -37,12 +37,11 @@ fn constructed_variant<'ctx>(
     expr: &Expr,
     value: BasicValueEnum<'ctx>,
 ) -> Result<Option<PointerValue<'ctx>>, CodegenError> {
-    let crate::type_system::types::CoreType::Generic { name, .. } =
-        crate::codegen::statements::inference::infer_core_type_from_expr(cg, env, expr)
-    else {
+    let ty = crate::codegen::statements::inference::infer_core_type_from_expr(cg, env, expr);
+    let crate::type_system::types::CoreType::Generic { ref name, .. } = ty else {
         return Ok(None);
     };
-    let prefix = format!("{}.", env.adt_layout_key(&name));
+    let prefix = format!("{}.", env.adt_layout_key(name));
     let mut variants = env
         .adt_variant_discriminants
         .iter()
@@ -73,6 +72,14 @@ fn constructed_variant<'ctx>(
             .builder
             .build_select(matches, text, selected, "error.name")?
             .into_pointer_value();
+    }
+    if !crate::codegen::binding_store::value_expr_is_borrowed(env, expr) {
+        crate::codegen::binding_store::release_binding_value_if_needed(
+            cg,
+            &ty,
+            value,
+            "constructed error operand",
+        )?;
     }
     Ok(Some(selected))
 }

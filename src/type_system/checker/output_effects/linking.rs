@@ -46,7 +46,7 @@ impl Linker {
             Edge::Alternatives(options) => {
                 Edge::alternatives(options.iter().map(|item| self.edge(resolver, module, item)))
             }
-            Edge::Sink(_) | Edge::Unverified(_) => edge.clone(),
+            Edge::Acquisition(_) | Edge::Sink(_) | Edge::Unverified(_) => edge.clone(),
             Edge::Foreign(import) => {
                 let provider = &import.provider;
                 let unknown = || Edge::Unverified(format!("{provider}::{}", import.export));
@@ -87,6 +87,9 @@ impl Linker {
     ) {
         for (&node, name) in &source.names {
             target.names.insert(self.id(module, node), name.clone());
+        }
+        for &site in &source.protected_calls {
+            target.protected_calls.insert(self.id(module, site));
         }
         for (&node, sink) in &source.sinks {
             target.sinks.insert(self.id(module, node), sink.clone());

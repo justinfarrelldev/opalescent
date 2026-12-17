@@ -82,6 +82,8 @@ enum Edge {
     Foreign(ImportedEffect),
     /// No checked implementation or compiler-installed contract.
     Unverified(String),
+    /// A resource factory passed through a callback or alias.
+    Acquisition(String),
     /// A resolved blocking standard function used as a value.
     Sink(String),
     /// Source identity distinguishes a captured outer formal from an inner
@@ -217,6 +219,8 @@ pub(in crate::type_system) struct Graph {
     calls: BTreeMap<usize, BTreeMap<usize, (Edge, Span)>>,
     /// A synchronous helper operation that is unsafe on a scheduler.
     sinks: BTreeMap<usize, helper::Sink>,
+    /// Only the invocation directly bound by `using` has close authority.
+    pub(super) protected_calls: BTreeSet<usize>,
     /// Bodies that execute on the local scheduler.
     roots: BTreeSet<usize>,
     /// Scheduler-reachable bodies by canonical provider, never by import alias.
@@ -377,14 +381,27 @@ impl Graph {
     /// searching, stop at the first concrete witness in breadth-first order.
     fn witness(
         &self,
+        root_site: usize,
         from: Edge,
         args: Arguments,
         reached: &mut BTreeSet<usize>,
     ) -> Option<(Vec<String>, Boundary)> {
         let mut seen = BTreeSet::new();
-        let mut queue = VecDeque::from([(from, args, Arguments::new(), Vec::new())]);
-        while let Some((edge, arguments, mut environment, mut path)) = queue.pop_front() {
-            if !seen.insert((edge.clone(), arguments.clone(), environment.clone())) {
+        let mut queue = VecDeque::from([(
+            from,
+            args,
+            Arguments::new(),
+            Vec::new(),
+            self.protected_calls.contains(&root_site),
+        )]);
+        while let Some((edge, arguments, mut environment, mut path, protected)) = queue.pop_front()
+        {
+            if !seen.insert((
+                edge.clone(),
+                arguments.clone(),
+                environment.clone(),
+                protected,
+            )) {
                 continue;
             }
             match edge {
@@ -395,18 +412,25 @@ impl Graph {
                             arguments.clone(),
                             environment.clone(),
                             path.clone(),
+                            protected,
                         ));
                     }
                 }
                 Edge::Header(..) | Edge::Forward(_) => {
                     if let Some(next) = edge.resolve(self, &environment) {
-                        queue.push_back((next, arguments, environment, path));
+                        queue.push_back((next, arguments, environment, path, protected));
                     }
                 }
                 Edge::Formal(_) | Edge::Foreign(..) => {}
                 Edge::Unverified(name) => {
                     path.push(name);
                     return Some((path, Boundary::Unverified));
+                }
+                Edge::Acquisition(name) => {
+                    if !protected {
+                        path.push(name);
+                        return Some((path, Boundary::Unprotected));
+                    }
                 }
                 Edge::Sink(sink) => {
                     path.push(sink);
@@ -416,7 +440,7 @@ impl Graph {
                     for (target, captured, witness) in
                         self.project(*factory, (site, position), environment, path)
                     {
-                        queue.push_back((target, arguments.clone(), captured, witness));
+                        queue.push_back((target, arguments.clone(), captured, witness, protected));
                     }
                 }
                 Edge::Local(node) => {
@@ -442,6 +466,7 @@ impl Graph {
                                 self.actuals(site, &environment),
                                 environment.clone(),
                                 path.clone(),
+                                self.protected_calls.contains(&site),
                             ));
                         }
                     }
@@ -460,7 +485,8 @@ impl Graph {
             };
             for (&site, (target, span)) in edges {
                 let args = self.actuals(site, &Arguments::new());
-                let Some((mut path, boundary)) = self.witness(target.clone(), args, reached) else {
+                let Some((mut path, boundary)) = self.witness(site, target.clone(), args, reached)
+                else {
                     continue;
                 };
                 let Some(sink) = path.last().cloned() else {
@@ -499,40 +525,7 @@ impl Graph {
     }
 }
 
-/// Different evidence requires different remediation at the root call.
-enum Boundary {
-    /// Known synchronous operation.
-    Blocking,
-    /// Missing dependency summary.
-    Unverified,
-    /// Missing cancellation-safe resource registration.
-    Unprotected,
-}
-
-/// At an indirect call the original operands belong to the helper, not the caller.
-fn helper_remedy(sink: &str) -> String {
-    match blocking(sink) {
-        Some(Remedy::Factory(name)) => format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
-        Some(Remedy::Outside(help)) => help.to_owned(),
-        None if sink == helper::POLLING => "make the polling helper async and await it, or move the assertion into the async callback".to_owned(),
-        None => OUTSIDE.to_owned(),
-    }
-}
-
-/// Use the same sink name and remedy for direct and transitive effects.
-fn diagnostic(name: &str, help: String, span: Span) -> TypeError {
-    let message = match blocking(name) {
-        Some(Remedy::Factory(replacement)) => {
-            format!("`{name}` can block in async code; use `{replacement}` instead")
-        }
-        _ => format!("`{name}` can block in async code"),
-    };
-    TypeError::BlockingAsyncCall {
-        message,
-        help,
-        span: TypeError::span_from_span(span),
-    }
-}
+use helper::{Boundary, diagnostic, helper_remedy};
 
 impl TypeChecker {
     /// Resolve the origin before interpreting a spelling as a prelude API.
@@ -695,6 +688,10 @@ impl TypeChecker {
             return Some(Edge::imported(summary));
         }
         let export = self.output_export(name, symbol.source_location)?;
+        if super::using_cleanup::produces_resource(&symbol.core_type) && blocking(export).is_none()
+        {
+            return Some(Edge::Acquisition(export.to_owned()));
+        }
         blocking(export)?;
         Some(Edge::Sink(export.to_owned()))
     }

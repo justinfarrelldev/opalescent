@@ -176,6 +176,10 @@
 - [x] Give explicit generic parameters absent from the signature fresh variables across calls and captured aliases.
 - [x] Handle fallible `using` without a checked `defer` on normal, shadowed, assertion and cancellation exits.
 - [x] Diagnose unprotected resource acquisitions inside scheduler-reachable synchronous helpers.
+- [x] Preserve managed break destination types across `using` and failed close (14130f48).
+- [x] Trace generic acquisition callbacks and instantiate dependent generic bounds per call (dc474069).
+- [x] Distinguish guard identities from tagged payloads in aliases, refinements and native matchers; release accessor shares (5bc9dd40).
+- [ ] Bound native code generation for repeated checked cleanup without losing assertion precedence.
 - [x] Review 572c3f28 at 64c55b51: c437ca85 repeated writeback expansion; a4af86e3 template intrinsic shadowing, guard array disposal and explicit propagated type arguments. All three BLOCK.
 - [x] d1279c04 mixed staging: red LLVM stored a raw close error into the pending owner. Share `record_cleanup` between checked defer and using, ensuring static errors become private before appending siblings. Verified pending and terminal IR, mixed static and heap failure teardown, 24 cleanup tests, worker audits and using/defer-failure sanitizers.
 - [x] Direct acquisition checking: red accepted unprotected cancellation source and discarded acquisition callback. Authorize the exact immediate or propagated awaited callee only. Positive controls and six acquisition rejections, 560 type-system tests (four ignored) and diagnostic gate passed. Helper reachability, manual pairs and runtime late acquisition disposal remain separate.

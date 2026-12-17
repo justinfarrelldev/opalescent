@@ -1,6 +1,41 @@
 //! Effects which are valid in ordinary synchronous code but require a
 //! different lowering or ownership contract when reached from a task.
-use super::TypeChecker;
+use super::{OUTSIDE, Remedy, Span, TypeChecker, TypeError, blocking};
+
+/// Different evidence requires different remediation at the root call.
+pub(super) enum Boundary {
+    /// Known synchronous operation.
+    Blocking,
+    /// Missing dependency summary.
+    Unverified,
+    /// Missing cancellation-safe resource registration.
+    Unprotected,
+}
+
+/// At an indirect call the original operands belong to the helper, not the caller.
+pub(super) fn helper_remedy(sink: &str) -> String {
+    match blocking(sink) {
+        Some(Remedy::Factory(name)) => format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
+        Some(Remedy::Outside(help)) => help.to_owned(),
+        None if sink == POLLING => "make the polling helper async and await it, or move the assertion into the async callback".to_owned(),
+        None => OUTSIDE.to_owned(),
+    }
+}
+
+/// Use the same sink name and remedy for direct and transitive effects.
+pub(super) fn diagnostic(name: &str, help: String, span: Span) -> TypeError {
+    let message = match blocking(name) {
+        Some(Remedy::Factory(replacement)) => {
+            format!("`{name}` can block in async code; use `{replacement}` instead")
+        }
+        _ => format!("`{name}` can block in async code"),
+    };
+    TypeError::BlockingAsyncCall {
+        message,
+        help,
+        span: TypeError::span_from_span(span),
+    }
+}
 
 /// Statement witnesses cannot collide with a callable export.
 pub(super) const POLLING: &str = "expect eventually";

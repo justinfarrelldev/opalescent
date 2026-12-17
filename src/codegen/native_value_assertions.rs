@@ -31,6 +31,19 @@ pub(super) fn lower<'context>(
         Matcher::Variant { .. } => (None, false),
         _ => return Err(CodegenError::new("unsupported typed array matcher")),
     };
+    // The checker retains the nominal family, but a guard slot (and its
+    // aliases) stores a string. Capture and snapshot its physical type.
+    let core = if matches!(expectation.matcher, Matcher::Variant { .. })
+        && crate::codegen::statements::inference::infer_core_type_from_expr(
+            codegen,
+            env,
+            &expectation.actual,
+        ) == CoreType::String
+    {
+        &CoreType::String
+    } else {
+        core
+    };
     env.enter_operand_scope();
     let actual = capture(codegen, env, &expectation.actual, core)?;
     let expected_value = expected
@@ -43,21 +56,30 @@ pub(super) fn lower<'context>(
         ref nominal_type,
     } = expectation.matcher
     {
-        let name = format!("{}.{}", nominal_type.path.join("."), variant);
-        let tag = env.adt_variant_discriminant(&name).ok_or_else(|| {
-            CodegenError::new(format!(
-                "variant matcher has no genuine nominal discriminant for {name}"
-            ))
-        })?;
-        let actual_tag = crate::codegen::adt_metadata::variant_tag(codegen, actual)?;
-        codegen.builder.build_int_compare(
-            inkwell::IntPredicate::EQ,
-            actual_tag,
-            actual_tag
-                .get_type()
-                .const_int(crate::codegen::types::integer_literal_bits(tag)?, true),
-            "expect.variant.matches",
-        )?
+        if *core == CoreType::String {
+            crate::codegen::functions_call::build_error_variant_match(
+                codegen,
+                env,
+                actual.into_pointer_value(),
+                variant,
+            )?
+        } else {
+            let name = format!("{}.{}", nominal_type.path.join("."), variant);
+            let tag = env.adt_variant_discriminant(&name).ok_or_else(|| {
+                CodegenError::new(format!(
+                    "variant matcher has no genuine nominal discriminant for {name}"
+                ))
+            })?;
+            let actual_tag = crate::codegen::adt_metadata::variant_tag(codegen, actual)?;
+            codegen.builder.build_int_compare(
+                inkwell::IntPredicate::EQ,
+                actual_tag,
+                actual_tag
+                    .get_type()
+                    .const_int(crate::codegen::types::integer_literal_bits(tag)?, true),
+                "expect.variant.matches",
+            )?
+        }
     } else {
         let length = load_array_length_from_value(
             codegen,

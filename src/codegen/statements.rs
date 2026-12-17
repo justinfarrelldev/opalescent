@@ -682,7 +682,9 @@ fn infer_loop_break_binding_type_with_locals<'context>(
                 &mut nested_bindings,
             )
         }
-        &Stmt::While { ref body, .. } | &Stmt::For { ref body, .. } => {
+        &Stmt::Using { ref body, .. }
+        | &Stmt::While { ref body, .. }
+        | &Stmt::For { ref body, .. } => {
             let mut nested_bindings = local_bindings.clone();
             infer_loop_break_binding_type_with_locals(
                 codegen_context,
@@ -817,6 +819,16 @@ fn codegen_assignment<'context>(
                 )));
             }
             let binding_type = binding_snapshot.core_type.clone();
+            if binding_type == CoreType::String || env.is_tagged_sum(&binding_type) {
+                let rhs = infer_core_type_from_expr(codegen_context, env, value);
+                if (binding_type == CoreType::String && env.is_tagged_sum(&rhs))
+                    || (rhs == CoreType::String && env.is_tagged_sum(&binding_type))
+                {
+                    return Err(CodegenError::new(
+                        "cannot mix a tagged payload and an error identity in one mutable binding",
+                    ));
+                }
+            }
             let owns_target = env.scope_stack.iter().any(|scope| scope.contains(name));
             let overwrite = owns_target.then_some((name.as_str(), binding_snapshot.alloca));
             let rhs_value = local::codegen_initializer(
