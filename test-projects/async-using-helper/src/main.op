@@ -1,0 +1,13 @@
+import cancellation_source_new, cancellation_request from standard.system
+
+let acquire = f(): void errors AllocationFailureError =>
+    let source = propagate cancellation_source_new()
+    cancellation_request(mutable ref source)
+    return void
+
+##
+  Description: A synchronous helper cannot strand a resource on the scheduler.
+##
+entry main = async f(): void errors AllocationFailureError =>
+    propagate acquire()
+    return void

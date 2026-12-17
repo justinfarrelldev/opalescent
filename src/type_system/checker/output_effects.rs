@@ -12,6 +12,7 @@ use crate::token::Span;
 use crate::type_system::module_resolver::{ImportedEffect, ModuleResolver};
 mod arrays;
 pub(super) mod branches;
+mod helper;
 mod linking;
 extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -26,10 +27,6 @@ enum Output {
     /// Caller binding updated through this argument.
     Writeback(usize),
 }
-
-/// Synchronous native retries sleep on the caller's thread. This statement
-/// cannot collide with an identifier or an imported export.
-const POLLING: &str = "expect eventually";
 
 /// A known blocking export may or may not have an owner-safe counterpart.
 enum Remedy {
@@ -218,8 +215,8 @@ pub(in crate::type_system) struct Graph {
     arguments: BTreeMap<usize, Arguments>,
     /// Outgoing edges by caller and site, retaining the diagnostic span.
     calls: BTreeMap<usize, BTreeMap<usize, (Edge, Span)>>,
-    /// A direct blocking export invoked by a synchronous helper.
-    sinks: BTreeMap<usize, String>,
+    /// A synchronous helper operation that is unsafe on a scheduler.
+    sinks: BTreeMap<usize, helper::Sink>,
     /// Bodies that execute on the local scheduler.
     roots: BTreeSet<usize>,
     /// Scheduler-reachable bodies by canonical provider, never by import alias.
@@ -432,9 +429,11 @@ impl Graph {
                             .unwrap_or_else(|| "lambda".to_owned()),
                     );
                     if let Some(sink) = self.sinks.get(&node) {
-                        let mut witness = path.clone();
-                        witness.push(sink.clone());
-                        return Some((witness, Boundary::Blocking));
+                        let helper::Sink::Blocking(name) = sink else {
+                            return Some((path, Boundary::Unprotected));
+                        };
+                        path.push(name.clone());
+                        return Some((path, Boundary::Blocking));
                     }
                     for (&site, (target, _)) in self.calls.get(&node).into_iter().flatten() {
                         if let Some(next) = target.resolve(self, &environment) {
@@ -482,6 +481,12 @@ impl Graph {
                     });
                     continue;
                 }
+                if matches!(boundary, Boundary::Unprotected) {
+                    errors.push(super::async_effects::invalid(*span, &format!(
+                        "{}; resource acquisition requires a scoped close; use `using source = propagate open(...)` inside the helper", path.join(" -> ")
+                    )));
+                    continue;
+                }
                 let remedy = helper_remedy(&sink);
                 errors.push(diagnostic(
                     &sink,
@@ -500,6 +505,8 @@ enum Boundary {
     Blocking,
     /// Missing dependency summary.
     Unverified,
+    /// Missing cancellation-safe resource registration.
+    Unprotected,
 }
 
 /// At an indirect call the original operands belong to the helper, not the caller.
@@ -507,7 +514,7 @@ fn helper_remedy(sink: &str) -> String {
     match blocking(sink) {
         Some(Remedy::Factory(name)) => format!("move output to the async caller or make the helper async and use `{name}` from `standard.async`"),
         Some(Remedy::Outside(help)) => help.to_owned(),
-        None if sink == POLLING => "make the polling helper async and await it, or move the assertion into the async callback".to_owned(),
+        None if sink == helper::POLLING => "make the polling helper async and await it, or move the assertion into the async callback".to_owned(),
         None => OUTSIDE.to_owned(),
     }
 }
@@ -810,20 +817,6 @@ impl TypeChecker {
         Some((object, member))
     }
 
-    /// Direct async assertions already suspend via the scheduler. Only the
-    /// synchronous lowering needs to be traced through helper calls.
-    pub(super) fn record_polling_effect(&mut self) {
-        if !self.context.is_async {
-            if let Some(owner) = self.symbol_table.current_function_span() {
-                self.context
-                    .output
-                    .sinks
-                    .entry(owner.start.offset)
-                    .or_insert_with(|| POLLING.to_owned());
-            }
-        }
-    }
-
     /// Capture each operand before evaluating the next: a later argument can
     /// replace a binding, but cannot retroactively change an earlier value.
     pub(super) fn snapshot_input(&self, inputs: &mut CallInputs, index: usize, expr: &Expr) {
@@ -949,7 +942,11 @@ impl TypeChecker {
             return Ok(());
         };
         if !self.context.is_async {
-            self.context.output.sinks.entry(id).or_insert(export);
+            self.context
+                .output
+                .sinks
+                .entry(id)
+                .or_insert(helper::Sink::Blocking(export));
             return Ok(());
         }
         Err(diagnostic(&export, replacement.help(&export, args), span))

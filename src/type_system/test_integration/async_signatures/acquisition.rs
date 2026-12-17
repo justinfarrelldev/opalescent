@@ -10,6 +10,24 @@ fn synchronous_system_resources_cannot_cross_a_stop_unprotected() {
 }
 
 #[test]
+fn helper_acquisition_is_checked_only_when_scheduled() {
+    let source = include_str!("../../../../test-projects/async-using-helper/src/main.op");
+    for call in [
+        "propagate acquire()",
+        "let run = acquire\n    propagate run()",
+    ] {
+        let scheduled = source.replace("propagate acquire()", call);
+        let error = check(&scheduled).expect_err("scheduler-reachable resource without close");
+        assert!(
+            error.contains("main -> acquire") && error.contains("using source = propagate"),
+            "{error}"
+        );
+        accepted(&scheduled.replace("let source", "using source"));
+        accepted(&scheduled.replace("async f()", "f()"));
+    }
+}
+
+#[test]
 fn resource_producing_operations_belong_only_to_direct_using() {
     for expression in [
         "discard_promise(open())",

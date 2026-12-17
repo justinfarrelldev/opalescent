@@ -162,7 +162,7 @@ fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
 impl TypeChecker {
     /// Only the lexical owner can accept a registered close obligation.
     pub(super) fn check_acquisition_site(
-        &self,
+        &mut self,
         callee: &Expr,
         results: &[CoreType],
         span: Span,
@@ -170,9 +170,6 @@ impl TypeChecker {
         for result in results {
             let outcome = crate::type_system::async_types::outcome(result);
             let awaited = outcome.is_some();
-            if !awaited && !self.context.is_async {
-                continue;
-            }
             let fields =
                 outcome.map_or_else(|| core::slice::from_ref(result), |(success, _)| success);
             if !fields.iter().any(|ty| {
@@ -189,6 +186,10 @@ impl TypeChecker {
                 (Acquisition::Immediate(id), "using source = propagate")
             };
             if self.context.operations.acquisition != Some(required) {
+                if !awaited && !self.context.is_async {
+                    self.record_unprotected_acquisition();
+                    continue;
+                }
                 return Err(super::async_effects::invalid(
                     span,
                     &format!(
