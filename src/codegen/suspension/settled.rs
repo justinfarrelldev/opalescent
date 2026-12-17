@@ -57,9 +57,17 @@ pub(in crate::codegen) fn observe<'ctx>(
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
     let out = b.build_pointer_cast(slot, raw, "settled.out")?;
     let size = ctx.i64_type();
-    let signature = ctx
-        .void_type()
-        .fn_type(&[raw.into(), raw.into(), size.into(), size.into()], false);
+    let signature = ctx.void_type().fn_type(
+        &[
+            raw.into(),
+            raw.into(),
+            size.into(),
+            size.into(),
+            ctx.i32_type().into(),
+        ],
+        false,
+    );
+    let nested = matches!(*fields, [ref field] if async_types::settlement(field) == Some(Settlement::Collection));
     let take = declare(&cg.module, "opal_async_settled_take", signature);
     b.build_call(
         take,
@@ -68,6 +76,7 @@ pub(in crate::codegen) fn observe<'ctx>(
             out.into(),
             size.const_int(bytes, false).into(),
             size.const_int(offset, false).into(),
+            ctx.i32_type().const_int(u64::from(nested), false).into(),
         ],
         "",
     )?;

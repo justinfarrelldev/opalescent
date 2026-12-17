@@ -35,7 +35,7 @@ void opal_async_settled_dispose(OpalAsyncTask *job) {
 /* Normalize to a zeroed guard packet supplied by the caller. A member with
  * no error effects has no sentinel; never read past that shorter packet.
  * Copy only initialized fields and move provider pins before frame release. */
-void opal_async_settled_take(OpalAsyncTask *job, void *out, uint64_t bytes, uint64_t offset) {
+void opal_async_settled_take(OpalAsyncTask *job, void *out, uint64_t bytes, uint64_t offset, int32_t nested) {
     if (!job || job->state != OPAL_COMPLETE || job->owner || job->waiter ||
         job->cancelled || job->test_failure || bytes > offset || offset > SIZE_MAX - sizeof(char *)) abort();
     unsigned char *packet = job->result ? opal_async_take(job) : NULL;
@@ -48,6 +48,14 @@ void opal_async_settled_take(OpalAsyncTask *job, void *out, uint64_t bytes, uint
     else if (bytes) {
         if (!packet) abort();
         memcpy(out, packet, (size_t)bytes);
+        if (nested) {
+            /* Only the typed success edge can identify a nested collection.
+             * Its child-local ordinal has no meaning at the outer owner. */
+            OpalSettled *inner;
+            if (bytes != sizeof(inner)) abort();
+            memcpy(&inner, packet, sizeof(inner));
+            inner->admission = job->admission;
+        }
     }
     opal_async_release(job);
 }

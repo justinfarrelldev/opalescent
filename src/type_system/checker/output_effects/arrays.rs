@@ -7,6 +7,21 @@ impl TypeChecker {
     /// Persistent edits return a new collection. Do not mutate the source
     /// binding, which can still be used independently after the edit.
     pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {
+        use crate::type_system::async_types::Consumer;
+        match self.consumer(callee) {
+            Some((_, Consumer::Batch | Consumer::Timeout)) => {
+                return self.output_argument(args.first()?);
+            }
+            Some((_, Consumer::Map)) => {
+                let mapper = args.get(2)?;
+                return Some(Edge::ResultOf(
+                    Box::new(self.output_argument(mapper)?),
+                    mapper.node_id().0,
+                    Output::Result(0),
+                ));
+            }
+            _ => {}
+        }
         let (existing, added) = if let Some((object, method)) = self.intrinsic_member(callee) {
             match method {
                 "at" | "pop" | "filter" | "remove_at" => (Some(object), None),

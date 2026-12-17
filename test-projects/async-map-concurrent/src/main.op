@@ -22,7 +22,7 @@ let run = async f(inputs: string[], limit: int32): void errors InvalidConcurrenc
 entry main = async f(): void errors InvalidConcurrencyLimitError, StdoutWriteErrors =>
     let inputs = ['{1}', 'oops', '{3}']
     discard_promise(concurrent(inputs, 1, parse))
-    let results = await concurrent(inputs, 2, parse)
+    let results = await concurrent(inputs, 4294967296 / 2147483647, parse)
     for result in results:
         guard result into text else _err =>
             continue

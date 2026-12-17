@@ -137,9 +137,9 @@ impl TypeChecker {
                 "expected map_concurrent(inputs, limit, async_function)",
             ));
         };
-        let CoreType::Array(element) =
-            self.consume_argument(name, generics, core::slice::from_ref(source), span)?
-        else {
+        let array = self.consume_argument(name, generics, core::slice::from_ref(source), span)?;
+        self.check_async_capture_shape(&array, source.span())?;
+        let CoreType::Array(element) = array else {
             return Err(invalid(
                 source.span(),
                 "map_concurrent requires an input array",
@@ -148,11 +148,12 @@ impl TypeChecker {
         let mut inputs = super::output_effects::CallInputs::default();
         self.snapshot_input(&mut inputs, 0, source);
         let limit_type = self.type_check_expr(limit)?;
-        let valid = async_types::constant_limit(limit).map_or(limit_type == CoreType::Int32, |n| {
-            n > 0
-                && i32::try_from(n).is_ok()
-                && matches!(limit_type, CoreType::Int32 | CoreType::Int64)
-        });
+        let valid =
+            async_types::limits::constant_limit(limit).map_or(limit_type == CoreType::Int32, |n| {
+                n > 0
+                    && i32::try_from(n).is_ok()
+                    && matches!(limit_type, CoreType::Int32 | CoreType::Int64)
+            });
         if !valid {
             return Err(invalid(
                 limit.span(),

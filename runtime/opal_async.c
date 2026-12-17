@@ -871,13 +871,23 @@ void opal_async_run_virtual(OpalAsyncTask *root) { opal_async_drive(root, 1); }
 
 /* Generated terminal paths have already drained managed slots. The caller
  * consumes the outcome before reclaiming this raw allocation. */
+/* Forwarded notes and recursively disposed packets belong to the outermost
+ * observed child, not to whichever inner task finished first. */
+static uint64_t opal_reporting_enter(const OpalAsyncTask *child) {
+    uint64_t enclosing = opal_current_task->reporting;
+    if (!enclosing) opal_current_task->reporting = child->admission;
+    return enclosing;
+}
+
 void opal_async_release(OpalAsyncTask *task) {
     if (task->state != OPAL_COMPLETE || task->result || task->waiter) abort();
     /* A cooperative stop has no application packet. Forward its unread
      * failures at observation, not at completion in scheduler order. */
     if (opal_current_task && task->suppressed) {
+        uint64_t enclosing = opal_reporting_enter(task);
         OpalAsyncSuppressed *notes = task->suppressed;
         for (size_t i = 0; i < notes->count; ++i) opal_async_suppress(notes->names[i]);
+        opal_current_task->reporting = enclosing;
         if (notes->omitted && opal_current_task->suppressed)
             opal_current_task->suppressed->omitted += notes->omitted;
     }
@@ -901,7 +911,9 @@ char *opal_async_cancel_result(OpalAsyncTask *child, int64_t error_offset) {
     }
     void *packet = child->result;
     child->result = NULL;
+    uint64_t enclosing = opal_reporting_enter(child);
     child->dispose_result(packet);
+    opal_current_task->reporting = enclosing;
     return NULL;
 }
 
@@ -910,8 +922,7 @@ char *opal_async_cancel_result(OpalAsyncTask *child, int64_t error_offset) {
  * A cooperative stop and an assertion abort have no application packet. */
 void opal_async_dispose(OpalAsyncTask *task) {
     if (!opal_current_task || task->state != OPAL_COMPLETE || task->owner || task->waiter) abort();
-    uint64_t enclosing = opal_current_task->reporting;
-    if (!enclosing) opal_current_task->reporting = task->admission;
+    uint64_t enclosing = opal_reporting_enter(task);
     if (task->test_failure && !opal_current_task->test_failure)
         opal_current_task->test_failure = task->test_failure;
     if (task->result) {

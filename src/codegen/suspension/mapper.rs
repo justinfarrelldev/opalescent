@@ -141,9 +141,9 @@ pub(in crate::codegen) fn emit<'ctx>(
     let [ref source, ref limit, ref mapper] = *args else {
         return Err(CodegenError::new("invalid bounded mapping"));
     };
-    let source_type = inference::infer_core_type_from_expr(cg, env, source);
     let callback = inference::infer_core_type_from_expr(cg, env, mapper);
     let CoreType::Function {
+        parameters,
         return_types,
         error_types,
         ..
@@ -151,6 +151,10 @@ pub(in crate::codegen) fn emit<'ctx>(
     else {
         return Err(CodegenError::new("invalid mapper callback"));
     };
+    let [ref element] = *parameters.as_slice() else {
+        return Err(CodegenError::new("missing mapper element type"));
+    };
+    let source_type = CoreType::Array(Box::new(element.clone()));
     let ctx = cg.context;
     let b = &cg.builder;
     let caller = b
@@ -168,8 +172,14 @@ pub(in crate::codegen) fn emit<'ctx>(
         inputs.into_pointer_value(),
         "map",
     )?;
-    let capacity = expressions::codegen_expression(cg, env, limit, Some(&CoreType::Int32))?;
-    let capacity = b.build_int_cast(capacity.into_int_value(), ctx.i32_type(), "map.limit")?;
+    let proof = async_types::limits::constant_limit(limit);
+    let capacity = if let Some(n) = proof {
+        let positive = u64::try_from(n)
+            .map_err(|err| CodegenError::new(format!("invalid checked limit: {err}")))?;
+        ctx.i32_type().const_int(positive, false)
+    } else {
+        expressions::codegen_expression(cg, env, limit, Some(&CoreType::Int32))?.into_int_value()
+    };
     let receiver = binding_store::lower_initializer(cg, env, mapper, &callback)?;
     let flag = |value| ctx.i32_type().const_int(u64::from(value), false);
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
@@ -200,7 +210,7 @@ pub(in crate::codegen) fn emit<'ctx>(
                 release.into(),
                 dispose.into(),
                 flag(!error_types.is_empty()).into(),
-                flag(async_types::constant_limit(limit).is_none()).into(),
+                flag(proof.is_none()).into(),
             ],
             "map.cold",
         )?

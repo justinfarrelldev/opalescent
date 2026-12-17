@@ -624,12 +624,6 @@ impl TypeChecker {
             if let Some(elements) = self.array_elements(callee, args) {
                 return Some(elements);
             }
-            if matches!(
-                self.consumer(callee),
-                Some((_, crate::type_system::async_types::Consumer::Timeout))
-            ) {
-                return self.output_argument(args.first()?);
-            }
             return Some(Edge::ResultOf(
                 Box::new(self.output_argument(callee)?),
                 callee.node_id().0,

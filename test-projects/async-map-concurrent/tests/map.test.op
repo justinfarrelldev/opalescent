@@ -28,6 +28,17 @@ let bounded = async f(): void =>
     return void
 
 scenario bounded mapping:
+    it should use the callback width for cast literal array elements:
+        async f(): void =>
+            let timers = await map_concurrent([10 as int32, 20 as int32], 1, sleep_ms)
+            let mutable count: int64 = 0
+            for timer in timers:
+                guard timer else err =>
+                    continue
+                count = count + 1
+            expect count to be 2
+            return void
+
     it should validate before invoking a callback:
         async f(): void =>
             guard await checked(0) else err =>

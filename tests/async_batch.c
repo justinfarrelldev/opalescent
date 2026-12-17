@@ -17,17 +17,17 @@ static void take_mixed(void) {
     struct { unsigned char value; const char *error; } result = {0};
     OpalAsyncTask *tiny = opal_async_new(1, short_success);
     opal_async_run_virtual(tiny);
-    opal_async_settled_take(tiny, &result, 1, offsetof(OpalAsyncVoidResult, error));
+    opal_async_settled_take(tiny, &result, 1, offsetof(OpalAsyncVoidResult, error), 0);
     assert(result.value == 7 && !result.error);
     OpalAsyncTask *empty = opal_async_yield_now();
     opal_async_run_virtual(empty);
     OpalAsyncVoidResult out = {0};
-    opal_async_settled_take(empty, &out, 0, offsetof(OpalAsyncVoidResult, error));
+    opal_async_settled_take(empty, &out, 0, offsetof(OpalAsyncVoidResult, error), 0);
     assert(!out.value && !out.error);
     OpalAsyncTask *failed = opal_async_sleep_ms(-1);
     failed->batch_fallible = 1;
     opal_async_run_virtual(failed);
-    opal_async_settled_take(failed, &out, 0, offsetof(OpalAsyncVoidResult, error));
+    opal_async_settled_take(failed, &out, 0, offsetof(OpalAsyncVoidResult, error), 0);
     assert(!strcmp(out.error, "InvalidDurationError"));
 }
 static void prefix(void *data) { (void)data; ++dropped; }

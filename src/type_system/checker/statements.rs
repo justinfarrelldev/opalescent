@@ -146,6 +146,7 @@ impl TypeChecker {
                 self.forget_rc_origins_at_backedge();
                 if let Some(element_core) = self.iterable_element_type_for(&iterable_type) {
                     self.within_new_scope(move |checker| {
+                        checker.clear_binding_ownership(variable);
                         checker.record_projected_binding(span, iterable, 0, &element_core);
                         checker.symbol_table.register(SymbolInfo {
                             name: variable.clone(),

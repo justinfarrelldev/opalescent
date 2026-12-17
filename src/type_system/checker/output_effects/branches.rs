@@ -81,7 +81,7 @@ impl TypeChecker {
         match *ty {
             CoreType::Function { .. } | CoreType::Variable(_) => true,
             CoreType::Array(ref element) => Self::carries_callable(element),
-            _ => async_types::outcome(ty).is_some(),
+            _ => async_types::linear(ty),
         }
     }
 

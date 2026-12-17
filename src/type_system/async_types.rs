@@ -264,10 +264,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
     )
 }
 
-/// Both checker and lowering must agree on whether validation can fail.
-pub fn constant_limit(limit: &crate::ast::Expr) -> Option<i128> {
-    super::arithmetic::extract_integer_constant(limit)
-}
+pub mod limits;
 
 /// Project a unary async callback into the cold group signature. The
 /// mapper itself can only fail at admission; member failures stay inside.
@@ -281,7 +278,7 @@ pub fn mapped(callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType>
     let mut jobs = return_types.clone();
     construct(&mut jobs);
     let group = batch(&jobs)?;
-    if constant_limit(limit).is_some() {
+    if limits::constant_limit(limit).is_some() {
         return Some(group);
     }
     let (fields, _) = outcome(&group)?;

@@ -1,0 +1,78 @@
+import all_settled, map_concurrent, cancel_operation, sleep_ms, timeout from standard.async
+import string_to_int64, error_suppressed_at, error_suppressed_length from standard
+
+let number = async f(text: string): int64 errors ParseError, InvalidDurationError =>
+    if text is 'wait':
+        propagate await sleep_ms(100)
+    return propagate string_to_int64(text)
+
+let direct = async f(): void =>
+    let first = await map_concurrent(['alpha'], 1, number)
+    let second = await map_concurrent(['beta', 'wait'], 2, number)
+    for item in first:
+        guard item into _value else err =>
+            continue
+    for item in second:
+        guard item into _value else err =>
+            continue
+    return void
+
+let cancel = async f(): void errors ParseError, InvalidDurationError =>
+    let first = start all_settled([number('alpha')])
+    let second = start all_settled([sleep_ms(-1), sleep_ms(60000)])
+    propagate await sleep_ms(1)
+    await cancel_operation(first)
+    await cancel_operation(second)
+    let _n = propagate string_to_int64('primary')
+    return void
+
+let nested = async f(): void errors ParseError =>
+    let groups = await all_settled([all_settled([number('1')]), all_settled([number('beta')]), all_settled([number('charlie')])])
+    let mutable index: int64 = 0
+    for item in groups:
+        guard item into results else err =>
+            continue
+        if index is 1:
+            let _n = propagate string_to_int64('primary')
+        for result in results:
+            guard result into _value else err =>
+                continue
+        index = index + 1
+    return void
+
+scenario admission keys:
+    it should order direct cancellation after earlier results:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await timeout(direct(), 5) else err =>
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let next = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{next}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should order explicit cancellation after earlier results:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await cancel() else err =>
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let next = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{next}' to be 'InvalidDurationError'
+                return void
+            expect false to be true
+            return void
+
+    it should preserve outer input order for nested results:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await nested() else err =>
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let next = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'b\' in input'
+                expect '{next}' to be 'invalid digit \'c\' in input'
+                return void
+            expect false to be true
+            return void
