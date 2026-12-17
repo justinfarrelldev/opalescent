@@ -315,6 +315,7 @@ impl TypeChecker {
     ) -> Result<bool, TypeError> {
         self.validate_array_callback_modes(callee, args)?;
         self.record_output_call(callee, args)?;
+        self.freeze_operand(callee);
         let cold = crate::type_system::async_types::is_async_callable(ty);
         if cold {
             self.snapshot_producer(callee, callee);

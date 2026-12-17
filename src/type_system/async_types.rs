@@ -74,6 +74,22 @@ pub fn settled_fields(ty: &CoreType) -> Option<(&[CoreType], &[CoreType])> {
     (name == "$settled_item").then_some((return_types, error_types))
 }
 
+/// Explicit cancellation drains successful checked collections recursively.
+/// Their error leaves affect the observer, not the physical child packet.
+pub fn cancellation_errors(success: &[CoreType], errors: &[CoreType]) -> Vec<CoreType> {
+    let mut leaves = errors.to_vec();
+    let mut pending = success.to_vec();
+    while let Some(field) = pending.pop() {
+        if let Some(item) = settled_item(&field) {
+            if let Some((values, failures)) = settled_fields(&item) {
+                leaves.extend_from_slice(failures);
+                pending.extend_from_slice(values);
+            }
+        }
+    }
+    canonical_errors(leaves)
+}
+
 /// Builtins shared by type resolution and standalone code generation.
 pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",

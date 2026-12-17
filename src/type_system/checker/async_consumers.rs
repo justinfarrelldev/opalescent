@@ -211,7 +211,7 @@ impl TypeChecker {
             return Ok(None);
         };
         let ty = self.consume_argument(&name, generic_args.as_deref(), args, operand.span())?;
-        let (_, errors) = async_types::outcome(&ty)
+        let (success, errors) = async_types::outcome(&ty)
             .filter(|_| async_types::is_started(&ty))
             .ok_or_else(|| {
                 invalid(
@@ -222,7 +222,7 @@ impl TypeChecker {
         Ok(Some(FallibleCallShape {
             success_types: vec![CoreType::Unit],
             return_labels: Vec::new(),
-            error_types: errors.to_vec(),
+            error_types: async_types::cancellation_errors(success, errors),
         }))
     }
 }

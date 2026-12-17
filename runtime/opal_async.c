@@ -71,6 +71,8 @@ struct OpalAsyncTask {
     /* Admission order survives unlinking; disposal may recursively visit
      * a collection while reporting on behalf of one joined child. */
     uint64_t admission, admitted, reporting;
+    /* Borrowed only during a synchronous typed visitor, never across a poll. */
+    char **unread_failure;
     /* Keep provider versions alive even if replaced before first poll. */
     void *resume_module, *drop_module;
     OpalAsyncResume resume;
@@ -412,6 +414,21 @@ void opal_async_suppress(const char *error) {
 }
 
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
+/* Only an actual failure packet is checked on explicit cancellation.
+ * Packetless descendant notes still belong to the cancellation report. */
+void opal_async_unread(const char *error) {
+    char **slot = opal_current_task->unread_failure;
+    if (!slot) {
+        opal_async_suppress(error);
+        return;
+    }
+    OpalErrorMeta *meta = NULL;
+    char *owned = opal_error_clone_identity(error, &meta);
+    if (!owned) abort();
+    if (*slot) opal_error_suppress_owned(*slot, owned);
+    else *slot = owned;
+}
+
 void opal_async_suppress_cleanup(const char *error) {
     opal_async_stage_note(error, 1);
 }
@@ -873,10 +890,14 @@ void opal_async_run_virtual(OpalAsyncTask *root) { opal_async_drive(root, 1); }
  * consumes the outcome before reclaiming this raw allocation. */
 /* Forwarded notes and recursively disposed packets belong to the outermost
  * observed child, not to whichever inner task finished first. */
-static uint64_t opal_reporting_enter(const OpalAsyncTask *child) {
+uint64_t opal_reporting_enter(const OpalAsyncTask *child) {
     uint64_t enclosing = opal_current_task->reporting;
     if (!enclosing) opal_current_task->reporting = child->admission;
     return enclosing;
+}
+
+void opal_reporting_leave(uint64_t enclosing) {
+    opal_current_task->reporting = enclosing;
 }
 
 void opal_async_release(OpalAsyncTask *task) {
@@ -887,7 +908,7 @@ void opal_async_release(OpalAsyncTask *task) {
         uint64_t enclosing = opal_reporting_enter(task);
         OpalAsyncSuppressed *notes = task->suppressed;
         for (size_t i = 0; i < notes->count; ++i) opal_async_suppress(notes->names[i]);
-        opal_current_task->reporting = enclosing;
+        opal_reporting_leave(enclosing);
         if (notes->omitted && opal_current_task->suppressed)
             opal_current_task->suppressed->omitted += notes->omitted;
     }
@@ -912,9 +933,13 @@ char *opal_async_cancel_result(OpalAsyncTask *child, int64_t error_offset) {
     void *packet = child->result;
     child->result = NULL;
     uint64_t enclosing = opal_reporting_enter(child);
+    char *failure = NULL;
+    if (opal_current_task->unread_failure) abort();
+    opal_current_task->unread_failure = &failure;
     child->dispose_result(packet);
-    opal_current_task->reporting = enclosing;
-    return NULL;
+    opal_current_task->unread_failure = NULL;
+    opal_reporting_leave(enclosing);
+    return failure;
 }
 
 /* A joined child may have raced with cancellation and published a real
@@ -932,7 +957,7 @@ void opal_async_dispose(OpalAsyncTask *task) {
         task->dispose_result(packet);
     }
     opal_async_release(task);
-    opal_current_task->reporting = enclosing;
+    opal_reporting_leave(enclosing);
 }
 
 /* An interrupted entry has no language result, not even a void success.

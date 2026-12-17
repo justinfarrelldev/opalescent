@@ -51,23 +51,40 @@ impl TypeChecker {
 impl Graph {
     /// Follow local aliases, branch joins and recursive loop equations once.
     fn capture_slots(&self, edge: &Edge, formal: bool) -> BTreeSet<usize> {
-        let mut pending = vec![edge];
+        let mut pending = vec![edge.clone()];
         let mut seen = BTreeSet::new();
         let mut slots = BTreeSet::new();
         while let Some(next) = pending.pop() {
-            if !seen.insert(next) {
+            if !seen.insert(next.clone()) {
                 continue;
             }
             match next {
                 Edge::Formal(slot) if formal => {
-                    slots.insert(*slot);
+                    slots.insert(slot);
                 }
                 Edge::Local(body) if !formal => {
-                    slots.insert(*body);
+                    slots.insert(body);
                 }
                 Edge::Alternatives(edges) => pending.extend(edges),
-                Edge::Header(site, slot) => pending.extend(self.backedges.get(&(*site, *slot))),
-                Edge::Forward(slot) => pending.extend(self.initializers.get(slot)),
+                Edge::Header(site, slot) => {
+                    pending.extend(self.backedges.get(&(site, slot)).cloned());
+                }
+                Edge::Forward(slot) => pending.extend(self.initializers.get(&slot).cloned()),
+                Edge::ResultOf(factory, site, position) => {
+                    // The outer formals are symbolic values, not missing actuals.
+                    // Each nested application substitutes only its own parameters.
+                    let identities = self
+                        .formals
+                        .values()
+                        .flat_map(|params| params.values())
+                        .map(|&id| (id, Edge::Formal(id)))
+                        .collect();
+                    pending.extend(
+                        self.project(*factory, (site, position), identities, Vec::new())
+                            .into_iter()
+                            .map(|(value, _, _)| value),
+                    );
+                }
                 _ => {}
             }
         }

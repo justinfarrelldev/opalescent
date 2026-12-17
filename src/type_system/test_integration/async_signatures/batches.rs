@@ -134,6 +134,48 @@ fn batch_result_effect_precedes_timeout_writeback() {
 }
 
 #[test]
+fn batch_result_effect_precedes_member_argument_writeback() {
+    let factories = FACTORIES.replace("_n: int64", "_n: int32");
+    let source = format!("{factories}
+    let mutable selected = select
+    let results = propagate await timeout(all_settled([selected(install(mutable ref selected, safe))]), install(mutable ref selected, select))
+    for item in results:
+        guard item into render else err =>
+            continue
+        render('blocked')
+    return void\n");
+    assert!(check(&source).unwrap_err().contains("print_async"));
+    accepted(
+        &source
+            .replace("selected = select", "selected = safe")
+            .replace("selected, safe", "selected, select"),
+    );
+}
+
+#[test]
+fn explicit_cancel_includes_unread_error_leaves() {
+    for batch in [
+        "all_settled([sleep_ms(1)])",
+        "all_settled([all_settled([sleep_ms(1)])])",
+        "map_concurrent([1 as int32], 1, sleep_ms)",
+    ] {
+        let source = format!(
+            "import cancel_operation, sleep_ms, all_settled, map_concurrent from standard.async
+entry main = async f(): void =>
+    let running = start {batch}
+    await cancel_operation(running)
+    return void\n"
+        );
+        assert!(check(&source).unwrap_err().contains("InvalidDurationError"));
+        accepted(
+            &source
+                .replace("void =>", "void errors InvalidDurationError =>")
+                .replace("await cancel_operation", "propagate await cancel_operation"),
+        );
+    }
+}
+
+#[test]
 fn iteration_keeps_destructured_factory_ordinal() {
     for batch in ["all_settled([chosen(1)])", "map_concurrent([1], 1, chosen)"] {
         let source = format!(
@@ -152,9 +194,7 @@ fn iteration_keeps_destructured_factory_ordinal() {
     }
 }
 
-#[test]
-fn generic_mapper_checks_concrete_capture() {
-    let source = "import map_concurrent, discard_promise from standard.async
+const GENERIC_MAPPER: &str = "import map_concurrent, discard_promise from standard.async
 let apply = async f(callback: f(string): string): string =>
     return callback('value')
 let identity = f(text: string): string => text
@@ -164,6 +204,42 @@ let prepare = f<T>(items: T[], mapper: async f(T): string): void =>
 entry main = async f(): void =>
     prepare([identity], apply)
     return void\n";
+
+#[test]
+fn generic_mapper_checks_returned_capture() {
+    let projected = GENERIC_MAPPER
+        .replace(
+            "let prepare",
+            "let forward = f<U>(xs: U[]): U[] => xs\nlet prepare",
+        )
+        .replace("map_concurrent(items,", "map_concurrent(forward(items),");
+    assert!(
+        check(&projected)
+            .unwrap_err()
+            .contains("synchronous callback provider")
+    );
+}
+
+#[test]
+fn generic_mapper_checks_new_aggregate_capture() {
+    let scalar = GENERIC_MAPPER
+        .replace("items: T[]", "item: T")
+        .replace("map_concurrent(items,", "map_concurrent([item],")
+        .replace("[identity]", "identity");
+    assert!(
+        check(&scalar)
+            .unwrap_err()
+            .contains("synchronous callback provider")
+    );
+    accepted(&scalar.replace(
+        "discard_promise(map_concurrent([item], 1, mapper))",
+        "discard_promise(mapper(item))",
+    ));
+}
+
+#[test]
+fn generic_mapper_checks_concrete_capture() {
+    let source = GENERIC_MAPPER;
     let err = check(source).unwrap_err();
     assert!(err.contains("synchronous callback provider"), "{err}");
     let through = source.replace("entry main", "let relay = f<T>(xs: T[], transform: async f(T): string): void =>\n    prepare(xs, transform)\n    return void\nentry main").replace("prepare([identity]", "relay([identity]");

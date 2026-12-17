@@ -65,10 +65,14 @@ impl TypeChecker {
         parameter: &CoreType,
         cold: bool,
     ) -> Result<(), TypeError> {
-        if let Err(error) = self.check_async_capture_shape(parameter, span) {
-            if cold {
-                return Err(error);
-            }
+        if cold {
+            self.check_async_capture_shape(parameter, span)?;
+        }
+        // Direct callbacks have their own provider token. If the helper
+        // embeds one into a mapper input array, that token is not carried.
+        let raw_callback = matches!(*parameter, CoreType::Function { .. })
+            && !async_types::is_async_callable(parameter);
+        if raw_callback || (!cold && self.check_async_capture_shape(parameter, span).is_err()) {
             self.record_capture_constraint(callee, index, span);
         }
         Ok(())

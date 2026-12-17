@@ -142,7 +142,25 @@ pub(super) fn observe_stop<'ctx>(
     let resume = ctx.append_basic_block(function, "completed.live");
     b.build_conditional_branch(stop, dispose, resume)?;
     b.position_at_end(dispose);
+    // The packet has left the frame, but still reports under that child's
+    // admission. Restore the enclosing key before unwinding other siblings.
+    let enter = declare(
+        &cg.module,
+        "opal_reporting_enter",
+        ctx.i64_type().fn_type(&[child.get_type().into()], false),
+    );
+    let leave = declare(
+        &cg.module,
+        "opal_reporting_leave",
+        ctx.void_type().fn_type(&[ctx.i64_type().into()], false),
+    );
+    let prior = b
+        .build_call(enter, &[child.into()], "reporting.prior")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing admission context"))?;
     dispose_packet(cg, packet, success, fallible)?;
+    b.build_call(leave, &[prior.into()], "")?;
     unwind::cancel(cg, env, Some(child))?;
     b.position_at_end(resume);
     Ok(())
@@ -160,7 +178,7 @@ pub(super) fn dispose_packet<'ctx>(
         return drop_success(cg, packet, success, false);
     }
     discard_outcome(cg, packet, success, |error| {
-        suppress_failure(cg, error, "opal_async_suppress")
+        suppress_failure(cg, error, "opal_async_unread")
     })
 }
 

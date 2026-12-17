@@ -54,7 +54,7 @@ OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" OPAL_EXPECT_NESTED_CLE
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'
 run timeout 0 '4 passed'
-run settled 0 '9 passed'
+run settled 0 '12 passed'
 run map-concurrent 0 '5 passed'
 run defer-await 0 '4 passed'
 run defer-failure 0 '8 passed'

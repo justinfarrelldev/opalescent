@@ -175,8 +175,13 @@ pub(super) fn observe<'ctx>(
             .into_int_value();
         crate::codegen::native_abort::propagate_runtime_failure(cg, env, id)?;
     }
+    let fallible = if cancellation.is_some() {
+        !async_types::cancellation_errors(success, errors).is_empty()
+    } else {
+        !errors.is_empty()
+    };
     let result = if cancellation.is_some() {
-        cancel_result(cg, task, success, errors)?
+        cancel_result(cg, task, success, errors, fallible)?
     } else if let Some(output) = output {
         let take = declare(
             &cg.module,
@@ -204,20 +209,21 @@ pub(super) fn observe<'ctx>(
         success
     };
     if !env.cleanup.shielded() {
-        super::completed::observe_stop(cg, env, task, result, observed, !errors.is_empty())?;
+        super::completed::observe_stop(cg, env, task, result, observed, fallible)?;
     }
     let release = declare(&cg.module, "opal_async_release", action);
     b.build_call(release, &[task.into()], "")?;
     Ok(result)
 }
 
-/// A stop request changes the success type to void, not the independent
-/// error set. Let the start site's visitor dispose a committed success.
+/// The sentinel offset belongs to the original packet. The observer can
+/// additionally receive errors from unread elements of a successful packet.
 fn cancel_result<'ctx>(
     cg: &CodegenContext<'ctx>,
     task: BasicValueEnum<'ctx>,
     success: &[CoreType],
     errors: &[CoreType],
+    fallible: bool,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let ctx = cg.context;
     let offset = if errors.is_empty() {
@@ -239,9 +245,9 @@ fn cancel_result<'ctx>(
         .basic()
         .ok_or_else(|| CodegenError::new("missing cancellation outcome"))?
         .into_pointer_value();
-    if errors.is_empty() {
-        Ok(ctx.struct_type(&[], false).const_zero().into())
-    } else {
+    if fallible {
         Ok(crate::codegen::error_abi::build_void_error_aggregate(cg, error)?.into())
+    } else {
+        Ok(ctx.struct_type(&[], false).const_zero().into())
     }
 }

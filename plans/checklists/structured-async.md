@@ -217,6 +217,7 @@
 - [x] Resolve loop-local callable aliases, guard identity breaks and erased Error inspector arguments (2f32a42c).
 - [x] Preserve limit proofs, mapper element layouts and callback effects, and order cancellation and nested batch failures (1e68d8a0, 6335b008, f7006e76).
 - [x] Match limit and array widths to checked context, freeze result effects and ordinals, and validate concrete generic mapper captures (0007e53a, dc269fe4).
+- [x] Preserve pre-argument callee effects, projected and newly aggregated captures, checked cancellation failures and interrupted observation order (2fe14e20, cde91936).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

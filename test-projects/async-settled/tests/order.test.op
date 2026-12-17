@@ -18,12 +18,19 @@ let direct = async f(): void =>
     return void
 
 let cancel = async f(): void errors ParseError, InvalidDurationError =>
-    let first = start all_settled([number('alpha')])
-    let second = start all_settled([sleep_ms(-1), sleep_ms(60000)])
+    let first = start all_settled([number('alpha'), number('beta'), number('1')])
     propagate await sleep_ms(1)
-    await cancel_operation(first)
-    await cancel_operation(second)
-    let _n = propagate string_to_int64('primary')
+    propagate await cancel_operation(first)
+    return void
+
+let interrupted = async f(): void errors ParseError, InvalidDurationError =>
+    let first = start all_settled([number('alpha'), number('wait')])
+    let second = start independent number('beta')
+    propagate await sleep_ms(1)
+    propagate await cancel_operation(first)
+    let primary = start propagate number('primary')
+    propagate await cancel_operation(second)
+    let _value = await primary
     return void
 
 let nested = async f(): void errors ParseError =>
@@ -40,7 +47,46 @@ let nested = async f(): void errors ParseError =>
         index = index + 1
     return void
 
+let cancel_mapped = async f(limit: int32): void errors ParseError, InvalidDurationError, InvalidConcurrencyLimitError =>
+    let handle = start independent map_concurrent(['1', 'beta', 'charlie'], limit, number)
+    propagate await sleep_ms(1)
+    propagate await cancel_operation(handle)
+    return void
+
+let cancel_nested = async f(): void errors ParseError, InvalidDurationError =>
+    let handle = start all_settled([all_settled([number('1'), number('beta')]), all_settled([number('charlie')])])
+    propagate await sleep_ms(1)
+    propagate await cancel_operation(handle)
+    return void
+
 scenario admission keys:
+    it should distinguish outer mapper validation from unread member errors:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await cancel_mapped(0) else err =>
+                expect '{err}' to be 'InvalidConcurrencyLimitError'
+                expect error_suppressed_length(err) to be 0
+                guard await cancel_mapped(2) else member =>
+                    expect '{member}' to be 'invalid digit \'b\' in input'
+                    expect error_suppressed_length(member) to be 1
+                    let sibling = propagate error_suppressed_at(member, 0)
+                    expect '{sibling}' to be 'invalid digit \'c\' in input'
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should drain completed nested success packets in encounter order:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await cancel_nested() else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                expect error_suppressed_length(err) to be 1
+                let sibling = propagate error_suppressed_at(err, 0)
+                expect '{sibling}' to be 'invalid digit \'c\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should order direct cancellation after earlier results:
         async f(): void errors IndexOutOfBoundsError =>
             guard await timeout(direct(), 5) else err =>
@@ -53,14 +99,26 @@ scenario admission keys:
             expect false to be true
             return void
 
-    it should order explicit cancellation after earlier results:
+    it should expose the first unread failure on explicit cancellation:
         async f(): void errors IndexOutOfBoundsError =>
             guard await cancel() else err =>
+                expect '{err}' to be 'invalid digit \'a\' in input'
+                expect error_suppressed_length(err) to be 1
+                let next = propagate error_suppressed_at(err, 0)
+                expect '{next}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should preserve admission order when observation is interrupted:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await interrupted() else err =>
+                expect '{err}' to be 'invalid digit \'p\' in input'
                 expect error_suppressed_length(err) to be 2
                 let first = propagate error_suppressed_at(err, 0)
                 let next = propagate error_suppressed_at(err, 1)
                 expect '{first}' to be 'invalid digit \'a\' in input'
-                expect '{next}' to be 'InvalidDurationError'
+                expect '{next}' to be 'invalid digit \'b\' in input'
                 return void
             expect false to be true
             return void
