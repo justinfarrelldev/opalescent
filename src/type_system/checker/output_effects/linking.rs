@@ -85,18 +85,22 @@ impl Linker {
         source: &Graph,
         target: &mut Graph,
     ) {
-        for edge in &source.captures.sources {
+        for (&body, edges) in &source.captures.sources {
+            let sources = edges
+                .iter()
+                .map(|edge| self.edge(resolver, module, edge))
+                .collect();
             target
                 .captures
                 .sources
-                .push(self.edge(resolver, module, edge));
+                .insert(self.id(module, body), sources);
         }
         if module.is_empty() {
-            for (callee, index, span) in &source.captures.checks {
-                target
-                    .captures
-                    .checks
-                    .push((self.edge(resolver, module, callee), *index, *span));
+            for (&(site, index), (callee, span)) in &source.captures.checks {
+                target.captures.checks.insert(
+                    (self.id(module, site), index),
+                    (self.edge(resolver, module, callee), *span),
+                );
             }
         }
         for (&node, name) in &source.names {

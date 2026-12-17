@@ -332,6 +332,16 @@ fn mapper_inside_a_higher_order_wrapper_checks_transform_inputs() {
         .replace("prepare([identity]", "prepare(passthrough, [identity]");
     let err = check(&source).expect_err("the mapped transform preserves a raw callback array");
     assert!(err.contains("synchronous callback provider"), "{err}");
+    let mixed = source.replace("let prepare", "let empty = f<V>(ys: V[]): V[] => clear(ys)\nlet echo = async f(text: string): string => text\nlet prepare")
+        .replace("prepare(passthrough, [identity], apply)", "prepare(passthrough, ['ok'], echo)\n    prepare(empty, [identity], apply)");
+    let mixed = format!("import clear from standard\n{mixed}");
+    accepted(&mixed);
+    let unsafe_call = mixed.replace("prepare(empty,", "prepare(passthrough,");
+    assert!(
+        check(&unsafe_call)
+            .unwrap_err()
+            .contains("synchronous callback provider")
+    );
 }
 
 #[test]

@@ -222,7 +222,7 @@
 - [x] Arbitrate interruption before cancellation disposal, preserve recursive projected arguments, and validate independent shift counts (4287467d, 9891f1cd, 33c9fb9e).
 - [x] Reject unscripted weather dispatch and exercise immediate responses and transport failures through the application seam (97894dc7).
 - [x] Preserve higher-order mapper input origins and reject unrepresentable arithmetic peers in shift counts (e81e499b, d5598774).
-- [ ] Keep mapper-owner transform bindings separate across concrete wrapper invocations (59b4ad0f).
+- [x] Keep mapper-owner transform bindings separate across concrete wrapper invocations (59b4ad0f).
 - [x] Close initialized late acquisition packets before cancellation unwind without reading failure payloads.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

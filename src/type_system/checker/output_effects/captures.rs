@@ -1,22 +1,21 @@
-//! Preserve mapper capture restrictions across generic wrappers without
-//! forbidding synchronous helpers that only inspect callback arrays.
+//! Track concrete callback providers through generic wrappers without mixing
+//! transform arguments from different calls of the same mapper owner.
 use super::{BTreeMap, BTreeSet, Edge, Expr, Graph, Span, TypeChecker, TypeError};
 use crate::ast::AstNode;
 use crate::type_system::checker::async_effects::invalid;
 
-/// Capture requirements can originate in a dependency. Concrete arguments
-/// are checked only in their own module, so their diagnostic spans stay local.
+/// Capture sources travel with dependency summaries. Only checks from the
+/// current module produce diagnostics, keeping their spans local.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Captures {
-    /// Values retained by a mapper until its last child has finished.
-    pub(super) sources: Vec<Edge>,
-    /// Calls whose concrete type contains an unowned callback provider.
-    pub(super) checks: Vec<(Edge, usize, Span)>,
+    /// Mapper inputs by the body that executes the mapping operation.
+    pub(super) sources: BTreeMap<usize, Vec<Edge>>,
+    /// Each concrete argument whose type contains a raw callback provider.
+    pub(super) checks: BTreeMap<(usize, usize), (Edge, Span)>,
 }
 
 impl TypeChecker {
-    /// Once an operand is evaluated its callable result cannot be affected by
-    /// writes from later arguments. Freeze even a known-empty alternative.
+    /// Later arguments cannot mutate the result of an evaluated operand.
     pub(in crate::type_system::checker) fn freeze_operand(&mut self, expr: &Expr) {
         let edge = self
             .output_argument(expr)
@@ -26,12 +25,21 @@ impl TypeChecker {
 
     /// Register a possible generic capture before the limit is evaluated.
     pub(in crate::type_system::checker) fn record_mapper_capture(&mut self, source: &Expr) {
-        if let Some(edge) = self.output_argument(source) {
-            self.context.output.captures.sources.push(edge);
+        if let (Some(owner), Some(edge)) = (
+            self.symbol_table.current_function_span(),
+            self.output_argument(source),
+        ) {
+            self.context
+                .output
+                .captures
+                .sources
+                .entry(owner.start.offset)
+                .or_default()
+                .push(edge);
         }
     }
 
-    /// Delay the check until all forward declarations and imports are linked.
+    /// Delay the check until forward declarations and imports are linked.
     pub(in crate::type_system::checker) fn record_capture_constraint(
         &mut self,
         callee: &Expr,
@@ -43,124 +51,93 @@ impl TypeChecker {
                 .output
                 .captures
                 .checks
-                .push((edge, position, span));
+                .insert((callee.node_id().0, position), (edge, span));
         }
     }
 }
 
-/// An invocation freezes actuals as leaves, not expressions that could be
-/// re-evaluated under a recursive binding of the same formal.
-type Bindings = BTreeMap<usize, BTreeSet<Edge>>;
+/// A callable can participate both as a transform and as a retained value.
+/// Only retaining the latter constitutes a violation, not invoking it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    /// Named function or literal body.
+    Body(usize),
+    /// Concrete argument identified by call site and position.
+    Provider(usize, usize),
+}
 
-/// Each projection has separate equations for distinct argument origins.
-/// In particular, two calls with different transform functions do not merge.
+/// Actuals are frozen leaves, not expressions that a recursive call could
+/// re-evaluate after rebinding the original arguments.
+type Values = BTreeSet<Origin>;
+/// Lexical slots in one abstract invocation, including outer captures.
+type Bindings = BTreeMap<usize, Values>;
+
+/// Demand-driven equations. Both the leaves and the lexical slots come from
+/// finite program identities. Recursion never constructs a call string.
 #[derive(Default)]
 struct Origins {
-    /// Lazily requested result equations, partitioned by actual arguments.
-    equations: BTreeMap<Bindings, BTreeMap<Edge, BTreeSet<Edge>>>,
-    /// Possible implementations when a mapper invokes an outer formal whose
-    /// enclosing call is not itself part of the result expression.
-    targets: BTreeMap<usize, BTreeSet<usize>>,
+    /// Projected values keyed by invocation, including recursive results.
+    equations: BTreeMap<(Bindings, Edge), Values>,
+    /// Bodies reachable from concrete checks with these exact arguments.
+    invocations: BTreeSet<(usize, Bindings)>,
+    /// New equation, invocation, or leaf discovered on this pass.
+    changed: bool,
 }
 
 impl Origins {
-    /// Only formal slots and named or literal function bodies reach the leaves.
-    fn values(&self, edge: &Edge) -> impl Iterator<Item = &Edge> {
-        self.equations
-            .get(&Bindings::new())
-            .and_then(|values| values.get(edge))
-            .into_iter()
-            .flatten()
-    }
-
-    /// Resolve the currently known local implementations of a callee.
-    fn bodies(&self, edge: &Edge) -> impl Iterator<Item = usize> {
-        self.values(edge)
-            .flat_map(|value| self.implementations(value))
-    }
-
-    /// Only callable targets travel across invocation boundaries here; raw
-    /// data origins remain symbolic until the specific call substitutes them.
-    fn implementations(&self, value: &Edge) -> BTreeSet<usize> {
-        match *value {
-            Edge::Local(body) => BTreeSet::from([body]),
-            Edge::Formal(slot) => self.targets.get(&slot).cloned().unwrap_or_default(),
-            _ => BTreeSet::new(),
+    /// Read the current solution and schedule unseen projections.
+    fn demand(&mut self, bindings: &Bindings, edge: &Edge) -> Values {
+        match *edge {
+            Edge::Formal(slot) => bindings.get(&slot).cloned().unwrap_or_default(),
+            Edge::Local(body) => Values::from([Origin::Body(body)]),
+            _ => self
+                .equations
+                .entry((bindings.clone(), edge.clone()))
+                .or_insert_with(|| {
+                    self.changed = true;
+                    Values::new()
+                })
+                .clone(),
         }
     }
 
-    /// Propagate named functions through actual-to-formal bindings, including
-    /// wrappers which execute a mapper without returning its result.
-    fn propagate_targets(&mut self, graph: &Graph) -> bool {
-        let mut pending = BTreeMap::<usize, BTreeSet<usize>>::new();
-        for (&site, (callee, _)) in graph.calls.values().flatten() {
-            let Some(args) = graph.arguments.get(&site) else {
-                continue;
-            };
-            for body in self.bodies(callee) {
-                for (index, slot) in graph.formals.get(&body).into_iter().flatten() {
-                    if let Some(arg) = args.get(index) {
-                        pending.entry(*slot).or_default().extend(self.bodies(arg));
-                    }
+    /// Bind all parameters simultaneously. A concrete check begins when its
+    /// call executes, not when projecting a value returned to the caller.
+    fn invoke(
+        &mut self,
+        graph: &Graph,
+        bindings: &Bindings,
+        callee: &Edge,
+        site: usize,
+        executing: bool,
+    ) -> Vec<(usize, Bindings)> {
+        let mut calls = Vec::new();
+        for target in self.demand(bindings, callee) {
+            let Origin::Body(body) = target else { continue };
+            let mut next = bindings.clone();
+            for (&index, &slot) in graph.formals.get(&body).into_iter().flatten() {
+                let mut actual = graph
+                    .arguments
+                    .get(&site)
+                    .and_then(|args| args.get(&index))
+                    .map(|edge| self.demand(bindings, edge))
+                    .unwrap_or_default();
+                if executing && graph.captures.checks.contains_key(&(site, index)) {
+                    actual.insert(Origin::Provider(site, index));
                 }
+                next.insert(slot, actual);
             }
+            calls.push((body, next));
         }
-        let mut changed = false;
-        for (slot, additions) in pending {
-            let targets = self.targets.entry(slot).or_default();
-            let previous = targets.len();
-            targets.extend(additions);
-            changed |= targets.len() != previous;
-        }
-        changed
+        calls
     }
 
-    /// Project retained values back to their lexical parameter slots.
-    fn slots(&self, edge: &Edge) -> impl Iterator<Item = usize> {
-        self.values(edge).filter_map(|value| match *value {
-            Edge::Formal(slot) => Some(slot),
-            _ => None,
-        })
-    }
-
-    /// Read the current approximation and schedule any unseen equation.
-    fn demand(&mut self, bindings: &Bindings, edge: &Edge) -> BTreeSet<Edge> {
-        if let Edge::Formal(slot) = edge {
-            if let Some(actual) = bindings.get(slot) {
-                return actual.clone();
-            }
-        }
-        if matches!(edge, Edge::Formal(_) | Edge::Local(_)) {
-            return BTreeSet::from([edge.clone()]);
-        }
-        self.equations
-            .entry(bindings.clone())
-            .or_default()
-            .entry(edge.clone())
-            .or_default()
-            .clone()
-    }
-
-    /// Evaluate a single equation. Captured outer formals retain their own
-    /// identities; only a formal of this exact body maps to an actual.
-    fn evaluate(&mut self, graph: &Graph, bindings: &Bindings, edge: &Edge) -> BTreeSet<Edge> {
-        let mut result = BTreeSet::new();
+    /// Project only the selected return ordinal or mutable writeback.
+    fn evaluate(&mut self, graph: &Graph, bindings: &Bindings, edge: &Edge) -> Values {
+        let mut result = Values::new();
         match edge {
             Edge::ResultOf(factory, site, position) => {
-                let bodies = self
-                    .demand(bindings, factory)
-                    .iter()
-                    .flat_map(|value| self.implementations(value))
-                    .collect::<BTreeSet<_>>();
-                for body in bodies {
-                    let mut invocation = bindings.clone();
-                    for (index, slot) in graph.formals.get(&body).into_iter().flatten() {
-                        let actual = graph.arguments.get(site).and_then(|args| args.get(index));
-                        let values = actual
-                            .map(|arg| self.demand(bindings, arg))
-                            .unwrap_or_default();
-                        invocation.insert(*slot, values);
-                    }
+                for (body, invocation) in self.invoke(graph, bindings, factory, *site, false) {
                     for returned in graph.returned.get(&(body, *position)).into_iter().flatten() {
                         result.extend(self.demand(&invocation, returned));
                     }
@@ -181,124 +158,76 @@ impl Origins {
                     result.extend(self.demand(bindings, value));
                 }
             }
-            Edge::Local(_) | Edge::Formal(_) => {
-                result.extend(self.demand(bindings, edge));
-            }
             _ => {}
         }
         result
     }
 
-    /// Iterate to the least fixed point. Each step adds a formal or local
-    /// identity from this finite graph; no recursive call strings are built.
-    fn solve(graph: &Graph) -> Self {
-        let mut origins = Self::default();
-        for edge in graph
-            .captures
-            .sources
-            .iter()
-            .chain(graph.captures.checks.iter().map(|check| &check.0))
-            .chain(
-                graph
-                    .calls
-                    .values()
-                    .flat_map(|calls| calls.values().map(|call| &call.0)),
-            )
-            .chain(graph.returned.values().flatten())
-            .chain(graph.arguments.values().flat_map(|args| args.values()))
-            .chain(graph.backedges.values())
-            .chain(graph.initializers.values())
-        {
-            origins
-                .equations
-                .entry(Bindings::new())
-                .or_default()
-                .entry(edge.clone())
-                .or_default();
+    /// Follow calls even when the mapper owner returns void. Never pool the
+    /// possible targets of a formal across independent invocations.
+    fn execute(&mut self, graph: &Graph, bindings: &Bindings, callee: &Edge, site: usize) {
+        for call in self.invoke(graph, bindings, callee, site, true) {
+            self.changed |= self.invocations.insert(call);
         }
+    }
+
+    /// Evaluating an equation can discover more equations. Visit only the
+    /// keys present at the beginning of this pass, not the growing table.
+    fn projection_pass(&mut self, graph: &Graph) {
+        let snapshot: Vec<_> = self.equations.keys().cloned().collect();
+        for key in snapshot {
+            let additions = self.evaluate(graph, &key.0, &key.1);
+            let values = self.equations.entry(key).or_default();
+            let previous = values.len();
+            values.extend(additions);
+            self.changed |= previous != values.len();
+        }
+    }
+
+    /// Iterate to the least fixed point, including new projection demands
+    /// discovered when a previously unknown higher-order callee resolves.
+    fn retained(mut self, graph: &Graph) -> BTreeSet<(usize, usize)> {
+        let mut retained = BTreeSet::new();
         loop {
-            let equations = origins
-                .equations
-                .iter()
-                .map(|(bindings, edges)| {
-                    (bindings.clone(), edges.keys().cloned().collect::<Vec<_>>())
-                })
-                .collect::<Vec<_>>();
-            let mut changed = origins.propagate_targets(graph);
-            for (bindings, edges) in &equations {
-                for edge in edges {
-                    let additions = origins.evaluate(graph, bindings, edge);
-                    let values = origins
-                        .equations
-                        .entry(bindings.clone())
-                        .or_default()
-                        .entry(edge.clone())
-                        .or_default();
-                    let previous = values.len();
-                    values.extend(additions);
-                    changed |= values.len() != previous;
+            self.changed = false;
+            for (&(site, _), (callee, _)) in &graph.captures.checks {
+                self.execute(graph, &Bindings::new(), callee, site);
+            }
+            for (body, bindings) in self.invocations.clone() {
+                for edge in graph.captures.sources.get(&body).into_iter().flatten() {
+                    for value in self.demand(&bindings, edge) {
+                        if let Origin::Provider(site, index) = value {
+                            retained.insert((site, index));
+                        }
+                    }
+                }
+                for (&site, (callee, _)) in graph.calls.get(&body).into_iter().flatten() {
+                    self.execute(graph, &bindings, callee, site);
                 }
             }
-            if !changed
-                && equations.len() == origins.equations.len()
-                && equations
-                    .iter()
-                    .all(|(bindings, edges)| origins.equations[bindings].len() == edges.len())
-            {
-                return origins;
+            self.projection_pass(graph);
+            if !self.changed {
+                return retained;
             }
         }
     }
 }
 
 impl Graph {
-    /// Compute the backward closure from retained formal slots to wrappers'
-    /// corresponding source slots. This terminates on recursive helper cycles.
+    /// Report each unowned provider once, at its original concrete argument.
     pub(super) fn capture_diagnostics(&self) -> Vec<TypeError> {
         if self.captures.checks.is_empty() || self.captures.sources.is_empty() {
             return Vec::new();
         }
-        let origins = Origins::solve(self);
-        let mut pending = self
-            .captures
-            .sources
-            .iter()
-            .flat_map(|edge| origins.slots(edge))
-            .collect::<Vec<_>>();
-        let mut inputs = BTreeMap::<usize, BTreeSet<usize>>::new();
-        for (&site, (callee, _)) in self.calls.values().flatten() {
-            let Some(args) = self.arguments.get(&site) else {
-                continue;
-            };
-            for body in origins.bodies(callee) {
-                for (index, slot) in self.formals.get(&body).into_iter().flatten() {
-                    if let Some(actual) = args.get(index) {
-                        inputs
-                            .entry(*slot)
-                            .or_default()
-                            .extend(origins.slots(actual));
-                    }
-                }
-            }
-        }
-        let mut required = BTreeSet::new();
-        while let Some(slot) = pending.pop() {
-            if required.insert(slot) {
-                pending.extend(inputs.remove(&slot).into_iter().flatten());
-            }
-        }
-        self.captures
-            .checks
-            .iter()
-            .filter(|&(callee, index, _)| {
-                origins.bodies(callee).any(|body| {
-                    self.formals
-                        .get(&body)
-                        .and_then(|slots| slots.get(index))
-                        .is_some_and(|slot| required.contains(slot))
-                })
+        Origins::default()
+            .retained(self)
+            .into_iter()
+            .map(|key| {
+                invalid(
+                    self.captures.checks[&key].1,
+                    TypeChecker::RAW_CALLBACK_CAPTURE,
+                )
             })
-            .map(|(_, _, span)| invalid(*span, TypeChecker::RAW_CALLBACK_CAPTURE))
             .collect()
     }
 }
