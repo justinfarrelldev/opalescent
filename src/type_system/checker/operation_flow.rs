@@ -282,7 +282,10 @@ impl Flow<'_> {
     }
 
     /// Collection moves and synchronous guard transfers are distinct operations.
-    fn is_checked(&self, expr: &Expr, kind: Settlement) -> bool {
+    fn is_checked(&self, mut expr: &Expr, kind: Settlement) -> bool {
+        while let Expr::Parenthesized { expr: inner, .. } = expr {
+            expr = inner;
+        }
         self.facts
             .producers
             .get(&expr.node_id().0)

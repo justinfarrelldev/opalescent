@@ -267,7 +267,7 @@ pub fn batch(members: &[CoreType]) -> Option<CoreType> {
     let mut errors = Vec::new();
     for member in members {
         let (fields, leaves) = outcome(member)?;
-        if is_started(member) || *success.get_or_insert(fields) != fields {
+        if is_started(member) || fields.len() != 1 || *success.get_or_insert(fields) != fields {
             return None;
         }
         errors.extend_from_slice(leaves);

@@ -43,8 +43,10 @@ typedef struct {
     size_t count, omitted, children;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
     char *names[OPAL_ERROR_MAX_SUPPRESSED];
+    uint64_t order[OPAL_ERROR_MAX_SUPPRESSED];
 #else
     char names[8][192];
+    uint64_t order[8];
 #endif
 } OpalAsyncSuppressed;
 
@@ -66,6 +68,9 @@ struct OpalAsyncTask {
     OpalAsyncTask *previous_sibling, *next_sibling;
     void *result;
     uint64_t test_failure;
+    /* Admission order survives unlinking; disposal may recursively visit
+     * a collection while reporting on behalf of one joined child. */
+    uint64_t admission, admitted, reporting;
     /* Keep provider versions alive even if replaced before first poll. */
     void *resume_module, *drop_module;
     OpalAsyncResume resume;
@@ -367,22 +372,28 @@ static void opal_async_stage_note(const char *error, int cleanup) {
         if (!task->suppressed) abort();
     }
     OpalAsyncSuppressed *notes = task->suppressed;
-    /* A helper or lexical break can observe stop before the async owner
-     * joins its siblings. Keep a stable child prefix and cleanup suffix,
-     * evicting only the last cleanup if a child needs the final slot. */
+    /* Settled items can outlive their parent packet and be drained after
+     * later siblings. Stable insertion preserves each child's input order,
+     * moves cleanup behind all children and evicts only the last report. */
     size_t capacity = sizeof(notes->names) / sizeof(notes->names[0]);
     size_t index = cleanup ? notes->count : notes->children;
+    while (!cleanup && index && notes->order[index - 1] > task->reporting) --index;
     if (notes->count == capacity) {
         ++notes->omitted;
         if (index == capacity) return;
+        if (notes->children == capacity) --notes->children;
         --notes->count;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
         opal_string_release(notes->names[notes->count]);
 #endif
     }
-    if (index < notes->count)
+    if (index < notes->count) {
         memmove(&notes->names[index + 1], &notes->names[index],
             (notes->count - index) * sizeof(notes->names[0]));
+        memmove(&notes->order[index + 1], &notes->order[index],
+            (notes->count - index) * sizeof(notes->order[0]));
+    }
+    notes->order[index] = task->reporting;
     ++notes->count;
     if (!cleanup) ++notes->children;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
@@ -899,6 +910,8 @@ char *opal_async_cancel_result(OpalAsyncTask *child, int64_t error_offset) {
  * A cooperative stop and an assertion abort have no application packet. */
 void opal_async_dispose(OpalAsyncTask *task) {
     if (!opal_current_task || task->state != OPAL_COMPLETE || task->owner || task->waiter) abort();
+    uint64_t enclosing = opal_current_task->reporting;
+    if (!enclosing) opal_current_task->reporting = task->admission;
     if (task->test_failure && !opal_current_task->test_failure)
         opal_current_task->test_failure = task->test_failure;
     if (task->result) {
@@ -908,6 +921,7 @@ void opal_async_dispose(OpalAsyncTask *task) {
         task->dispose_result(packet);
     }
     opal_async_release(task);
+    opal_current_task->reporting = enclosing;
 }
 
 /* An interrupted entry has no language result, not even a void success.

@@ -7,6 +7,7 @@
 
 typedef struct {
     size_t capacity, count, cursor;
+    uint64_t admission;
     OpalAsyncTask *jobs[];
 } OpalSettled;
 
@@ -21,6 +22,8 @@ OpalAsyncTask *opal_async_settled_next(OpalSettled *items) {
     OpalAsyncTask *job = *slot;
     if (!job || job->owner || job->state != OPAL_COMPLETE) abort();
     *slot = NULL;
+    /* All members share a stable key at the consuming owner. */
+    job->admission = items->admission;
     return job;
 }
 
@@ -85,6 +88,7 @@ static int32_t opal_batch_step(void *data) {
         batch->items = NULL;
         return owner->test_failure ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;
     }
+    items->admission = owner->admission;
     opal_async_publish(data, &batch->items);
     return OPAL_ASYNC_DONE;
 }

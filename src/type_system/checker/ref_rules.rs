@@ -303,7 +303,10 @@ impl TypeChecker {
         argument: &Expr,
         parameter_type: &CoreType,
     ) -> Result<CoreType, TypeError> {
-        self.require_tagged_value(argument, "pass a tagged payload from")?;
+        if !matches!(*parameter_type, CoreType::Generic { ref name, ref type_args } if name == "Error" && type_args.is_empty())
+        {
+            self.require_tagged_value(argument, "pass a tagged payload from")?;
+        }
         let expected_borrow = self.expected_borrow_kind_for_call(callee, index);
         if matches!(
             expected_borrow,

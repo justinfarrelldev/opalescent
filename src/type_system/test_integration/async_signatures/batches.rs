@@ -1,5 +1,41 @@
 use super::{accepted, check};
 
+#[test]
+fn grouped_guards_consume_moved_settled_items() {
+    accepted(&iteration(
+        "let moved = item\n        guard (moved) else err =>\n            continue",
+    ));
+    accepted(
+        &include_str!("../../../../test-projects/async-settled/src/main.op")
+            .replace("guard outcome", "guard (outcome)"),
+    );
+}
+
+#[test]
+fn ordinary_arguments_cannot_discharge_settlements() {
+    for (import, call) in [("diagnostic", "diagnostic"), ("diagnostic as log", "log")] {
+        for value in ["item", "results"] {
+            let source = iteration(&format!("{call}({value})")).replace(
+                "import all_settled",
+                &format!("import {import}, all_settled"),
+            );
+            let source = if value == "results" {
+                source.replace("    for item in results:\n        ", "    ")
+            } else {
+                source
+            };
+            let err = check(&source).expect_err("consumer must be guard or iteration");
+            assert!(err.contains("checked outcome"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn batch_rejects_multiple_success_fields_before_observation() {
+    let source = "import all_settled, discard_promise from standard.async\n\nlet pair = async f(): left: int64, right: int64 =>\n    return left: 1, right: 2\n\nentry main = async f(): void =>\n    discard_promise(all_settled([pair()]))\n    return void\n";
+    assert!(check(source).unwrap_err().contains("one success"));
+}
+
 fn iteration(body: &str) -> String {
     format!(
         "import all_settled, sleep_ms from standard.async\n\nentry main = async f(): void =>\n    let results = await all_settled([sleep_ms(5)])\n    for item in results:\n        {body}\n    return void\n"

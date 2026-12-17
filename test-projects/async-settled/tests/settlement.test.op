@@ -34,7 +34,39 @@ let unobserved = async f(): void errors ParseError, InvalidDurationError =>
             continue
     return void
 
+let groups = async f(): void errors ParseError, InvalidDurationError =>
+    let first = await all_settled([parse('alpha')])
+    let pending = start all_settled([parse('beta')])
+    let third = await all_settled([parse('charlie')])
+    propagate await sleep_ms(1)
+    let _n = propagate string_to_int64('primary')
+    for item in first:
+        guard item into _value else err =>
+            continue
+    for item in third:
+        guard item into _value else err =>
+            continue
+    let second = await pending
+    for item in second:
+        guard item into _value else err =>
+            continue
+    return void
+
 scenario checked outcomes:
+    it should preserve admission order across detached and still owned batches:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await groups() else err =>
+                expect error_suppressed_length(err) to be 3
+                let first = propagate error_suppressed_at(err, 0)
+                let middle = propagate error_suppressed_at(err, 1)
+                let last = propagate error_suppressed_at(err, 2)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{middle}' to be 'invalid digit \'b\' in input'
+                expect '{last}' to be 'invalid digit \'c\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should drain checked outcomes inside completed unawaited handles:
         async f(): void errors IndexOutOfBoundsError =>
             guard await unobserved() else err =>

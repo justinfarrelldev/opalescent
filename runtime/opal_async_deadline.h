@@ -79,6 +79,8 @@ static int32_t opal_deadline_step(void *frame) {
         wrapper->alarm->state = OPAL_RUNNING;
         opal_timer_park(opal_running_queue, wrapper->alarm);
         opal_async_wait(frame, wrapper->job);
+        /* A successful timeout forwards the child's packet to its caller. */
+        wrapper->job->admission = owner->admission;
         /* A tie belongs to the outer deadline, not to a later child.
          * Cache the minimum once at admission for O(1) descendant polls. */
         if (!owner->deadline_owner || timer->deadline < owner->expires_at) {

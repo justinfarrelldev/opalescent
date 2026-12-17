@@ -67,6 +67,7 @@ static int32_t opal_map_step(void *data) {
         map->result.items = NULL;
         return owner->test_failure ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;
     }
+    items->admission = owner->admission;
     opal_async_publish(data, &map->result);
     return OPAL_ASYNC_DONE;
 }

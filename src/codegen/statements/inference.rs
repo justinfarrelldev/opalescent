@@ -35,6 +35,16 @@ pub(super) fn ast_type_to_core_type_for_let(ast_type: &Type) -> Result<CoreType,
     }
 }
 
+/// A call to an async alias creates a cold operation, not its eventual payload.
+fn callable_results(signature: &CoreType) -> Option<Vec<CoreType>> {
+    let CoreType::Function { return_types, .. } = signature else {
+        return None;
+    };
+    let mut results = return_types.clone();
+    crate::type_system::async_types::construct(&mut results);
+    Some(results)
+}
+
 /// Loop destinations are allocated before body slots exist. Resolve local
 /// reads through observation, start and grouping without emitting operands.
 pub(super) fn loop_local_type<'ctx>(
@@ -48,6 +58,12 @@ pub(super) fn loop_local_type<'ctx>(
     let infer = |operand: &Expr| super::infer_loop_break_value_type(cg, env, operand, locals);
     match expression {
         Expr::Identifier { name, .. } => locals.get(name).cloned(),
+        Expr::Call { callee, .. } => {
+            let Expr::Identifier { name, .. } = callee.direct_callee() else {
+                return None;
+            };
+            callable_results(locals.get(name)?)?.into_iter().next()
+        }
         Expr::Propagate { call, .. }
         | Expr::Parenthesized { expr: call, .. }
         | Expr::Constrain { value: call, .. } => loop_local_type(cg, env, call, locals),
@@ -140,7 +156,7 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
         Expr::RecordUpdate { ref receiver, .. } => {
             infer_core_type_from_expr(codegen_context, env, receiver)
         }
-        Expr::Guard { ref expr, .. } => infer_weak_guard_result(codegen_context, env, expr),
+        Expr::Guard { ref expr, .. } => infer_guard_result(codegen_context, env, expr),
         Expr::Propagate { ref call, .. } => {
             if let Expr::Call { ref callee, .. } = *call.as_ref() {
                 if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
@@ -285,7 +301,7 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
 
 /// A weak-valued fallible call yields its handle on success; a plain weak
 /// value yields the referent. Do not conflate the two ownership types.
-fn infer_weak_guard_result<'context>(
+fn infer_guard_result<'context>(
     codegen: &CodegenContext<'context>,
     env: &CodegenEnv<'context>,
     mut subject: &Expr,
@@ -294,6 +310,9 @@ fn infer_weak_guard_result<'context>(
         subject = expr;
     }
     let subject_type = infer_core_type_from_expr(codegen, env, subject);
+    if let Some(([value], _)) = crate::type_system::async_types::settled_fields(&subject_type) {
+        return value.clone();
+    }
     let Some(target) = crate::type_system::heap_class::weak_target_type(&subject_type) else {
         return subject_type;
     };
@@ -469,9 +488,7 @@ pub(super) fn infer_call_return_types<'context>(
         .map(|binding| &binding.core_type)
         .or_else(|| env.imported_signatures.get(name))
     {
-        if let CoreType::Function { return_types, .. } = imported_signature {
-            let mut results = return_types.clone();
-            crate::type_system::async_types::construct(&mut results);
+        if let Some(results) = callable_results(imported_signature) {
             return Some(results);
         }
     }

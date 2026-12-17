@@ -5,6 +5,23 @@
 #include "../runtime/opal_error.c"
 #include "../runtime/opal_async.c"
 
+static void admission_order_at_capacity(void) {
+    OpalAsyncTask owner = {0};
+    opal_current_task = &owner;
+    for (unsigned i = OPAL_ERROR_MAX_SUPPRESSED + 3; i; --i) {
+        owner.reporting = i;
+        opal_async_suppress(i == 1 ? "earliest" : "other");
+        assert(owner.suppressed->children == owner.suppressed->count);
+    }
+    assert(owner.suppressed->omitted == 3);
+    assert(!strcmp(owner.suppressed->names[0], "earliest"));
+    for (size_t i = 0; i < OPAL_ERROR_MAX_SUPPRESSED; ++i)
+        assert(owner.suppressed->order[i] == i + 1);
+    opal_async_drop_notes(&owner);
+    assert(!opal_runtime_live_heap_bytes());
+    opal_current_task = NULL;
+}
+
 static void child_priority_at_capacity(void) {
     OpalAsyncTask owner = {0};
     opal_current_task = &owner;
@@ -113,6 +130,7 @@ int main(void) {
     opal_string_release(second.value);
     opal_string_release(third.value);
     opal_string_release(alias);
+    admission_order_at_capacity();
     child_priority_at_capacity();
     pending_capacity();
     assert(!opal_runtime_live_heap_bytes());

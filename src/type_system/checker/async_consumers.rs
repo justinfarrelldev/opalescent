@@ -69,7 +69,7 @@ impl TypeChecker {
             let operation = async_types::batch(&members).ok_or_else(|| {
                 invalid(
                     span,
-                    "batch members must be cold promises with the same success types",
+                    "batch members must be cold promises with the same success type (one success value or void)",
                 )
             })?;
             self.context

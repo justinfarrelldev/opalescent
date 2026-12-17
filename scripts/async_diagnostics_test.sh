@@ -28,6 +28,7 @@ reject() {
     echo "async-$case: expected diagnostic"
 }
 reject using-unprotected build 'resource acquisition requires a scoped close' 'using source = propagate'
+reject error-loop build 'cannot break with a tagged payload from an error identity'
 reject error-argument build 'cannot pass a tagged payload from an error identity'
 reject error-member build 'cannot read a payload field from an error identity'
 reject error-payload build 'cannot extract a variant payload from an error identity'

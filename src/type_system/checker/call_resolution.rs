@@ -257,6 +257,12 @@ impl TypeChecker {
         span: Span,
     ) -> Result<(), TypeError> {
         use crate::type_system::async_types::{contains_operation, outcome};
+        if crate::type_system::async_types::settlement(argument).is_some() {
+            return Err(super::async_effects::invalid(
+                span,
+                "checked outcomes require iteration and a guard, not an ordinary argument",
+            ));
+        }
         if outcome(argument).is_some() && outcome(parameter).is_none() {
             return Err(super::async_effects::invalid(
                 span,

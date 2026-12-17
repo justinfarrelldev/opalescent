@@ -1,0 +1,20 @@
+import error_suppressed_length from standard.system
+import exit_process from process
+import CleanupError from ./cleanup.types
+
+let raise_failure = async f(): void errors CleanupError =>
+    let _problem = new CleanupError.Failed
+    propagate _problem
+    return void
+
+##
+  Description: Inspect nominal guard identities through an erased Error argument.
+##
+entry main = async f(): void =>
+    guard await raise_failure() else err =>
+        let typed: CleanupError = err
+        if error_suppressed_length(typed) is not 0:
+            exit_process(7)
+            return void
+        return void
+    return void

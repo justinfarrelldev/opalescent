@@ -213,6 +213,8 @@
 - [x] 7774339d parenthesized direct calls: red application and native codegen both rejected grouped borrowed functions as incompatible callback ABI. Preserve direct names through grouping for calls and deferred registration. Three sanitizer projects and 20 native worker audits passed, including readonly and mutable calls. Re-review pending. Original reported defects confirmed corrected, neither review is approval.
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
+- [x] Preserve checked guard success ownership, grouped consumption, batch arity and admission-ordered failure reporting (87c13589, c7bbd2a0).
+- [x] Resolve loop-local callable aliases, guard identity breaks and erased Error inspector arguments (2f32a42c).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

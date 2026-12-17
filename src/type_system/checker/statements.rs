@@ -251,6 +251,7 @@ impl TypeChecker {
                 let mut current_types = alloc::vec::Vec::new();
                 for (index, value) in values.iter().enumerate() {
                     let value_type = self.type_check_expr(&value.value)?;
+                    self.require_tagged_value(&value.value, "break with a tagged payload from")?;
                     self.check_value_escape_in(&value.value, &value_type, "escape through break")?;
                     self.record_break_result(index, &value.value);
                     current_types.push(value_type);

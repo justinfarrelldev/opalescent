@@ -10,7 +10,8 @@ let choose_values = async f(choose: boolean): void errors AllocationFailureError
     let value, suffix = loop =>
         if choose:
             using _nested = propagate cancellation_source_new():
-                let pending = next('item')
+                let selected = next
+                let pending = selected('item')
                 break value: await pending, suffix: 'first'
         break value: 'fallback', suffix: 'second'
     if choose:

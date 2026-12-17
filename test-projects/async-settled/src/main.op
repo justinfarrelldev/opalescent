@@ -12,6 +12,11 @@ let ready = async f(): string =>
   Description: Read checked outcomes in input order despite differing completion times.
 ##
 entry main = async f(): void errors StdoutWriteErrors =>
+    let outcomes = await all_settled([read(1), read(-1)])
+    for outcome in outcomes:
+        let text = guard outcome into selected else 'fallback {4}'
+        await yield_now()
+        propagate await print_async(text)
     let documents = await all_settled([read(10), read(-1), ready()])
     for document in documents:
         guard document into text else err =>
