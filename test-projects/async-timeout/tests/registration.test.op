@@ -1,0 +1,57 @@
+import sleep_ms, timeout from standard.async
+import string_to_int64, weak_ref, error_suppressed_length, error_suppressed_at from standard
+
+let forbidden_job = async f(text: string): string =>
+    expect text to be 'must never start'
+    return text
+
+let forbidden_cleanup = async f(job: Promise<string>, delay: int32): void =>
+    expect delay to be 0
+    let _result = await job
+    return void
+
+let check_expired = f(observer: Weak<string>): void errors ParseError =>
+    let text = guard observer into found else 'expired'
+    expect text to be 'expired'
+    let _marker = propagate string_to_int64('previous')
+    return void
+
+let duration = async f(delay: int32): int32 errors InvalidDurationError =>
+    propagate await sleep_ms(delay)
+    return 1
+
+let register = async f(cleanup: boolean, delay: int32): void errors InvalidDurationError, TimeoutError, ParseError =>
+    let mutable text = 'held {42}'
+    defer propagate check_expired(weak_ref(text))
+    let job = forbidden_job(text)
+    text = 'replaced'
+    if cleanup:
+        defer await forbidden_cleanup(job, propagate await duration(delay))
+    else:
+        let _value = propagate await timeout(job, propagate await duration(delay))
+    return void
+
+scenario partial registration:
+    it should retire a named job before outer cleanup when duration evaluation is stopped:
+        async f(): void errors IndexOutOfBoundsError =>
+            for cleanup in [false, true]:
+                guard await timeout(register(cleanup, 60000), 5) else err =>
+                    expect '{err}' to be 'TimeoutError'
+                    expect error_suppressed_length(err) to be 1
+                    let previous = propagate error_suppressed_at(err, 0)
+                    expect '{previous}' to be 'invalid digit \'p\' in input'
+                    continue
+                expect false to be true
+            return void
+
+    it should retire a named job when duration evaluation propagates:
+        async f(): void errors IndexOutOfBoundsError =>
+            for cleanup in [false, true]:
+                guard await register(cleanup, -1) else err =>
+                    expect '{err}' to be 'InvalidDurationError'
+                    expect error_suppressed_length(err) to be 1
+                    let previous = propagate error_suppressed_at(err, 0)
+                    expect '{previous}' to be 'invalid digit \'p\' in input'
+                    continue
+                expect false to be true
+            return void
