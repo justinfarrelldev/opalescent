@@ -19,21 +19,26 @@ static void opal_scope_attach(OpalAsyncTask *parent, OpalAsyncTask *child) {
     parent->last_child = child;
 }
 
-static void opal_scope_unlink(OpalAsyncTask *child) {
+/* A bounded mapper observes completion of any active member, without a
+ * direct wait edge. Both observation modes retire membership identically. */
+static void opal_scope_detach(OpalAsyncTask *child) {
     OpalAsyncTask *parent = child->owner;
-    if (!parent || parent->child != child || child->waiter != parent ||
-        child->state != OPAL_COMPLETE) abort();
-    /* Shielded waits cannot produce packetless cancellation. Check this
-     * before the resumer is allowed to read any application storage. */
-    if (parent->shield_depth && child->cancelled) abort();
+    if (!parent || child->state != OPAL_COMPLETE) abort();
     if (child->previous_sibling) child->previous_sibling->next_sibling = child->next_sibling;
     else parent->first_child = child->next_sibling;
     if (child->next_sibling) child->next_sibling->previous_sibling = child->previous_sibling;
     else parent->last_child = child->previous_sibling;
     child->previous_sibling = child->next_sibling = NULL;
-    child->waiter = child->owner = NULL;
-    child->deadline_owner = NULL;
-    parent->child = NULL;
+    child->owner = child->deadline_owner = NULL;
+}
+
+static void opal_scope_unlink(OpalAsyncTask *child) {
+    OpalAsyncTask *parent = child->owner;
+    if (!parent || parent->child != child || child->waiter != parent) abort();
+    /* A shielded wait cannot produce packetless cancellation. */
+    if (parent->shield_depth && child->cancelled) abort();
+    opal_scope_detach(child);
+    child->waiter = parent->child = NULL;
 }
 
 /* Registration and cleanup mask delivery, never the stop bit itself.

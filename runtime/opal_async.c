@@ -17,7 +17,7 @@ typedef struct { void *value; const char *error; } OpalAsyncVoidResult;
 enum { OPAL_READY_BUDGET = 32, OPAL_TIMER_BATCH = 32 };
 
 typedef int32_t (*OpalAsyncResume)(void *frame);
-enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED };
+enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT };
 typedef enum { OPAL_COLD, OPAL_READY, OPAL_RUNNING, OPAL_WAITING, OPAL_COMPLETE } OpalAsyncState;
 typedef struct OpalAsyncTask OpalAsyncTask;
 typedef struct OpalAsyncQueue OpalAsyncQueue;
@@ -507,6 +507,8 @@ static void opal_deadline_decide(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_deadline_fire(OpalAsyncTask *);
 static int32_t opal_deadline_step(void *);
 static int32_t opal_batch_step(void *);
+static int32_t opal_map_step(void *);
+static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
 /* Clear both edges before making the continuation runnable. It may consume
  * and free the child as its very first operation. */
@@ -514,6 +516,10 @@ static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (task->child || task->first_child || task->last_child) abort();
     task->state = OPAL_COMPLETE;
     opal_scope_decide(task);
+    if (task->owner && task->owner->resume == opal_map_step) {
+        opal_map_completed(queue, task);
+        return;
+    }
     /* An assertion is not a domain outcome. Interrupt the group even when
      * it is parked on an earlier member; disposal still follows input order. */
     if (task->test_failure && task->owner && task->owner->resume == opal_batch_step)
@@ -663,6 +669,7 @@ static void opal_timer_wake(OpalAsyncQueue *q) {
 
 #include "opal_async_deadline.h"
 #include "opal_async_batch.h"
+#include "opal_async_map.h"
 
 static void opal_timer_poll(OpalAsyncQueue *q) {
     if (!q->timer_count) return;
@@ -766,6 +773,10 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
             case OPAL_ASYNC_YIELD: opal_async_schedule(queue, task); break;
             case OPAL_ASYNC_WAIT:
                 opal_scope_park(queue, task);
+                break;
+            case OPAL_ASYNC_MAP_WAIT:
+                if (task->resume != opal_map_step || !task->first_child || task->child) abort();
+                task->state = OPAL_WAITING;
                 break;
             case OPAL_ASYNC_OUTPUT_WAIT:
                 opal_output_park(queue, task);

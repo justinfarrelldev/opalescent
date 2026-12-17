@@ -89,26 +89,33 @@ static int32_t opal_batch_step(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
-OpalAsyncTask *opal_async_all_settled(uint64_t count) {
+static OpalSettled *opal_settled_new(uint64_t count) {
     if (count > (SIZE_MAX - sizeof(OpalSettled)) / sizeof(OpalAsyncTask *)) abort();
+    OpalSettled *items = calloc(1, sizeof(OpalSettled) + (size_t)count * sizeof(OpalAsyncTask *));
+    if (!items) abort();
+    items->capacity = (size_t)count;
+    return items;
+}
+
+OpalAsyncTask *opal_async_all_settled(uint64_t count) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalBatch), opal_batch_step);
     OpalBatch *batch = opal_async_frame(task);
-    batch->items = calloc(1, sizeof(OpalSettled) + (size_t)count * sizeof(OpalAsyncTask *));
-    if (!batch->items) abort();
-    batch->items->capacity = (size_t)count;
+    batch->items = opal_settled_new(count);
     opal_async_set_cold_drop(task, opal_batch_drop);
     return task;
 }
 
-void opal_async_batch_push(OpalAsyncTask *task, OpalAsyncTask *job, void (*dispose)(void *), int32_t fallible) {
-    if (task->state != OPAL_COLD || task->resume != opal_batch_step || job == task ||
-        job->state != OPAL_COLD || job->dispose_result || !dispose) abort();
-    OpalBatch *batch = opal_async_frame(task);
-    OpalSettled *items = batch->items;
-    if (items->count >= items->capacity) abort();
+static void opal_settled_append(OpalSettled *items, OpalAsyncTask *job, void (*dispose)(void *), int32_t fallible) {
+    if (!job || job->state != OPAL_COLD || job->dispose_result || !dispose || items->count >= items->capacity) abort();
     opal_async_pin_callable(job, (const void *)dispose);
     job->dispose_result = dispose;
     job->batch_fallible = fallible;
     items->jobs[items->count++] = job;
+}
+
+void opal_async_batch_push(OpalAsyncTask *task, OpalAsyncTask *job, void (*dispose)(void *), int32_t fallible) {
+    if (task->state != OPAL_COLD || task->resume != opal_batch_step || job == task) abort();
+    OpalBatch *batch = opal_async_frame(task);
+    opal_settled_append(batch->items, job, dispose, fallible);
 }
 #endif
