@@ -35,15 +35,12 @@ pub(in crate::codegen) fn infer_guard_success_core_type<'context>(
             .and_then(|types| types.into_iter().next())
             .unwrap_or(CoreType::Unit);
     }
-    let Expr::Call {
-        ref callee,
-        ref args,
-        ..
-    } = *expression
-    else {
+    let Expr::Call { ref callee, .. } = *expression else {
         return llvm_return_type_to_core_type(Some(success_value_type)).unwrap_or(CoreType::Int64);
     };
-    if let Some(ty) = super::inference::infer_call_return_types(codegen, env, callee, args)
+    // Preserve the concrete destructor even for an ignored success. The
+    // pointer ABI alone cannot distinguish a string from a managed array.
+    if let Some(ty) = super::inference::producer_types(codegen, env, expression)
         .and_then(|types| types.into_iter().next())
     {
         if crate::type_system::async_types::outcome(&ty).is_some()

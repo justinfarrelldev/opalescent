@@ -1,5 +1,9 @@
 import yield_now as tick, diagnostic from standard.async
 
+let generic = async f<T>(): void =>
+    diagnostic('called generic')
+    return void
+
 let actual = async f(): void =>
     diagnostic('called actual')
     return void
@@ -9,6 +13,13 @@ let actual = async f(): void =>
 ##
 entry main = async f(): void =>
     await tick()
+    if true:
+        let tick = generic
+        await tick<int64>()
+        let nested = async f(): void =>
+            await tick<int64>()
+            return void
+        await nested()
     let tick = actual
     await tick()
     return void

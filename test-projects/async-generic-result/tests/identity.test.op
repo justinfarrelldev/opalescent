@@ -1,7 +1,15 @@
-import identity from ../src/main
+import identity, checked from ../src/main
 import yield_now from standard.async
 
 scenario specialized packets:
+    it should release an ignored guarded generic array by its concrete type:
+        async f(): void errors ParseError =>
+            let copy = checked
+            guard copy(['owned {42}']) else err =>
+                expect false to be true
+                propagate err
+            return void
+
     it should keep the concrete managed result across another yield:
         async f(): void =>
             let text = await identity('native {42}')

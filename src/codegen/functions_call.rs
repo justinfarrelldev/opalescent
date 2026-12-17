@@ -591,23 +591,9 @@ pub fn codegen_propagate_expression<'context>(
         return propagate_error_value_return(codegen_context, env, call_expr, requested_cause);
     }
 
-    let value = if let Expr::Call {
-        ref callee,
-        ref args,
-        ..
-    } = *call_expr
-    {
-        codegen_call_expression(
-            codegen_context,
-            env,
-            callee.as_ref(),
-            None,
-            args.as_slice(),
-            expected_type,
-        )?
-    } else {
-        codegen_expression(codegen_context, env, call_expr, expected_type)?
-    };
+    // Use ordinary dispatch so propagated calls preserve explicit type
+    // arguments, including nullary helpers with no inference evidence.
+    let value = codegen_expression(codegen_context, env, call_expr, expected_type)?;
     if value.is_struct_value() {
         let struct_value = value.into_struct_value();
         let field_count = struct_value.get_type().count_fields();

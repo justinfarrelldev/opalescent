@@ -2,6 +2,12 @@ import yield_now from standard.async
 import exit_process from process
 
 ##
+  Description: A discarded guard still owns the concrete result type.
+##
+public checked = f<T>(value: T): T errors ParseError =>
+    return value
+
+##
   Description: The packet type and destructor follow the concrete argument.
 ##
 public let identity = async f<T>(value: T): T =>
@@ -11,7 +17,11 @@ public let identity = async f<T>(value: T): T =>
 ##
   Description: Use the same template with managed and scalar results.
 ##
-entry main = async f(): void =>
+entry main = async f(): void errors ParseError =>
+    let copy = checked
+    guard copy(['owned {42}']) else err =>
+        exit_process(3)
+        propagate err
     let pending = identity('saved {42}')
     let text = await pending
     let value = await identity(42)

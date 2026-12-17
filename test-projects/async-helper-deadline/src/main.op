@@ -6,8 +6,9 @@ let combine = f(before: string, after: string): string =>
     exit_process(6)
     return '{before} {after}'
 
-let empty = async f(): void =>
-    spin_empty<int64>()
+let empty = async f(): void errors ParseError =>
+    let run = spin_empty
+    propagate run<int64>()
     exit_process(8)
     return void
 
