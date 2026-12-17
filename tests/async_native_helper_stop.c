@@ -1,5 +1,6 @@
 /* Included only by the native ownership harness. In virtual time, advance
- * precisely at the first loop header after both parameter sets are live. */
+ * on the third compiler poll: the first loop header for nested helpers,
+ * or the post-cleanup stop decision for a single helper with a loop. */
 #include <assert.h>
 static unsigned helper_checks;
 static unsigned helper_stops;
@@ -13,7 +14,14 @@ int32_t __wrap_opal_async_helper_poll(void) {
 }
 int32_t __wrap_opal_async_take_helper_stop(void) {
     int32_t stopped = opal_async_take_helper_stop();
-    if (stopped) ++helper_stops;
+    if (stopped) {
+        ++helper_stops;
+        if (getenv("OPAL_EXPECT_NESTED_CLEANUP")) {
+            const OpalAsyncSuppressed *notes = opal_current_task->suppressed;
+            assert(notes && notes->count == 1 && !notes->children);
+            assert(!strcmp(notes->names[0], "invalid digit 'i' in input"));
+        }
+    }
     return stopped;
 }
 __attribute__((destructor)) static void check_unwind(void) {

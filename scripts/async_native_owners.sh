@@ -41,11 +41,12 @@ run() {
 for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done
+OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" OPAL_EXPECT_NESTED_CLEANUP=1 run helper-cleanup 0 '1 passed'
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'
 run timeout 0 '2 passed'
 run defer-await 0 '4 passed'
-run defer-failure 0 '7 passed'
+run defer-failure 0 '8 passed'
 run propagate-suppression 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
 run start 0 '3 passed'

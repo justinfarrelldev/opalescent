@@ -1,0 +1,30 @@
+import timeout from standard.async
+import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let repeat = f(text: string): string errors ParseError =>
+    let mutable turn: int64 = 0
+    while turn < 2:
+        defer propagate string_to_int64('inner {text}')
+        turn = turn + 1
+    return text
+
+let compute = async f(): string errors ParseError =>
+    defer propagate string_to_int64('outer')
+    return propagate repeat('held {42}')
+
+scenario helper cleanup:
+    it should preserve a stop at nested scope exit while carrying both real errors:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await timeout(compute(), 5) into _value else err =>
+                if '{err}' is 'TimeoutError':
+                    expect error_suppressed_length(err) to be 2
+                    let first = propagate error_suppressed_at(err, 0)
+                    let second = propagate error_suppressed_at(err, 1)
+                    expect '{first}' to be 'invalid digit \'i\' in input'
+                    expect '{second}' to be 'invalid digit \'o\' in input'
+                    return void
+                expect '{err}' to be 'invalid digit \'i\' in input'
+                expect error_suppressed_length(err) to be 1
+                return void
+            expect false to be true
+            return void
