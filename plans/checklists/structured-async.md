@@ -173,6 +173,7 @@
 - [x] `async-using` red: missing cleanup symbols for cancellation sources, timers and wait sets. Forward acquired handles to their runtime drops. Green: application uses the source after yield; ASan/UBSan and RC audits pass normally and on injected cancellation, alongside defer-stop. Other adapter close contracts remain open.
 - [x] Interim review 2a872ab1 at ea22b990: three BLOCK reports. Six findings addressed below. Recheck 572c3f28 confirmed these fixes but blocked on further findings.
 - [x] Fix builtin-name shadowing in propagated and guarded template result cleanup (5886abc2).
+- [x] Give explicit generic parameters absent from the signature fresh variables across calls and captured aliases.
 - [x] Handle fallible `using` without a checked `defer` on normal, shadowed, assertion and cancellation exits.
 - [x] Review 572c3f28 at 64c55b51: c437ca85 repeated writeback expansion; a4af86e3 template intrinsic shadowing, guard array disposal and explicit propagated type arguments. All three BLOCK.
 - [x] d1279c04 mixed staging: red LLVM stored a raw close error into the pending owner. Share `record_cleanup` between checked defer and using, ensuring static errors become private before appending siblings. Verified pending and terminal IR, mixed static and heap failure teardown, 24 cleanup tests, worker audits and using/defer-failure sanitizers.

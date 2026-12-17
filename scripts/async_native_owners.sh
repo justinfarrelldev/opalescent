@@ -76,7 +76,7 @@ run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure
 awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 10}' "$tmp/log"
 awk '/1 passed, 0 flaky, 10 failed/{ok=1} END{exit !ok}' "$tmp/log"
 run closure 0 '3 passed'
-run generic-result 0 '3 passed'
+run generic-result 0 '4 passed'
 run callback 0 '2 passed'
 run builtin-values 0 '1 passed'
 run diagnostic-values 0 '1 passed'

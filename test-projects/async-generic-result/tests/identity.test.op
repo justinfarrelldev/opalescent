@@ -1,7 +1,21 @@
 import identity, checked from ../src/main
 import yield_now from standard.async
 
+let empty = async f<T>(): void =>
+    await yield_now()
+    return void
+
 scenario specialized packets:
+    it should specialize explicit parameters absent from the signature per call:
+        async f(): void =>
+            let run = empty
+            await run<int64>()
+            let nested = async f(): void =>
+                await run<string>()
+                return void
+            await nested()
+            return void
+
     it should release an ignored guarded generic array by its concrete type:
         async f(): void errors ParseError =>
             let copy = checked

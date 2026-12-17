@@ -379,21 +379,12 @@ impl TypeChecker {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                let instantiated_generic_variables = Self::instantiate_generic_variables(
-                    generic_params.as_slice(),
+                let instantiated_generic_variables = self.instantiate_generic_variables(
+                    &generic_params,
                     &type_var_instantiations,
-                );
-
-                if generic_args.is_none() {
-                    for declared_generic in &generic_params {
-                        if !type_var_instantiations.contains_key(&declared_generic.type_var.id) {
-                            return Err(TypeError::CannotInferGenericType {
-                                param_name: declared_generic.name.clone(),
-                                span: TypeError::span_from_span(span),
-                            });
-                        }
-                    }
-                }
+                    generic_args.is_some(),
+                    span,
+                )?;
 
                 if let Some(explicit_generic_args) = generic_args {
                     if explicit_generic_args.len() != generic_params.len() {
@@ -675,20 +666,32 @@ impl TypeChecker {
         })
     }
 
-    /// Resolve concrete instantiated types for each declared generic parameter.
+    /// Associate each declared generic with its call-local inference variable.
     fn instantiate_generic_variables(
+        &mut self,
         generic_params: &[GenericTypeParameter],
         type_var_instantiations: &BTreeMap<usize, CoreType>,
-    ) -> Vec<(usize, CoreType)> {
-        let mut instantiated = Vec::new();
-        for declared_generic in generic_params {
-            let instantiated_type = type_var_instantiations
-                .get(&declared_generic.type_var.id)
-                .cloned()
-                .unwrap_or_else(|| CoreType::Variable(declared_generic.type_var.clone()));
-            instantiated.push((declared_generic.type_var.id, instantiated_type));
+        explicit: bool,
+        span: Span,
+    ) -> Result<Vec<(usize, CoreType)>, TypeError> {
+        let mut instantiated = Vec::with_capacity(generic_params.len());
+        for parameter in generic_params {
+            let id = parameter.type_var.id;
+            let ty = match type_var_instantiations.get(&id) {
+                Some(ty) => ty.clone(),
+                // A parameter absent from the signature still belongs to this
+                // call. Never constrain the shared declaration variable.
+                None if explicit => self.fresh_type_var_auto(span)?,
+                None => {
+                    return Err(TypeError::CannotInferGenericType {
+                        param_name: parameter.name.clone(),
+                        span: TypeError::span_from_span(span),
+                    });
+                }
+            };
+            instantiated.push((id, ty));
         }
-        instantiated
+        Ok(instantiated)
     }
 
     /// Retrieve the instantiated type for a declared generic, falling back when unresolved.

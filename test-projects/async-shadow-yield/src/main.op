@@ -17,7 +17,7 @@ entry main = async f(): void =>
         let tick = generic
         await tick<int64>()
         let nested = async f(): void =>
-            await tick<int64>()
+            await tick<string>()
             return void
         await nested()
     let tick = actual
