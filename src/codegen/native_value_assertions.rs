@@ -147,22 +147,8 @@ fn capture<'context>(
         &name,
         value,
         "capture typed assertion value",
-        borrowed(expression),
+        crate::codegen::binding_store::result_ownership(codegen, env, expression, core)
+            == crate::codegen::binding_store::Ownership::Borrowed,
     )?;
     Ok(value)
-}
-
-/// Indexed nested arrays are borrowed elements, unlike newly constructed arrays.
-fn borrowed(expression: &Expr) -> bool {
-    match *expression {
-        Expr::Identifier { .. } | Expr::Member { .. } | Expr::Index { .. } => true,
-        Expr::Parenthesized { ref expr, .. }
-        | Expr::BorrowArgument {
-            target: ref expr, ..
-        }
-        | Expr::Constrain {
-            value: ref expr, ..
-        } => borrowed(expr),
-        _ => false,
-    }
 }

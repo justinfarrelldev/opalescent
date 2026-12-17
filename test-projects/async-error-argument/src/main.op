@@ -1,0 +1,19 @@
+import CleanupError from ./cleanup.types
+
+let raise_failure = async f(): void errors CleanupError =>
+    let _problem = new CleanupError.Failed
+    propagate _problem
+    return void
+
+let check_failure = f(value: CleanupError): boolean =>
+    return value is CleanupError.Failed
+
+##
+  Description: Guard identities must not masquerade as tagged helper arguments.
+##
+entry main = async f(): void =>
+    guard await raise_failure() else err =>
+        let typed: CleanupError = err
+        let _observed = check_failure(typed)
+        return void
+    return void

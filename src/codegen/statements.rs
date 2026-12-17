@@ -705,10 +705,8 @@ fn infer_loop_break_value_type<'context>(
     expr: &Expr,
     local_bindings: &BTreeMap<String, CoreType>,
 ) -> CoreType {
-    if let &Expr::Identifier { ref name, .. } = expr {
-        if let Some(local_type) = local_bindings.get(name) {
-            return local_type.clone();
-        }
+    if let Some(ty) = inference::loop_local_type(codegen_context, env, expr, local_bindings) {
+        return ty;
     }
 
     if let &Expr::Call { ref callee, .. } = expr {

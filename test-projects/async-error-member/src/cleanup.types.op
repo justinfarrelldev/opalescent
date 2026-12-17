@@ -1,0 +1,8 @@
+##
+  Description: Unpublished wrapper displaced by an assertion in cleanup.
+##
+public type CleanupError:
+    Failed
+    Reading:
+        source: CleanupError
+        length: int64

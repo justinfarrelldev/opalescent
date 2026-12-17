@@ -159,6 +159,7 @@ impl TypeChecker {
                 span: TypeError::span_from_span(value.span()),
             });
         };
+        self.require_tagged_value(value, "extract a variant payload from")?;
         let (family_name, variant_owner, _) = self.refinement_variant_identity(variant, span)?;
         let Some(fields) = self.adt_fields_for_owner(variant_owner.as_str()) else {
             return Err(TypeError::ConstraintSolvingFailed {
@@ -334,7 +335,9 @@ impl TypeChecker {
         let narrowed_type = Self::nominal_type(variant_owner);
         if let Some(mut symbol) = self.symbol_table().lookup(variable_name).cloned() {
             symbol.core_type = narrowed_type.clone();
-            symbol.source_location = source_location;
+            if !self.identity_name(variable_name) {
+                symbol.source_location = source_location;
+            }
             self.symbol_table.register(symbol);
         }
         if let Some(binding_name) = payload_binding.filter(|name| *name != "_") {

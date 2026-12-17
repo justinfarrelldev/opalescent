@@ -1,0 +1,5 @@
+##
+  Description: Use a bound from the provider's own variable namespace.
+##
+public empty = async f<T, U: T>(): void =>
+    return void

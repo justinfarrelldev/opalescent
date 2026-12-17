@@ -5644,12 +5644,36 @@ fn fallible_using_break_stages_both_managed_destinations() {
     cg.module
         .verify()
         .expect("valid managed break destinations");
-    let ir = cg.module.print_to_string().to_string();
-    assert_eq!(
-        ir.matches("call void @opal_string_release").count(),
-        4,
-        "both destinations must retire on each of the success and failure paths: {ir}"
-    );
+    for exit in ["loop.exit.", "cleanup.failed"] {
+        use inkwell::values::AnyValue;
+        let block = function
+            .get_basic_block_iter()
+            .find(|block| {
+                let name = block.get_name().to_string_lossy();
+                if exit == "cleanup.failed" {
+                    name == exit
+                } else {
+                    name.starts_with(exit)
+                }
+            })
+            .expect("exit block");
+        let ir = block
+            .get_instructions()
+            .map(|instruction| instruction.print_to_string().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for slot in ["%value", "%suffix"] {
+            assert!(
+                ir.contains(&format!("load i8*, i8** {slot}")),
+                "missing {slot} retirement on {exit}: {ir}"
+            );
+        }
+        assert_eq!(
+            ir.matches("call void @opal_string_release").count(),
+            2,
+            "{exit}: {ir}"
+        );
+    }
 }
 
 #[test]

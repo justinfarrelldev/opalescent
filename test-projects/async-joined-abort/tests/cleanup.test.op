@@ -119,6 +119,7 @@ scenario assertion while joining:
             guard await explicit_failure(false) else err =>
                 let observed = err
                 let typed: CleanupError = observed
+                expect published to be the Failed variant of CleanupError
                 expect typed is CleanupError.Failed to be true
                 expect observed is CleanupError.Failed to be true
                 expect observed to be the Failed variant of CleanupError

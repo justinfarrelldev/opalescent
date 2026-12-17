@@ -391,6 +391,7 @@ impl TypeChecker {
 
         if let Some(expr) = initializer {
             self.check_value_escape(expr, &final_type, "escape through a let binding", true)?;
+            self.bind_error_identity(binding, expr);
             let operation = crate::type_system::async_types::outcome(&final_type).is_some();
             if Self::carries_callable(&final_type) {
                 self.record_output_alias(binding, expr);

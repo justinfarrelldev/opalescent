@@ -152,6 +152,7 @@ impl TypeChecker {
                 span,
                 ..
             } => {
+                self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
                 if let Some(collection_member_type) =
                     self.resolve_collection_member_call(&object_type, member)

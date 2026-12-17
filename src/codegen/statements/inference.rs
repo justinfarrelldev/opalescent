@@ -35,6 +35,39 @@ pub(super) fn ast_type_to_core_type_for_let(ast_type: &Type) -> Result<CoreType,
     }
 }
 
+/// Loop destinations are allocated before body slots exist. Resolve local
+/// reads through observation, start and grouping without emitting operands.
+pub(super) fn loop_local_type<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expression: &Expr,
+    locals: &alloc::collections::BTreeMap<String, CoreType>,
+) -> Option<CoreType> {
+    use crate::ast::UnaryOp;
+    use crate::type_system::async_types;
+    let infer = |operand: &Expr| super::infer_loop_break_value_type(cg, env, operand, locals);
+    match expression {
+        Expr::Identifier { name, .. } => locals.get(name).cloned(),
+        Expr::Propagate { call, .. }
+        | Expr::Parenthesized { expr: call, .. }
+        | Expr::Constrain { value: call, .. } => loop_local_type(cg, env, call, locals),
+        Expr::Unary {
+            operator: UnaryOp::Await,
+            operand,
+            ..
+        } => {
+            let operation = infer(operand);
+            async_types::outcome(&operation)?.0.first().cloned()
+        }
+        Expr::Unary {
+            operator: UnaryOp::Start(policy),
+            operand,
+            ..
+        } => async_types::started(infer(operand), *policy),
+        _ => None,
+    }
+}
+
 /// Resolve specialized local annotations without changing production annotation rules.
 pub(super) fn lower_let_annotation(
     env: &CodegenEnv<'_>,

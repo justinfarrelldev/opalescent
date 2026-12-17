@@ -257,50 +257,18 @@ impl TypeChecker {
                 span,
                 ..
             } => {
-                let mut generic_bindings: Vec<(alloc::string::String, CoreType)> = Vec::new();
                 let mut parameter_types = Vec::with_capacity(parameters.len());
-                let mut generic_core_params = Vec::new();
                 self.validate_production_type_parameter_constraints(
                     "generic constraint",
                     function_name,
                     generic_constraints.as_deref(),
                 )?;
-                if let Some(declarations) = generic_constraints.as_ref() {
-                    for declaration in declarations {
-                        let variable_core =
-                            self.fresh_type_var(declaration.name.clone(), declaration.span)?;
-                        let CoreType::Variable(type_var) = variable_core else {
-                            return Err(TypeError::ConstraintSolvingFailed {
-                                reason: "failed to allocate generic type variable".to_owned(),
-                                span: TypeError::span_from_span(declaration.span),
-                            });
-                        };
-
-                        let mut constraint_types = Vec::new();
-                        for constraint in &declaration.constraints {
-                            let resolved_constraint = match self.native_annotation_type(constraint)
-                            {
-                                Ok(core_type) => core_type,
-                                Err(TypeError::TypeNotFound { type_name, .. }) => {
-                                    CoreType::Generic {
-                                        name: type_name,
-                                        type_args: Vec::new(),
-                                    }
-                                }
-                                Err(other) => return Err(other),
-                            };
-                            constraint_types.push(resolved_constraint);
-                        }
-
-                        generic_core_params.push(GenericTypeParameter {
-                            name: declaration.name.clone(),
-                            type_var: type_var.clone(),
-                            constraints: constraint_types,
-                        });
-                        generic_bindings
-                            .push((declaration.name.clone(), CoreType::Variable(type_var)));
-                    }
-                }
+                // Export the same dependent bounds as a lexical lambda. All
+                // quantified names must exist before resolving any bound.
+                let generics =
+                    self.lambda_generic_bindings(None, generic_constraints.as_deref(), span)?;
+                let generic_core_params = generics.parameters;
+                let generic_bindings = generics.bindings;
 
                 for param in parameters {
                     parameter_types.push(self.ast_type_to_core_type_with_generics(

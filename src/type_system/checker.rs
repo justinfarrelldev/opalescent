@@ -44,6 +44,7 @@ mod declarations;
 /** Default construction and test-only import configuration. */
 mod defaults;
 mod error_compatibility;
+mod error_identity;
 /** Named error-set declaration, expansion, and lint support. */
 mod error_sets;
 mod expr_collections;

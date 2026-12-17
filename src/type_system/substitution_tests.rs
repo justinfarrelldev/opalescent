@@ -3,6 +3,30 @@ use super::substitution::Substitution;
 use super::types::{CoreType, GenericTypeParameter, TypeVar};
 
 #[test]
+fn imported_bound_renaming_does_not_follow_overlapping_variable_ids() {
+    let var = |id| {
+        CoreType::Variable(TypeVar {
+            id,
+            name: format!("T{id}"),
+        })
+    };
+    let renaming = Substitution {
+        mappings: [(0, var(1)), (1, var(0)), (2, var(2))].into(),
+    };
+    let bound = CoreType::Generic {
+        name: "Pair".to_owned(),
+        type_args: vec![var(0), var(1), var(2)],
+    };
+    assert_eq!(
+        renaming.rename(&bound),
+        CoreType::Generic {
+            name: "Pair".to_owned(),
+            type_args: vec![var(1), var(0), var(2)]
+        }
+    );
+}
+
+#[test]
 fn substitutions_preserve_bound_callable_variables_and_generic_metadata() {
     let variable = TypeVar {
         id: 7,

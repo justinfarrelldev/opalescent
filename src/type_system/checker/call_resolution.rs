@@ -409,7 +409,7 @@ impl TypeChecker {
                 };
                 for parameter in &mut generic_params {
                     for bound in &mut parameter.constraints {
-                        *bound = bounds.apply(bound);
+                        *bound = bounds.rename(bound);
                     }
                 }
                 self.add_declared_generic_constraints(

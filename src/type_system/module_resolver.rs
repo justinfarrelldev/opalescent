@@ -725,6 +725,15 @@ impl ModuleResolver {
             .map(|shared| shared.0.as_ref())
     }
 
+    /// The result type determines close authority for any installed adapter,
+    /// independently of the modules containing blocking or intrinsic exports.
+    pub(super) fn builtin_export(&self, module: &str, local: &str) -> Option<&str> {
+        let origin = self.import_name_bindings.get(module)?.get(local)?;
+        self.builtins
+            .contains(&origin.module)
+            .then_some(origin.export.as_str())
+    }
+
     /// Resolve scheduler effects without granting non-root imports the calling
     /// conventions or intrinsic lowering of the root standard module.
     pub(super) fn scheduler_effect_export(&self, module: &str, local: &str) -> Option<&str> {

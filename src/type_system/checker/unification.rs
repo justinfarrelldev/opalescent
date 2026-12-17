@@ -241,8 +241,11 @@ impl TypeChecker {
             combined_subst = combined_subst.compose(&ret_subst);
         }
 
-        // For now, require error type lists to be pairwise unifiable and of equal length
-        if left.errors.len() != right.errors.len() {
+        // Adapter declarations preserve source order. Compare their error
+        // sets in the same canonical order as source callback annotations.
+        let left_errors = crate::type_system::async_types::canonical_errors(left.errors.to_vec());
+        let right_errors = crate::type_system::async_types::canonical_errors(right.errors.to_vec());
+        if left_errors.len() != right_errors.len() {
             return Err(TypeError::UnificationFailed {
                 left: CoreType::Function {
                     generic_params: Vec::new(),
@@ -262,7 +265,7 @@ impl TypeChecker {
                 right_span: Self::resolve_span(right.span, left.span),
             });
         }
-        for (le, re) in left.errors.iter().zip(right.errors.iter()) {
+        for (le, re) in left_errors.iter().zip(&right_errors) {
             let le_applied = combined_subst.apply(le);
             let re_applied = combined_subst.apply(re);
             let err_subst = self.unify_impl(&le_applied, &re_applied, left.span, right.span)?;

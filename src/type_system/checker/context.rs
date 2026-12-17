@@ -21,6 +21,8 @@ pub(super) struct TypeCheckContext {
     pub(super) guard_error_stack: Vec<Vec<CoreType>>,
     /// Stack of guard success bindings intentionally hidden while typing the active error clause.
     pub(super) pending_guard_success_bindings: Vec<String>,
+    /// Guard identities and their lexical aliases, keyed by binding origin.
+    pub(super) error_identities: alloc::collections::BTreeSet<(usize, String)>,
     /// Stack of active guard error binding metadata currently in scope.
     pub(super) active_guard_error_bindings: Vec<ActiveGuardErrorBinding>,
     /// Stack tracking return label mode for active function/lambda bodies.

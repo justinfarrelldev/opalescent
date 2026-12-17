@@ -1,5 +1,25 @@
 import yield_now from standard.async
+import exit_process from process
 import cancellation_source_new, cancellation_request, system_wait_set_new, monotonic_timer_new from standard.system
+
+let next = async f(text: string): string =>
+    await yield_now()
+    return 'next {text}'
+
+let choose_values = async f(choose: boolean): void errors AllocationFailureError =>
+    let value, suffix = loop =>
+        if choose:
+            using _nested = propagate cancellation_source_new():
+                let pending = next('item')
+                break value: await pending, suffix: 'first'
+        break value: 'fallback', suffix: 'second'
+    if choose:
+        if value is not 'next item' or suffix is not 'first':
+            exit_process(3)
+    else:
+        if value is not 'fallback' or suffix is not 'second':
+            exit_process(4)
+    return void
 
 ##
   Description: Keep system resources alive across suspension.
@@ -8,8 +28,10 @@ entry main = async f(): void errors AllocationFailureError =>
     let value, suffix = loop =>
         using _nested = propagate cancellation_source_new():
             break value: 'staged {42}', suffix: 'next {1}'
-    if value is 'staged 42' and suffix is 'next 1':
-        await yield_now()
+    if value is not 'staged 42' or suffix is not 'next 1':
+        exit_process(2)
+    propagate await choose_values(true)
+    propagate await choose_values(false)
     using _waits = propagate system_wait_set_new()
     using _timer = propagate monotonic_timer_new()
     using source = propagate cancellation_source_new()

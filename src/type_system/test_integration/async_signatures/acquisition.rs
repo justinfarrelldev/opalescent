@@ -35,6 +35,23 @@ entry main = async f(): void errors AllocationFailureError =>
 }
 
 #[test]
+fn submodule_resource_callbacks_cannot_be_erased() {
+    let source = "import terminal_chord_router_new as create from standard.terminal.chords
+let acquire = f<T>(open: f(TerminalCapabilities, TerminalChordRouterPolicy): T errors AllocationFailureError, TerminalChordValidationError, caps: TerminalCapabilities, policy: TerminalChordRouterPolicy): void errors TerminalChordValidationError, AllocationFailureError =>
+    propagate open(caps, policy)
+    return void
+let run = async f(caps: TerminalCapabilities, policy: TerminalChordRouterPolicy): void errors TerminalChordValidationError, AllocationFailureError =>
+    propagate acquire(create, caps, policy)
+    return void
+entry main = f(): void =>
+    return void
+";
+    accepted(&source.replace("async f(", "f("));
+    let error = check(source).expect_err("submodule resource callback");
+    assert!(error.contains("using source = propagate"), "{error}");
+}
+
+#[test]
 fn explicit_dependent_bounds_are_local_to_each_call() {
     let source = "let empty = async f<T, U: T>(): void =>
     return void

@@ -1,0 +1,25 @@
+import CleanupError from ./cleanup.types
+
+let raise_failure = f(): int64 errors CleanupError =>
+    let _problem = new CleanupError.Failed
+    propagate _problem
+    return 0
+
+let wrapped = async f(): int64 errors CleanupError =>
+    guard raise_failure() into value else err =>
+        return new CleanupError.Reading:
+            source: err
+            length: 42
+    return value
+
+##
+  Description: Payload fields cannot accidentally become string properties.
+##
+entry main = async f(): void =>
+    guard await wrapped() into _value else err =>
+        let observed = err
+        if observed is CleanupError.Reading:
+            let _size = observed.length
+            return void
+        return void
+    return void

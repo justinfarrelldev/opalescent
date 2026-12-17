@@ -30,13 +30,30 @@ impl Substitution {
 
     /// Apply this substitution to a type
     pub fn apply(&self, core_type: &CoreType) -> CoreType {
+        self.transform(core_type, true)
+    }
+
+    /// Rename variables simultaneously across checker namespaces. A target
+    /// ID can also be a source ID, so never apply the map to a replacement.
+    pub(super) fn rename(&self, core_type: &CoreType) -> CoreType {
+        self.transform(core_type, false)
+    }
+
+    /// Walk the original type tree, shielding nested quantifiers in both modes.
+    fn transform(&self, core_type: &CoreType, recursive: bool) -> CoreType {
         match *core_type {
-            CoreType::Variable(ref var) => self
-                .mappings
-                .get(&var.id)
-                .map_or_else(|| core_type.clone(), |substituted| self.apply(substituted)),
+            CoreType::Variable(ref var) => self.mappings.get(&var.id).map_or_else(
+                || core_type.clone(),
+                |replacement| {
+                    if recursive {
+                        self.apply(replacement)
+                    } else {
+                        replacement.clone()
+                    }
+                },
+            ),
             CoreType::Array(ref element_type) => {
-                CoreType::Array(Box::new(self.apply(element_type)))
+                CoreType::Array(Box::new(self.transform(element_type, recursive)))
             }
             CoreType::Function {
                 ref generic_params,
@@ -56,20 +73,23 @@ impl Substitution {
                     parameter.constraints = parameter
                         .constraints
                         .iter()
-                        .map(|constraint| free.apply(constraint))
+                        .map(|constraint| free.transform(constraint, recursive))
                         .collect();
                 }
                 CoreType::Function {
                     generic_params: quantified,
                     parameters: parameters
                         .iter()
-                        .map(|parameter| free.apply(parameter))
+                        .map(|parameter| free.transform(parameter, recursive))
                         .collect(),
                     return_types: return_types
                         .iter()
-                        .map(|result| free.apply(result))
+                        .map(|result| free.transform(result, recursive))
                         .collect(),
-                    error_types: error_types.iter().map(|error| free.apply(error)).collect(),
+                    error_types: error_types
+                        .iter()
+                        .map(|error| free.transform(error, recursive))
+                        .collect(),
                 }
             }
             CoreType::Generic {
@@ -77,7 +97,10 @@ impl Substitution {
                 ref type_args,
             } => CoreType::Generic {
                 name: name.clone(),
-                type_args: type_args.iter().map(|arg| self.apply(arg)).collect(),
+                type_args: type_args
+                    .iter()
+                    .map(|arg| self.transform(arg, recursive))
+                    .collect(),
             },
             // Primitive types don't contain type variables
             _ => core_type.clone(),

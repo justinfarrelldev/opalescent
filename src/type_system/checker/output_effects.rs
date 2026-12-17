@@ -665,8 +665,11 @@ impl TypeChecker {
             ];
             return Some(Edge::alternatives(candidates.into_iter().flatten()));
         }
-        let key = Self::output_name(expr)?;
-        let name = key.as_ref();
+        self.named_argument(&Self::output_name(expr)?)
+    }
+
+    /// Resolve a callable's lexical origin before looking up adapter effects.
+    fn named_argument(&self, name: &str) -> Option<Edge> {
         let symbol = self.symbol_table.lookup(name)?;
         if !Self::carries_callable(&symbol.core_type) {
             return None;
@@ -687,11 +690,17 @@ impl TypeChecker {
         {
             return Some(Edge::imported(summary));
         }
-        let export = self.output_export(name, symbol.source_location)?;
-        if super::using_cleanup::produces_resource(&symbol.core_type) && blocking(export).is_none()
+        let export = self.output_export(name, symbol.source_location);
+        if super::using_cleanup::produces_resource(&symbol.core_type)
+            && export.and_then(blocking).is_none()
         {
-            return Some(Edge::Acquisition(export.to_owned()));
+            let factory = export.or_else(|| {
+                self.module_resolver
+                    .builtin_export(&self.current_module_path, name)
+            })?;
+            return Some(Edge::Acquisition(factory.to_owned()));
         }
+        let export = export?;
         blocking(export)?;
         Some(Edge::Sink(export.to_owned()))
     }

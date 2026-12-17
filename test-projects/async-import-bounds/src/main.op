@@ -1,0 +1,9 @@
+import empty from ./work
+
+##
+  Description: Instantiate imported dependent bounds at two independent sites.
+##
+entry main = async f(): void =>
+    await empty<int64, int64>()
+    await empty<string, string>()
+    return void

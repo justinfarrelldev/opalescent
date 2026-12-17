@@ -250,6 +250,11 @@ impl TypeChecker {
                     type_args: callee_error_types.to_vec(),
                 }
             };
+            self.register_error_identity(
+                error_binding_name,
+                else_branch.span(),
+                &error_binding_type,
+            );
             self.clear_binding_ownership(error_binding_name);
             self.symbol_table.register(SymbolInfo {
                 name: error_binding_name.to_owned(),
