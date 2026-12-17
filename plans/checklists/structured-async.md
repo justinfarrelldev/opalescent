@@ -220,6 +220,8 @@
 - [x] Preserve pre-argument callee effects, projected and newly aggregated captures, checked cancellation failures and interrupted observation order (2fe14e20, cde91936).
 - [x] Keep nested capture projections call-local, reject conflicting array peers, preserve arithmetic element strides and exact shift semantics (8008b8b0, 782ca857).
 - [x] Arbitrate interruption before cancellation disposal, preserve recursive projected arguments, and validate independent shift counts (4287467d, 9891f1cd, 33c9fb9e).
+- [x] Reject unscripted weather dispatch and exercise immediate responses and transport failures through the application seam (97894dc7).
+- [ ] Preserve higher-order mapper input origins and reject unrepresentable arithmetic peers in shift counts (e81e499b, d5598774).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

@@ -4,6 +4,9 @@ import type WeatherReply from ../src/request.types
 import bytes_from_hex, bytes_to_hex from standard
 import sleep_ms from standard.async
 
+double Requests replaces route from ./routes
+    as used by ./transport
+
 let reply = f(outcome: string, status: int32, headers: string[], hex: string): Exchange =>
     let bytes = guard bytes_from_hex(hex) into data else new Bytes
     let result: Exchange = new Exchange:
@@ -38,6 +41,9 @@ public let exchange = async f(method: string, uri: string, body: Bytes, limit: i
         # A timeout must actually stop this body. If time advanced without
         # cancellation, the active mock rejects the unexpected completion.
         let _late = route('LATE', uri, '', limit)
+    if step is 7:
+        return reply('response', 200, ['Content-Type', 'text/plain'], '436c656172')
+    expect 'unexpected weather request step {step}' to be 'configured request'
     return reply('unexpected', 0, [], '')
 
 ##
