@@ -1,0 +1,12 @@
+import greeting_at from ../src/civil_time
+
+scenario local civil time:
+    it should sample the local clock rather than elapsed frame time:
+        f(): void errors CivilTimeUnavailableError =>
+            let clock = f(): int64 errors CivilTimeUnavailableError => 43199
+            let morning = propagate greeting_at(clock)
+            expect morning to be 'Good morning'
+            let noon = f(): int64 errors CivilTimeUnavailableError => 43200
+            let afternoon = propagate greeting_at(noon)
+            expect afternoon to be 'Good afternoon'
+            return void

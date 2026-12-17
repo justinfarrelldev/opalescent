@@ -284,6 +284,7 @@ int32_t opal_terminal_test_invalid_options_kind(const char* error);
 uint64_t opal_terminal_test_invalid_options_required(const char* error);
 uint64_t opal_terminal_test_invalid_options_configured(const char* error);
 #endif
+ParseResultI64 local_civil_seconds(void);
 FsVoidResult sleep_ms_sync(int32_t milliseconds);
 FsFrameClockResult frame_clock_new(int32_t frames_per_second);
 FsVoidResult frame_clock_wait_next_sync(OpalFrameClock* clock);

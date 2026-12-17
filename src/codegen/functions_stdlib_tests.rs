@@ -6,8 +6,9 @@ fn stdlib_names_registry_exists_and_has_correct_count() {
         STDLIB_NAMES.len()
             + STRING_STDLIB_NAMES.len()
             + terminal_session::TERMINAL_SESSION_RUNTIME_NAMES.len(),
-        200
+        201
     );
+    assert!(is_stdlib_runtime_name("local_civil_seconds"));
     assert!(is_stdlib_runtime_name("bytes_count"));
     assert!(is_stdlib_runtime_name("opal_runtime_error"));
     assert!(is_stdlib_runtime_name("print"));

@@ -616,6 +616,19 @@ macro_rules! standard_symbols_core_io_and_bytes_vec {
                 SymbolType::Function,
             ),
             (
+                String::from("local_civil_seconds"),
+                CoreType::Function {
+                    generic_params: Vec::new(),
+                    parameters: Vec::new(),
+                    return_types: vec![CoreType::Int64],
+                    error_types: vec![CoreType::Generic {
+                        name: String::from("CivilTimeUnavailableError"),
+                        type_args: Vec::new(),
+                    }],
+                },
+                SymbolType::Function,
+            ),
+            (
                 String::from("sleep_ms_sync"),
                 CoreType::Function {
                     generic_params: Vec::new(),

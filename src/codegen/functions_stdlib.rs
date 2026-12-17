@@ -380,6 +380,9 @@ pub fn declare_stdlib_function<'context>(
                     ))
                 })
         }
+        "local_civil_seconds" => module.get_function(name).or_else(|| {
+            Some(module.add_function(name, parse_result_i64_type.fn_type(&[], false), None))
+        }),
         "sleep_ms_sync" => module.get_function("sleep_ms_sync").or_else(|| {
             Some(declare_fs_result_function(
                 codegen_context,
@@ -388,27 +391,20 @@ pub fn declare_stdlib_function<'context>(
                 &[i32_type.into()],
             ))
         }),
-        "frame_clock_new" => module.get_function("frame_clock_new").or_else(|| {
-            let ft = pointer_error_result_type.fn_type(&[i32_type.into()], false);
-            Some(module.add_function("frame_clock_new", ft, None))
-        }),
-        #[cfg(test)]
-        "test_frame_clock_new" => module.get_function("test_frame_clock_new").or_else(|| {
-            let ft = pointer_error_result_type.fn_type(&[i32_type.into()], false);
-            Some(module.add_function("test_frame_clock_new", ft, None))
-        }),
-        "frame_clock_wait_next_sync" => {
-            module
-                .get_function("frame_clock_wait_next_sync")
-                .or_else(|| {
-                    Some(declare_fs_result_function(
-                        codegen_context,
-                        "frame_clock_wait_next_sync",
-                        void_error_result_type,
-                        &[i8_ptr.into()],
-                    ))
-                })
+        _ if name == "frame_clock_new" || is_test_fallible_constructor => {
+            module.get_function(name).or_else(|| {
+                let ft = pointer_error_result_type.fn_type(&[i32_type.into()], false);
+                Some(module.add_function(name, ft, None))
+            })
         }
+        "frame_clock_wait_next_sync" => module.get_function(name).or_else(|| {
+            Some(declare_fs_result_function(
+                codegen_context,
+                name,
+                void_error_result_type,
+                &[i8_ptr.into()],
+            ))
+        }),
         "array_length" => module.get_function("array_length").or_else(|| {
             let ft = i64_type.fn_type(&[i8_ptr.into(), i64_type.into()], false);
             Some(module.add_function("array_length", ft, None))
@@ -977,6 +973,7 @@ pub const STDLIB_NAMES: &[&str] = &[
     "terminal_draw_rows_sync",
     "terminal_clear_screen_sync",
     "terminal_move_cursor_sync",
+    "local_civil_seconds",
     "sleep_ms_sync",
     "frame_clock_new",
     "frame_clock_wait_next_sync",

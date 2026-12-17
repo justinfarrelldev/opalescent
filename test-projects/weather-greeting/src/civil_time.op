@@ -1,0 +1,18 @@
+import local_civil_seconds from standard
+import greeting_for_hour from ./greeting
+
+##
+  Description: Choose a greeting using civil seconds since local midnight, not animation time.
+##
+public let greeting_at = f(clock: f(): int64 errors CivilTimeUnavailableError): string errors CivilTimeUnavailableError =>
+    let seconds = propagate clock()
+    return greeting_for_hour(seconds / 3600)
+
+let host_clock = f(): int64 errors CivilTimeUnavailableError =>
+    return propagate local_civil_seconds()
+
+##
+  Description: Sample the host clock once with its system time zone and daylight rules.
+##
+public let current_greeting = f(): string errors CivilTimeUnavailableError =>
+    return propagate greeting_at(host_clock)
