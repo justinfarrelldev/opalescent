@@ -9,8 +9,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export OPAL_REAL_CC=$(command -v cc)
 export OPAL_RC_AUDIT="$root/tests/async_rc_audit.c"
-export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
-export UBSAN_OPTIONS=halt_on_error=1
+# Status 1 belongs to ordinary cancellation, never to a sanitizer failure.
+export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86
+export LSAN_OPTIONS=exitcode=86
+export UBSAN_OPTIONS=halt_on_error=1:exitcode=86
 "$root/scripts/async_scheduler_test.sh"
 printf '%s\n' '#!/usr/bin/env bash' \
     'args=()' \
@@ -83,7 +85,7 @@ for project in "$@"; do
             if [[ $project == late-stop && $edge == 5 || $project == start-drain && $edge -le 3 ]]; then
                 [[ $(<cancel.log) == *"Suppressed: invalid digit 'i' in input"* ]] || { head -15 cancel.log; exit 1; }
             fi
-            awk '/^async RC audit passed$/{ok=1} /^cancel drained$/{drained=1} /^Opalescent: async entry cancelled$/{reported=1} END{exit !(ok && drained && reported)}' cancel.log || { head -35 cancel.log; exit 1; }
+            awk '/Sanitizer|runtime error:/{bad=1} /^async RC audit passed$/{ok=1} /^cancel drained$/{drained=1} /^Opalescent: async entry cancelled$/{reported=1} END{exit !(!bad && ok && drained && reported)}' cancel.log || { head -35 cancel.log; exit 1; }
         done
     fi
     case "$project" in

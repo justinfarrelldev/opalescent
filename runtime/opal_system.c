@@ -95,6 +95,7 @@ struct OpalMonotonicDeadline {
 };
 
 struct OpalSystemReadinessSource {
+  size_t references;
   int kind;
   void *owner;
   uint64_t generation;
@@ -110,6 +111,8 @@ struct OpalMonotonicTimer {
 typedef struct {
   uint64_t id;
   OpalSystemReadinessSource *source;
+  /* Backlink to the stable authority cell, never into the growable array. */
+  OpalSystemWaitSet **authority;
   int active;
 } OpalWaitEntry;
 
@@ -179,6 +182,7 @@ static int OPAL_PROCESS_CONTROL_BACKEND_ACTIVE = 0;
 
 static const char *OPAL_ALLOCATION_FAILURE_ERROR = "AllocationFailureError";
 static const char *OPAL_SYSTEM_WAIT_SET_ERROR = "SystemWaitSetError";
+static const char *OPAL_REGISTRATION_INVALID = "SystemWaitSetError.RegistrationLifetimeInvalid";
 static const char *OPAL_MONOTONIC_TIMER_ERROR = "MonotonicTimerError";
 static const char *OPAL_MONOTONIC_TIMER_NOT_ARMED_ERROR = "MonotonicTimerNotArmedError";
 static const char *OPAL_PROCESS_CONTROL_UNAVAILABLE_UNSUPPORTED_HOST_ERROR =
@@ -247,10 +251,29 @@ static OpalSystemReadinessSource *opal_readiness_source_new(int kind, void *owne
   if (!source) {
     return NULL;
   }
+  source->references = 1;
   source->kind = kind;
   source->owner = owner;
   source->generation = 0;
   return source;
+}
+
+/* Entries retain the readiness identity, not the underlying native owner.
+ * Closing the owner invalidates readiness while outstanding entries drain. */
+static void opal_readiness_release(OpalSystemReadinessSource *source) {
+  if (!source) return;
+  if (!source->references) abort();
+  if (--source->references == 0) free(source);
+}
+
+static void opal_wait_entry_source(OpalWaitEntry *entry, OpalSystemReadinessSource *source) {
+  if (source) {
+    if (source->references == SIZE_MAX) abort();
+    ++source->references;
+  }
+  opal_readiness_release(entry->source);
+  entry->source = source;
+  entry->active = source != NULL;
 }
 
 static void opal_process_control_allocation_failure(void) {
@@ -566,7 +589,7 @@ static int opal_readiness_source_is_ready(OpalSystemReadinessSource *source) {
   int64_t now_ms;
   OpalMonotonicTimer *timer;
   OpalProcessControlSource *process_source;
-  if (!source) {
+  if (!source || !source->owner) {
     return 0;
   }
   if (source->kind == OPAL_READINESS_SOURCE_PROCESS_CONTROL) {
@@ -600,6 +623,7 @@ FsHandleResult system_wait_set_register(void *wait_set_ptr, void *source_ptr) {
   OpalSystemReadinessSource *source = (OpalSystemReadinessSource *)source_ptr;
   OpalSystemWaitRegistration *registration;
   OpalWaitEntry *entry;
+  if (source && !source->owner) return opal_handle_error(OPAL_REGISTRATION_INVALID);
   if (!wait_set || !source) {
     return opal_handle_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
@@ -611,12 +635,10 @@ FsHandleResult system_wait_set_register(void *wait_set_ptr, void *source_ptr) {
     return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
   }
   entry = &wait_set->entries[wait_set->count++];
-  entry->id = wait_set->next_id++;
-  entry->source = source;
-  entry->active = 1;
+  *entry = (OpalWaitEntry){.id = wait_set->next_id++, .authority = &registration->wait_set};
+  opal_wait_entry_source(entry, source);
   registration->wait_set = wait_set;
   registration->id = entry->id;
-  registration->removed = 0;
   return opal_handle_success(registration);
 }
 
@@ -625,6 +647,7 @@ FsVoidResult system_wait_set_remove(void *wait_set_ptr, void *registration_ptr) 
   OpalSystemWaitRegistration *registration =
       (OpalSystemWaitRegistration *)registration_ptr;
   OpalWaitEntry *entry;
+  if (registration && !registration->wait_set) return opal_void_error(OPAL_REGISTRATION_INVALID);
   if (!wait_set || !registration || registration->wait_set != wait_set) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
@@ -635,8 +658,7 @@ FsVoidResult system_wait_set_remove(void *wait_set_ptr, void *registration_ptr) 
   if (!entry) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
-  entry->active = 0;
-  entry->source = NULL;
+  opal_wait_entry_source(entry, NULL);
   registration->removed = 1;
   return opal_void_success();
 }
@@ -646,6 +668,7 @@ FsHandleResult system_wait_set_register_owned(void *wait_set_ptr, void *source_p
   OpalSystemReadinessSource *source = (OpalSystemReadinessSource *)source_ptr;
   OpalSystemOwnedWaitRegistration *registration;
   OpalWaitEntry *entry;
+  if (source && !source->owner) return opal_handle_error(OPAL_REGISTRATION_INVALID);
   if (!wait_set || !source) {
     return opal_handle_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
@@ -658,12 +681,10 @@ FsHandleResult system_wait_set_register_owned(void *wait_set_ptr, void *source_p
     return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
   }
   entry = &wait_set->entries[wait_set->count++];
-  entry->id = wait_set->next_id++;
-  entry->source = source;
-  entry->active = 1;
+  *entry = (OpalWaitEntry){.id = wait_set->next_id++, .authority = &registration->wait_set};
+  opal_wait_entry_source(entry, source);
   registration->wait_set = wait_set;
   registration->id = entry->id;
-  registration->removed = 0;
   return opal_handle_success(registration);
 }
 
@@ -672,9 +693,11 @@ FsVoidResult system_owned_wait_registration_retarget(void *registration_ptr, voi
       (OpalSystemOwnedWaitRegistration *)registration_ptr;
   OpalSystemReadinessSource *source = (OpalSystemReadinessSource *)source_ptr;
   OpalWaitEntry *entry;
-  if (!registration || !registration->wait_set || !source) {
+  if (registration && !registration->wait_set) return opal_void_error(OPAL_REGISTRATION_INVALID);
+  if (!registration || !source) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
+  if (!source->owner) return opal_void_error(OPAL_REGISTRATION_INVALID);
   if (registration->removed) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
@@ -682,7 +705,7 @@ FsVoidResult system_owned_wait_registration_retarget(void *registration_ptr, voi
   if (!entry || !entry->active) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
-  entry->source = source;
+  opal_wait_entry_source(entry, source);
   return opal_void_success();
 }
 
@@ -690,7 +713,8 @@ FsVoidResult system_owned_wait_registration_remove(void *registration_ptr) {
   OpalSystemOwnedWaitRegistration *registration =
       (OpalSystemOwnedWaitRegistration *)registration_ptr;
   OpalWaitEntry *entry;
-  if (!registration || !registration->wait_set) {
+  if (registration && !registration->wait_set) return opal_void_error(OPAL_REGISTRATION_INVALID);
+  if (!registration) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
   if (registration->removed) {
@@ -700,8 +724,7 @@ FsVoidResult system_owned_wait_registration_remove(void *registration_ptr) {
   if (!entry) {
     return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
   }
-  entry->active = 0;
-  entry->source = NULL;
+  opal_wait_entry_source(entry, NULL);
   registration->removed = 1;
   return opal_void_success();
 }
@@ -1051,6 +1074,12 @@ void system_wait_set_drop(void *wait_set_ptr) {
   if (!wait_set) {
     return;
   }
+  for (size_t i = 0; i < wait_set->count; ++i) {
+    if (wait_set->entries[i].authority) *wait_set->entries[i].authority = NULL;
+  }
+  while (wait_set->count) {
+    opal_wait_entry_source(&wait_set->entries[--wait_set->count], NULL);
+  }
   free(wait_set->entries);
   free(wait_set);
 }
@@ -1076,7 +1105,8 @@ void process_control_source_drop(void *source_ptr) {
     free(entry);
     entry = next;
   }
-  free(source->readiness_source);
+  source->readiness_source->owner = NULL;
+  opal_readiness_release(source->readiness_source);
   free(source);
 }
 
@@ -1085,7 +1115,8 @@ void monotonic_timer_drop(void *timer_ptr) {
   if (!timer) {
     return;
   }
-  free(timer->readiness_source);
+  timer->readiness_source->owner = NULL;
+  opal_readiness_release(timer->readiness_source);
   free(timer);
 }
 
@@ -1103,16 +1134,18 @@ void __opal_using_cleanup_process_control_source_drop(void *source) {
   process_control_source_drop(source);
 }
 
-/* A scoped registration is younger than its wait set. Disarm the entry
- * before the readiness provider can leave scope. Explicit removal disarms
- * it early, but the lexical owner still has to release the handle. */
+/* The set can disappear first. Otherwise disarm the entry and sever its
+ * backlink before releasing the handle, even after explicit removal. */
 void __opal_using_cleanup_system_owned_wait_registration_drop(void *handle) {
   OpalSystemOwnedWaitRegistration *registration = handle;
   if (!registration) {
     return;
   }
-  if (!registration->removed && system_owned_wait_registration_remove(handle).error) {
-    abort();
+  if (registration->wait_set) {
+    OpalWaitEntry *entry = opal_wait_set_find_entry(registration->wait_set, registration->id);
+    if (!entry || entry->authority != &registration->wait_set) abort();
+    opal_wait_entry_source(entry, NULL);
+    entry->authority = NULL;
   }
   free(registration);
 }

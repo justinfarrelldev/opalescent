@@ -227,6 +227,9 @@
 - [x] Exercise owned failures from acquisition and fallible close before and after interrupted delivery (9424642e).
 - [x] Preserve mapper capture origins through returned closures and nongeneric enclosing callers (cc4ff422).
 - [x] Release scoped process control leases and owned wait registrations on normal exit and cancellation.
+- [ ] Check immediate manual defer pairs against the acquired binding and registered system close, with no intervening checkpoint.
+- [x] Invalidate owned registrations on wait-set teardown, mask worker job-control signals at creation, and distinguish sanitizer failures from cancellation (cded892c).
+- [ ] Keep nested closure argument positions distinct and avoid invoking unused local mapper closures in capture analysis (6dd63300).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

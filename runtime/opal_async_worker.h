@@ -36,6 +36,7 @@ static void opal_worker_join(OpalWorker *w) {
 }
 #else
 #include <pthread.h>
+#include <signal.h>
 #include <time.h>
 
 typedef struct {
@@ -52,7 +53,13 @@ static void opal_worker_start(OpalWorker *w, void *(*run)(void *), void *arg) {
 #endif
     if (pthread_mutex_init(&w->lock, NULL) || pthread_cond_init(&w->changed, &attrs)) abort();
     pthread_condattr_destroy(&attrs);
-    if (pthread_create(&w->worker, NULL, run, arg)) abort();
+    /* Inherit the mask at creation: blocking in the worker entry leaves a
+     * race with the owner's process-control signal-pipe teardown. */
+    sigset_t blocked, previous;
+    if (sigemptyset(&blocked) || sigaddset(&blocked, SIGTSTP) ||
+        sigaddset(&blocked, SIGCONT) || pthread_sigmask(SIG_BLOCK, &blocked, &previous)) abort();
+    int status = pthread_create(&w->worker, NULL, run, arg);
+    if (pthread_sigmask(SIG_SETMASK, &previous, NULL) || status) abort();
 }
 static void opal_worker_lock(OpalWorker *w) { if (pthread_mutex_lock(&w->lock)) abort(); }
 static void opal_worker_unlock(OpalWorker *w) { if (pthread_mutex_unlock(&w->lock)) abort(); }
