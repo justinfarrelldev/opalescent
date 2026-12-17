@@ -425,8 +425,8 @@ pub(crate) fn hold_managed_value<'context>(
     // A cold handle is linear rather than reference counted. A move already
     // cleared its source, so the provisional construction prefix must be its
     // sole owner until the entire result is ready to transfer.
-    let cold = crate::type_system::async_types::outcome(core_type).is_some();
-    if !cold && !binding_requires_rc_cleanup(codegen, core_type) {
+    let linear = crate::type_system::async_types::linear(core_type);
+    if !linear && !binding_requires_rc_cleanup(codegen, core_type) {
         return Ok(None);
     }
     let name = env.next_name("initializer.temporary");
@@ -448,7 +448,7 @@ pub(crate) fn hold_managed_value<'context>(
         &name,
         value,
         "initializer.temporary",
-        retain && !cold,
+        retain && !linear,
     )?;
     Ok(Some(alloca))
 }
@@ -512,16 +512,16 @@ pub(super) fn retire_binding<'ctx>(
         // Never load a child address after join has freed its frame.
         return super::suspension::ownership::clear(cg, binding, false);
     }
-    let cold = crate::type_system::async_types::outcome(&binding.core_type).is_some();
-    if !cold && !binding_requires_rc_cleanup(cg, &binding.core_type) {
+    let linear = crate::type_system::async_types::linear(&binding.core_type);
+    if !linear && !binding_requires_rc_cleanup(cg, &binding.core_type) {
         return Ok(());
     }
     let value = cg
         .builder
         .build_load(binding.alloca, "scope.release.load")?;
     super::suspension::ownership::clear(cg, binding, false)?;
-    if cold {
-        super::suspension::captures::drop_cold(cg, value)
+    if linear {
+        super::suspension::settled::drop_linear(cg, &binding.core_type, value)
     } else {
         release_binding_value_if_needed(cg, &binding.core_type, value, "scope cleanup")
     }

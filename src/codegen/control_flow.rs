@@ -371,6 +371,17 @@ pub fn codegen_loop_statement<'context>(
                 env,
                 iterable,
             );
+            if let Some(item) = crate::type_system::async_types::settled_item(&iterable_type) {
+                return super::suspension::settled::iterate(
+                    codegen_context,
+                    env,
+                    variable,
+                    iterable,
+                    body,
+                    &iterable_type,
+                    item,
+                );
+            }
             let CoreType::Array(ref element_core_type) = iterable_type else {
                 return Err(CodegenError::new(
                     "for loop iterable must lower to an array expression",
@@ -829,7 +840,7 @@ fn statement_to_value<'context>(
 }
 
 #[doc = "Emit loop body with explicit break/continue targets."]
-fn emit_loop_body_with_targets<'context>(
+pub(super) fn emit_loop_body_with_targets<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     stmt: &Stmt,

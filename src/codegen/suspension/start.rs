@@ -90,12 +90,24 @@ pub(in crate::codegen) fn batch<'ctx>(
             .ok_or_else(|| CodegenError::new("missing batch member outcome"))?;
         let dispose = visitor(cg, success, errors)?;
         let child = expressions::codegen_expression(cg, env, item, Some(member))?;
-        let signature = ctx
-            .void_type()
-            .fn_type(&[ptr.into(), ptr.into(), dispose.get_type().into()], false);
+        let signature = ctx.void_type().fn_type(
+            &[
+                ptr.into(),
+                ptr.into(),
+                dispose.get_type().into(),
+                ctx.i32_type().into(),
+            ],
+            false,
+        );
         let push = declare(&cg.module, "opal_async_batch_push", signature);
-        cg.builder
-            .build_call(push, &[group.into(), child.into(), dispose.into()], "")?;
+        let fallible = ctx
+            .i32_type()
+            .const_int(u64::from(!errors.is_empty()), false);
+        cg.builder.build_call(
+            push,
+            &[group.into(), child.into(), dispose.into(), fallible.into()],
+            "",
+        )?;
     }
     env.finish_construction(cg)?;
     Ok(group)

@@ -1,0 +1,54 @@
+import all_settled, sleep_ms, yield_now, timeout from standard.async
+import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let parse = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+let interrupted = async f(stop: boolean): void errors ParseError, InvalidDurationError =>
+    let results = await all_settled([parse('1'), parse('alpha'), parse('beta')])
+    for item in results:
+        guard item into value else err =>
+            continue
+        expect value to be 1
+        if stop:
+            propagate await sleep_ms(60000)
+        let _n = propagate string_to_int64('primary')
+    return void
+
+scenario checked outcomes:
+    it should handle empty and mixed void batches:
+        async f(): void =>
+            let empty = await all_settled([])
+            for unused in empty:
+                guard unused else err =>
+                    continue
+                expect false to be true
+            let mutable count: int64 = 0
+            let jobs = await all_settled([sleep_ms(20), sleep_ms(-1), yield_now()])
+            for job in jobs:
+                guard job else err =>
+                    expect count to be 1
+                    continue
+                count = count + 1
+            expect count to be 2
+            return void
+
+    it should attach unread failures to a propagating error:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await interrupted(false) else err =>
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let second = propagate error_suppressed_at(err, 1)
+                expect '{first}' to be 'invalid digit \'a\' in input'
+                expect '{second}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should retain unread failures through cancellation:
+        async f(): void =>
+            guard await timeout(interrupted(true), 5) else err =>
+                expect error_suppressed_length(err) to be 2
+                return void
+            expect false to be true
+            return void

@@ -24,6 +24,31 @@ OpalAsyncTask *opal_async_settled_next(OpalSettled *items) {
     return job;
 }
 
+/* A moved element leaves a null tombstone. */
+void opal_async_settled_dispose(OpalAsyncTask *job) {
+    if (job) opal_async_dispose(job);
+}
+
+/* Normalize to a zeroed guard packet supplied by the caller. A member with
+ * no error effects has no sentinel; never read past that shorter packet.
+ * Copy only initialized fields and move provider pins before frame release. */
+void opal_async_settled_take(OpalAsyncTask *job, void *out, uint64_t bytes, uint64_t offset) {
+    if (!job || job->state != OPAL_COMPLETE || job->owner || job->waiter ||
+        job->cancelled || job->test_failure || bytes > offset || offset > SIZE_MAX - sizeof(char *)) abort();
+    unsigned char *packet = job->result ? opal_async_take(job) : NULL;
+    const char *error = NULL;
+    if (job->batch_fallible) {
+        if (!packet) abort();
+        memcpy(&error, packet + offset, sizeof(error));
+    }
+    if (error) memcpy((unsigned char *)out + offset, &error, sizeof(error));
+    else if (bytes) {
+        if (!packet) abort();
+        memcpy(out, packet, (size_t)bytes);
+    }
+    opal_async_release(job);
+}
+
 void opal_async_settled_drop(OpalSettled *items) {
     if (!items) return;
     OpalAsyncTask *job;
@@ -75,7 +100,7 @@ OpalAsyncTask *opal_async_all_settled(uint64_t count) {
     return task;
 }
 
-void opal_async_batch_push(OpalAsyncTask *task, OpalAsyncTask *job, void (*dispose)(void *)) {
+void opal_async_batch_push(OpalAsyncTask *task, OpalAsyncTask *job, void (*dispose)(void *), int32_t fallible) {
     if (task->state != OPAL_COLD || task->resume != opal_batch_step || job == task ||
         job->state != OPAL_COLD || job->dispose_result || !dispose) abort();
     OpalBatch *batch = opal_async_frame(task);
@@ -83,6 +108,7 @@ void opal_async_batch_push(OpalAsyncTask *task, OpalAsyncTask *job, void (*dispo
     if (items->count >= items->capacity) abort();
     opal_async_pin_callable(job, (const void *)dispose);
     job->dispose_result = dispose;
+    job->batch_fallible = fallible;
     items->jobs[items->count++] = job;
 }
 #endif

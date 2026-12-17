@@ -58,6 +58,10 @@ pub(super) fn guard_subject<'context>(
     let target_type = weak_target_type(&subject_type);
     let lower_expected = target_type.map(|_| &subject_type).or(expected);
     let subject = codegen_expression(codegen, env, expression, lower_expected)?;
+    if let Some((success, _)) = crate::type_system::async_types::settled_fields(&subject_type) {
+        let packet = super::suspension::settled::observe(codegen, subject, success)?;
+        return Ok((packet, success.first().cloned()));
+    }
     let Some(target_type) = target_type else {
         return Ok((subject, None));
     };

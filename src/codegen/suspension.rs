@@ -28,6 +28,7 @@ pub(super) mod cold;
 pub(super) mod completed;
 pub(super) mod ownership;
 pub(super) mod polling;
+pub(super) mod settled;
 pub(super) mod start;
 pub(super) mod supervision;
 #[cfg(test)]

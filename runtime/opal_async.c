@@ -77,6 +77,7 @@ struct OpalAsyncTask {
     char *supervised_error;
     size_t error_offset;
     int supervised_void;
+    int batch_fallible; /* Physical packet layout, not the group's error union. */
     int joining;
     OpalAsyncState state;
     int stop_requested;

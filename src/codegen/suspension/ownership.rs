@@ -27,7 +27,7 @@ fn tracked(cg: &CodegenContext<'_>, ty: &CoreType) -> bool {
         .get_insert_block()
         .and_then(inkwell::basic_block::BasicBlock::get_parent)
         .is_some_and(needs_frame)
-        && (binding_requires_rc_cleanup(cg, ty) || async_types::outcome(ty).is_some())
+        && (binding_requires_rc_cleanup(cg, ty) || async_types::linear(ty))
 }
 
 /// Keep the proof event attached to the store it describes.

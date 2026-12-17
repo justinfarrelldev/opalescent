@@ -315,7 +315,7 @@ pub(super) fn codegen_identifier<'context>(
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     if let Some(binding) = env.variables.get(name) {
-        if crate::type_system::async_types::outcome(&binding.core_type).is_some() {
+        if crate::type_system::async_types::linear(&binding.core_type) {
             return super::suspension::captures::take(codegen_context, binding.alloca, name);
         }
         let loaded = codegen_context.builder.build_load(binding.alloca, name)?;

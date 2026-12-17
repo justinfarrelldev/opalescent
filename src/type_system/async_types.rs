@@ -40,6 +40,11 @@ pub fn settlement(ty: &CoreType) -> Option<Settlement> {
     }
 }
 
+/// A linear slot moves without an RC retain and must be cleared on transfer.
+pub fn linear(ty: &CoreType) -> bool {
+    settlement(ty).is_some() || outcome(ty).is_some()
+}
+
 /// Iteration projects the result signature without exposing a reusable callback.
 pub fn settled_item(ty: &CoreType) -> Option<CoreType> {
     let CoreType::Generic { name, type_args } = ty else {

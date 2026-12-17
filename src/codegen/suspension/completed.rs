@@ -1,7 +1,7 @@
 //! Stop delivery after child publication. Cancellation before publication
 //! has no packet (see `unwind`); here the caller already owns its contents.
 //! Keep the child pinned until even a module-local error identity is copied.
-use super::{CodegenContext, CodegenEnv, CodegenError, captures, declare, index, unwind};
+use super::{CodegenContext, CodegenEnv, CodegenError, declare, index, unwind};
 use crate::codegen::{binding_store, error_abi, expressions::current_function};
 use crate::type_system::{async_types, types::CoreType};
 use inkwell::{
@@ -297,8 +297,8 @@ pub(in crate::codegen) fn drop_success<'ctx>(
     fallible: bool,
 ) -> Result<(), CodegenError> {
     for (i, ty) in success.iter().enumerate().rev() {
-        let cold = async_types::outcome(ty).is_some();
-        if !cold && !binding_store::binding_requires_rc_cleanup(cg, ty) {
+        let linear = async_types::linear(ty);
+        if !linear && !binding_store::binding_requires_rc_cleanup(cg, ty) {
             continue;
         }
         let value = if success.len() > 1 {
@@ -313,8 +313,8 @@ pub(in crate::codegen) fn drop_success<'ctx>(
         } else {
             packet
         };
-        if cold {
-            captures::drop_cold(cg, value)?;
+        if linear {
+            super::settled::drop_linear(cg, ty, value)?;
         } else {
             binding_store::release_binding_value_if_needed(cg, ty, value, "interrupted success")?;
         }
