@@ -260,6 +260,27 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn recursive_projection_snapshots_deferred_arguments_before_rebinding() {
+    let wrappers = "let passthrough = f<V>(ys: V[]): V[] => ys
+let forward = f<U>(xs: U[], ys: U[], swap: boolean): U[] =>
+    if swap:
+        return forward(ys, passthrough(xs), false)
+    return ys
+";
+    let source = format!(
+        "import clear from standard\n{}",
+        GENERIC_MAPPER
+            .replace("let prepare", &format!("{wrappers}let prepare"))
+            .replace(
+                "map_concurrent(items,",
+                "map_concurrent(forward(items, clear(items), true),"
+            )
+    );
+    let err = check(&source).unwrap_err();
+    assert!(err.contains("synchronous callback provider"), "{err}");
+}
+
+#[test]
 fn generic_mapper_checks_returned_capture() {
     let projected = GENERIC_MAPPER
         .replace(

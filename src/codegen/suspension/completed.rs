@@ -109,14 +109,13 @@ fn abort_native_root<'ctx>(
 }
 
 /// Arbitrate cancellation arriving between child completion and parent
-/// observation. Dispose the packet on the winning stop edge only.
+/// observation. `None` means the child still owns its full original packet;
+/// `Some` describes the already transferred payload and its physical layout.
 pub(super) fn observe_stop<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     child: BasicValueEnum<'ctx>,
-    packet: BasicValueEnum<'ctx>,
-    success: &[CoreType],
-    fallible: bool,
+    transferred: Option<(BasicValueEnum<'ctx>, &[CoreType], bool)>,
 ) -> Result<(), CodegenError> {
     let ctx = cg.context;
     let b = &cg.builder;
@@ -142,6 +141,19 @@ pub(super) fn observe_stop<'ctx>(
     let resume = ctx.append_basic_block(function, "completed.live");
     b.build_conditional_branch(stop, dispose, resume)?;
     b.position_at_end(dispose);
+    let Some((packet, success, fallible)) = transferred else {
+        // Before explicit cancellation observation, the child owns the whole
+        // packet. Its start-site visitor knows even supervised error layouts.
+        let drop_child = declare(
+            &cg.module,
+            "opal_async_dispose",
+            ctx.void_type().fn_type(&[child.get_type().into()], false),
+        );
+        b.build_call(drop_child, &[child.into()], "")?;
+        unwind::cancel(cg, env, None)?;
+        b.position_at_end(resume);
+        return Ok(());
+    };
     // The packet has left the frame, but still reports under that child's
     // admission. Restore the enclosing key before unwinding other siblings.
     let enter = declare(

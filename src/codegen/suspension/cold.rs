@@ -181,6 +181,9 @@ pub(super) fn observe<'ctx>(
         !errors.is_empty()
     };
     let result = if cancellation.is_some() {
+        // Arbitrate before the synchronous visitor combines unread failures.
+        // An interrupted observer must instead drain the original typed frame.
+        super::completed::observe_stop(cg, env, task, None)?;
         cancel_result(cg, task, success, errors, fallible)?
     } else if let Some(output) = output {
         let take = declare(
@@ -203,13 +206,8 @@ pub(super) fn observe<'ctx>(
     } else {
         cg.context.struct_type(&[], false).const_zero().into()
     };
-    let observed = if cancellation.is_some() {
-        &[CoreType::Unit][..]
-    } else {
-        success
-    };
-    if !env.cleanup.shielded() {
-        super::completed::observe_stop(cg, env, task, result, observed, fallible)?;
+    if cancellation.is_none() && !env.cleanup.shielded() {
+        super::completed::observe_stop(cg, env, task, Some((result, success, fallible)))?;
     }
     let release = declare(&cg.module, "opal_async_release", action);
     b.build_call(release, &[task.into()], "")?;

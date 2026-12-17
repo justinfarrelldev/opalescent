@@ -28,6 +28,17 @@ let bounded = async f(): void =>
     return void
 
 scenario bounded mapping:
+    it should evaluate the entire shift count before narrowing it:
+        async f(): void =>
+            let n: int32 = 1
+            let numerator: int64 = 4294967296
+            let limit = n bshr (numerator / 2147483647)
+            guard await checked(limit) else err =>
+                expect '{err}' to be 'InvalidConcurrencyLimitError'
+                return void
+            expect false to be true
+            return void
+
     it should retain the stride of unary and binary int32 array elements:
         async f(): void =>
             let ms: int32 = 1

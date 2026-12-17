@@ -493,6 +493,11 @@ fn codegen_binary<'context>(
             *operator == BinaryOp::And,
         );
     }
+    if operator.is_shift() {
+        let shifted = expressions_shift::emit(codegen_context, env, lhs, right, operator)?;
+        env.exit_scope_cleanup(codegen_context, &[])?;
+        return Ok(shifted);
+    }
     let rhs = super::binding_store::lower_held_operand(codegen_context, env, right, expected)?;
 
     let result = match *operator {
@@ -522,7 +527,7 @@ fn codegen_binary<'context>(
             codegen_bitwise(codegen_context, lhs, rhs, operator)
         }
         BinaryOp::BitShiftLeft | BinaryOp::BitShiftRight | BinaryOp::BitUnsignedShiftRight => {
-            codegen_shift(codegen_context, lhs, rhs, operator)
+            Err(CodegenError::new("shift count was evaluated as a peer"))
         }
         BinaryOp::Power => codegen_power(codegen_context, env, lhs, rhs, expected_type),
         BinaryOp::DivEuclid => codegen_div_euclid(codegen_context, env, lhs, rhs, expected_type),
@@ -899,26 +904,8 @@ fn codegen_bitwise<'context>(
     Ok(value.as_basic_value_enum())
 }
 
-fn codegen_shift<'context>(
-    codegen_context: &CodegenContext<'context>,
-    lhs: BasicValueEnum<'context>,
-    rhs: BasicValueEnum<'context>,
-    operator: &BinaryOp,
-) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let l = lhs.into_int_value();
-    let r = rhs.into_int_value();
-    let value = match *operator {
-        BinaryOp::BitShiftLeft => codegen_context.builder.build_left_shift(l, r, "bshl")?,
-        BinaryOp::BitShiftRight => codegen_context
-            .builder
-            .build_right_shift(l, r, true, "bshr")?,
-        BinaryOp::BitUnsignedShiftRight => codegen_context
-            .builder
-            .build_right_shift(l, r, false, "bushr")?,
-        _ => return Err(CodegenError::new(String::from("unsupported shift op"))),
-    };
-    Ok(value.as_basic_value_enum())
-}
+#[path = "expressions_shift.rs"]
+mod expressions_shift;
 
 pub fn emit_div_by_zero_check<'context>(
     codegen_context: &CodegenContext<'context>,

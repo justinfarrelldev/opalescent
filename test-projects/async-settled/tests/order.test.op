@@ -33,6 +33,29 @@ let interrupted = async f(): void errors ParseError, InvalidDurationError =>
     let _value = await primary
     return void
 
+let interrupted_collection = async f(): void errors ParseError, InvalidDurationError =>
+    let first = start all_settled([number('alpha'), number('wait')])
+    let second = start all_settled([number('beta'), number('charlie')])
+    propagate await sleep_ms(1)
+    propagate await cancel_operation(first)
+    let primary = start propagate number('primary')
+    propagate await cancel_operation(second)
+    let _value = await primary
+    return void
+
+let late_failure = async f(): void errors ParseError, InvalidDurationError =>
+    defer propagate await sleep_ms(20)
+    let _value = propagate string_to_int64('late')
+    return void
+
+let interrupted_supervision = async f(): void errors ParseError, InvalidDurationError =>
+    let second = start propagate late_failure()
+    propagate await sleep_ms(1)
+    let primary = start propagate number('primary')
+    await cancel_operation(second)
+    let _value = await primary
+    return void
+
 let nested = async f(): void errors ParseError =>
     let groups = await all_settled([all_settled([number('1')]), all_settled([number('beta')]), all_settled([number('charlie')])])
     let mutable index: int64 = 0
@@ -60,6 +83,32 @@ let cancel_nested = async f(): void errors ParseError, InvalidDurationError =>
     return void
 
 scenario admission keys:
+    it should keep interrupted collection failures as direct siblings:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await interrupted_collection() else err =>
+                expect '{err}' to be 'invalid digit \'p\' in input'
+                expect error_suppressed_length(err) to be 3
+                let a = propagate error_suppressed_at(err, 0)
+                let b = propagate error_suppressed_at(err, 1)
+                let c = propagate error_suppressed_at(err, 2)
+                expect '{a}' to be 'invalid digit \'a\' in input'
+                expect '{b}' to be 'invalid digit \'b\' in input'
+                expect '{c}' to be 'invalid digit \'c\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should report a supervised failure that finishes cleanup after another decision:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await interrupted_supervision() else err =>
+                expect '{err}' to be 'invalid digit \'p\' in input'
+                expect error_suppressed_length(err) to be 1
+                let late = propagate error_suppressed_at(err, 0)
+                expect '{late}' to be 'invalid digit \'l\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should distinguish outer mapper validation from unread member errors:
         async f(): void errors IndexOutOfBoundsError =>
             guard await cancel_mapped(0) else err =>
