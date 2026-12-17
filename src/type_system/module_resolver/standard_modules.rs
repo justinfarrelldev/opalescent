@@ -38,8 +38,9 @@ pub(super) fn register_standard_modules(resolver: &mut ModuleResolver) {
 
 /// Local scheduler operations construct work, just like user async functions.
 fn register_async_module(resolver: &mut ModuleResolver) {
+    use crate::type_system::async_types::{MANUAL_CLOSES, SCHEDULER_FUNCTIONS};
     let mut interface = ModuleInterface::new(String::from("standard.async"));
-    for &name in crate::type_system::async_types::SCHEDULER_FUNCTIONS {
+    for &name in SCHEDULER_FUNCTIONS.iter().chain(MANUAL_CLOSES) {
         let symbol = ModuleResolver::module_symbol(
             name.to_owned(),
             SymbolType::Function,

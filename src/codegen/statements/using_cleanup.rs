@@ -28,7 +28,7 @@ pub(super) fn codegen_using_statement<'context>(
         Some(acquisition),
         crate::type_system::rc_analysis::ReuseSources::default(),
     )?;
-    register_using_cleanup_obligation(env, binding)?;
+    register_using_cleanup_obligation(env, &binding.name, None)?;
     super::codegen_statement(codegen_context, env, body)?;
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {
@@ -250,42 +250,63 @@ fn build_error_variant_match<'context>(
     )?)
 }
 
+/// A checked manual pair uses the acquisition's own lexical slot. No call,
+/// allocation or checkpoint is emitted between acquisition and registration.
+pub(super) fn register_defer<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    expr: &Expr,
+) -> Result<(), CodegenError> {
+    if let Expr::Call {
+        ref callee,
+        ref args,
+        ..
+    } = *expr
+    {
+        if let Some(crate::type_system::async_types::Consumer::Close(operation)) =
+            crate::codegen::suspension::consumer(env, callee)
+        {
+            let [Expr::Identifier { ref name, .. }] = args[..] else {
+                return Err(CodegenError::new("manual close requires a direct owner"));
+            };
+            return register_using_cleanup_obligation(env, name, Some(operation));
+        }
+    }
+    env.register_defer(cg, expr)
+}
+
 fn register_using_cleanup_obligation<'context>(
     env: &mut CodegenEnv<'context>,
-    binding: &LetBinding,
+    binding: &str,
+    manual: Option<&str>,
 ) -> Result<(), CodegenError> {
-    let Some(binding_info) = env.variables.get(binding.name.as_str()) else {
+    let Some(binding_info) = env.variables.get(binding) else {
         return Err(CodegenError::new(format!(
-            "using binding '{}' was not registered before cleanup obligation setup",
-            binding.name
+            "using binding '{binding}' was not registered before cleanup obligation setup"
         )));
     };
-    let CoreType::Generic { name, type_args } = &binding_info.core_type else {
-        return Err(CodegenError::new(format!(
-            "using binding '{}' must lower to a direct cleanup-registered resource type",
-            binding.name
-        )));
+    let name = match &binding_info.core_type {
+        CoreType::Generic { name, type_args } if type_args.is_empty() => name,
+        _ => {
+            return Err(CodegenError::new(format!(
+                "using binding '{binding}' must lower to a direct cleanup-registered resource type"
+            )));
+        }
     };
-    if !type_args.is_empty() {
-        return Err(CodegenError::new(format!(
-            "using binding '{}' must lower to a direct cleanup-registered resource type",
-            binding.name
-        )));
-    }
     let Some((cleanup_operation, cleanup_errors, transfer)) =
         cleanup_registration_for_type(name.as_str())
     else {
         return Err(CodegenError::new(format!(
-            "using binding '{}' has no compiler-visible cleanup registration for {name}",
-            binding.name
+            "using binding '{binding}' has no compiler-visible cleanup registration for {name}"
         )));
     };
-    env.register_using_cleanup_obligation(
-        binding.name.as_str(),
-        cleanup_operation,
-        cleanup_errors,
-        transfer,
-    );
+    if manual.is_some_and(|operation| operation != cleanup_operation || !cleanup_errors.is_empty())
+    {
+        return Err(CodegenError::new(
+            "manual close does not match acquired handle",
+        ));
+    }
+    env.register_using_cleanup_obligation(binding, cleanup_operation, cleanup_errors, transfer);
     Ok(())
 }
 

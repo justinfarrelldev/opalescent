@@ -2,6 +2,39 @@
 use super::{accepted, check};
 
 #[test]
+fn manual_close_requires_an_immediate_exact_registration() {
+    let source = include_str!("../../../../test-projects/async-manual-close/src/main.op");
+    accepted(source);
+    accepted(&source.replace(
+        "defer release(source)",
+        "# already available\n    defer release(source)",
+    ));
+    for replacement in [
+        "await yield_now()\n    defer release(source)",
+        "propagate check_timer()\n    defer release(source)",
+        "defer monotonic_timer_drop(source)",
+        "defer release(cancellation_source_new())",
+        "defer release(source)\n    defer release(source)",
+        "defer release(source)\n    release(source)",
+        "defer release(source)\n    let other = propagate cancellation_source_new()\n    defer release(source)",
+    ] {
+        let error =
+            check(&source.replace("defer release(source)", replacement)).expect_err(replacement);
+        assert!(
+            error.contains("scoped close")
+                || error.contains("immediate")
+                || error.contains("registered close"),
+            "{replacement}: {error}"
+        );
+    }
+    let shadow = source.replace(
+        "    let source =",
+        "    let release = f(n: int64): int64 => n\n    let source =",
+    );
+    assert!(check(&shadow).unwrap_err().contains("scoped close"));
+}
+
+#[test]
 fn synchronous_system_resources_cannot_cross_a_stop_unprotected() {
     let source = include_str!("../../../../test-projects/async-using-unprotected/src/main.op");
     let error = check(source).expect_err("unprotected source");

@@ -36,7 +36,8 @@ impl TypeChecker {
     ) -> Result<(), TypeError> {
         let mut terminator_seen = false;
         let mut unreachable_warning_emitted = false;
-        for statement in statements {
+        let mut remaining = statements.iter();
+        while let Some(statement) = remaining.next() {
             self.check_affine_aggregate_statement_before(statement)?;
             if terminator_seen && !unreachable_warning_emitted {
                 self.push_warning(Warning::UnreachableCode {
@@ -45,8 +46,7 @@ impl TypeChecker {
                 });
                 unreachable_warning_emitted = true;
             }
-
-            self.type_check_stmt_with_return(statement, expected_return)?;
+            self.check_sequence_item(statement, &mut remaining, expected_return)?;
             self.update_affine_aggregate_statement_after(statement)?;
 
             if matches!(

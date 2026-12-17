@@ -1,0 +1,20 @@
+import cancellation_source_new, cancellation_request, monotonic_timer_new, monotonic_timer_generation from standard.system
+import yield_now, cancellation_source_drop as release, monotonic_timer_drop from standard.async
+
+let check_timer = f(): void errors AllocationFailureError =>
+    let timer = propagate monotonic_timer_new()
+    defer monotonic_timer_drop(timer)
+    let _generation = monotonic_timer_generation(ref timer)
+    return void
+
+##
+  Description: Register cleanup before handing control back to the scheduler.
+##
+entry main = async f(): void errors AllocationFailureError =>
+    let source = propagate cancellation_source_new()
+    defer release(source)
+    await yield_now()
+    propagate check_timer()
+    cancellation_request(mutable ref source)
+    await yield_now()
+    return void

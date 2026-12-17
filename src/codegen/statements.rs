@@ -252,7 +252,7 @@ pub(super) fn codegen_statement_on_edge<'context>(
             }
             Ok(())
         }
-        Stmt::Defer { ref expr, .. } => env.register_defer(codegen_context, expr),
+        Stmt::Defer { ref expr, .. } => using_cleanup::register_defer(codegen_context, env, expr),
         Stmt::Expression { ref expr, .. } => {
             codegen_discarded_expression(codegen_context, env, expr)
         }

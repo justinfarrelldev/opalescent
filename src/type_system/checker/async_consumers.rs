@@ -49,6 +49,12 @@ impl TypeChecker {
         let Some((name, kind)) = self.consumer(callee) else {
             return Ok(None);
         };
+        if matches!(kind, Consumer::Close(_)) {
+            return Err(invalid(
+                span,
+                "a registered close requires immediate `defer` after acquisition; prefer `using`",
+            ));
+        }
         if kind == Consumer::Map {
             return self.check_mapper(&name, generics, args, span).map(Some);
         }

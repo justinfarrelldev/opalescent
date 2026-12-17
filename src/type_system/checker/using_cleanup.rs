@@ -166,6 +166,83 @@ fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
 }
 
 impl TypeChecker {
+    /// A manual pair is one semantic statement. Skip only comments between
+    /// its two parts; no fallible argument, dynamic callee or await is legal.
+    pub(super) fn check_sequence_item(
+        &mut self,
+        stmt: &Stmt,
+        remaining: &mut core::slice::Iter<'_, Stmt>,
+        expected_return: Option<&[CoreType]>,
+    ) -> Result<(), TypeError> {
+        let Stmt::Let {
+            ref binding,
+            initializer: Some(ref expr),
+            ..
+        } = *stmt
+        else {
+            return self.type_check_stmt_with_return(stmt, expected_return);
+        };
+        let mut lookahead = remaining.clone();
+        let following = lookahead.find(|statement| !matches!(**statement, Stmt::Comment { .. }));
+        let Some(&Stmt::Defer {
+            expr:
+                Expr::Call {
+                    ref callee,
+                    ref args,
+                    generic_args: None,
+                    ..
+                },
+            span,
+            ..
+        }) = following
+        else {
+            return self.type_check_stmt_with_return(stmt, expected_return);
+        };
+        let Some((alias, crate::type_system::async_types::Consumer::Close(close))) =
+            self.consumer(callee)
+        else {
+            return self.type_check_stmt_with_return(stmt, expected_return);
+        };
+        if alias == binding.name {
+            // The declaration shadows the import before the defer executes.
+            return self.type_check_stmt_with_return(stmt, expected_return);
+        }
+        let invalid = || {
+            super::async_effects::invalid(
+                span,
+                "a registered close requires immediate `defer` of the exact acquired handle; prefer `using`",
+            )
+        };
+        let Some(site @ Acquisition::Immediate(_)) = acquisition_site(expr) else {
+            return Err(invalid());
+        };
+        if !matches!(args[..], [Expr::Identifier { ref name, .. }] if *name == binding.name) {
+            return Err(invalid());
+        }
+        let previous = self.context.operations.acquisition.replace(site);
+        let checked = self.type_check_let_statement(binding, Some(expr));
+        self.context.operations.acquisition = previous;
+        checked?;
+        let owner = self
+            .symbol_table_mut()
+            .lookup_mut(&binding.name)
+            .ok_or_else(invalid)?;
+        let registered = direct_resource_type_name(&owner.core_type)
+            .and_then(cleanup_registration)
+            .ok_or_else(invalid)?;
+        if registered.cleanup_operation != close || !registered.cleanup_errors.is_empty() {
+            return Err(invalid());
+        }
+        owner.read_count = owner.read_count.saturating_add(1);
+        let marker = self
+            .symbol_table_mut()
+            .lookup_mut(&alias)
+            .ok_or_else(invalid)?;
+        marker.read_count = marker.read_count.saturating_add(1);
+        *remaining = lookahead;
+        Ok(())
+    }
+
     /// Only the lexical owner can accept a registered close obligation.
     pub(super) fn check_acquisition_site(
         &mut self,

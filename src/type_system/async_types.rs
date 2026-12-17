@@ -90,6 +90,15 @@ pub fn cancellation_errors(success: &[CoreType], errors: &[CoreType]) -> Vec<Cor
     canonical_errors(leaves)
 }
 
+/// Compiler-only system closes, usable only for immediate defer pairing.
+pub const MANUAL_CLOSES: &[&str] = &[
+    "cancellation_source_drop",
+    "monotonic_timer_drop",
+    "system_wait_set_drop",
+    "system_owned_wait_registration_drop",
+    "process_control_source_drop",
+];
+
 /// Builtins shared by type resolution and standalone code generation.
 pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
@@ -186,6 +195,8 @@ pub fn specialize_print(actual: &CoreType, expected: &CoreType) -> bool {
 /// Context-sensitive consumers cannot be passed as reusable functions.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Consumer {
+    /// Immediate registration of an infallible lexical close, never a first-class call.
+    Close(&'static str),
     /// A bounded cold mapper with an optional admission error.
     Map,
     /// Transfer the members of a consuming batch literal.
@@ -230,17 +241,26 @@ impl Consumer {
             "$timeout" => Some(Self::Timeout),
             "$all_settled" => Some(Self::Batch),
             "$map_concurrent" => Some(Self::Map),
-            _ => None,
+            _ => {
+                let operation = name.strip_prefix('$')?;
+                MANUAL_CLOSES
+                    .iter()
+                    .find(|&&close| close == operation)
+                    .copied()
+                    .map(Self::Close)
+            }
         }
     }
 }
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
-    if matches!(
-        name,
-        "discard_promise" | "cancel_operation" | "timeout" | "all_settled" | "map_concurrent"
-    ) {
+    if MANUAL_CLOSES.contains(&name)
+        || matches!(
+            name,
+            "discard_promise" | "cancel_operation" | "timeout" | "all_settled" | "map_concurrent"
+        )
+    {
         return nominal(&format!("${name}"));
     }
     let write = || vec![nominal("WriteFailureError"), nominal("SinkClosedError")];
