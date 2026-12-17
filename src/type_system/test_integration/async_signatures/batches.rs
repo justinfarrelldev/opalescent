@@ -81,6 +81,36 @@ fn mapper_bitwise_limits_have_checked_width() {
 }
 
 #[test]
+fn shift_counts_do_not_narrow_a_limit() {
+    let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
+    accepted(&source.replace("4294967296 / 2147483647", "1 bshl (7 as int8)"));
+}
+
+#[test]
+fn arithmetic_shift_fills_unsigned_sign_bit() {
+    let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
+    accepted(&source.replace(
+        "4294967296 / 2147483647",
+        "(((128 as uint8) bshr (7 as uint8)) band (2 as uint8)) as int32",
+    ));
+}
+
+#[test]
+fn leading_literal_cannot_retype_a_typed_array_peer() {
+    let source = "import map_concurrent, discard_promise from standard.async
+let echo = async f(n: int64): int64 => n
+entry main = async f(): void =>
+    let small: int32 = 1
+    let wide: int64 = 2
+    let xs = [10, small, wide]
+    discard_promise(map_concurrent(xs, 1, echo))
+    return void\n";
+    let err = check(source).unwrap_err();
+    assert!(err.contains("int32") && err.contains("int64"), "{err}");
+    accepted(&source.replace("10, small, wide", "10, 11, wide"));
+}
+
+#[test]
 fn intermediate_integer_widths_preserve_limit_proofs() {
     let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
     let constant = "4294967296 / 2147483647";
@@ -204,6 +234,30 @@ let prepare = f<T>(items: T[], mapper: async f(T): string): void =>
 entry main = async f(): void =>
     prepare([identity], apply)
     return void\n";
+
+#[test]
+fn nested_projection_does_not_constrain_unrelated_calls() {
+    let wrappers = "let passthrough = f<V>(ys: V[]): V[] => ys\nlet forward = f<U>(xs: U[]): U[] => passthrough(xs)\n";
+    let source = format!(
+        "import map_concurrent, discard_promise from standard.async
+{wrappers}let identity = f(text: string): string => text
+let echo = async f(text: string): string => text
+entry main = async f(): void =>
+    discard_promise(map_concurrent(forward(['ok']), 1, echo))
+    let callbacks = forward([identity])
+    let _size = callbacks.length
+    return void\n"
+    );
+    accepted(&source);
+    let retained = GENERIC_MAPPER
+        .replace("let prepare", &format!("{wrappers}let prepare"))
+        .replace("map_concurrent(items,", "map_concurrent(forward(items),");
+    assert!(
+        check(&retained)
+            .unwrap_err()
+            .contains("synchronous callback provider")
+    );
+}
 
 #[test]
 fn generic_mapper_checks_returned_capture() {

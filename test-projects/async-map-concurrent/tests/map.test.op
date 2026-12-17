@@ -28,6 +28,22 @@ let bounded = async f(): void =>
     return void
 
 scenario bounded mapping:
+    it should retain the stride of unary and binary int32 array elements:
+        async f(): void =>
+            let ms: int32 = 1
+            let unary = [10, -ms]
+            let binary = [10, 0 - ms]
+            let mutable failures: int64 = 0
+            for delays in [unary, binary]:
+                let timers = await map_concurrent(delays, 1, sleep_ms)
+                for timer in timers:
+                    guard timer else err =>
+                        expect '{err}' to be 'InvalidDurationError'
+                        failures = failures + 1
+                        continue
+            expect failures to be 2
+            return void
+
     it should retain the inferred array stride after a leading literal:
         async f(): void =>
             let bad: int32 = -(1 as int32)

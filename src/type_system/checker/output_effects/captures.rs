@@ -51,11 +51,11 @@ impl TypeChecker {
 impl Graph {
     /// Follow local aliases, branch joins and recursive loop equations once.
     fn capture_slots(&self, edge: &Edge, formal: bool) -> BTreeSet<usize> {
-        let mut pending = vec![edge.clone()];
+        let mut pending = vec![(edge.clone(), None::<super::Arguments>)];
         let mut seen = BTreeSet::new();
         let mut slots = BTreeSet::new();
-        while let Some(next) = pending.pop() {
-            if !seen.insert(next.clone()) {
+        while let Some((next, environment)) = pending.pop() {
+            if !seen.insert((next.clone(), environment.clone())) {
                 continue;
             }
             match next {
@@ -65,24 +65,37 @@ impl Graph {
                 Edge::Local(body) if !formal => {
                     slots.insert(body);
                 }
-                Edge::Alternatives(edges) => pending.extend(edges),
-                Edge::Header(site, slot) => {
-                    pending.extend(self.backedges.get(&(site, slot)).cloned());
+                Edge::Alternatives(edges) => {
+                    pending.extend(
+                        edges
+                            .into_iter()
+                            .map(|alternative| (alternative, environment.clone())),
+                    );
                 }
-                Edge::Forward(slot) => pending.extend(self.initializers.get(&slot).cloned()),
+                Edge::Header(site, slot) => {
+                    if let Some(value) = self.backedges.get(&(site, slot)) {
+                        pending.push((value.clone(), environment));
+                    }
+                }
+                Edge::Forward(slot) => {
+                    if let Some(value) = self.initializers.get(&slot) {
+                        pending.push((value.clone(), environment));
+                    }
+                }
                 Edge::ResultOf(factory, site, position) => {
                     // The outer formals are symbolic values, not missing actuals.
                     // Each nested application substitutes only its own parameters.
-                    let identities = self
-                        .formals
-                        .values()
-                        .flat_map(|params| params.values())
-                        .map(|&id| (id, Edge::Formal(id)))
-                        .collect();
+                    let identities = environment.unwrap_or_else(|| {
+                        self.formals
+                            .values()
+                            .flat_map(|params| params.values())
+                            .map(|&id| (id, Edge::Formal(id)))
+                            .collect()
+                    });
                     pending.extend(
                         self.project(*factory, (site, position), identities, Vec::new())
                             .into_iter()
-                            .map(|(value, _, _)| value),
+                            .map(|(value, captured, _)| (value, Some(captured))),
                     );
                 }
                 _ => {}

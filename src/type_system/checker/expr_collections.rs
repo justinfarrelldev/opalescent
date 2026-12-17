@@ -76,6 +76,9 @@ impl TypeChecker {
         span: Span,
     ) -> Result<CoreType, TypeError> {
         let mut element_type: Option<(CoreType, Span)> = None;
+        // Only an all-literal prefix may acquire a later peer's width.
+        // Once a typed peer is present, its stride is fixed.
+        let mut typed_peer = None;
         for element in elements {
             let element_span = element.span();
             let element_core_type = self.type_check_expr(element)?;
@@ -94,9 +97,11 @@ impl TypeChecker {
                     coerce_literal_to_expected(existing_type, element, &element_core_type)
                 {
                     adjusted
-                } else if let Some(adjusted_existing) =
-                    coerce_literal_to_expected(&element_core_type, &elements[0], existing_type)
-                {
+                } else if let Some(adjusted_existing) = coerce_literal_to_expected(
+                    &element_core_type,
+                    typed_peer.unwrap_or(&elements[0]),
+                    existing_type,
+                ) {
                     element_type = Some((adjusted_existing.clone(), existing_span));
                     adjusted_existing
                 } else {
@@ -118,6 +123,9 @@ impl TypeChecker {
                 ));
             } else {
                 element_type = Some((element_core_type, element_span));
+            }
+            if !matches!(*element, Expr::Literal { .. }) {
+                typed_peer.get_or_insert(element);
             }
         }
 

@@ -49,7 +49,14 @@ impl Word {
             BinaryOp::BitOr => Some(a | b),
             BinaryOp::BitXor => Some(a ^ b),
             BinaryOp::BitShiftLeft => self.extend(a.checked_shl(count()?)?),
-            BinaryOp::BitShiftRight => a.checked_shr(count()?),
+            BinaryOp::BitShiftRight => {
+                let signed = Self {
+                    signed: true,
+                    ..self
+                }
+                .extend(a)?;
+                self.extend(signed.checked_shr(count()?)?)
+            }
             BinaryOp::BitUnsignedShiftRight => {
                 self.extend((a & self.mask()?).checked_shr(count()?)?)
             }
@@ -109,7 +116,7 @@ fn evaluate(expr: &Expr) -> Option<(i128, Word)> {
         } => {
             let (a, lhs) = evaluate(left)?;
             let (b, rhs) = evaluate(right)?;
-            let word = if matches!(**left, Expr::Literal { .. }) {
+            let word = if !operator.is_shift() && matches!(**left, Expr::Literal { .. }) {
                 rhs
             } else {
                 lhs

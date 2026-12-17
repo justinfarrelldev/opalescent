@@ -160,7 +160,41 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
         Expr::Constrain { ref value, .. } => {
             infer_core_type_from_expr(codegen_context, env, value.as_ref())
         }
-        Expr::Refinement { .. } => CoreType::Boolean,
+        Expr::Refinement { .. }
+        | Expr::Unary {
+            operator: crate::ast::UnaryOp::Not,
+            ..
+        } => CoreType::Boolean,
+        Expr::Unary { ref operand, .. } => infer_core_type_from_expr(codegen_context, env, operand),
+        Expr::Binary {
+            ref left,
+            ref right,
+            ref operator,
+            ..
+        } => {
+            use crate::ast::BinaryOp;
+            match *operator {
+                BinaryOp::Equal
+                | BinaryOp::NotEqual
+                | BinaryOp::Less
+                | BinaryOp::LessEqual
+                | BinaryOp::Greater
+                | BinaryOp::GreaterEqual
+                | BinaryOp::Is
+                | BinaryOp::IsNot
+                | BinaryOp::And
+                | BinaryOp::Or
+                | BinaryOp::Xor => CoreType::Boolean,
+                _ => {
+                    let peer = if !operator.is_shift() && matches!(**left, Expr::Literal { .. }) {
+                        right
+                    } else {
+                        left
+                    };
+                    infer_core_type_from_expr(codegen_context, env, peer)
+                }
+            }
+        }
         Expr::RecordUpdate { ref receiver, .. } => {
             infer_core_type_from_expr(codegen_context, env, receiver)
         }

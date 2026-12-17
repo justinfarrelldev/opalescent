@@ -72,6 +72,17 @@ pub enum BinaryOp {
     Assign,
 }
 
+impl BinaryOp {
+    /// Shift counts have independent integer types and never set the width
+    /// of the shifted value, even when that value is a literal.
+    pub const fn is_shift(&self) -> bool {
+        matches!(
+            *self,
+            Self::BitShiftLeft | Self::BitShiftRight | Self::BitUnsignedShiftRight
+        )
+    }
+}
+
 /// Failure routing is fixed at admission, never selected by a later await.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartPolicy {
