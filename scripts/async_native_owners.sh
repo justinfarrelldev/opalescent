@@ -39,6 +39,7 @@ run() {
     fi
     echo "async-$case: native worker balanced"
 }
+run weather-greeting 0 '33 passed' "$root/test-projects/weather-greeting"
 for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done

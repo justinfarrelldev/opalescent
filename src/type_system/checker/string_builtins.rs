@@ -213,6 +213,10 @@ impl TypeChecker {
     /// Register the opaque `StringBuilder` and related error nominal types.
     fn register_string_nominal_types(&mut self) {
         self.environment.register_type(
+            String::from("EmbeddedNulError"),
+            stdlib_error_core_type("EmbeddedNulError"),
+        );
+        self.environment.register_type(
             STRING_BUILDER_TYPE_NAME.to_owned(),
             string_builder_core_type(),
         );

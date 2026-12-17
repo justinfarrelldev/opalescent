@@ -415,6 +415,8 @@ FsStringResult opal_std_string_trim_leading_whitespace(const char *text);
 FsStringResult opal_std_string_trim_trailing_whitespace(const char *text);
 FsStringResult opal_std_string_to_ascii_lowercase(const char *text);
 FsStringResult opal_std_string_to_ascii_uppercase(const char *text);
+FsStringResult opal_std_uri_encode_component(const char *text);
+FsStringResult opal_std_bytes_decode_utf8(const OpalBytes *bytes);
 OpalSplitResult opal_std_string_split(const char *text, const char *separator);
 OpalSplitResult opal_std_string_split_whitespace(const char *text);
 FsStringResult opal_std_string_replace_all(const char *text, const char *needle, const char *replacement);

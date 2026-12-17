@@ -1772,6 +1772,22 @@ static int opal_validate_utf8(const unsigned char* bytes, size_t length, size_t*
     return 1;
 }
 
+/* Use the same strict validator as file reads, but reject embedded NUL
+ * rather than silently shortening a length-delimited response or frame. */
+FsStringResult opal_std_bytes_decode_utf8(const OpalBytes *bytes) {
+    size_t length = bytes->length;
+    if (!opal_validate_utf8(bytes->data, length, NULL))
+        return (FsStringResult){NULL, "InvalidUtf8Error"};
+    if (length && memchr(bytes->data, 0, length))
+        return (FsStringResult){NULL, "EmbeddedNulError"};
+    if (length == SIZE_MAX) return (FsStringResult){NULL, "AllocationFailureError"};
+    char *text = opal_string_alloc(length + 1);
+    if (!text) return (FsStringResult){NULL, "AllocationFailureError"};
+    if (length) memcpy(text, bytes->data, length);
+    text[length] = '\0';
+    return (FsStringResult){text, NULL};
+}
+
 FsStringResult read_text_sync(const char* path) {
     FsStringResult r;
     r.value = NULL;

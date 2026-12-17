@@ -1,0 +1,53 @@
+import uri_encode_component, bytes_length, bytes_decode_utf8 from standard
+import string_is_ascii, string_is_ascii_letter, string_extract_range, terminal_text_cell_width from standard
+import condition_scene from ./condition
+
+# One city and optionally one region. Do not submit an empty path, a
+# coordinate pair, a route, or a control sequence supplied by the host.
+let coarse_place = f(place: string): boolean =>
+    let length = place.length
+    if length is 0 or length > 96:
+        return false
+    let mutable region = false
+    let mutable named = false
+    let mutable index: int64 = 0
+    while index < length:
+        guard string_extract_range(place, index, index + 1) into part else err =>
+            break
+        if part is ',':
+            if region or not named:
+                return false
+            region = true
+            named = false
+        else if string_is_ascii_letter(part):
+            named = true
+        else if not string_is_ascii(part) and terminal_text_cell_width(part) > 0:
+            named = true
+        else if part is not ' ' and part is not '-' and part is not '.' and part is not '\'':
+            return false
+        index = index + 1
+    return named and index is length
+
+##
+  Description: Encode the validated city and region as one path component.
+    Empty means skip the request, never fall back to an IP-derived location.
+##
+public let weather_uri = f(place: string): string =>
+    if not coarse_place(place):
+        return ''
+    let path = guard uri_encode_component(place) into encoded else ''
+    if path is '':
+        return ''
+    return 'https://wttr.in/{path}?format=%25C&lang=en'
+
+##
+  Description: Reject non-success, oversized or malformed bodies before rendering.
+##
+public let response_scene = f(status: int32, body: Bytes, max_bytes: int32): string =>
+    if status < 200 or status >= 300 or bytes_length(body) > max_bytes:
+        return 'neutral'
+    let scene = loop =>
+        guard bytes_decode_utf8(body) into text else err =>
+            break result: 'neutral'
+        break result: condition_scene(text)
+    return scene

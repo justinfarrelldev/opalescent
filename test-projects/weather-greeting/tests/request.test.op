@@ -1,0 +1,54 @@
+import bytes_from_hex, bytes_decode_utf8, uri_encode_component from standard
+import weather_uri, response_scene from ../src/request
+
+scenario bounded weather requests:
+    it should encode one locality component using utf8 octets:
+        f(): void errors AllocationFailureError =>
+            let escaped = propagate uri_encode_component('A-Z_a.9~ /+%?#')
+            expect escaped to be 'A-Z_a.9~%20%2F%2B%25%3F%23'
+            expect weather_uri('Orlando,FL') to be 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en'
+            expect weather_uri('São Paulo') to be 'https://wttr.in/S%C3%A3o%20Paulo?format=%25C&lang=en'
+            expect weather_uri('東京') to be 'https://wttr.in/%E6%9D%B1%E4%BA%AC?format=%25C&lang=en'
+            return void
+
+    it should never default to an ip lookup or send precise coordinates:
+        f(): void =>
+            for invalid in ['', '  ', '28.5383,-81.3792', 'City,State,Country', 'City\nName', 'Town?format=3', '..', ',FL', 'Town,']:
+                expect weather_uri(invalid) to be ''
+            return void
+
+    it should reject malformed bytes after a zero before checking embedded nul:
+        f(): void errors HexDecodeError =>
+            for data in ['ff', '6100ff', 'c080', 'eda080', 'f4908080', 'e298']:
+                let body = propagate bytes_from_hex(data)
+                guard bytes_decode_utf8(body) into _text else err =>
+                    expect '{err}' to be 'InvalidUtf8Error'
+                    continue
+                expect false to be true
+            for data in ['436c65617200', '0061']:
+                let embedded = propagate bytes_from_hex(data)
+                guard bytes_decode_utf8(embedded) into _bad else err =>
+                    expect '{err}' to be 'EmbeddedNulError'
+                    continue
+                expect false to be true
+            return void
+
+    it should accept complete unicode and empty bodies without truncation:
+        f(): void errors HexDecodeError, InvalidUtf8Error, EmbeddedNulError, AllocationFailureError =>
+            let data = propagate bytes_from_hex('41c3a9e29883f09f9982')
+            let text = propagate bytes_decode_utf8(data)
+            expect text to be 'Aé☃🙂'
+            let empty = propagate bytes_decode_utf8(new Bytes)
+            expect empty to be ''
+            return void
+
+    it should bound and check responses before condition selection:
+        f(): void errors HexDecodeError =>
+            let clear = propagate bytes_from_hex('436c6561720a')
+            expect response_scene(200, clear, 6) to be 'clear'
+            expect response_scene(200, clear, 5) to be 'neutral'
+            expect response_scene(404, clear, 100) to be 'neutral'
+            expect response_scene(503, clear, 100) to be 'neutral'
+            let malformed = propagate bytes_from_hex('436c65617200ff')
+            expect response_scene(200, malformed, 100) to be 'neutral'
+            return void

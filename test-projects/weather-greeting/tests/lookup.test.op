@@ -1,0 +1,68 @@
+import fetch_scene from ../src/lookup
+import resolve_locality from ../src/location
+import type WeatherReply from ../src/request.types
+import bytes_from_hex from standard
+import sleep_ms from standard.async
+
+let unexpected = async f(uri: string, limit: int32): WeatherReply =>
+    expect uri to be 'no GET permitted'
+    let reply: WeatherReply = new WeatherReply:
+        status: 0
+        body: new Bytes
+    return reply
+
+let scripted = async f(uri: string, limit: int32): WeatherReply =>
+    expect uri to be 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en'
+    expect limit to be 256
+    guard await sleep_ms(3) else err =>
+        expect false to be true
+        return await unexpected(uri, limit)
+    let bytes = guard bytes_from_hex('5261696e') into data else new Bytes
+    let reply: WeatherReply = new WeatherReply:
+        status: 200
+        body: bytes
+    return reply
+
+let blocked = async f(): string =>
+    guard await sleep_ms(60000) else err =>
+        return ''
+    expect 'lookup' to be 'cancelled'
+    return 'Orlando,FL'
+
+scenario offline weather dispatch:
+    it should make zero requests on permission denial and both locality timeouts:
+        async f(): void =>
+            let deny = async f(): boolean => false
+            let grant = async f(): boolean => true
+            let prompt = async f(): boolean =>
+                let _ignored = await blocked()
+                return true
+            let denied = await resolve_locality('', true, deny, blocked, 5)
+            let stalled_prompt = await resolve_locality('', true, prompt, blocked, 5)
+            let stalled_lookup = await resolve_locality('', true, grant, blocked, 5)
+            for place in [denied, stalled_prompt, stalled_lookup]:
+                let scene = await fetch_scene(place, unexpected, 5)
+                expect scene to be 'neutral'
+            return void
+
+    it should make the exact bounded request and accept a delayed reply:
+        async f(): void =>
+            let scene = await fetch_scene('Orlando,FL', scripted, 4)
+            expect scene to be 'rain'
+            return void
+
+    it should cancel a late request without a network retry:
+        async f(): void =>
+            let scene = await fetch_scene('Orlando,FL', scripted, 3)
+            expect scene to be 'neutral'
+            return void
+
+    it should not dispatch without a locality or an available budget:
+        async f(): void =>
+            let denied = await fetch_scene('', unexpected, 5)
+            let invalid = await fetch_scene('51.52,-0.11', unexpected, 5)
+            let expired = await fetch_scene('Orlando,FL', unexpected, 0)
+            expect denied to be 'neutral'
+            expect invalid to be 'neutral'
+            expect expired to be 'neutral'
+            return void

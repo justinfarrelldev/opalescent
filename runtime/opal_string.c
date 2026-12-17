@@ -854,6 +854,37 @@ FsStringResult opal_std_string_to_ascii_uppercase(const char *text) {
     return opal_ascii_case(text, 1);
 }
 
+/* RFC 3986 unreserved octets only: delimiters and existing percent signs
+ * belong to the supplied component, never to the surrounding URI syntax. */
+static int opal_uri_unreserved(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+FsStringResult opal_std_uri_encode_component(const char *text) {
+    static const char hex[] = "0123456789ABCDEF";
+    const unsigned char *input = (const unsigned char *)text;
+    size_t size = 1;
+    for (const unsigned char *p = input; *p; ++p) {
+        size_t count = opal_uri_unreserved(*p) ? 1 : 3;
+        if (size > SIZE_MAX - count) return (FsStringResult){NULL, "AllocationFailureError"};
+        size += count;
+    }
+    char *value = opal_string_alloc(size);
+    if (!value) return (FsStringResult){NULL, "AllocationFailureError"};
+    char *out = value;
+    for (const unsigned char *p = input; *p; ++p) {
+        if (opal_uri_unreserved(*p)) *out++ = (char)*p;
+        else {
+            *out++ = '%';
+            *out++ = hex[*p >> 4];
+            *out++ = hex[*p & 15];
+        }
+    }
+    *out = '\0';
+    return (FsStringResult){value, NULL};
+}
+
 // Advance over one run of whitespace or non-whitespace. Treat malformed bytes
 // defensively as text and always make progress, as in the existing trim API.
 static const char *opal_skip_run(const char *text, int whitespace) {

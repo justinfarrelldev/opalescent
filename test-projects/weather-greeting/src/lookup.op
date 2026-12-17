@@ -1,0 +1,16 @@
+import timeout from standard.async
+import type WeatherReply from ./request.types
+import weather_uri, response_scene from ./request
+
+##
+  Description: Issue at most one bounded GET through the supplied transport.
+    Never contact a service for an empty or invalid locality.
+##
+public let fetch_scene = async f(place: string, get: async f(string, int32): WeatherReply, budget_ms: int32): string =>
+    let uri = weather_uri(place)
+    if uri is '':
+        return 'neutral'
+    let limit: int32 = 256
+    guard await timeout(get(uri, limit), budget_ms) into reply else err =>
+        return 'neutral'
+    return response_scene(reply.status, reply.body, limit)

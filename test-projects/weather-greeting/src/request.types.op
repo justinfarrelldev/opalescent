@@ -1,0 +1,7 @@
+##
+  Description: Bounded response data needed by the weather adapter. A transport
+    failure has no HTTP status and is represented here by zero and an empty body.
+##
+public type WeatherReply:
+    status: int32
+    body: Bytes

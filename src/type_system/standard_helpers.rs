@@ -137,6 +137,17 @@ static HELPERS: &[Helper] = &[
     helper("string_trim_trailing_whitespace", &[Text], Text, ALLOC),
     helper("string_to_ascii_lowercase", &[Text], Text, ALLOC),
     helper("string_to_ascii_uppercase", &[Text], Text, ALLOC),
+    helper("uri_encode_component", &[Text], Text, ALLOC),
+    helper(
+        "bytes_decode_utf8",
+        &[Bytes],
+        Text,
+        &[
+            "InvalidUtf8Error",
+            "EmbeddedNulError",
+            "AllocationFailureError",
+        ],
+    ),
     helper("string_split", &[Text, Text], Strings, PATTERN),
     helper(
         "string_split_whitespace",
