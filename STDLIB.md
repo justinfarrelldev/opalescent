@@ -218,6 +218,7 @@ Import these pure functions from `standard`. None allocates a result or declares
 | `string_count(text: string, search_text: string): int64` | Count non-overlapping occurrences from the left. `string_count('aaa', 'aa')` is 1. Empty or absent patterns give 0. |
 | `string_find_last_index_or(text: string, search_text: string, fallback_index: int64): int64` | Last starting scalar index, allowing overlaps. `string_find_last_index_or('🙂aaa', 'aa', -1)` is 2. Empty or absent patterns return the fallback unchanged. |
 | `string_is_ascii(text: string): boolean` | Every scalar is ASCII, including controls. `string_is_ascii('')` is true; `string_is_ascii('é')` is false. |
+| `string_is_unicode_letter(text: string): boolean` | Exactly one Unicode 14.0 letter (general category L), independent of locale. `東` and `é` pass; `２`, `☃` and `ab` fail. |
 | `string_is_ascii_letter(text: string): boolean` | Exactly one A–Z or a–z. `string_is_ascii_letter('Z')` is true; `'ab'` and `'é'` fail. |
 | `string_is_ascii_digit(text: string): boolean` | Exactly one 0–9. `string_is_ascii_digit('0')` is true; `'10'` fails. |
 | `string_is_ascii_digits(text: string): boolean` | One or more 0–9. `string_is_ascii_digits('007')` is true; empty text, signs and spaces fail. Does not check numeric range. |

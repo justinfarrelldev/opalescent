@@ -709,6 +709,29 @@ _Bool opal_std_string_is_ascii_letter(const char *text) {
     return c >= 'a' && c <= 'z' && !text[1];
 }
 
+#include "opal_unicode_letters.h"
+
+_Bool opal_std_string_is_unicode_letter(const char *text) {
+    const unsigned char *p = (const unsigned char *)text;
+    if (*p < 0x80) return opal_std_string_is_ascii_letter(text);
+    if (*p < 0xC2 || *p > 0xF4) return 0;
+    size_t width = *p < 0xE0 ? 2 : *p < 0xF0 ? 3 : 4;
+    for (size_t i = 1; i < width; ++i)
+        if ((p[i] & 0xC0) != 0x80) return 0;
+    if (p[width] || (*p == 0xE0 && p[1] < 0xA0) || (*p == 0xF0 && p[1] < 0x90)) return 0;
+    uint32_t scalar;
+    size_t bytes;
+    if (!opal_utf8_decode_scalar(p, &scalar, &bytes)) return 0;
+    size_t low = 0, high = sizeof opal_letter_ranges / sizeof opal_letter_ranges[0];
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (scalar < opal_letter_ranges[mid].first) high = mid;
+        else if (scalar > opal_letter_ranges[mid].last) low = mid + 1;
+        else return 1;
+    }
+    return 0;
+}
+
 _Bool opal_std_string_is_ascii_digit(const char *text) {
     return *text >= '0' && *text <= '9' && !text[1];
 }

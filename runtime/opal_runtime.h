@@ -405,6 +405,7 @@ int64_t opal_std_string_count(const char *text, const char *needle);
 int64_t opal_std_string_find_last_index_or(const char *text, const char *needle, int64_t fallback);
 _Bool opal_std_string_is_ascii(const char *text);
 _Bool opal_std_string_is_ascii_letter(const char *text);
+_Bool opal_std_string_is_unicode_letter(const char *text);
 _Bool opal_std_string_is_ascii_digit(const char *text);
 _Bool opal_std_string_is_ascii_digits(const char *text);
 _Bool opal_std_string_equals_ignoring_ascii_case(const char *left, const char *right);

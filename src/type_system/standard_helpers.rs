@@ -123,6 +123,7 @@ static HELPERS: &[Helper] = &[
     ),
     helper("string_is_ascii", &[Text], Boolean, &[]),
     helper("string_is_ascii_letter", &[Text], Boolean, &[]),
+    helper("string_is_unicode_letter", &[Text], Boolean, &[]),
     helper("string_is_ascii_digit", &[Text], Boolean, &[]),
     helper("string_is_ascii_digits", &[Text], Boolean, &[]),
     helper(

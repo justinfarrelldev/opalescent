@@ -1,5 +1,5 @@
 import uri_encode_component, bytes_length, bytes_decode_utf8 from standard
-import string_is_ascii, string_is_ascii_letter, string_extract_range, terminal_text_cell_width from standard
+import string_is_unicode_letter, string_extract_range, terminal_text_cell_width from standard
 import condition_scene from ./condition
 
 # One city and optionally one region. Do not submit an empty path, a
@@ -19,9 +19,7 @@ let coarse_place = f(place: string): boolean =>
                 return false
             region = true
             named = false
-        else if string_is_ascii_letter(part):
-            named = true
-        else if not string_is_ascii(part) and terminal_text_cell_width(part) > 0:
+        else if string_is_unicode_letter(part) and terminal_text_cell_width(part) > 0:
             named = true
         else if part is not ' ' and part is not '-' and part is not '.' and part is not '\'':
             return false

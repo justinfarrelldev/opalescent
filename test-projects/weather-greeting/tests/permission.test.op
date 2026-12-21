@@ -68,7 +68,7 @@ scenario forecast privacy:
     it should reject coordinates and unsafe display text without contacting the service:
         async f(): void =>
             let calls = new Requests
-            for input in ['28.54,-81.38', 'City/route', 'City\nSecond line']:
+            for input in ['28.54,-81.38', '２８.５４,-８１.３８', '٢٨.٥٤,-٨١.٣٨', '²⁸.⁵⁴,-⁸¹.³⁸', 'City/route', 'City\nSecond line', 'City☃', 'City\tName']:
                 let result = await local_forecast(input, true, forbidden_prompt, forbidden_lookup, mock_get, 5, 10)
                 expect result.scene to be 'neutral'
                 expect result.locality to be ''
