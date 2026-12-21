@@ -1,0 +1,12 @@
+import sleep_ms from standard.async
+
+let child = async f(_private: string): void =>
+    return void
+
+scenario scheduler boundary:
+    it should drain a started child and a timer:
+        async f(): void errors InvalidDurationError =>
+            let job = start child('secret argument')
+            propagate await sleep_ms(2)
+            await job
+            return void

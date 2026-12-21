@@ -6,7 +6,6 @@ use crate::ast::{AstNode, Expr};
 use crate::codegen::{
     control_flow_return, error_abi, expressions::current_function, functions_call,
 };
-use crate::formatter::printer::Formatter;
 use crate::type_system::types::CoreType;
 use inkwell::{
     AddressSpace,
@@ -132,7 +131,7 @@ pub(super) fn joined_abort<'ctx>(
 }
 
 /// Record a source location without copying argument literals into reports.
-fn site<'ctx>(
+pub(super) fn site<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &CodegenEnv<'ctx>,
     expr: &Expr,
@@ -153,9 +152,15 @@ fn site<'ctx>(
             _ => expr,
         };
         let operation = match *target {
-            Expr::Identifier { .. } | Expr::Member { .. } => {
-                Formatter::with_defaults().print_expr(target, 0)
-            }
+            Expr::Identifier { ref name, .. } => name.clone(),
+            Expr::Member {
+                ref object,
+                ref member,
+                ..
+            } => match **object {
+                Expr::Identifier { ref name, .. } => format!("{name}.{member}"),
+                _ => member.clone(),
+            },
             _ => "operation".to_owned(),
         };
         format!("{action} {operation}")

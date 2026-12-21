@@ -290,7 +290,7 @@
 - [x] Deliver late-close errors on explicit cancellation and probe immediate post-acquisition stop (6ba145ad).
 - [x] Join unread children before committing inner cleanup siblings (6ba145ad).
 - [x] Bound scheduled array predicate callbacks and preserve raw byte substring semantics (90442797).
-- [ ] Report leaking native-test children and registrations with owner and creation site.
+- [x] Report leaking native-test children and registrations with owner and creation site.
 - [x] Preserve callable effects through zipped product fields and iteration (df3101b2).
 - [x] Keep unread child failures ahead of late-close notes under inherited cancellation (cc03b94e, 77b63d61).
 - [x] Carry mapper retention checks through product-field selection.

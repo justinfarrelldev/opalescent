@@ -17,9 +17,8 @@ typedef struct {
     uint64_t callback_index;
 } OpalTestTransport;
 
-static void json_text(FILE *stream, const char *text) {
+static void json_content(FILE *stream, const char *text) {
     const unsigned char *cursor = (const unsigned char *)(text ? text : "");
-    fputc('"', stream);
     for (; *cursor; ++cursor) {
         if (*cursor == '"' || *cursor == '\\') {
             fputc('\\', stream); fputc(*cursor, stream);
@@ -29,6 +28,11 @@ static void json_text(FILE *stream, const char *text) {
             fputc(*cursor, stream);
         }
     }
+}
+
+static void json_text(FILE *stream, const char *text) {
+    fputc('"', stream);
+    json_content(stream, text);
     fputc('"', stream);
 }
 
@@ -118,6 +122,19 @@ static int infrastructure_failure(FILE *stream, const char *message) {
     return 2;
 }
 
+/* The graph cannot be safely unwound. Flush only this worker's protocol
+ * record; avoid running teardown or exit handlers on inconsistent owners. */
+static void async_leak(const char *kind, uint64_t owner, const char *site, void *context) {
+    OpalTestTransport *transport = context;
+    FILE *stream = transport->stream;
+    fprintf(stream, "{\"event\":\"infrastructure\",\"message\":\"live %s, owner task #%" PRIu64 ", created at ",
+            kind, owner);
+    json_content(stream, site);
+    fputs("\"}\n", stream);
+    (void)fclose(stream);
+    _Exit(2);
+}
+
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
     /* Exclusive creation prevents accidentally reporting a stale prior attempt. */
@@ -144,9 +161,11 @@ int main(int argc, char **argv) {
     opal_test_set_phase_observer(phase_event, &transport);
     phase_event(OPAL_TEST_PHASE_STARTUP, &transport);
     OpalTestLifecycleResult result;
+    opal_std_async_set_leak_observer(async_leak, &transport);
     opal_async_set_turn_observer(slow_turn_event, &transport);
     int failed = opal_test_run_case(descriptor, &result);
     opal_async_set_turn_observer(NULL, NULL);
+    opal_std_async_set_leak_observer(NULL, NULL);
     int status = finish_result(&transport, failed, &result);
     opal_test_set_phase_observer(NULL, NULL);
     opal_test_set_callback_observer(NULL, NULL);

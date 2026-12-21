@@ -9,7 +9,7 @@ if [[ ! -x $OPAL_COMPILER ]]; then
     exit 2
 fi
 export OPAL_COMPILER=$(realpath "$OPAL_COMPILER")
-for suite in provider_test diagnostics_test supervision_test native_owners native_cancel_test output_test output_parity perceus_differential memory_sanitizer; do
+for suite in provider_test diagnostics_test supervision_test native_owners native_cancel_test native_leak_test output_test output_parity perceus_differential memory_sanitizer; do
     # memory_sanitizer also runs the independent scheduler and loader cases.
     "scripts/async_$suite.sh"
     echo "verified $suite"

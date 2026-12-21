@@ -81,6 +81,9 @@ struct OpalAsyncTask {
     /* Site strings are borrowed from the generating frame's pinned image.
      * The transferred failure, unlike the sites, is an owned share. */
     const char *supervision_site, *wait_site, *origin;
+    /* Borrow the admission label from the still-live owner's pinned image. */
+    const char *creation_site;
+    uint64_t diagnostic_id;
     char *supervised_error;
     size_t error_offset;
     int supervised_void;
@@ -143,6 +146,32 @@ static void opal_output_finish(OpalAsyncQueue *);
 /* Tickets stay on their originating executor. Do not reset the generation
  * when an invocation ends and releases the entire table. */
 static OPAL_THREAD_LOCAL uint64_t opal_registration_generation;
+static OPAL_THREAD_LOCAL OpalLeakObserver opal_leak_observer;
+static OPAL_THREAD_LOCAL void *opal_leak_context;
+static OPAL_THREAD_LOCAL uint64_t opal_task_serial;
+
+void opal_std_async_set_leak_observer(OpalLeakObserver observer, void *context) {
+    opal_leak_observer = observer;
+    opal_leak_context = context;
+}
+
+void opal_std_async_creation_site(OpalAsyncTask *child, const char *site) {
+    if (!child || child->state != OPAL_COLD || !site) abort();
+    child->creation_site = site;
+}
+
+static void opal_async_leak(const char *kind, const OpalAsyncTask *owner, const char *site) {
+    if (opal_leak_observer)
+        opal_leak_observer(kind, owner->diagnostic_id, site ? site : "<runtime>", opal_leak_context);
+    abort();
+}
+
+/* An adapter can register on behalf of its current await, or be a leaf
+ * (timer/output) with only the admission site inherited from its owner.
+ * Neither label can change while the ticket keeps the task parked. */
+static void opal_registration_leak(const OpalAsyncTask *task) {
+    opal_async_leak("registration", task, task->wait_site ? task->wait_site : task->creation_site);
+}
 
 static OpalAsyncTicket opal_async_arm(OpalAsyncQueue *q, OpalAsyncTask *task) {
     OpalAsyncRegistry *r = &q->registrations;
@@ -210,6 +239,10 @@ OpalAsyncTask *opal_async_new(uint64_t bytes, OpalAsyncResume resume) {
     if (!task) {
         fputs("Opalescent: cannot allocate async frame\n", stderr);
         abort();
+    }
+    if (opal_leak_observer) {
+        if (opal_task_serial == UINT64_MAX) abort();
+        task->diagnostic_id = ++opal_task_serial;
     }
     task->resume_module = opal_pin_address((uintptr_t)resume);
     task->resume = resume;
@@ -569,7 +602,10 @@ static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 /* Clear both edges before making the continuation runnable. It may consume
  * and free the child as its very first operation. */
 static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
-    if (task->child || task->first_child || task->last_child) abort();
+    if (task->registration.generation) opal_registration_leak(task);
+    const OpalAsyncTask *live = task->first_child ? task->first_child : task->child;
+    if (live) opal_async_leak("child", task, live->creation_site);
+    if (task->last_child) abort();
     task->state = OPAL_COMPLETE;
     opal_scope_decide(task);
     if (task->owner && task->owner->resume == opal_map_step) {
@@ -856,7 +892,13 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
 #ifdef OPAL_ASYNC_OUTPUT
     if (!previous) opal_terminal_output_barrier = NULL;
 #endif
-    if (queue->registrations.live) abort();
+    if (queue->registrations.live) {
+        for (size_t i = 0; i < queue->registrations.capacity; ++i) {
+            const OpalAsyncTask *owner = queue->registrations.slots[i].owner;
+            if (owner) opal_registration_leak(owner);
+        }
+        abort();
+    }
     free(queue->registrations.slots);
     OpalAsyncRegistry empty = {0};
     queue->registrations = empty;

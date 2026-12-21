@@ -11,6 +11,8 @@ static void opal_scope_attach(OpalAsyncTask *parent, OpalAsyncTask *child) {
     if (parent->admitted == UINT64_MAX) abort();
     child->admission = ++parent->admitted;
     child->owner = parent;
+    if (!child->creation_site)
+        child->creation_site = parent->wait_site ? parent->wait_site : parent->creation_site;
     if (!parent->shield_depth) {
         child->deadline_owner = parent->deadline_owner;
         child->expires_at = parent->expires_at;

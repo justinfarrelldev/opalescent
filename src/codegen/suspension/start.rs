@@ -203,6 +203,16 @@ pub(in crate::codegen) fn emit<'ctx>(
     if policy == StartPolicy::Propagate && !errors.is_empty() {
         super::supervision::attach(cg, env, operand, task, success, errors)?;
     }
+    if crate::codegen::native_callable::active(cg) {
+        let label = super::supervision::site(cg, env, operand, "start")?;
+        let label_abi = cg
+            .context
+            .void_type()
+            .fn_type(&[task.get_type().into(), label.get_type().into()], false);
+        let mark = declare(&cg.module, "opal_std_async_creation_site", label_abi);
+        cg.builder
+            .build_call(mark, &[task.into(), label.into()], "")?;
+    }
     let dispose = visitor(cg, success, errors)?;
     let signature = cg
         .context
