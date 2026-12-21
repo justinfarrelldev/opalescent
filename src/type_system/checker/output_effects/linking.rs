@@ -33,7 +33,9 @@ impl Linker {
     fn edge(&mut self, resolver: &ModuleResolver, module: &str, edge: &Edge) -> Edge {
         match edge {
             // A traversal-local index has no meaning in an exported graph.
-            Edge::Frozen(_) => Edge::Unverified(format!("{module}::invalid capture")),
+            Edge::Frozen(_) | Edge::Activated(_) => {
+                Edge::Unverified(format!("{module}::invalid traversal identity"))
+            }
             Edge::Local(node) => Edge::Local(self.id(module, *node)),
             Edge::Formal(slot) => Edge::Formal(self.id(module, *slot)),
             Edge::Forward(slot) => Edge::Forward(self.id(module, *slot)),

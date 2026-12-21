@@ -96,6 +96,8 @@ enum Edge {
     Sink(String),
     /// Scheduler-safe construction of an operation with no active stop protocol.
     ColdNative(String),
+    /// Projection reached an executed async body, not its cold constructor.
+    Activated(usize),
     /// Projected only on activation, never on construction or discard.
     Uninterruptible(String),
     /// Source identity distinguishes a captured outer formal from an inner
@@ -485,7 +487,9 @@ impl Graph {
                         queue.push_back(call.scheduled(protected));
                     }
                 }
-                Edge::Local(node) => {
+                Edge::Local(node)
+                    if deadline.is_none() && self.deadlines.bodies.contains(&node) => {}
+                Edge::Local(node) | Edge::Activated(node) => {
                     reached.insert(node);
                     self.bind_formals(node, &arguments, &mut environment.slots);
                     if let Some((ref mut contexts, caller)) = deadline {

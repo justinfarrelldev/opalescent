@@ -118,7 +118,7 @@ impl Graph {
                     };
                     if observe && state.sites.is_empty() && self.deadlines.bodies.contains(&node) {
                         results.push(Invocation {
-                            target,
+                            target: Edge::Activated(node),
                             captured: state.environment,
                             path: state.witness,
                             arguments: captures,

@@ -35,6 +35,56 @@ entry main = async f(): void =>
         .map_err(|errors| format!("{errors:?}"))
 }
 
+fn composite_admission(body: &str) -> Result<(), String> {
+    let source = format!("import all_settled, map_concurrent, discard_promise, print_text_async, timeout from standard.async
+import type StdoutWriteErrors from standard.errors
+let deliver = async f(text: string): void errors StdoutWriteErrors =>
+    propagate await print_text_async(text)
+    return void
+let work = async f(): void errors StdoutWriteErrors =>
+    {body}
+    return void
+entry main = async f(): void =>
+    guard await timeout(work(), 5) else _err =>
+        return void
+    return void
+");
+    TypeChecker::new()
+        .type_check_program(&parse_pipeline(&source))
+        .map_err(|errors| format!("{errors:?}"))
+}
+
+#[test]
+fn deadlines_follow_activated_composite_operations() {
+    for body in [
+        "let _reports = await all_settled([print_text_async('one')])",
+        "let _reports = await map_concurrent(['one'], 1, print_text_async)",
+        "let _reports = await all_settled([deliver('one')])",
+        "let _reports = await map_concurrent(['one'], 1, deliver)",
+        "defer propagate await deliver('one')",
+        "defer propagate await print_text_async('one')",
+        "let _running = start propagate deliver('one')\n    await _running",
+    ] {
+        let errors = composite_admission(body).expect_err(body);
+        assert!(
+            errors.contains("deadline reaches uninterruptible native work")
+                && errors.contains("print_text_async"),
+            "{body}: {errors}"
+        );
+    }
+}
+
+#[test]
+fn deadlines_do_not_run_discarded_composite_operations() {
+    for body in [
+        "discard_promise(deliver('one'))",
+        "discard_promise(all_settled([deliver('one')]))",
+        "discard_promise(map_concurrent(['one'], 1, deliver))",
+    ] {
+        assert_eq!(composite_admission(body), Ok(()), "{body}");
+    }
+}
+
 #[test]
 fn output_service_is_scheduler_safe_but_not_deadline_safe() {
     for (expression, boundary) in [
