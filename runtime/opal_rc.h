@@ -131,6 +131,12 @@ void *opal_rc_alloc_tracked(size_t payload_size,
                             void (*drop_children_fn)(void *, void ***, size_t *, size_t *),
                             OpalRcDebugCounterKind counter_kind);
 
+/* Runtime-internal string construction only. The callback may unlink the
+ * allocation but never read its bytes. Initialize through the terminator
+ * before publication, or release the unobserved share on interruption. */
+void *opal_rc_alloc_string_buffer(size_t size,
+                                  void (*unlink_string)(void *, void ***, size_t *, size_t *));
+
 /**
  * opal_rc_reuse — reset an RC object for reuse by a new allocation.
  *

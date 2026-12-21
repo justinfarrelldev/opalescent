@@ -253,9 +253,9 @@ void *opal_rc_capture_provider(void *code) {
     return owner;
 }
 
-void *opal_rc_alloc_tracked(size_t payload_size,
-                            void (*drop_children_fn)(void *, void ***, size_t *, size_t *),
-                            OpalRcDebugCounterKind counter_kind) {
+static void *opal_rc_allocate_payload(size_t payload_size,
+                                      void (*drop_children_fn)(void *, void ***, size_t *, size_t *),
+                                      OpalRcDebugCounterKind counter_kind, int clear_payload) {
     size_t allocation_size = 0;
     size_t tracked_bytes = 0;
     OpalRcTrackedAllocation *allocation = NULL;
@@ -284,13 +284,23 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     header->weak_count = 0;
     header->drop_children_fn = drop_children_fn;
 
-    /* Zero-initialize the payload */
     payload = (void *)(header + 1);
-    memset(payload, 0, payload_size);
+    if (clear_payload) memset(payload, 0, payload_size);
     opal_runtime_account_alloc(tracked_bytes);
     opal_rc_debug_note_alloc(counter_kind);
 
     return payload;
+}
+
+void *opal_rc_alloc_tracked(size_t payload_size,
+                            void (*drop_children_fn)(void *, void ***, size_t *, size_t *),
+                            OpalRcDebugCounterKind counter_kind) {
+    return opal_rc_allocate_payload(payload_size, drop_children_fn, counter_kind, 1);
+}
+
+void *opal_rc_alloc_string_buffer(size_t size,
+                                  void (*unlink_string)(void *, void ***, size_t *, size_t *)) {
+    return opal_rc_allocate_payload(size, unlink_string, OPAL_RC_DEBUG_COUNTER_STRINGS, 0);
 }
 
 void *opal_adopt_file_metadata(void *raw) {

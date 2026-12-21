@@ -54,6 +54,10 @@ void opal_std_string_range_chunked(FsStringResult *out, const char *text,
     if (seen == first) start = length;
     if (seen == last) end = length;
 
+    /* As in opal_string_scalar_boundary, offset zero precedes even stray
+     * continuation bytes (e.g. unvalidated process arguments). */
+    if (!first) start = 0;
+    if (!last) end = 0;
     size_t prefix = replacement ? start : 0;
     size_t suffix = replacement ? length - end : 0;
     size_t middle = 0;
@@ -72,7 +76,9 @@ void opal_std_string_range_chunked(FsStringResult *out, const char *text,
         return;
     }
     size_t total = prefix + middle + suffix;
-    char *result = opal_string_alloc(total + 1u);
+    /* Never perform a second, unpolled pass to clear the output. The private
+     * buffer is fully initialized below or unlinked without reading it. */
+    char *result = opal_string_allocate(total + 1u, 0);
     if (!result) {
         out->error = "AllocationFailureError";
         return;

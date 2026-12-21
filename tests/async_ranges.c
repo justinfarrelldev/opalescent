@@ -3,6 +3,13 @@
 #include "../runtime/opal_string.c"
 #include <assert.h>
 
+static size_t largest_fill;
+void *__real_memset(void *, int, size_t);
+void *__wrap_memset(void *dst, int c, size_t n) {
+    if (n > largest_fill) largest_fill = n;
+    return __real_memset(dst, c, n);
+}
+
 static unsigned stop, polls;
 static int32_t poll_range(void) { return ++polls == stop; }
 
@@ -29,7 +36,7 @@ static void check(FsStringResult expected, const char *text, int64_t first,
 }
 
 int main(void) {
-    const char *inputs[] = {"", "a", "é東京🙂", "0123456789012345678901234567890🙂xy"};
+    const char *inputs[] = {"", "a", "é東京🙂", "\x80" "A", "\x80\x80", "0123456789012345678901234567890🙂xy"};
     const char *added = "0123456789012345678901234567890東京";
     for (size_t i = 0; i < sizeof inputs / sizeof *inputs; ++i) {
         const char *text = inputs[i];
@@ -43,5 +50,20 @@ int main(void) {
             }
         }
     }
+    /* Positive control: ordinary string allocation keeps its zero contract. */
+    static char large[4097];
+    for (size_t i = 0; i < sizeof large - 1; ++i) large[i] = 'X';
+    largest_fill = 0;
+    char *ordinary = opal_string_alloc(sizeof large);
+    assert(largest_fill == sizeof large && ordinary[4096] == 0);
+    opal_string_release(ordinary);
+    largest_fill = 0;
+    polls = stop = 0;
+    FsStringResult copy;
+    opal_std_string_range_chunked(&copy, large, 0, 4096, NULL, poll_range);
+    assert(copy.value && !strcmp(large, copy.value));
+    assert(largest_fill <= OPAL_SCALAR_SCAN_BYTES);
+    opal_string_release(copy.value);
+    assert(!registered_string_count);
     return 0;
 }

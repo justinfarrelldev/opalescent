@@ -103,13 +103,14 @@ static void opal_string_drop_payload(void* value, void*** stack, size_t* top, si
     }
 }
 
-char* opal_string_alloc(uint64_t size) {
+static char *opal_string_allocate(uint64_t size, int clear_payload) {
     if (size > SIZE_MAX) return NULL;
     OpalManagedStringEntry* entry = (OpalManagedStringEntry*)malloc(sizeof(*entry));
     if (!entry) return NULL;
 
-    char* value = (char*)opal_rc_alloc_tracked((size_t)size, opal_string_drop_payload,
-                                             OPAL_RC_DEBUG_COUNTER_STRINGS);
+    char *value = clear_payload
+        ? opal_rc_alloc_tracked((size_t)size, opal_string_drop_payload, OPAL_RC_DEBUG_COUNTER_STRINGS)
+        : opal_rc_alloc_string_buffer((size_t)size, opal_string_drop_payload);
     if (!value) {
         free(entry);
         return NULL;
@@ -130,6 +131,10 @@ char* opal_string_alloc(uint64_t size) {
     string_buckets[index] = entry;
     ++registered_string_count;
     return value;
+}
+
+char* opal_string_alloc(uint64_t size) {
+    return opal_string_allocate(size, 1);
 }
 
 char* opal_string_realloc(char* value, uint64_t size) {
