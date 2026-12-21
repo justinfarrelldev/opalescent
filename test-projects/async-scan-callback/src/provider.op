@@ -4,3 +4,8 @@ import string_length from standard
   Description: Return the scalar count through a cached callable.
 ##
 public let count: f(string): int64 = string_length
+
+##
+  Description: Deliberately imported under a standard function's original name.
+##
+public custom = f(text: string): int64 => 42

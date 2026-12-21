@@ -180,9 +180,7 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
-    let scalar_scan = function.get_name().to_bytes() == b"string_length"
-        && function.count_basic_blocks() == 0
-        && !matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name));
+    let scalar_scan = matches!(*callee.direct_callee(), Expr::Identifier { ref name, .. } if super::suspension::scans::standard_count(env, function, name));
     let call_temp_scope_depth = env.current_scope_depth();
     env.enter_operand_scope();
     let mut cleanup_records = Vec::new();

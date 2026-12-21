@@ -6,6 +6,18 @@ use crate::codegen::expressions::current_function;
 use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
+/// The LLVM symbol identifies the runtime entry, while source parameter
+/// modes are keyed by the *local* import name. Check both at resolution.
+pub(in crate::codegen) fn standard_count(
+    env: &super::CodegenEnv<'_>,
+    function: inkwell::values::FunctionValue<'_>,
+    binding: &str,
+) -> bool {
+    function.get_name().to_bytes() == b"string_length"
+        && function.count_basic_blocks() == 0
+        && !env.source_borrow_modes.contains_key(binding)
+}
+
 /// Passing the poll explicitly keeps the standalone string runtime independent
 /// of the executor and lets virtual tests expire a particular scan chunk.
 fn poll_callback<'ctx>(ctx: &CodegenContext<'ctx>) -> PointerValue<'ctx> {

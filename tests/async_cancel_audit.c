@@ -118,6 +118,10 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
 #endif
 #endif
     if (!selected_edge) {
+        if (getenv("OPAL_TEST_CHECKPOINT")) {
+            const char *expected = getenv("OPAL_TEST_EXPECT_EDGES");
+            assert(expected && visited_edges == atoi(expected));
+        }
         assert(!root->cancelled);
         return;
     }

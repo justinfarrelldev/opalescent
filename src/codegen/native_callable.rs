@@ -93,10 +93,7 @@ pub(super) fn named<'ctx>(
         .module
         .get_function(symbol)
         .ok_or_else(|| CodegenError::new("callback must name a concrete native source function"))?;
-    if symbol == "string_length"
-        && function.count_basic_blocks() == 0
-        && !env.source_borrow_modes.contains_key(name)
-    {
+    if super::suspension::scans::standard_count(env, function, name) {
         return super::suspension::scans::count_callback(ctx, signature, false).map(Some);
     }
     let (abi, _) = super::functions_call::native::indirect::callback_abi(

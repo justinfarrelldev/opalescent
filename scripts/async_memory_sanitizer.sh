@@ -51,8 +51,8 @@ for project in "$@"; do
     case "$project" in
         # Three mapped, three filtered, two reduced; loop and callback entry.
         array-checkpoints) export OPAL_TEST_CHECKPOINT=1; edges=16 ;;
-        # One helper entry and four chunk starts over 97 bytes.
-        scan-callback) export OPAL_TEST_CHECKPOINT=1; edges=5 ;;
+        # One helper entry, one pre-map callback check, two scans of 97 bytes.
+        scan-callback) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
         cold-argument) export OPAL_TEST_ENTRY=1; edges=2 ;;
         closure-abi|argument-unwind|forward-void|guarded-factory|sync-callback) edges=1 ;;
         break-owners|wait-owners|guard-pair|return-prefix|recover|short-circuit) edges=2 ;;
@@ -75,6 +75,7 @@ for project in "$@"; do
         *) edges=0 ;;
     esac
     if ((edges)); then export CANCEL_AUDIT="$root/tests/async_cancel_audit.c"; fi
+    export OPAL_TEST_EXPECT_EDGES=$edges
     # Diagnostics only target nonblocking-capable sinks. Capture through a
     # pipe, not a regular file whose write can stall indefinitely.
     timeout 30 "$compiler" run 2>audit.log | tee output.log >/dev/null || { head -50 audit.log; exit 1; }

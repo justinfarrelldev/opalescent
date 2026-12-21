@@ -1,4 +1,5 @@
-import count from ./provider
+import count, custom as string_length from ./provider
+import string_length as standard_count from standard
 
 let measure = f(scan: f(string): int64, text: string): int64 =>
     return scan('{text}{text}{text}x')
@@ -7,5 +8,8 @@ let measure = f(scan: f(string): int64, text: string): int64 =>
   Description: Invoke an imported count callback across a scheduled helper.
 ##
 entry main = async f(): void =>
-    let _size = measure(count, '01234567890123456789012345678901')
+    let text = '01234567890123456789012345678901'
+    let _size = measure(count, text)
+    let words = ['{text}{text}{text}x']
+    let _lengths = words.map(standard_count)
     return void

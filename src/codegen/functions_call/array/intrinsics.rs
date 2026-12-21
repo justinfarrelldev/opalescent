@@ -89,6 +89,7 @@ fn invoke_callback<'ctx>(
     ctx: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     function: FunctionValue<'ctx>,
+    callback: &Expr,
     args: &[BasicMetadataValueEnum<'ctx>],
     name: &str,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
@@ -96,12 +97,13 @@ fn invoke_callback<'ctx>(
     if ctx.native_function_outcome(function).is_some() {
         return super::super::native::lower_native_call(ctx, env, function, args, &[]);
     }
-    let result = match *args {
-        [BasicMetadataValueEnum::PointerValue(text)]
-            if function.get_name().to_bytes() == b"string_length"
-                && function.count_basic_blocks() == 0
-                && !env.source_borrow_modes.contains_key("string_length") =>
-        {
+    let result = match (callback.direct_callee(), args) {
+        (
+            &Expr::Identifier {
+                name: ref binding, ..
+            },
+            &[BasicMetadataValueEnum::PointerValue(text)],
+        ) if suspension::scans::standard_count(env, function, binding) => {
             suspension::scans::string_length(ctx, text.into())?
         }
         _ => ctx
@@ -1478,6 +1480,7 @@ fn codegen_array_map_call<'context>(
         codegen_context,
         env,
         callback_function,
+        &args[0],
         &callback_args,
         "map.call",
     )?;
@@ -1672,6 +1675,7 @@ fn codegen_array_filter_call<'context>(
         codegen_context,
         env,
         callback_function,
+        &args[0],
         &callback_args,
         "filter.call",
     )?;
@@ -1917,6 +1921,7 @@ fn codegen_array_reduce_call<'context>(
         codegen_context,
         env,
         callback_function,
+        &args[1],
         &callback_args,
         "reduce.call",
     )?;
