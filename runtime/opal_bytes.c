@@ -50,9 +50,13 @@ void opal_runtime_error(const char *message);
  * Internal helpers
  * ------------------------------------------------------------------------ */
 
-static OpalBytes *opal_bytes_allocate(size_t length) {
-  OpalBytes *header = length > SIZE_MAX - sizeof(OpalBytes) ? NULL :
-      opal_rc_alloc_tracked(sizeof(OpalBytes) + length, NULL, OPAL_RC_DEBUG_COUNTER_BYTES);
+static OpalBytes *opal_bytes_storage(size_t length, int private_buffer) {
+  OpalBytes *header = NULL;
+  if (length <= SIZE_MAX - sizeof(OpalBytes)) {
+    size_t size = sizeof(OpalBytes) + length;
+    header = private_buffer ? opal_rc_alloc_bytes_buffer(size)
+                            : opal_rc_alloc_tracked(size, NULL, OPAL_RC_DEBUG_COUNTER_BYTES);
+  }
   if (header == NULL) {
     opal_runtime_error("out of memory: failed to allocate Bytes header");
     return NULL;
@@ -60,6 +64,10 @@ static OpalBytes *opal_bytes_allocate(size_t length) {
   header->length = length;
   header->data = length ? (uint8_t *)(header + 1) : NULL;
   return header;
+}
+
+static OpalBytes *opal_bytes_allocate(size_t length) {
+  return opal_bytes_storage(length, 0);
 }
 
 /* The standalone filesystem C interface transfers a malloc-owned pair. */
@@ -254,23 +262,39 @@ char *bytes_to_hex(OpalBytes *bytes) {
   return buffer;
 }
 
-BytesResult bytes_from_hex(const char *hex) {
+static BytesResult opal_decode_hex(const char *hex, int32_t (*poll)(void)) {
   BytesResult result = {NULL, NULL};
   if (hex == NULL) {
     result.error = "bytes_from_hex called with NULL string pointer";
     return result;
   }
-  size_t hex_length = strlen(hex);
+  /* Determine parity before inspecting digits, including malformed input.
+   * The string may be a literal with no managed length header. */
+  size_t hex_length = 0;
+  if (!poll) {
+    hex_length = strlen(hex);
+  } else {
+    while (hex[hex_length]) {
+      if (hex_length % 32 == 0 && poll()) return result;
+      ++hex_length;
+    }
+  }
   if ((hex_length & 1U) != 0) {
     result.error = "bytes_from_hex requires an even-length hexadecimal input";
     return result;
   }
   size_t decoded_length = hex_length / 2;
-  OpalBytes *decoded = opal_bytes_allocate(decoded_length);
+  /* Until the last pair is written only this function owns the buffer.
+   * Its flat destructor does not inspect an uninitialized tail. */
+  OpalBytes *decoded = opal_bytes_storage(decoded_length, 1);
   if (decoded == NULL) {
     return result;
   }
   for (size_t pair_index = 0; pair_index < decoded_length; ++pair_index) {
+    if (poll && pair_index % 16 == 0 && poll()) {
+      opal_rc_dec(decoded);
+      return result;
+    }
     uint8_t high_nibble = 0;
     uint8_t low_nibble = 0;
     if (!opal_bytes_hex_char_to_nibble(hex[pair_index * 2], &high_nibble)) {
@@ -290,4 +314,13 @@ BytesResult bytes_from_hex(const char *hex) {
   }
   result.value = decoded;
   return result;
+}
+
+BytesResult bytes_from_hex(const char *hex) {
+  return opal_decode_hex(hex, NULL);
+}
+
+void opal_std_bytes_from_hex_chunked(BytesResult *out, const char *hex,
+                                     int32_t (*poll)(void)) {
+  *out = opal_decode_hex(hex, poll);
 }

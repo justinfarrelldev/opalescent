@@ -5,6 +5,10 @@
 static unsigned helper_checks;
 static unsigned helper_stops;
 static unsigned stop_at(void) {
+    /* Three hex sizing chunks, three pair chunks, then two UTF-8
+     * validation and two copying chunks. Interrupt each private buffer. */
+    if (getenv("OPAL_EXPECT_HEX_STOP")) return 5;
+    if (getenv("OPAL_EXPECT_DECODE_STOP")) return 10;
     /* Index: helper entry, three 32-byte count chunks, two seek chunks. */
     return getenv("OPAL_EXPECT_INDEX_STOP") ? 6 : 3;
 }

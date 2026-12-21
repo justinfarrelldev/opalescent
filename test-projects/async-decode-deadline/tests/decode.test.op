@@ -3,7 +3,8 @@ import timeout from standard.async
 
 let read_text = async f(): string errors HexDecodeError, InvalidUtf8Error, EmbeddedNulError, AllocationFailureError =>
     let callback = decode
-    return propagate callback(propagate bytes_from_hex('30313233343536373839303132333435363738393031323334353637383930f09f998231'))
+    let parse = bytes_from_hex
+    return propagate callback(propagate parse('30313233343536373839303132333435363738393031323334353637383930f09f998231'))
 
 scenario bounded decoding:
     it should validate across boundaries and retire partial UTF-8 output:

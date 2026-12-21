@@ -25,6 +25,8 @@ pub(in crate::codegen) enum StringScan {
     Uri,
     /// Validate and copy a length-delimited UTF-8 buffer.
     Decode,
+    /// Decode hexadecimal pairs into a private Bytes buffer.
+    Hex,
     /// Copy the selected span.
     Extract,
     /// Replace an empty span.
@@ -49,9 +51,14 @@ impl StringScan {
             return false;
         };
         let expected: &[CoreType] = match self {
-            Self::Decode => {
-                return matches!(parameters.as_slice(), &[CoreType::Generic { ref name, ref type_args }] if name == "Bytes" && type_args.is_empty())
-                    && *return_types == [Text]
+            Self::Decode | Self::Hex => {
+                let (bytes, text) = if matches!(self, Self::Hex) {
+                    (return_types, parameters)
+                } else {
+                    (parameters, return_types)
+                };
+                return matches!(bytes.as_slice(), &[CoreType::Generic { ref name, ref type_args }] if name == "Bytes" && type_args.is_empty())
+                    && *text == [Text]
                     && !error_types.is_empty();
             }
             Self::Uri => &[Text],
@@ -86,6 +93,7 @@ impl StringScan {
         match function.get_name().to_bytes() {
             b"opal_std_uri_encode_component" => Some(Self::Uri),
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
+            b"bytes_from_hex" => Some(Self::Hex),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -127,20 +135,21 @@ impl StringScan {
                 .ptr_type(inkwell::AddressSpace::default())
                 .const_null()
         };
-        if let (Self::Uri | Self::Decode, &[text]) = (self, args) {
+        let unary = match self {
+            Self::Uri => Some("opal_std_uri_encode_component_chunked"),
+            Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
+            Self::Hex => Some("opal_std_bytes_from_hex_chunked"),
+            _ => None,
+        };
+        if let (Some(symbol), &[text]) = (unary, args) {
             let signature = ctx.context.void_type().fn_type(
                 &[out.get_type().into(), raw.into(), poll.get_type().into()],
                 false,
             );
-            let symbol = if matches!(self, Self::Uri) {
-                "opal_std_uri_encode_component_chunked"
-            } else {
-                "opal_std_bytes_decode_utf8_chunked"
-            };
             let scan = declare(&ctx.module, symbol, signature);
             ctx.builder
                 .build_call(scan, &[out.into(), text, poll.into()], "")?;
-            return Ok(ctx.builder.build_load(out, "uri.result")?);
+            return Ok(ctx.builder.build_load(out, "scan.result")?);
         }
         let signature = ctx.context.void_type().fn_type(
             &[
@@ -269,6 +278,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
     for scan in [
         StringScan::Uri,
         StringScan::Decode,
+        StringScan::Hex,
         StringScan::Extract,
         StringScan::Insert,
         StringScan::Delete,

@@ -8,5 +8,6 @@ entry main = async f(): void errors HexDecodeError, InvalidUtf8Error, EmbeddedNu
     let data = propagate bytes_from_hex(input)
     let _direct = propagate decode(data)
     let callback = decode
-    let _indirect = propagate callback(propagate bytes_from_hex(input))
+    let parse = bytes_from_hex
+    let _indirect = propagate callback(propagate parse(input))
     return void
