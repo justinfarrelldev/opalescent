@@ -93,6 +93,15 @@ int main(void) {
     OpalSystemWaitRegistration *discarded = system_wait_set_register(set, source).value;
     opal_rc_dec(discarded);
     assert(!set->entries[33].authority && set->entries[33].active);
+    size_t old_capacity = set->capacity;
+    while (set->capacity == old_capacity) {
+        OpalSystemWaitRegistration *next = system_wait_set_register(set, source).value;
+        assert(next);
+        opal_rc_dec(next);
+    }
+    assert(!system_wait_set_remove(set, ordinary).error);
+    assert(!system_wait_set_remove(set, ordinary).error);
+    assert(!set->entries[32].active && set->entries[33].active);
     assert(ordinary && !system_owned_wait_registration_remove(handles[1]).error);
     assert(!system_owned_wait_registration_remove(handles[1]).error);
     assert(!system_owned_wait_registration_retarget(handles[3], source).error);
