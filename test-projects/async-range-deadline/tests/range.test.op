@@ -1,0 +1,31 @@
+import timeout from standard.async
+import string_extract_range as extract, string_delete_range, string_insert_at, string_replace_range from standard
+
+let compute = async f(): string errors StringRangeErrors, AllocationFailureError =>
+    let text = '0123456789012345678901234567890東京'
+    return propagate extract('{text}{text}', 30, 64)
+
+scenario cancellable ranges:
+    it should keep the temporary alive while scanning and retire partial copies:
+        async f(): void errors StringRangeErrors, AllocationFailureError =>
+            let injected = false
+            guard await timeout(compute(), 5) into middle else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect middle to be '0東京0123456789012345678901234567890'
+            let added = propagate string_insert_at('ab', 1, middle)
+            expect added to be 'a{middle}b'
+            let removed = propagate string_delete_range(added, 1, 35)
+            expect removed to be 'ab'
+            let changed = propagate string_replace_range('a🙂b', 1, 2, middle)
+            expect changed to be added
+            let empty = propagate extract('東京', 2, 2)
+            expect empty to be ''
+            let outside = loop =>
+                guard extract('x', 1, 2) into value else err =>
+                    break result: '{err}'
+                break result: value
+            expect outside to be 'StringRangeOutOfBoundsError'
+            return void

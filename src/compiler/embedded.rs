@@ -33,6 +33,7 @@ fn write(source_file: &Path, dir: &Path) -> std::io::Result<()> {
         header!("opal_async_map.h"),
         header!("opal_module_pin.h"),
         header!("opal_unicode_letters.h"),
+        header!("opal_string_ranges.h"),
         header!("opal_rc.h"),
         header!("opal_runtime.h"),
         header!("opal_fs_errors.h"),

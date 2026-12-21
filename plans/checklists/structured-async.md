@@ -254,7 +254,7 @@
 - [x] Resolve array scalar callbacks by local binding identity through alias collisions (ff155a91, b468cfe7).
 - [x] Reject incomplete body checks and detached stale effect summaries even when exported names, spans and types still match.
 - [x] Freeze export proof at check completion and resolve provisional native aliases only against the finished dependency (ebf127dc, de866ee5).
-- [ ] Bound direct Unicode range scans and edits on the scheduler; retire partial copies and temporary operands before stop delivery.
+- [x] Bound direct Unicode range scans and edits on the scheduler; retire partial copies and temporary operands before stop delivery.
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

@@ -1227,6 +1227,8 @@ FsStringResult string_take_suffix(const char* value, int64_t count) {
     return r;
 }
 
+#include "opal_string_ranges.h"
+
 static const char* opal_string_scalar_boundary(const char* value, int64_t scalar_index) {
     if (scalar_index == 0) {
         return value;

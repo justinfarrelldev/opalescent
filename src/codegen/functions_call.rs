@@ -180,6 +180,11 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
+    let range_scan = if super::suspension::can_unwind(current_function(codegen_context)?) {
+        super::suspension::scans::Range::resolve(env, function, callee)
+    } else {
+        None
+    };
     let scalar_scan = matches!(*callee.direct_callee(), Expr::Identifier { ref name, .. } if super::suspension::scans::standard_count(env, function, name));
     let call_temp_scope_depth = env.current_scope_depth();
     env.enter_operand_scope();
@@ -418,6 +423,9 @@ pub fn codegen_call_expression<'context>(
             }
         }
 
+        if let Some(range) = range_scan {
+            return range.emit(codegen_context, &lowered_args);
+        }
         if codegen_context.native_function_outcome(function).is_none()
             && uses_aggregate_result_dispatch(function)
         {
@@ -567,6 +575,7 @@ pub fn codegen_call_expression<'context>(
             cleanup_result?;
             if codegen_context.native_function_outcome(function).is_none()
                 && (scalar_scan
+                    || range_scan.is_some()
                     || matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name)))
             {
                 super::suspension::after_helper(codegen_context, env)?;

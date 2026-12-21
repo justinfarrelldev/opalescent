@@ -18,6 +18,86 @@ pub(in crate::codegen) fn standard_count(
         && !env.source_borrow_modes.contains_key(binding)
 }
 
+/// Range operations share a single chunked ABI for scheduler callers.
+#[derive(Clone, Copy)]
+pub(in crate::codegen) enum Range {
+    /// Copy the selected span.
+    Extract,
+    /// Replace an empty span.
+    Insert,
+    /// Replace with an empty string.
+    Delete,
+    /// Replace a span with another string.
+    Replace,
+}
+
+impl Range {
+    /// Recognize actual runtime bindings, including local aliases.
+    pub(in crate::codegen) fn resolve(
+        env: &super::CodegenEnv<'_>,
+        function: inkwell::values::FunctionValue<'_>,
+        callee: &crate::ast::Expr,
+    ) -> Option<Self> {
+        let crate::ast::Expr::Identifier { ref name, .. } = *callee.direct_callee() else {
+            return None;
+        };
+        if function.count_basic_blocks() != 0 || env.source_borrow_modes.contains_key(name) {
+            return None;
+        }
+        match function.get_name().to_bytes() {
+            b"string_extract_range" => Some(Self::Extract),
+            b"string_insert_at" => Some(Self::Insert),
+            b"string_delete_range" => Some(Self::Delete),
+            b"string_replace_range" => Some(Self::Replace),
+            _ => None,
+        }
+    }
+
+    /// Normalize the interval once, after lowering operands in source order.
+    pub(in crate::codegen) fn emit<'ctx>(
+        self,
+        ctx: &CodegenContext<'ctx>,
+        args: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let raw = ctx
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        let word = ctx.context.i64_type();
+        let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
+        let out = ctx.builder.build_alloca(packet, "range.packet")?;
+        let poll = poll_callback(ctx);
+        let signature = ctx.context.void_type().fn_type(
+            &[
+                out.get_type().into(),
+                raw.into(),
+                word.into(),
+                word.into(),
+                raw.into(),
+                poll.get_type().into(),
+            ],
+            false,
+        );
+        let scan = declare(&ctx.module, "opal_std_string_range_chunked", signature);
+        let (text, first, last, replacement) = match (self, args) {
+            (Self::Extract, &[text, first, last]) => (text, first, last, raw.const_null().into()),
+            (Self::Insert, &[text, first, added]) => (text, first, first, added),
+            (Self::Delete, &[text, first, last]) => {
+                let empty = ctx.builder.build_global_string_ptr("", "range.empty")?;
+                (text, first, last, empty.as_pointer_value().into())
+            }
+            (Self::Replace, &[text, first, last, added]) => (text, first, last, added),
+            _ => return Err(CodegenError::new("invalid range operation arguments")),
+        };
+        ctx.builder.build_call(
+            scan,
+            &[out.into(), text, first, last, replacement, poll.into()],
+            "",
+        )?;
+        Ok(ctx.builder.build_load(out, "range.result")?)
+    }
+}
+
 /// Passing the poll explicitly keeps the standalone string runtime independent
 /// of the executor and lets virtual tests expire a particular scan chunk.
 fn poll_callback<'ctx>(ctx: &CodegenContext<'ctx>) -> PointerValue<'ctx> {

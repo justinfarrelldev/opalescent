@@ -1,0 +1,15 @@
+import string_extract_range as extract, string_insert_at, string_delete_range, string_replace_range from standard
+
+##
+  Description: Inject stop at every scan and copy chunk in a sequence of edits.
+##
+entry main = async f(): void errors StringMutationErrors =>
+    let text = '0123456789012345678901234567890東京'
+    let middle = propagate extract('{text}{text}', 30, 63)
+    let added = propagate string_insert_at('ab', 1, '{middle}')
+    let removed = propagate string_delete_range(added, 1, 34)
+    let changed = propagate string_replace_range(removed, 1, 1, '{middle}')
+    if changed is added:
+        return void
+    let _bad = propagate extract('', 0, 1)
+    return void
