@@ -463,16 +463,27 @@ char *opal_async_finish_error(char *primary) {
     OpalAsyncTask *task = opal_current_task;
     if (!task || task->first_child) abort();
     OpalAsyncSuppressed *notes = task->suppressed;
-    if (!primary || !notes) return primary;
-    OpalErrorMeta *meta = NULL;
-    char *owned = opal_error_clone_identity(primary, &meta);
-    if (!owned) abort();
-    opal_string_release(primary);
+    if (!primary) return NULL;
+    if (!notes) {
+        opal_error_commit_cleanup(primary);
+        return primary;
+    }
+    /* A pending accumulator already owns a private identity. Cloning it
+     * would lose its unpublished siblings. Attach the joined children first
+     * so that they also take precedence at the suppression limit. */
+    OpalErrorMeta *meta = opal_error_find_meta(primary);
+    char *owned = primary;
+    if (!meta || !meta->pending) {
+        owned = opal_error_clone_identity(primary, &meta);
+        if (!owned) abort();
+        opal_string_release(primary);
+    }
     for (size_t i = 0; i < notes->count; ++i)
         opal_error_suppress_owned(owned, notes->names[i]);
     notes->count = 0; /* Each share was transferred or dropped at the bound. */
     if (notes->omitted) meta->truncation.suppressed_count = 1;
     opal_async_drop_notes(task);
+    opal_error_commit_cleanup(owned);
     return owned;
 }
 #endif

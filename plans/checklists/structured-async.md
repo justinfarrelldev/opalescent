@@ -281,6 +281,9 @@
 - [x] Deliver stops after infallible void closes and retain terminal cleanup siblings until arbitration (9ab62827).
 - [x] Preserve supervised cleanup failures across explicit cancellation (e41580f1).
 - [x] Verify declared cleanup failure delivery when explicit cancellation interrupts the body before cleanup begins.
+- [x] Attach unread child errors before terminal cleanup siblings on explicit cancellation (57b9adfd).
+- [ ] Check scheduler-safe native operations independently for deadline admission across callbacks, imports and reload (2c9f91fe).
+- [ ] Bound search, repetition, byte scans and hexadecimal decoding on scheduled paths (2c9f91fe).
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).
 - [x] Share Win64 aggregate call dispatch with frame clock constructors and terminal constraints (2a22020a).

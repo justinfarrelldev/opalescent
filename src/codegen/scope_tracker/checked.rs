@@ -138,7 +138,11 @@ impl<'ctx> CodegenEnv<'ctx> {
         if depth == 0 {
             if pending {
                 suspension::poll_drained(cg, self, Some(error), None)?;
-                suspension::completed::commit_cleanup(cg, error)?;
+                // Only the async frame publishes joined child failures. It
+                // commits pending siblings after those children, not here.
+                if !suspension::needs_frame(function) {
+                    suspension::completed::commit_cleanup(cg, error)?;
+                }
             }
             functions_call::emit_function_default_return(cg, function, Some(error))?;
         } else {

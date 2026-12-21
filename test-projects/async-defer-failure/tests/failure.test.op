@@ -49,6 +49,21 @@ let interrupted = async f(): void errors InvalidDurationError, ParseError =>
     propagate await job
     return void
 
+let crowded = async f(): void errors InvalidDurationError, ParseError =>
+    defer propagate await close('omitted')
+    defer propagate await close('g')
+    defer propagate await close('f')
+    defer propagate await close('e')
+    defer propagate await close('d')
+    defer propagate await close('c')
+    defer propagate await close('b')
+    defer propagate await close('a')
+    defer propagate await close('primary')
+    let job = start independent child('unread')
+    propagate await sleep_ms(60000)
+    propagate await job
+    return void
+
 let delayed = async f(): void errors InvalidDurationError, ParseError =>
     defer propagate await close('a')
     defer propagate await close('b')
@@ -127,6 +142,36 @@ let leaving_block = async f(): void errors InvalidDurationError, ParseError =>
     return void
 
 scenario checked cleanup:
+    it should keep the joined child when terminal siblings fill the suppression bound:
+        async f(): void errors InvalidDurationError, IndexOutOfBoundsError =>
+            let active = start independent crowded()
+            propagate await sleep_ms(5)
+            guard await cancel_operation(active) else err =>
+                expect '{err}' to be 'invalid digit \'p\' in input'
+                expect error_suppressed_length(err) to be 8
+                let first = propagate error_suppressed_at(err, 0)
+                let last = propagate error_suppressed_at(err, 7)
+                expect '{first}' to be 'invalid digit \'u\' in input'
+                expect '{last}' to be 'invalid digit \'g\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should report unread children before later cleanup failures on explicit cancellation:
+        async f(): void errors InvalidDurationError, IndexOutOfBoundsError =>
+            let active = start independent interrupted()
+            propagate await sleep_ms(5)
+            guard await cancel_operation(active) else err =>
+                expect '{err}' to be 'invalid digit \'f\' in input'
+                expect error_suppressed_length(err) to be 2
+                let child_note = propagate error_suppressed_at(err, 0)
+                let last = propagate error_suppressed_at(err, 1)
+                expect '{child_note}' to be 'invalid digit \'c\' in input'
+                expect '{last}' to be 'invalid digit \'l\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should preserve the first declared failure during an explicitly stopped inner drain:
         async f(): void errors InvalidDurationError, IndexOutOfBoundsError =>
             let active = start independent leaving_block()
