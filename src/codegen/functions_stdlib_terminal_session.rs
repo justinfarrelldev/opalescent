@@ -84,7 +84,7 @@ pub(super) fn declare_terminal_session_function<'context>(
     name: &str,
 ) -> Option<FunctionValue<'context>> {
     let ctx = codegen_context.context;
-    let module = &codegen_context.module;
+    let module = super::abi::Runtime(codegen_context);
     let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
     let i64_type = ctx.i64_type();
     let pointer_error_result_type = ctx.struct_type(&[i8_ptr.into(), i8_ptr.into()], false);

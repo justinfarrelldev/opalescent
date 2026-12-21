@@ -18,6 +18,23 @@ pub(super) fn prepare_module(
     // uses those functions only internally, across its own object files.
     if target.is_windows() {
         for function in module.get_functions() {
+            // Removing dllexport does not stop a public definition from
+            // satisfying the CRT's own link-time initialization references.
+            let name = function.get_name().to_string_lossy();
+            if function.count_basic_blocks() != 0
+                && matches!(
+                    name.as_ref(),
+                    "DllMain"
+                        | "DllEntryPoint"
+                        | "DllMainCRTStartup"
+                        | "_DllMainCRTStartup"
+                        | "_CRT_INIT"
+                )
+            {
+                return Err(CompileError::Codegen(CodegenError::new(format!(
+                    "`{name}` is reserved for DLL startup in a checked Windows generation"
+                ))));
+            }
             function
                 .as_global_value()
                 .set_dll_storage_class(inkwell::DLLStorageClass::Default);
@@ -76,8 +93,9 @@ fn compile_for(
     directory: &Path,
     target: &TargetTriple,
 ) -> Result<PathBuf, CompileError> {
+    let project = std::path::absolute(project).map_err(CompileError::Io)?;
     compile_project_with_linker(
-        project,
+        &project,
         directory,
         target,
         Image::CheckedReload,

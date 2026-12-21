@@ -73,7 +73,7 @@ pub(super) fn declare_string_stdlib_function<'context>(
     name: &str,
 ) -> Option<FunctionValue<'context>> {
     let ctx = codegen_context.context;
-    let module = &codegen_context.module;
+    let module = super::abi::Runtime(codegen_context);
     let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
     let i8_type = ctx.i8_type();
     let i64_type = ctx.i64_type();

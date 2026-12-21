@@ -8,6 +8,8 @@ use inkwell::AddressSpace;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::values::FunctionValue;
 
+#[path = "functions_stdlib_abi.rs"]
+mod abi;
 #[path = "functions_stdlib_error_inspectors.rs"]
 #[doc = "Task 16 error inspector declaration helpers extracted to satisfy line-count limits."]
 mod error_inspectors;
@@ -76,7 +78,7 @@ pub fn declare_stdlib_function<'context>(
     }
 
     let ctx = codegen_context.context;
-    let module = &codegen_context.module;
+    let module = abi::Runtime(codegen_context);
     let i8_ptr = ctx.i8_type().ptr_type(AddressSpace::default());
     let void_type = ctx.void_type();
     let i8_type = ctx.i8_type();
@@ -836,7 +838,7 @@ pub(super) fn declare_fs_result_function<'context>(
     params: &[inkwell::types::BasicMetadataTypeEnum<'context>],
 ) -> FunctionValue<'context> {
     let module = &codegen_context.module;
-    let requires_sret = codegen_context.target.is_windows_msvc() || result_type.count_fields() >= 3;
+    let requires_sret = codegen_context.target.is_windows() || result_type.count_fields() >= 3;
 
     if requires_sret {
         let mut sret_params = alloc::vec::Vec::with_capacity(params.len().saturating_add(1_usize));

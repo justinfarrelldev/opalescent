@@ -1,8 +1,36 @@
 //! Cross-link a checked image when a MinGW toolchain is installed.
 use super::*;
 use crate::build_system::parse_target_triple;
-#[cfg(target_os = "linux")]
 use std::fs;
+
+#[test]
+fn checked_reload_windows_reserves_dll_initialization_in_every_module() {
+    for triple in ["x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc"] {
+        let target = parse_target_triple(triple).expect("target");
+        for name in ["DllMain", "DllEntryPoint", "DllMainCRTStartup"] {
+            let directory = tempfile::tempdir().expect("staging");
+            let src = directory.path().join("src");
+            fs::create_dir_all(&src).expect("source directory");
+            let provider = format!(
+                "##\n  Description: Ordinary helper used by the checked entry.\n##\npublic lookup = f(): int64 => 42\n\n##\n  Description: An unused declaration must not replace a startup hook.\n##\npublic {name} = f(): int32 => 0\n"
+            );
+            fs::write(src.join("lookup.op"), provider).expect("provider");
+            fs::write(src.join("main.op"), "import lookup from ./lookup\n##\n  Description: Only call the ordinary lookup in this generation.\n##\nentry main = async f(): void =>\n    let _n = lookup()\n    return void\n").expect("entry");
+            let result = compile_project_with_linker(
+                directory.path(),
+                &directory.path().join("build"),
+                &target,
+                Image::CheckedReload,
+                |_, path| Ok(path.to_path_buf()),
+            );
+            let diagnostic = result.expect_err("reserved CRT entry").to_string();
+            assert!(
+                diagnostic.contains(name) && diagnostic.contains("DLL startup"),
+                "{diagnostic}"
+            );
+        }
+    }
+}
 
 #[test]
 fn checked_reload_link_policy_is_platform_specific() {
@@ -71,6 +99,12 @@ fn checked_reload_mingw_image_exports_only_the_validated_wrapper() {
         assert!(!replacement.join("program.dll").exists());
         fs::write(&provider, original.replace("return 42", "return 43")).expect("replacement");
         compile_for(directory.path(), &replacement, &target).expect("rechecked replacement");
+        compile_for(
+            Path::new("test-projects/async-fallible"),
+            &directory.path().join("fallible"),
+            &target,
+        )
+        .expect("fallible async image");
         exercise_dll(&image);
     }
     let mut inspect = Command::new("x86_64-w64-mingw32-objdump");
@@ -82,16 +116,25 @@ fn checked_reload_mingw_image_exports_only_the_validated_wrapper() {
     )
     .expect("export table");
     let table = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        table
+    let names = table
+        .split_once("[Ordinal/Name Pointer] Table")
+        .expect("PE exports")
+        .1;
+    let exports: Vec<_> = names
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| line.is_empty())
+        .take_while(|line| line.starts_with('['))
+        .map(|line| line.split_once(']').expect("ordinal").1.trim())
+        .collect();
+    assert_eq!(exports, ["opal_std_reload_main"]);
+    for heading in ["Export Address Table", "[Name Pointer/Ordinal] Table"] {
+        let count = table
             .lines()
-            .any(|line| line.trim_end().ends_with(" opal_std_reload_main"))
-    );
-    assert!(
-        !table
-            .lines()
-            .any(|line| line.trim_end().ends_with(" lookup"))
-    );
+            .find_map(|line| line.trim().strip_prefix(heading))
+            .expect("export count");
+        assert_eq!(usize::from_str_radix(count.trim(), 16), Ok(1));
+    }
 }
 
 /// The optional Wine smoke test uses a disposable prefix supplied by the caller.

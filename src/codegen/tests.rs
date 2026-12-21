@@ -4956,25 +4956,34 @@ fn test_linux_target_uses_direct_fs_small_results_and_sret_for_array_results() {
 fn test_windows_helper_aggregate_results_use_sret() {
     use crate::build_system::targets::parse_target_triple;
     let context = Context::create();
-    let target = parse_target_triple("x86_64-pc-windows-msvc").expect("Windows MSVC target");
-    let ctx = CodegenContext::for_triple(&context, "helper_abi", &target).expect("Windows context");
-    for name in [
-        "bytes_from_hex",
-        "bytes_slice",
-        "bytes_at",
-        "file_size_sync",
-        "string_split",
-        "string_repeat",
-    ] {
-        let function = declare_stdlib_function(&ctx, name).expect("runtime declaration");
-        let kind = inkwell::attributes::Attribute::get_named_enum_kind_id("sret");
-        assert!(
-            function.get_type().get_return_type().is_none()
-                && function
-                    .get_enum_attribute(inkwell::attributes::AttributeLoc::Param(0), kind)
-                    .is_some(),
-            "{name} requires a hidden result pointer on MSVC"
-        );
+    for triple in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"] {
+        let target = parse_target_triple(triple).expect("Windows target");
+        let ctx =
+            CodegenContext::for_triple(&context, "helper_abi", &target).expect("Windows context");
+        for name in [
+            "string_to_int64",
+            "string_to_float32",
+            "local_civil_seconds",
+            "take_input",
+            "string_extract_range",
+            "string_to_uint8",
+            "bytes_from_hex",
+            "bytes_slice",
+            "bytes_at",
+            "file_size_sync",
+            "string_split",
+            "string_repeat",
+        ] {
+            let function = declare_stdlib_function(&ctx, name).expect("runtime declaration");
+            let kind = inkwell::attributes::Attribute::get_named_enum_kind_id("sret");
+            assert!(
+                function.get_type().get_return_type().is_none()
+                    && function
+                        .get_enum_attribute(inkwell::attributes::AttributeLoc::Param(0), kind)
+                        .is_some(),
+                "{name} requires a hidden result pointer on {triple}"
+            );
+        }
     }
 }
 

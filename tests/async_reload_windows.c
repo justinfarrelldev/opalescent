@@ -17,5 +17,10 @@ int main(void) {
     if (!replacement || !FreeLibrary(image)) return 6;
     if (replacement(1, args) || replacement(1, args)) return 7;
     if (!FreeLibrary(next) || GetModuleHandleW(L"program.dll")) return 8;
+    HMODULE fallible = LoadLibraryW(L"..\\fallible\\program.dll");
+    if (!fallible) return 9;
+    Entry parse = (Entry)GetProcAddress(fallible, "opal_std_reload_main");
+    if (!parse || parse(1, args) || parse(1, args)) return 10;
+    if (!FreeLibrary(fallible) || GetModuleHandleW(L"program.dll")) return 11;
     return 0;
 }
