@@ -512,16 +512,13 @@ impl<'context> CodegenEnv<'context> {
             self.retire_unobserved(codegen_context, &transferred_slots, |ty| {
                 outcome(ty).is_some() && !is_started(ty)
             })?;
-            let joined = self.has_started_bindings();
-            if joined {
+            if self.has_started_bindings() {
                 super::suspension::start::drain(codegen_context)?;
             }
-            let drained = self.retire_unobserved(codegen_context, &transferred_slots, |ty| {
+            self.retire_unobserved(codegen_context, &transferred_slots, |ty| {
                 settlement(ty).is_some()
             })?;
-            if joined || drained {
-                super::suspension::start::commit_notes(codegen_context, primary_cleanup_error)?;
-            }
+            super::suspension::start::commit_notes(codegen_context, primary_cleanup_error)?;
         }
         while self.scope_stack.len() > target_depth {
             let active_transfers: Vec<_> = transferred_slots

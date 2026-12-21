@@ -259,6 +259,11 @@ pub(in crate::codegen) fn commit_notes<'ctx>(
 ) -> Result<(), CodegenError> {
     let b = &cg.builder;
     if let Some(slot) = primary {
+        // An inner exit can have pending siblings even without children.
+        // Only an async frame owns the admission list and its reports.
+        if !super::needs_frame(expressions::current_function(cg)?) {
+            return Ok(());
+        }
         let error = b.build_load(slot, "body.error")?.into_pointer_value();
         let owned = super::supervision::attach_joined(cg, error)?;
         b.build_store(slot, owned)?;

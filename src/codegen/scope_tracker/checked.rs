@@ -147,7 +147,11 @@ impl<'ctx> CodegenEnv<'ctx> {
             functions_call::emit_function_default_return(cg, function, Some(error))?;
         } else {
             suspension::poll_scope_exit(cg, self, Some(error))?;
-            suspension::completed::commit_cleanup(cg, error)?;
+            // The outer terminal drain must join children before attaching
+            // these siblings. Synchronous frames have no child list.
+            if !suspension::needs_frame(function) {
+                suspension::completed::commit_cleanup(cg, error)?;
+            }
             functions_call::emit_cleanup_aware_error_return(cg, self, function, Some(error), &[])?;
         }
         cg.builder.position_at_end(success);

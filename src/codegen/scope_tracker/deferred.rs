@@ -375,7 +375,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         cg: &CodegenContext<'ctx>,
         transfers: &[(&String, inkwell::values::PointerValue<'ctx>)],
         selected: impl Fn(&CoreType) -> bool,
-    ) -> Result<bool, CodegenError> {
+    ) -> Result<(), CodegenError> {
         use inkwell::values::AsValueRef;
         let mut owners = self
             .variables
@@ -390,9 +390,8 @@ impl<'ctx> CodegenEnv<'ctx> {
             .map(|binding| (binding.alloca.as_value_ref(), binding.clone()))
             .collect::<super::BTreeMap<_, _>>();
         if owners.is_empty() {
-            return Ok(false);
+            return Ok(());
         }
-        let mut retired = false;
         for frame in self.scope_stack.iter_mut().rev() {
             for slot in frame.bindings.iter().rev().filter_map(|entry| entry.1) {
                 if frame.cleanup_inputs.contains(&slot) || frame.retired_early.contains(&slot) {
@@ -401,11 +400,10 @@ impl<'ctx> CodegenEnv<'ctx> {
                 if let Some(binding) = owners.remove(&slot.as_value_ref()) {
                     crate::codegen::binding_store::retire_binding(cg, &binding)?;
                     frame.retired_early.push(slot);
-                    retired = true;
                 }
             }
         }
-        Ok(retired)
+        Ok(())
     }
 
     /// Actions and using owners share lexical order. Keep the unexecuted

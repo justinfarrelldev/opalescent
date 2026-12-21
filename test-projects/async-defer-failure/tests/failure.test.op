@@ -49,6 +49,23 @@ let interrupted = async f(): void errors InvalidDurationError, ParseError =>
     propagate await job
     return void
 
+let nested_crowded = async f(): void errors InvalidDurationError, ParseError =>
+    defer propagate await close('outer')
+    let job = start independent child('unread')
+    propagate await sleep_ms(5)
+    if true:
+        defer propagate await close('omitted')
+        defer propagate await close('g')
+        defer propagate await close('f')
+        defer propagate await close('e')
+        defer propagate await close('d')
+        defer propagate await close('c')
+        defer propagate await close('b')
+        defer propagate await close('a')
+        defer propagate await close('primary')
+    propagate await job
+    return void
+
 let crowded = async f(): void errors InvalidDurationError, ParseError =>
     defer propagate await close('omitted')
     defer propagate await close('g')
@@ -142,6 +159,19 @@ let leaving_block = async f(): void errors InvalidDurationError, ParseError =>
     return void
 
 scenario checked cleanup:
+    it should join unread children before committing inner block suppressions:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await nested_crowded() else err =>
+                expect '{err}' to be 'invalid digit \'p\' in input'
+                expect error_suppressed_length(err) to be 8
+                let first = propagate error_suppressed_at(err, 0)
+                let last = propagate error_suppressed_at(err, 7)
+                expect '{first}' to be 'invalid digit \'u\' in input'
+                expect '{last}' to be 'invalid digit \'g\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should keep the joined child when terminal siblings fill the suppression bound:
         async f(): void errors InvalidDurationError, IndexOutOfBoundsError =>
             let active = start independent crowded()
