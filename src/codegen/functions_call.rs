@@ -182,11 +182,8 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
-    let chunked_scan = if super::suspension::can_unwind(current_function(codegen_context)?) {
-        super::suspension::scans::Scan::resolve(env, function, callee)
-    } else {
-        None
-    };
+    let chunked_scan =
+        super::suspension::scans::Scan::scheduled(codegen_context, env, function, callee)?;
     let scalar_scan = matches!(*callee.direct_callee(), Expr::Identifier { ref name, .. } if super::suspension::scans::standard_count(env, function, name));
     let call_temp_scope_depth = env.current_scope_depth();
     env.enter_operand_scope();

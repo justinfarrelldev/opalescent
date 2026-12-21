@@ -16,4 +16,7 @@ entry main = async f(): void errors StringSearchErrors =>
     let _ascii = string_is_ascii(digits)
     let _numeric = string_is_ascii_digits(digits)
     let _equal = string_equals_ignoring_ascii_case(digits, digits)
+    let words = ['1', digits]
+    let _mapped = words.map(string_is_ascii)
+    let _filtered = words.filter(string_is_ascii_digits)
     return void

@@ -23,6 +23,11 @@ let search = async f(): int64 errors StringSearchErrors =>
     expect ascii('é') to be false
     expect digits('') to be false
     expect equal('ÉA', 'Éa') to be true
+    let words = ['1', '01234567890123456789012345678901234567890123456789012345678901234', '2猫']
+    let flags = words.map(string_is_ascii)
+    let numeric = words.filter(string_is_ascii_digits)
+    expect flags to be [true, true, false]
+    expect numeric.length to be 2
     return result
 
 scenario bounded search:

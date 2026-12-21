@@ -86,16 +86,21 @@ impl Scan {
         parameters == expected && *return_types == [Text] && !error_types.is_empty()
     }
 
-    /// Recognize actual runtime bindings, including local aliases.
-    pub(in crate::codegen) fn resolve(
+    /// Ordinary and array callback calls must apply the same identity and
+    /// scheduling checks. A synchronous-only call retains its original ABI.
+    pub(in crate::codegen) fn scheduled(
+        ctx: &CodegenContext<'_>,
         env: &super::CodegenEnv<'_>,
         function: inkwell::values::FunctionValue<'_>,
         callee: &crate::ast::Expr,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, CodegenError> {
         let crate::ast::Expr::Identifier { ref name, .. } = *callee.direct_callee() else {
-            return None;
+            return Ok(None);
         };
-        Self::binding(env, function, name)
+        if !can_unwind(current_function(ctx)?) {
+            return Ok(None);
+        }
+        Ok(Self::binding(env, function, name))
     }
 
     /// The same identity check applies when taking a callback address.

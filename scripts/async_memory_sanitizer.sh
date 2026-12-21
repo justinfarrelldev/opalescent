@@ -64,7 +64,7 @@ for project in "$@"; do
         decode-deadline) export OPAL_TEST_CHECKPOINT=1; edges=20 ;;
         byte-scans) export OPAL_TEST_CHECKPOINT=1; edges=22 ;;
         repeat-deadline) export OPAL_TEST_CHECKPOINT=1; edges=12 ;;
-        search-deadline) export OPAL_TEST_CHECKPOINT=1; edges=36 ;;
+        search-deadline) export OPAL_TEST_CHECKPOINT=1; edges=48 ;;
         uri-deadline) export OPAL_TEST_CHECKPOINT=1; edges=6 ;;
         range-deadline) export OPAL_TEST_CHECKPOINT=1; edges=23 ;;
         cold-argument) export OPAL_TEST_ENTRY=1; edges=2 ;;

@@ -62,7 +62,7 @@ static void check_search(const char *text, const char *needle) {
 }
 
 int main(void) {
-    const char *patterns[] = {"", "a", "A", "ana", "bananana", "🙂🙂", "é🙂🙂é", "é", "aaa",
+    const char *patterns[] = {"", "\x80", "A\x80", "a", "A", "ana", "bananana", "🙂🙂", "é🙂🙂é", "é", "aaa",
                               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
     for (size_t i = 0; i < sizeof patterns / sizeof *patterns; ++i) {
         for (size_t j = 0; j < sizeof patterns / sizeof *patterns; ++j)

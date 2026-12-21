@@ -1,7 +1,7 @@
 /* Scheduled text queries borrow both inputs. A stop leaves only scalar
  * placeholders; generated code retires operands before delivering it. */
 typedef int32_t (*OpalSearchPoll)(void);
-typedef enum { OPAL_FIRST_MATCH, OPAL_LAST_MATCH, OPAL_DISJOINT_COUNT } OpalSearchMode;
+typedef enum { OPAL_FIRST_MATCH, OPAL_LAST_MATCH, OPAL_CONTAINS, OPAL_DISJOINT_COUNT } OpalSearchMode;
 
 /* Charge the first comparison at every candidate, including unsuccessful
  * ones, and every further byte examined inside a partial match. Do not use
@@ -22,7 +22,10 @@ static int64_t opal_search_text(const char *text, const char *needle, OpalSearch
     int64_t result = fallback, scalar = 0;
     while (*text) {
         if (opal_search_stopped(poll, &budget)) goto interrupted;
-        if (!opal_utf8_is_scalar_start((unsigned char)*text)) {
+        /* Index helpers report scalar positions. Literal contains/count
+         * match raw bytes like strstr, including unvalidated argv data. */
+        if ((mode == OPAL_FIRST_MATCH || mode == OPAL_LAST_MATCH) &&
+            !opal_utf8_is_scalar_start((unsigned char)*text)) {
             ++text;
             continue;
         }
@@ -33,7 +36,7 @@ static int64_t opal_search_text(const char *text, const char *needle, OpalSearch
             ++matched;
         }
         if (!needle[matched]) {
-            if (mode == OPAL_FIRST_MATCH) return scalar;
+            if (mode == OPAL_FIRST_MATCH || mode == OPAL_CONTAINS) return scalar;
             if (mode == OPAL_DISJOINT_COUNT) {
                 ++result;
                 text += matched;
@@ -77,7 +80,7 @@ void opal_std_string_find_last_index_of_text_chunked(ParseResultI64 *out, const 
 }
 
 _Bool opal_std_string_contains_chunked(const char *text, const char *needle, OpalSearchPoll poll) {
-    return opal_search_text(text, needle, OPAL_FIRST_MATCH, -1, poll, NULL) >= 0;
+    return opal_search_text(text, needle, OPAL_CONTAINS, -1, poll, NULL) >= 0;
 }
 
 int64_t opal_std_string_count_chunked(const char *text, const char *needle, OpalSearchPoll poll) {

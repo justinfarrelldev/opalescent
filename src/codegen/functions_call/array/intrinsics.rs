@@ -98,12 +98,15 @@ fn invoke_callback<'ctx>(
     if ctx.native_function_outcome(function).is_some() {
         return super::super::native::lower_native_call(ctx, env, function, args, &[]);
     }
-    let result = match (callback.direct_callee(), args) {
+    let scan = suspension::scans::Scan::scheduled(ctx, env, function, callback)?;
+    let result = match (callback.direct_callee(), args, scan) {
+        (_, _, Some(operation)) => operation.emit(ctx, args)?,
         (
             &Expr::Identifier {
                 name: ref binding, ..
             },
             &[BasicMetadataValueEnum::PointerValue(text)],
+            None,
         ) if suspension::scans::standard_count(env, function, binding) => {
             suspension::scans::string_length(ctx, text.into())?
         }

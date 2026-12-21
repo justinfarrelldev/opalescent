@@ -289,7 +289,7 @@
 - [x] Reject nested resource-bearing promises and recheck concrete start admission (6ba145ad).
 - [ ] Deliver late-close errors on explicit cancellation and probe immediate post-acquisition stop (6ba145ad).
 - [ ] Join unread children before committing inner cleanup siblings (6ba145ad).
-- [ ] Bound scheduled array predicate callbacks and preserve raw byte substring semantics (90442797).
+- [x] Bound scheduled array predicate callbacks and preserve raw byte substring semantics (90442797).
 - [ ] Report leaking native-test children and registrations with owner and creation site.
 - [ ] Preserve callable effects through zipped product fields and iteration (df3101b2).
 - [ ] Bound string array comparisons, replace-all, blank scans, joins and byte encoding (df3101b2).
