@@ -89,6 +89,26 @@ fn generic_borrow_cannot_recreate_an_owned_cleanup_slot() {
 }
 
 #[test]
+fn declared_expression_cannot_return_borrowed_close_authority() {
+    let source = include_str!("../../../../test-projects/async-manual-close/src/main.op")
+        .replace("let check_timer =", "##\n  Description: Forward a borrowed source.\n##\npublic relay = f(ref value: CancellationSource): CancellationSource => value\nlet check_timer =")
+        .replace("        propagate err", "        let backup = relay(ref source)\n        defer release(backup)\n        propagate err");
+    for program in [
+        source.clone(),
+        source.replace(
+            "let source = propagate cancellation_source_new()\n    defer release(source)",
+            "using source = propagate cancellation_source_new()",
+        ),
+    ] {
+        for body in ["value", "(value) # trailing comment"] {
+            let error = check(&program.replace("=> value\n", &format!("=> {body}\n")))
+                .expect_err("returned borrow");
+            assert!(error.contains("escape through return"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn manual_close_resolves_after_initializer_bindings() {
     let source = include_str!("../../../../test-projects/async-using-registration/src/main.op")
         .replace("import yield_now", "import system_owned_wait_registration_drop as release, yield_now")

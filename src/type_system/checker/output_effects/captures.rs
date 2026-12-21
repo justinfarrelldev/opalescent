@@ -105,11 +105,11 @@ struct Bindings {
 /// finite program identities. Ordinary invocation traversal is path independent.
 #[derive(Default)]
 struct Origins {
-    /// Projection path nodes (parent, site). Repeated sites point back to the
-    /// original node instead of extending a recursive path indefinitely.
+    /// Projection ancestors (parent, body). All recursive edges to an active
+    /// body share its entry, regardless of the number of recursive sites.
     paths: Vec<(Option<usize>, usize)>,
-    /// Canonical node for each distinct path extension.
-    path_ids: BTreeMap<(Option<usize>, usize), usize>,
+    /// Acyclic applications retain both call site and selected callee.
+    path_ids: BTreeMap<(Option<usize>, usize, usize), usize>,
     /// Projected values keyed by invocation, including recursive results.
     equations: BTreeMap<(Bindings, Edge), Values>,
     /// Keep exact nested identities on acyclic paths. Summarize only a
@@ -129,20 +129,23 @@ struct Origins {
 impl Origins {
     /// Distinguish calls through the same forwarding helper without widening
     /// unrelated nested applications of its internal factory call.
-    fn projection_path(&mut self, parent: Option<usize>, site: usize) -> usize {
+    fn projection_path(&mut self, parent: Option<usize>, site: usize, body: usize) -> usize {
         let mut cursor = parent;
         while let Some(id) = cursor {
-            let (previous, call) = self.paths[id];
-            if call == site {
+            let (previous, active) = self.paths[id];
+            if active == body {
                 return id;
             }
             cursor = previous;
         }
-        *self.path_ids.entry((parent, site)).or_insert_with(|| {
-            let id = self.paths.len();
-            self.paths.push((parent, site));
-            id
-        })
+        *self
+            .path_ids
+            .entry((parent, site, body))
+            .or_insert_with(|| {
+                let id = self.paths.len();
+                self.paths.push((parent, body));
+                id
+            })
     }
 
     /// A repeated factory path closes a recursive context path. Never grow
@@ -236,6 +239,7 @@ impl Origins {
         bindings: &Bindings,
         callee: &Edge,
         site: usize,
+        projection_parent: Option<usize>,
     ) -> Vec<(usize, Bindings)> {
         let mut calls = Vec::new();
         for target in self.demand(bindings, callee) {
@@ -268,7 +272,7 @@ impl Origins {
             calls.push((
                 body,
                 Bindings {
-                    site: Some(self.projection_path(None, site)),
+                    site: Some(self.projection_path(projection_parent, site, body)),
                     local,
                     slots: next,
                 },
@@ -282,9 +286,9 @@ impl Origins {
         let mut result = Values::new();
         match edge {
             Edge::ResultOf(factory, site, position) => {
-                let path = self.projection_path(bindings.site, *site);
-                for (body, mut invocation) in self.invoke(graph, bindings, factory, *site) {
-                    invocation.site = Some(path);
+                for (body, invocation) in
+                    self.invoke(graph, bindings, factory, *site, bindings.site)
+                {
                     for returned in graph.returned.get(&(body, *position)).into_iter().flatten() {
                         result.extend(self.demand(&invocation, returned));
                     }
@@ -313,7 +317,7 @@ impl Origins {
     /// Follow calls even when the mapper owner returns void. Never pool the
     /// possible targets of a formal across independent invocations.
     fn execute(&mut self, graph: &Graph, bindings: &Bindings, callee: &Edge, site: usize) {
-        for call in self.invoke(graph, bindings, callee, site) {
+        for call in self.invoke(graph, bindings, callee, site, None) {
             self.changed |= self.invocations.insert(call);
         }
     }
@@ -383,6 +387,10 @@ impl Origins {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "capture_tests.rs"]
+mod tests;
 
 impl Graph {
     /// Report each unowned provider once, at its original concrete argument.

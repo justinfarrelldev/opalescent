@@ -465,16 +465,24 @@ fn forwarding_helper_reuse_is_not_a_recursive_capture() {
         "{definitions}##\n  Description: Retaining factory.\n##\npublic bad = f(): f(): void =>\n    return prepare(passthrough, [identity], apply)\n##\n  Description: Clearing factory.\n##\npublic good = f(): f(): void =>\n    return prepare(empty, [identity], apply)\nentry main = f(): void =>\n    return void\n"
     );
     // Vary implicit vs explicit returns independently at all three boundaries.
-    for mask in 0_u8..8 {
+    for mask in 0_u8..16 {
         let module = if mask & 1 != 0 {
             provider.replace("=>\n    return prepare", "=> prepare")
         } else {
             provider.clone()
         };
+        let annotated = if mask & 8 != 0 {
+            module.replace(
+                "[identity], apply)\n",
+                "[identity], apply) # keep provenance\n",
+            )
+        } else {
+            module
+        };
         let mut checker = TypeChecker::new();
         checker.set_current_module_path(String::from("./provider"));
         checker
-            .type_check_program(&parse_pipeline(&module))
+            .type_check_program(&parse_pipeline(&annotated))
             .expect("factories alone are safe");
         let check_client = |action: &str| {
             let mut client = TypeChecker::new();

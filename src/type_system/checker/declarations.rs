@@ -713,11 +713,21 @@ impl TypeChecker {
         returns: &[CoreType],
     ) -> Result<(), TypeError> {
         self.type_check_stmt_with_return(body, Some(returns))?;
-        if let Stmt::Block { ref statements, .. } = *body {
-            if let [Stmt::Expression { ref expr, .. }] = statements[..] {
-                if returns.first().is_some_and(Self::carries_callable) {
-                    self.record_output_return(expr, 0, false);
-                }
+        let Stmt::Block { ref statements, .. } = *body else {
+            return Ok(());
+        };
+        let mut meaningful = statements
+            .iter()
+            .filter(|stmt| !matches!(**stmt, Stmt::Comment { .. }));
+        let (Some(&Stmt::Expression { ref expr, .. }), None) =
+            (meaningful.next(), meaningful.next())
+        else {
+            return Ok(());
+        };
+        if let Some(result) = returns.first().filter(|ty| **ty != CoreType::Unit) {
+            self.check_value_escape_in(expr, result, "escape through return")?;
+            if Self::carries_callable(result) {
+                self.record_output_return(expr, 0, false);
             }
         }
         Ok(())
