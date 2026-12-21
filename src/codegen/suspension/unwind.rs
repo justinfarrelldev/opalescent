@@ -86,12 +86,23 @@ pub(in crate::codegen) fn poll_scope_exit<'ctx>(
     failure: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
     let function = current_function(cg)?;
-    if super::needs_frame(function) {
-        emit_checkpoint(cg, env, None, "opal_async_loop_stop", failure)?;
-    } else if is_helper(function) {
-        emit_checkpoint(cg, env, None, "opal_async_helper_poll", failure)?;
+    if can_unwind(function) {
+        let poll = exit_poll(function, failure.is_some());
+        emit_checkpoint(cg, env, None, poll, failure)?;
     }
     Ok(())
+}
+
+/// Declared failures belong to an explicitly cancelling observer even
+/// when they occur on an inner scope exit, before the outer drain.
+fn exit_poll(function: inkwell::values::FunctionValue<'_>, failed: bool) -> &'static str {
+    if is_helper(function) {
+        "opal_async_helper_poll"
+    } else if failed {
+        "opal_async_cleanup_stop"
+    } else {
+        "opal_async_loop_stop"
+    }
 }
 
 /// The terminal drain has already retired every lexical owner. A stop
@@ -107,13 +118,7 @@ pub(in crate::codegen) fn poll_drained<'ctx>(
     if !can_unwind(function) {
         return Ok(());
     }
-    let poll = if is_helper(function) {
-        "opal_async_helper_poll"
-    } else if failure.is_some() {
-        "opal_async_cleanup_stop"
-    } else {
-        "opal_async_loop_stop"
-    };
+    let poll = exit_poll(function, failure.is_some());
     let resume = branch_on_stop(cg, None, poll, failure)?;
     if let Some((packet, types)) = staged {
         super::completed::drop_success(cg, packet, types, false)?;
@@ -193,7 +198,15 @@ pub(super) fn cancel<'ctx>(
         let release = declare(&cg.module, "opal_async_release", ty);
         builder.build_call(release, &[task.into()], "")?;
     }
-    cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
+    // A stopped body has no primary application error. Its own declared
+    // cleanups still have a checked failure channel on explicit cancellation.
+    // The same accumulator sends independent siblings to the cancellation
+    // report instead when an inherited stop or supervision won.
+    if super::needs_frame(current_function(cg)?) && env.has_checked_cleanup(0) {
+        env.checked_success(cg, 0, &[], None)?;
+    } else {
+        cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
+    }
     finish_stop(cg, env)
 }
 

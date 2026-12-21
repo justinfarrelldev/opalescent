@@ -113,7 +113,7 @@ impl<'ctx> CodegenEnv<'ctx> {
 
     /// A failing cleanup displaces every staged success share. A nested
     /// lexical exit instead propagates through the still-live outer scopes.
-    pub(super) fn checked_success(
+    pub(in crate::codegen) fn checked_success(
         &mut self,
         cg: &CodegenContext<'ctx>,
         depth: usize,

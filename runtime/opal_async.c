@@ -344,7 +344,7 @@ void opal_async_request_cancel(OpalAsyncTask *task) {
     opal_async_request_stop(task);
 }
 
-/* Only a real terminal cleanup failure may take this path. Keep the typed
+/* Only a real cleanup failure may take this path. Keep the typed
  * packet for supervision or cancel_operation while its owner is still live. */
 int32_t opal_async_cleanup_stop(void) {
     if (!opal_async_loop_stop()) return 0;

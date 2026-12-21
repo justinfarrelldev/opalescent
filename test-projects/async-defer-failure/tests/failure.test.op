@@ -102,7 +102,56 @@ let stop_supervised = async f(): void errors InvalidDurationError, ParseError =>
     await cancel_operation(active)
     return void
 
+let parked = async f(): void errors InvalidDurationError, ParseError =>
+    defer propagate await close('outer')
+    defer propagate await close('inner')
+    propagate await sleep_ms(60000)
+    return void
+
+let stop_parked = async f(supervised: boolean): void errors InvalidDurationError, ParseError =>
+    if supervised:
+        let active = start propagate parked()
+        propagate await sleep_ms(1)
+        await cancel_operation(active)
+        return void
+    let independent = start independent parked()
+    propagate await sleep_ms(1)
+    propagate await cancel_operation(independent)
+    return void
+
+let leaving_block = async f(): void errors InvalidDurationError, ParseError =>
+    defer propagate await close('outer')
+    if true:
+        defer propagate await delayed()
+    expect false to be true
+    return void
+
 scenario checked cleanup:
+    it should preserve the first declared failure during an explicitly stopped inner drain:
+        async f(): void errors InvalidDurationError, IndexOutOfBoundsError =>
+            let active = start independent leaving_block()
+            propagate await sleep_ms(1)
+            guard await cancel_operation(active) else err =>
+                expect '{err}' to be 'invalid digit \'i\' in input'
+                expect error_suppressed_length(err) to be 8
+                let last = propagate error_suppressed_at(err, 7)
+                expect '{last}' to be 'invalid digit \'o\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should preserve declared cleanup errors when cancelling a parked body:
+        async f(): void errors IndexOutOfBoundsError =>
+            for supervised in [true, false]:
+                guard await stop_parked(supervised) else err =>
+                    expect '{err}' to be 'invalid digit \'i\' in input'
+                    expect error_suppressed_length(err) to be 1
+                    let last = propagate error_suppressed_at(err, 0)
+                    expect '{last}' to be 'invalid digit \'o\' in input'
+                    continue
+                expect false to be true
+            return void
+
     it should propagate a supervised error committed during explicit cancellation:
         async f(): void errors IndexOutOfBoundsError =>
             guard await stop_supervised() else err =>
