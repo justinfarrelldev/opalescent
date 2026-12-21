@@ -53,13 +53,14 @@ impl Environment {
             Edge::ResultOf(..) => {}
             _ => return value,
         }
-        let identity = (value.clone(), self.slots.clone());
+        let captures = dependencies(graph, &value, &self.slots);
+        let identity = (value.clone(), captures.clone());
         if let Some(&index) = self.identities.get(&identity) {
             return Edge::Frozen(index);
         }
-        if let Some(index) = self.ancestor(&value) {
+        if let Some(index) = self.ancestor(&value, &captures) {
             let bindings = &mut self.definitions[index].1;
-            for (&key, edge) in &self.slots {
+            for (&key, edge) in &captures {
                 let joined =
                     Edge::alternatives(bindings.remove(&key).into_iter().chain([edge.clone()]));
                 bindings.insert(key, joined);
@@ -68,13 +69,13 @@ impl Environment {
         }
         let index = self.definitions.len();
         self.identities.insert(identity, index);
-        self.definitions.push((value, self.slots.clone()));
+        self.definitions.push((value, captures));
         Edge::Frozen(index)
     }
 
     /// A prior use at the same lexical site is not necessarily recursive.
-    fn ancestor(&self, value: &Edge) -> Option<usize> {
-        let mut pending: Vec<_> = self.slots.values().collect();
+    fn ancestor(&self, value: &Edge, captures: &Arguments) -> Option<usize> {
+        let mut pending: Vec<_> = captures.values().collect();
         let mut seen = BTreeSet::new();
         while let Some(edge) = pending.pop() {
             match *edge {
@@ -93,13 +94,76 @@ impl Environment {
     }
 }
 
+/// Only a free parameter read by this expression can form a recursive
+/// capture. Sibling parameters need not contribute to its identity. A local
+/// lambda can read a formal via a returned value, nested call or activation.
+fn dependencies(graph: &Graph, value: &Edge, slots: &Arguments) -> Arguments {
+    let mut captures = Arguments::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![value];
+    while let Some(edge) = pending.pop() {
+        if !seen.insert(edge) {
+            continue;
+        }
+        match *edge {
+            Edge::Formal(id) => {
+                if let Some(actual) = slots.get(&id) {
+                    captures.insert(id, actual.clone());
+                }
+            }
+            Edge::Alternatives(ref options) => pending.extend(options),
+            Edge::Header(site, slot) => pending.extend(graph.backedges.get(&(site, slot))),
+            Edge::Forward(slot) => pending.extend(graph.initializers.get(&slot)),
+            Edge::ResultOf(ref callee, site, _) => {
+                pending.push(callee.as_ref());
+                pending.extend(
+                    graph
+                        .arguments
+                        .get(&site)
+                        .into_iter()
+                        .flat_map(Arguments::values),
+                );
+            }
+            Edge::Local(body) if !graph.captures.module_bodies.contains(&body) => {
+                for (&site, (callee, _)) in graph.calls.get(&body).into_iter().flatten() {
+                    pending.push(callee);
+                    pending.extend(
+                        graph
+                            .arguments
+                            .get(&site)
+                            .into_iter()
+                            .flat_map(Arguments::values),
+                    );
+                }
+                for (&(owner, _), results) in &graph.returned {
+                    if owner == body {
+                        pending.extend(results);
+                    }
+                }
+                pending.extend(graph.deadlines.activations.get(&body).into_iter().flatten());
+                for (_, operation) in graph.deadlines.checks.get(&body).into_iter().flatten() {
+                    pending.push(operation);
+                }
+            }
+            _ => {}
+        }
+    }
+    captures
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Edge, Environment, Graph};
 
     #[test]
     fn reentering_the_original_context_after_widening_reuses_its_identity() {
-        let graph = Graph::default();
+        let mut graph = Graph::default();
+        graph
+            .deadlines
+            .activations
+            .entry(3)
+            .or_default()
+            .insert(Edge::Formal(1));
         let mut env = Environment::default();
         let first = env.freeze(&graph, Edge::Local(3));
         env.slots.insert(1, first.clone());

@@ -238,6 +238,18 @@ entry main = async f(): void =>
     return void";
     let blocked = provider("print('wait')\n    return 42", true);
     with_work(blocked.clone(), caller).expect("only safe executes");
+    let redirect = caller.replace("entry main", "let redirect = f(x: f(): int64, y: f(): int64): f(): int64 => stage(y, y, first)\nentry main").replace("stage(work, stage(safe, safe, first), second)", "stage(work, safe, redirect)");
+    with_work(blocked.clone(), &redirect).expect("unused redirect parameter is not an ancestor");
+    with_work(
+        blocked.clone(),
+        &redirect.replace("stage(y, y, first)", "stage(y, x, first)"),
+    )
+    .expect("unselected sibling parameter is not an ancestor");
+    let closure = redirect.replace(
+        "=> stage(y, y, first)",
+        "=>\n    let nested = f(): f(): int64 => stage(y, y, first)\n    return nested()",
+    );
+    with_work(blocked.clone(), &closure).expect("nested closure uses only y");
     let failure = with_work(blocked, &caller.replace("first), second", "first), first"))
         .expect_err("select outer x");
     assert!(failure.contains("UnsupportedDeadline"), "{failure}");

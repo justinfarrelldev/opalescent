@@ -380,6 +380,11 @@ impl Graph {
     /// A nested closure extends its defining substitution, not its caller's
     /// positional parameter space. Remove stale entries on recursive calls.
     fn bind_formals(&self, node: usize, arguments: &Arguments, environment: &mut Arguments) {
+        // Module functions have no enclosing lexical parameters. The caller's
+        // values are accessible only via its already frozen actuals.
+        if self.captures.module_bodies.contains(&node) {
+            environment.clear();
+        }
         for (index, &binding) in self.formals.get(&node).into_iter().flatten() {
             environment.remove(&binding);
             if let Some(actual) = arguments.get(index) {
