@@ -137,8 +137,9 @@ struct Flow<'body> {
     reachable: bool,
     /// Header states for innermost break/continue validation.
     loops: Vec<Slots>,
-    /// Loop depths with unread tails; nested ordinary loops can still break.
-    batches: Vec<usize>,
+    /// Loop depths and collection descriptions for unread tails. Nested
+    /// ordinary loops can still break without abandoning the outer batch.
+    batches: Vec<(usize, String)>,
     /// First open argument borrow in this evaluation prefix. Nested calls
     /// inherit it; only returning from its owning call closes the borrow.
     borrowed: Option<Span>,
@@ -294,8 +295,16 @@ impl Flow<'_> {
 
     /// The header owns only the unread tail. Each incoming element is a
     /// fresh slot that must be discharged before a continuing edge.
-    fn enter_batch(&mut self, name: &str, span: Span) {
-        self.batches.push(self.loops.len());
+    fn enter_batch(&mut self, name: &str, span: Span, iterable: &Expr) {
+        let description = if let Expr::Identifier {
+            name: collection, ..
+        } = iterable.direct_callee()
+        {
+            format!("`{collection}`")
+        } else {
+            format!("collection at line {}", iterable.span().start.line)
+        };
+        self.batches.push((self.loops.len(), description));
         self.slots.insert(
             span.start.offset,
             Obligation {
@@ -308,12 +317,31 @@ impl Flow<'_> {
         );
     }
 
+    /// Returns exit every enclosing batch. Breaks only exit the innermost
+    /// loop; a continue transfers the unread tail to its next iteration.
+    fn check_batch_exit(&self, stmt: &Stmt) -> Result<(), TypeError> {
+        let Some((depth, collection)) = self.batches.last() else {
+            return Ok(());
+        };
+        let jump = match *stmt {
+            Stmt::Return { .. } => "return",
+            Stmt::Break { .. } if *depth == self.loops.len() => "break",
+            _ => return Ok(()),
+        };
+        Err(invalid(
+            stmt.span(),
+            &format!(
+                "cannot {jump} with unread batch outcomes in {collection}; finish iterating before leaving the loop"
+            ),
+        ))
+    }
+
     /// A repeated iteration cannot consume an outer single-use binding.
-    fn loop_body(&self, body: &Stmt, batch: Option<(&str, Span)>) -> Result<(), TypeError> {
+    fn loop_body(&self, body: &Stmt, batch: Option<(&str, Span, &Expr)>) -> Result<(), TypeError> {
         let mut repeated = self.clone();
         repeated.loops.push(self.slots.clone());
-        if let Some((name, span)) = batch {
-            repeated.enter_batch(name, span);
+        if let Some((name, span, iterable)) = batch {
+            repeated.enter_batch(name, span, iterable);
         }
         repeated.statement(body)?;
         if repeated.reachable {
@@ -444,13 +472,11 @@ impl Flow<'_> {
             } => {
                 let checked = self.is_checked(iterable, Settlement::Collection);
                 self.expression(iterable, checked)?;
-                self.loop_body(body, checked.then_some((variable, *span)))?;
+                self.loop_body(body, checked.then_some((variable, *span, iterable)))?;
             }
             Stmt::Loop { body, .. } => self.loop_body(body, None)?,
             Stmt::Return { values, span, .. } => {
-                if !self.batches.is_empty() {
-                    return Err(invalid(*span, "cannot return with unread batch outcomes"));
-                }
+                self.check_batch_exit(stmt)?;
                 for value in values {
                     self.return_value(&value.value)?;
                 }
@@ -463,11 +489,7 @@ impl Flow<'_> {
                 for value in values {
                     self.expression(&value.value, false)?;
                 }
-                if matches!(stmt, Stmt::Break { .. })
-                    && self.batches.last() == Some(&self.loops.len())
-                {
-                    return Err(invalid(*span, "cannot break with unread batch outcomes"));
-                }
+                self.check_batch_exit(stmt)?;
                 if let Some(header) = self.loops.last() {
                     self.compatible(header, *span, "loop exit or backedge")?;
                 }

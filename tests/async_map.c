@@ -80,8 +80,39 @@ static int32_t cancel(void *data) {
     opal_async_release(*slot);
     return OPAL_ASYNC_DONE;
 }
+/* Measure admission independently of the mapper's own active counter. A job
+ * counts from factory entry through complete, including suspended cleanup. */
+static OpalAsyncTask *jobs[100];
+static size_t peak;
+static OpalAsyncTask *numbered(void *values, void *fn, uint64_t index) {
+    assert(values == &inputs && fn == &callback && index == made && made < 100);
+    size_t active = 1;
+    for (size_t i = 0; i < made; ++i) active += jobs[i]->state != OPAL_COMPLETE;
+    assert(active <= 8 && !released);
+    if (active > peak) peak = active;
+    jobs[made++] = opal_async_sleep_ms((int32_t)(100 - index));
+    return jobs[index];
+}
+static void hundred(void) {
+    made = released = disposed = peak = 0;
+    OpalAsyncTask *task = opal_async_map_concurrent(&inputs, 100, 8, &callback, numbered, drop, dispose, 1, 0);
+    assert(!made);
+    opal_async_run_virtual(task);
+    assert(made == 100 && peak == 8 && released == 1 && !disposed);
+    OpalSettled *items = *(OpalSettled **)opal_async_take(task);
+    opal_async_release(task);
+    for (size_t i = 0; i < 100; ++i) {
+        OpalAsyncTask *job = opal_async_settled_next(items);
+        assert(job == jobs[i] && !((OpalAsyncVoidResult *)opal_async_take(job))->error);
+        opal_async_release(job);
+        jobs[i] = NULL;
+    }
+    assert(!opal_async_settled_next(items));
+    opal_async_settled_drop(items);
+}
 int main(void) {
     abort_during_construction();
+    hundred();
     opal_async_drop_cold(mapping(2, 0));
     assert(!made && released == 1);
     for (int limit = -1; limit <= 0; ++limit) {

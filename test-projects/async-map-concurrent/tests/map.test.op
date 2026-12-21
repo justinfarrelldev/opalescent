@@ -27,7 +27,31 @@ let bounded = async f(): void =>
             continue
     return void
 
+let numbered = async f(index: int64): string errors InvalidDurationError =>
+    defer propagate await slow_cleanup()
+    if index is 0:
+        propagate await sleep_ms(20)
+    return 'reply {index}'
+
 scenario bounded mapping:
+    it should return one hundred managed results in order across eight permits:
+        async f(): void =>
+            let mutable inputs: int64[] = [0]
+            let mutable next: int64 = 1
+            while next < 100:
+                inputs.push(next)
+                next = next + 1
+            let replies = await map_concurrent(inputs, 8, numbered)
+            let mutable expected: int64 = 0
+            for reply in replies:
+                guard reply into value else err =>
+                    expect false to be true
+                    continue
+                expect value to be 'reply {expected}'
+                expected = expected + 1
+            expect expected to be 100
+            return void
+
     it should evaluate the entire shift count before narrowing it:
         async f(): void =>
             let n: int32 = 1

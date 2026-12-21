@@ -675,8 +675,14 @@ fn settlement_transfers_one_obligation_per_iteration() {
     )));
     for (body, diagnostic) in [
         ("continue".to_owned(), "item"),
-        (format!("{observe}\n        break"), "unread"),
-        (format!("{observe}\n        return void"), "unread"),
+        (
+            format!("{observe}\n        break"),
+            "unread batch outcomes in `results`",
+        ),
+        (
+            format!("{observe}\n        return void"),
+            "unread batch outcomes in `results`",
+        ),
         (format!("{observe}\n        {observe}"), "already consumed"),
     ] {
         let error = check(&iteration(&body)).expect_err("cannot abandon checked outcomes");
