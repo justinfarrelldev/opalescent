@@ -96,12 +96,21 @@ fn invoke_callback<'ctx>(
     if ctx.native_function_outcome(function).is_some() {
         return super::super::native::lower_native_call(ctx, env, function, args, &[]);
     }
-    let result = ctx
-        .builder
-        .build_call(function, args, &env.next_name(name))?
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new("array callback must return a value"))?;
+    let result = match *args {
+        [BasicMetadataValueEnum::PointerValue(text)]
+            if function.get_name().to_bytes() == b"string_length"
+                && function.count_basic_blocks() == 0
+                && !env.source_borrow_modes.contains_key("string_length") =>
+        {
+            suspension::scans::string_length(ctx, text.into())?
+        }
+        _ => ctx
+            .builder
+            .build_call(function, args, &env.next_name(name))?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("array callback must return a value"))?,
+    };
     suspension::after_helper(ctx, env)?;
     Ok(result)
 }

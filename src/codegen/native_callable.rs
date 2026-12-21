@@ -93,16 +93,18 @@ pub(super) fn named<'ctx>(
         .module
         .get_function(symbol)
         .ok_or_else(|| CodegenError::new("callback must name a concrete native source function"))?;
-    let abi = if native {
-        super::functions_call::native::indirect::abi(ctx, parameters, return_types, error_types)?.0
-    } else {
-        super::functions_call::native::indirect::application_abi(
-            ctx,
-            parameters,
-            return_types,
-            error_types,
-        )?
-    };
+    if symbol == "string_length"
+        && function.count_basic_blocks() == 0
+        && !env.source_borrow_modes.contains_key(name)
+    {
+        return super::suspension::scans::count_callback(ctx, signature, false).map(Some);
+    }
+    let (abi, _) = super::functions_call::native::indirect::callback_abi(
+        ctx,
+        parameters,
+        return_types,
+        error_types,
+    )?;
     if ctx.native_function_outcome(function).is_some() != native || function.get_type() != abi {
         return Err(CodegenError::new(
             "foreign or incompatible source callback ABI is unsupported in native tests",

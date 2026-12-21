@@ -35,6 +35,27 @@ pub(in crate::codegen) fn abi<'ctx>(
     Ok((outcome.llvm_type().fn_type(&llvm, false), outcome))
 }
 
+/// Select the same result envelope when building and invoking a callback.
+pub(in crate::codegen) fn callback_abi<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    parameters: &[CoreType],
+    returns: &[CoreType],
+    errors: &[CoreType],
+) -> Result<
+    (
+        inkwell::types::FunctionType<'ctx>,
+        Option<NativeOutcomeType<'ctx>>,
+    ),
+    CodegenError,
+> {
+    if crate::codegen::native_callable::active(ctx) {
+        let (ty, outcome) = abi(ctx, parameters, returns, errors)?;
+        Ok((ty, Some(outcome)))
+    } else {
+        Ok((application_abi(ctx, parameters, returns, errors)?, None))
+    }
+}
+
 /// Use only checked source callbacks; foreign pointers are not callbacks.
 pub(super) fn lower<'ctx>(
     ctx: &CodegenContext<'ctx>,
@@ -124,15 +145,7 @@ pub(super) fn invoke<'ctx>(
             "typed source callback argument count mismatch",
         ));
     }
-    let (function_type, outcome) = if crate::codegen::native_callable::active(ctx) {
-        let (ty, outcome) = abi(ctx, parameters, return_types, error_types)?;
-        (ty, Some(outcome))
-    } else {
-        (
-            application_abi(ctx, parameters, return_types, error_types)?,
-            None,
-        )
-    };
+    let (function_type, outcome) = callback_abi(ctx, parameters, return_types, error_types)?;
     let closure = crate::type_system::async_types::is_async_callable(signature);
     let (function_type, code) = if closure {
         use crate::codegen::suspension::closure;
@@ -141,7 +154,10 @@ pub(super) fn invoke<'ctx>(
             closure::code(ctx, pointer)?,
         )
     } else {
-        (function_type, pointer)
+        (
+            function_type,
+            crate::codegen::suspension::scans::scheduled_target(ctx, signature, pointer)?,
+        )
     };
     let typed = ctx.builder.build_pointer_cast(
         code,

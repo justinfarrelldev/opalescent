@@ -61,7 +61,7 @@ for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done
 # Select the expected primary independently of the observed runtime outcome.
-for fixture in index-deadline scan-deadline helper-cleanup; do
+for fixture in index-deadline scan-deadline scan-callback helper-cleanup; do
     run "$fixture" 0 '1 passed'
     project="$root/test-projects/async-$fixture"
     injected="$tmp/$fixture-injected"

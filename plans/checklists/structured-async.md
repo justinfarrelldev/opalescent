@@ -246,6 +246,7 @@
 - [x] Recheck a complete async application generation before loading it, with isolated symbols and rollback on incompatible dependency changes.
 - [x] Preserve managed module roots through repeated execution after rollback, check managed entry results and observe changed provider behavior (4cf6d54c).
 - [x] Accept all semantic unit entries in the checked project loader (793f79a1).
+- [x] Bound indirect standard scalar counts through application and native callback ABIs, retiring temporary arguments before stop delivery.
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

@@ -3,6 +3,7 @@
 //! Callers must retire unregistered temporaries before `after_helper`.
 use super::{CodegenContext, CodegenError, can_unwind, declare};
 use crate::codegen::expressions::current_function;
+use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 
 /// Passing the poll explicitly keeps the standalone string runtime independent
@@ -51,7 +52,16 @@ pub(in crate::codegen) fn string_length<'ctx>(
     ctx: &CodegenContext<'ctx>,
     receiver: BasicValueEnum<'ctx>,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    let result = if can_unwind(current_function(ctx)?) {
+    emit_length(ctx, receiver, can_unwind(current_function(ctx)?))
+}
+
+/// Emit the scan itself without choosing an unwind owner in the callee.
+fn emit_length<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    receiver: BasicValueEnum<'ctx>,
+    scheduled: bool,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let result = if scheduled {
         let poll = poll_callback(ctx);
         let signature = ctx
             .context
@@ -71,4 +81,117 @@ pub(in crate::codegen) fn string_length<'ctx>(
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("string_length returned no value"))
+}
+
+/// A cached module value can be constructed outside any scheduler. Choose
+/// its implementation when invoked, not when its address was first taken.
+/// Only the canonical standard thunk can match; a same-shaped source helper
+/// (including an imported function) retains its exact original dispatch.
+pub(in crate::codegen) fn scheduled_target<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    signature: &CoreType,
+    code: PointerValue<'ctx>,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    if !is_count_type(signature) || !can_unwind(current_function(ctx)?) {
+        return Ok(code);
+    }
+    let ordinary = count_callback(ctx, signature, false)?.into_pointer_value();
+    let checked = count_callback(ctx, signature, true)?.into_pointer_value();
+    let selected = ctx.builder.build_int_compare(
+        inkwell::IntPredicate::EQ,
+        code,
+        ordinary,
+        "scalar.standard",
+    )?;
+    Ok(ctx
+        .builder
+        .build_select(selected, checked, code, "scalar.target")?
+        .into_pointer_value())
+}
+
+/// Restrict thunk selection to the exact infallible count signature.
+fn is_count_type(signature: &CoreType) -> bool {
+    matches!(*signature, CoreType::Function { ref parameters, ref return_types, ref error_types, .. } if *parameters == [CoreType::String] && *return_types == [CoreType::Int64] && error_types.is_empty())
+}
+
+/// A standard count borrows its string; only the caller owns the argument
+/// and can unwind it. The thunk therefore returns the scan placeholder in
+/// the normal success lane and leaves stop delivery to the indirect caller.
+pub(in crate::codegen) fn count_callback<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    signature: &CoreType,
+    scheduled: bool,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    use crate::codegen::{functions_call::native::indirect, native_callable, types};
+    use inkwell::module::Linkage;
+    let CoreType::Function {
+        ref parameters,
+        ref return_types,
+        ref error_types,
+        ..
+    } = *signature
+    else {
+        return Err(CodegenError::new("scalar count requires a callback type"));
+    };
+    if !is_count_type(signature) {
+        return Err(CodegenError::new(
+            "scalar count callback signature mismatch",
+        ));
+    }
+    let saved = ctx
+        .builder
+        .get_insert_block()
+        .ok_or_else(|| CodegenError::new("missing scalar callback use site"))?;
+    let native = native_callable::active(ctx);
+    let symbol = match (native, scheduled) {
+        (true, true) => "__opal.scalar.count.native.checked",
+        (true, false) => "__opal.scalar.count.native",
+        (false, true) => "__opal.scalar.count.checked",
+        (false, false) => "__opal.scalar.count",
+    };
+    let erased = types::core_type_to_llvm(ctx.context, signature).into_pointer_type();
+    if let Some(existing) = ctx.module.get_function(symbol) {
+        return Ok(existing
+            .as_global_value()
+            .as_pointer_value()
+            .const_cast(erased)
+            .into());
+    }
+    let (abi, outcome) = indirect::callback_abi(ctx, parameters, return_types, error_types)?;
+    // A cached address and its invocation can live in different objects.
+    // Coalesce equivalent definitions so comparison uses one identity.
+    let thunk = ctx
+        .module
+        .add_function(symbol, abi, Some(Linkage::LinkOnceODR));
+    ctx.builder
+        .position_at_end(ctx.context.append_basic_block(thunk, "entry"));
+    let text = thunk
+        .get_first_param()
+        .ok_or_else(|| CodegenError::new("missing scalar callback argument"))?;
+    let count = if scheduled {
+        emit_length(ctx, text, true)?
+    } else {
+        let ty = ctx
+            .context
+            .i64_type()
+            .fn_type(&[text.get_type().into()], false);
+        let target = declare(&ctx.module, "opal_std_scalar_count", ty);
+        ctx.builder
+            .build_call(target, &[text.into()], "scalar.count")?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("scalar count omitted result"))?
+    };
+    if let Some(outcome) = outcome {
+        let result = outcome.build_completed(ctx, Some(count))?;
+        ctx.builder.build_return(Some(&result))?;
+    } else {
+        ctx.builder.build_return(Some(&count))?;
+    }
+    ctx.builder.position_at_end(saved);
+    Ok(thunk
+        .as_global_value()
+        .as_pointer_value()
+        .const_cast(erased)
+        .into())
 }

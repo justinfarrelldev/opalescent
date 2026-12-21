@@ -521,6 +521,12 @@ int64_t string_length(const char* value) {
     return length;
 }
 
+/* Callback markers can be emitted even where an unrelated source helper
+ * has the unqualified spelling string_length. Use a reserved ABI there. */
+int64_t opal_std_scalar_count(const char *value) {
+    return string_length(value);
+}
+
 /* Only generated cancellable callers supply the poll. No allocation or
  * pointer escapes this scan; a stopped count is never consumed by the caller.
  * Chunk by bytes, not scalars, so even continuation runs are bounded. */

@@ -1,0 +1,6 @@
+import string_length from standard
+
+##
+  Description: Return the scalar count through a cached callable.
+##
+public let count: f(string): int64 = string_length

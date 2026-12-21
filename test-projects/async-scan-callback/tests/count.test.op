@@ -1,0 +1,20 @@
+import string_length as count from standard
+import timeout from standard.async
+
+let measured = f(scan: f(string): int64, text: string): int64 =>
+    return scan('{text}{text}')
+
+let compute = async f(): int64 =>
+    return measured(count, '0123456789012345678901234567890東京0123456789012345678901234567890')
+
+scenario indirect scalar scan:
+    it should retire a temporary argument after an indirect scan:
+        async f(): void =>
+            let injected = false
+            guard await timeout(compute(), 5) into length else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect length to be 128
+            return void

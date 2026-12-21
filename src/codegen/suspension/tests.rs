@@ -268,6 +268,10 @@ fn scheduled_scalar_scans_only_poll_on_cancellable_paths() {
 entry main = async f(): void =>
     let text = 'été'
     let _direct = count(text)
+    let via: f(string): int64 = count
+    let _indirect = via(text)
+    let words = [text]
+    let _mapped = words.map(count)
     let _bound = text.length
     let _temporary = ('{text}x').length
     let _first = guard text.at(0) into found else 'x'
@@ -288,9 +292,30 @@ entry main = async f(): void =>
             .matches("call i64 @opal_std_string_length_chunked")
             .count();
         assert_eq!(ir.contains("@opal_std_string_index_chunked"), scheduled);
-        assert_eq!(checked, if scheduled { 4 } else { 0 }, "{ir}");
+        assert_eq!(checked, if scheduled { 6 } else { 0 }, "{ir}");
         assert_eq!(ir.contains("@opal_async_helper_poll"), scheduled);
     }
+}
+
+#[test]
+fn indirect_count_signature_does_not_call_an_unrelated_source_symbol() {
+    let context = Context::create();
+    let source = "let string_length = f(): int64 => 42
+let answer = f(text: string): int64 => string_length()
+##
+  Description: Do not interpret a source helper as a scalar scan.
+##
+entry main = async f(): void =>
+    let value = answer
+    let _result = value('not a scan')
+    return void
+";
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("same-shaped callback");
+    module
+        .verify()
+        .expect("compatible scalar callback declarations");
 }
 
 #[test]

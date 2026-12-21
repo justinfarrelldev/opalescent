@@ -1,0 +1,11 @@
+import count from ./provider
+
+let measure = f(scan: f(string): int64, text: string): int64 =>
+    return scan('{text}{text}{text}x')
+
+##
+  Description: Invoke an imported count callback across a scheduled helper.
+##
+entry main = async f(): void =>
+    let _size = measure(count, '01234567890123456789012345678901')
+    return void
