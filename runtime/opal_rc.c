@@ -298,7 +298,7 @@ void *opal_rc_alloc_tracked(size_t payload_size,
     return opal_rc_allocate_payload(payload_size, drop_children_fn, counter_kind, 1);
 }
 
-void *opal_rc_alloc_bytes_buffer(size_t size) {
+void *opal_std_rc_alloc_bytes_buffer(size_t size) {
     return opal_rc_allocate_payload(size, NULL, OPAL_RC_DEBUG_COUNTER_BYTES, 0);
 }
 

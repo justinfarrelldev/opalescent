@@ -1,6 +1,12 @@
 import bytes_from_hex, bytes_decode_utf8 as decode from standard
 
 ##
+  Description: This source name must not overlap the private runtime allocator.
+##
+public opal_rc_alloc_bytes_buffer = f(text: string): string =>
+    return text
+
+##
   Description: Exercise direct and indirect decoding with a split four-byte scalar.
 ##
 entry main = async f(): void errors HexDecodeError, InvalidUtf8Error, EmbeddedNulError, AllocationFailureError =>

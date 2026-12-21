@@ -133,7 +133,7 @@ void *opal_rc_alloc_tracked(size_t payload_size,
 
 /* Private Bytes construction only. Initialize every byte before publication
  * or release the unobserved share without reading the unfinished payload. */
-void *opal_rc_alloc_bytes_buffer(size_t size);
+void *opal_std_rc_alloc_bytes_buffer(size_t size);
 
 /* Runtime-internal string construction only. The callback may unlink the
  * allocation but never read its bytes. Initialize through the terminator

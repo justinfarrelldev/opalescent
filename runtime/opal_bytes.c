@@ -54,7 +54,7 @@ static OpalBytes *opal_bytes_storage(size_t length, int private_buffer) {
   OpalBytes *header = NULL;
   if (length <= SIZE_MAX - sizeof(OpalBytes)) {
     size_t size = sizeof(OpalBytes) + length;
-    header = private_buffer ? opal_rc_alloc_bytes_buffer(size)
+    header = private_buffer ? opal_std_rc_alloc_bytes_buffer(size)
                             : opal_rc_alloc_tracked(size, NULL, OPAL_RC_DEBUG_COUNTER_BYTES);
   }
   if (header == NULL) {
