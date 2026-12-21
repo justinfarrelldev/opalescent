@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 
-import { sourceHoverInfoForWord, staticHoverInfoForWord } from '../completion.js';
+import { documentHoverInfoForWord, sourceHoverInfoForWord, staticHoverInfoForWord } from '../completion.js';
 import { collectSymbolsFromSource } from '../symbols.js';
 
 test('scheduler aliases respect local declarations and import origins', () => {
@@ -18,6 +18,33 @@ entry main = async f(): void =>
   expect(hover('limit', 3)?.documentation).toContain('sets a deadline');
   expect(hover('limit', 5)).toBeUndefined();
   expect(hover('cancel_operation', 1)).toBeUndefined();
+});
+
+test('the imported deadline contract wins over unrelated project documentation at both call forms', () => {
+  const filePath = 'src/main.op';
+  const source = `import timeout from standard.async
+entry main = async f(): void =>
+    propagate await timeout(work(), 5000)
+    let pending = timeout(work(), 5000)
+    propagate await pending
+    let timeout = helper
+    timeout()
+    return void`;
+  const unrelated = `##
+  Description: Unrelated timeout documentation.
+##
+public let timeout = f(): void =>
+    return void`;
+  const symbols = [...collectSymbolsFromSource(unrelated, 'src/unrelated.op'), ...collectSymbolsFromSource(source, filePath)];
+  const hover = (line: number) => documentHoverInfoForWord('timeout', symbols, {
+    character: source.split('\n')[line].indexOf('timeout') + 1, filePath, line, source
+  })?.documentation;
+  expect(hover(2)).toBe(staticHoverInfoForWord('timeout')?.documentation);
+  expect(hover(3)).toBe(staticHoverInfoForWord('timeout')?.documentation);
+  expect(hover(6)).toBeUndefined();
+  expect(documentHoverInfoForWord('timeout', symbols, {
+    character: 12, filePath: 'src/unrelated.op', line: 3, source: unrelated
+  })?.documentation).toBe('Unrelated timeout documentation.');
 });
 
 const proposal = readFileSync('../docs/design/language-proposals/structured-async/proposal.md', 'utf8');

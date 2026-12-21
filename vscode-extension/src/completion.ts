@@ -1,7 +1,7 @@
 import { isTestSource, moduleSpecifierForLocalImport } from './project.js';
 import { withStdlibDocumentation } from './stdlib_docs.js';
 import { additionalStdlibExternalCompletions } from './stdlib_metadata.js';
-import { type OpalescentLookupPosition, type OpalescentSymbol, type OpalescentSymbolKind, definitionSymbolsForWord } from './symbols.js';
+import { type OpalescentLookupPosition, type OpalescentSymbol, type OpalescentSymbolKind, definitionSymbolsForWord, hoverSymbolForWord } from './symbols.js';
 import { testBuiltins, testHelpers, testHovers, testSnippets } from './testCompletions.js';
 import { fixtureBindings, fixtureImports } from './testSyntax.js';
 
@@ -605,6 +605,28 @@ export function completionItemsForSymbols(request: OpalescentCompletionRequest):
   return items.sort(compareCompletionItems);
 }
 
+const schedulerContracts = new Set(['timeout', 'cancel_operation']);
+
+/**
+ * Choose the documentation rendered by the editor at one use site.
+ * @param word Identifier at the cursor.
+ * @param symbols Declarations from every project module.
+ * @param position Current document and cursor.
+ * @returns The selected signature and documentation, if any.
+ */
+export function documentHoverInfoForWord(
+  word: string, symbols: OpalescentSymbol[], position: OpalescentLookupPosition
+): OpalescentStaticHoverInfo | undefined {
+  // Import-aware lookup excludes lexical shadows. Resolve that contract
+  // before project lookup can fall back to an unrelated module's symbol.
+  const builtin = sourceHoverInfoForWord(word, symbols, position);
+  if (builtin && schedulerContracts.has(builtin.name)) {
+    return builtin;
+  }
+  const symbol = hoverSymbolForWord(symbols, word, position);
+  return symbol?.documentation ? { documentation: symbol.documentation, name: word } : builtin;
+}
+
 /**
  * Resolve scheduler help by import identity, not by the name alone.
  * @param word Local spelling at the cursor.
@@ -616,7 +638,7 @@ export function sourceHoverInfoForWord(
   word: string, symbols: OpalescentSymbol[], position: OpalescentLookupPosition
 ): OpalescentStaticHoverInfo | undefined {
   const { filePath, source = '' } = position;
-  const schedulerName = word === 'timeout' || word === 'cancel_operation';
+  const schedulerName = schedulerContracts.has(word);
   for (const line of source.split('\n')) {
     const parsed = parseImportLine(line);
     const original = parsed?.bindings.get(word);

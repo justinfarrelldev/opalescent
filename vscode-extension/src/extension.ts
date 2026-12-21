@@ -12,7 +12,7 @@ import {
   type OpalescentCompletionItem,
   type OpalescentCompletionKind,
   completionItemsForSymbols,
-  sourceHoverInfoForWord
+  documentHoverInfoForWord
 } from './completion.js';
 import {
   type OpalescentDiagnostic,
@@ -33,7 +33,6 @@ import {
   definitionReferenceSymbolsForWordInSources,
   definitionSymbolsForWord,
   findEntryLines,
-  hoverSymbolForWord,
   importTargetAtPosition,
   wordAtPosition
 } from './symbols.js';
@@ -725,14 +724,7 @@ class OpalescentHoverProvider implements vscode.HoverProvider {
     }
 
     const symbols = await collectProjectSymbols(document);
-    const symbol = hoverSymbolForWord(symbols, word, lookupPositionForDocument(document, position));
-    if (symbol?.documentation) {
-      const contents = new vscode.MarkdownString(symbol.documentation);
-      contents.isTrusted = false;
-      return new vscode.Hover(contents);
-    }
-
-    const staticHover = sourceHoverInfoForWord(word, symbols, lookupPositionForDocument(document, position));
+    const staticHover = documentHoverInfoForWord(word, symbols, lookupPositionForDocument(document, position));
     if (!staticHover) {
       return undefined;
     }

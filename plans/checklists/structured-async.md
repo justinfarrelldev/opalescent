@@ -289,7 +289,8 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [ ] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
 - [ ] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.
 - [ ] 837–838 Indivisible acquisition registration; process cancellation before/during/after grace and reaping.
-- [x] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
+- [ ] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
+- [x] Prioritize scheduler imports over unrelated project documentation in editor hovers (4f0cba28).
 - [ ] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.
 - [x] 847 Retire suspended provider: real dlopen/drop/observation tests `tests/async_module.c`.
 - [ ] 848–850 Three threaded hovers, transitive transfer checks and optimized/unoptimized equivalence.
