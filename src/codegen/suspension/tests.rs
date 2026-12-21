@@ -236,6 +236,37 @@ fn recursive_helpers_poll_but_unreachable_synchronous_loops_do_not() {
 }
 
 #[test]
+fn scheduled_scalar_scans_only_poll_on_cancellable_paths() {
+    let source = "import string_length as count from standard
+##
+  Description: Measure a borrowed and an evaluated string.
+##
+entry main = async f(): void =>
+    let text = 'été'
+    let _direct = count(text)
+    let _bound = text.length
+    let _temporary = ('{text}x').length
+    let _first = guard text.at(0) into found else 'x'
+    return void
+";
+    for scheduled in [true, false] {
+        let context = Context::create();
+        let program = if scheduled {
+            source.to_owned()
+        } else {
+            source.replace("async f", "f")
+        };
+        let module = compile_to_module(&context, Path::new("main.op"), &program)
+            .map_err(|(errors, _)| format!("{errors:?}"))
+            .expect("compile scan paths");
+        let ir = module.print_to_string().to_string();
+        let checked = ir.matches("call i64 @opal_string_length_chunked").count();
+        assert_eq!(checked, if scheduled { 4 } else { 0 }, "{ir}");
+        assert_eq!(ir.contains("@opal_async_helper_poll"), scheduled);
+    }
+}
+
+#[test]
 fn ordinary_source_has_no_async_slots_or_polling() {
     let context = Context::create();
     let source = include_str!("../../../test-projects/print-types/src/main.op");

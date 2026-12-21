@@ -100,13 +100,8 @@ pub fn codegen_string_access<'context>(
     access_span: Span,
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    let (string_value, index_value, string_length) = lower_string_receiver_index_and_length(
-        codegen_context,
-        env,
-        object,
-        index,
-        "string.index",
-    )?;
+    let (string_value, index_value, string_length) =
+        lower_string_receiver_index_and_length(codegen_context, env, object, index)?;
 
     emit_string_bounds_check(
         codegen_context,
@@ -236,7 +231,7 @@ pub fn codegen_string_at_call<'context>(
     index: &Expr,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let (string_value, index_value, string_length) =
-        lower_string_receiver_index_and_length(codegen_context, env, object, index, "string.at")?;
+        lower_string_receiver_index_and_length(codegen_context, env, object, index)?;
 
     let zero = codegen_context.context.i64_type().const_zero();
     let is_non_negative = codegen_context.builder.build_int_compare(
@@ -405,7 +400,6 @@ fn lower_string_receiver_index_and_length<'context>(
     env: &mut CodegenEnv<'context>,
     object: &Expr,
     index: &Expr,
-    name_prefix: &str,
 ) -> Result<
     (
         PointerValue<'context>,
@@ -430,19 +424,11 @@ fn lower_string_receiver_index_and_length<'context>(
         .into_pointer_value();
     let index_value =
         codegen_expression(codegen_context, env, index, Some(&CoreType::Int64))?.into_int_value();
-    let string_length_fn =
-        crate::codegen::functions_stdlib::declare_stdlib_function(codegen_context, "string_length")
-            .ok_or_else(|| CodegenError::new(String::from("string_length declaration missing")))?;
-    let length_call = codegen_context.builder.build_call(
-        string_length_fn,
-        &[string_value.into()],
-        &env.next_name(format!("{name_prefix}.length").as_str()),
-    )?;
-    let string_length = length_call
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new(String::from("string_length returned no value")))?
-        .into_int_value();
+    let string_length =
+        super::suspension::scans::string_length(codegen_context, string_value.into())?
+            .into_int_value();
+    // The receiver is still protected by the operand scope on both edges.
+    super::suspension::after_helper(codegen_context, env)?;
 
     Ok((string_value, index_value, string_length))
 }

@@ -180,6 +180,9 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
+    let scalar_scan = function.get_name().to_bytes() == b"string_length"
+        && function.count_basic_blocks() == 0
+        && !matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name));
     let call_temp_scope_depth = env.current_scope_depth();
     env.enter_operand_scope();
     let mut cleanup_records = Vec::new();
@@ -481,6 +484,11 @@ pub fn codegen_call_expression<'context>(
                 .map_err(CodegenError::from);
         }
 
+        if scalar_scan {
+            let text =
+                first_lowered_arg.ok_or_else(|| CodegenError::new("missing string receiver"))?;
+            return super::suspension::scans::string_length(codegen_context, text);
+        }
         let diagnostic = function.get_name().to_bytes() == b"opal_async_diagnostic";
         let function = if diagnostic || function.get_name().to_bytes() == b"opal_async_print_async"
         {
@@ -560,7 +568,8 @@ pub fn codegen_call_expression<'context>(
         Ok(value) => {
             cleanup_result?;
             if codegen_context.native_function_outcome(function).is_none()
-                && matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name))
+                && (scalar_scan
+                    || matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name)))
             {
                 super::suspension::after_helper(codegen_context, env)?;
             }

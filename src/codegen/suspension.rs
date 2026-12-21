@@ -29,6 +29,7 @@ pub(super) mod completed;
 pub(super) mod mapper;
 pub(super) mod ownership;
 pub(super) mod polling;
+pub(super) mod scans;
 pub(super) mod settled;
 pub(super) mod start;
 pub(super) mod supervision;

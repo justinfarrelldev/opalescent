@@ -60,15 +60,19 @@ awk '
 for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done
-run helper-cleanup 0 '1 passed'
 # Select the expected primary independently of the observed runtime outcome.
-helper_project="$root/test-projects/async-helper-cleanup"
-mkdir -p "$tmp/injected/tests"
-cp "$helper_project/opal.toml" "$tmp/injected/"
-awk '{n+=sub(/let injected = false/, "let injected = true"); print} END{exit n != 1}' \
-    "$helper_project/tests/stop.test.op" >"$tmp/injected/tests/stop.test.op"
-OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" OPAL_EXPECT_NESTED_CLEANUP=1 \
-    run helper-cleanup-injected 0 '1 passed' "$tmp/injected"
+for fixture in scan-deadline helper-cleanup; do
+    run "$fixture" 0 '1 passed'
+    project="$root/test-projects/async-$fixture"
+    injected="$tmp/$fixture-injected"
+    mkdir -p "$injected/tests"
+    cp "$project/opal.toml" "$injected/"
+    awk '{n+=sub(/let injected = false/, "let injected = true"); print} END{exit n != 1}' \
+        "$project"/tests/*.test.op >"$injected/tests/stop.test.op"
+    if [[ $fixture == helper-cleanup ]]; then export OPAL_EXPECT_NESTED_CLEANUP=1; fi
+    OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-injected" 0 '1 passed' "$injected"
+    unset OPAL_EXPECT_NESTED_CLEANUP
+done
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'
 run timeout 0 '4 passed'

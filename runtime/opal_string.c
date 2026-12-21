@@ -521,6 +521,22 @@ int64_t string_length(const char* value) {
     return length;
 }
 
+/* Only generated cancellable callers supply the poll. No allocation or
+ * pointer escapes this scan; a stopped count is never consumed by the caller.
+ * Chunk by bytes, not scalars, so even continuation runs are bounded. */
+int64_t opal_string_length_chunked(const char *value, int32_t (*poll)(void)) {
+    if (!value) return string_length(value);
+    const unsigned char *cursor = (const unsigned char *)value;
+    int64_t length = 0;
+    while (*cursor) {
+        if (poll()) return 0;
+        for (unsigned i = 0; i < 32 && *cursor; ++i) {
+            if (opal_utf8_is_scalar_start(*cursor++)) ++length;
+        }
+    }
+    return length;
+}
+
 char* string_index(const char* value, int64_t index) {
     if (!value) { fprintf(stderr, "Runtime error: string_index called with NULL string pointer\n"); exit(1); }
 

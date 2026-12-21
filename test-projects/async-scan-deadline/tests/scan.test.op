@@ -1,0 +1,19 @@
+import timeout from standard.async
+
+let measure = f(text: string): int64 =>
+    return ('{text}{text}').length
+
+let compute = async f(): int64 =>
+    return measure('0123456789012345678901234567890東京0123456789012345678901234567890')
+
+scenario scalar scan:
+    it should retire the temporary before delivering an inherited stop:
+        async f(): void =>
+            let injected = false
+            guard await timeout(compute(), 5) into count else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect count to be 128
+            return void
