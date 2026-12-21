@@ -375,6 +375,7 @@ impl Graph {
                 crate::ast::Type::Function { .. }
                     | crate::ast::Type::Promise { .. }
                     | crate::ast::Type::Basic { .. }
+                    | crate::ast::Type::Generic { .. }
                     | crate::ast::Type::Array { .. }
             ) {
                 self.aliases.insert(

@@ -363,6 +363,22 @@ entry main = async f(): void =>
 fn mapper_closure_remembers_its_factory_arguments_until_invoked() {
     accepted(&DEFERRED_MAPPER.replace("    launch()\n", ""));
     accepted(&DEFERRED_MAPPER.replace("prepare(passthrough,", "prepare(empty,"));
+    let zipped = DEFERRED_MAPPER.replace("    launch()", "    let safe = prepare(empty, [identity], apply)\n    let left = [launch]\n    let right = [safe]\n    let pairs = left.zip(right)\n    for pair in pairs:\n        let run = pair.first\n        run()");
+    accepted(&zipped.replace("pair.first", "pair.second"));
+    let selected = check(&zipped).expect_err("selected launch retains its provider through zip");
+    assert!(
+        selected.contains("synchronous callback provider"),
+        "{selected}"
+    );
+    let forwarded = zipped.replace("entry main", "let invoke = f(item: Pair<string, f(): void>): void =>\n    let run = item.second\n    run()\n    return void\nentry main")
+        .replace("let pairs = left.zip(right)", "let tags = ['go']\n    let pairs = tags.zip(left)")
+        .replace("let run = pair.first\n        run()", "invoke(pair)");
+    accepted(&forwarded.replace("tags.zip(left)", "tags.zip(right)"));
+    let via_formal = check(&forwarded).expect_err("Pair formal retains its selected provider");
+    assert!(
+        via_formal.contains("synchronous callback provider"),
+        "{via_formal}"
+    );
     let error = check(DEFERRED_MAPPER).expect_err("launch retains the concrete provider");
     assert!(error.contains("synchronous callback provider"), "{error}");
 }

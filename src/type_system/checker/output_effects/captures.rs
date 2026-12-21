@@ -78,6 +78,8 @@ impl TypeChecker {
 enum Origin {
     /// Callable body and the lexical environment in which it was created.
     Body(usize, usize),
+    /// Zipped element expressions and the environment that constructed them.
+    Pair(usize, usize),
     /// Summary-only marker for a factory call on a nested capture path.
     Factory(usize),
     /// Concrete argument identified by call site and position.
@@ -105,6 +107,10 @@ struct Bindings {
 /// finite program identities. Ordinary invocation traversal is path independent.
 #[derive(Default)]
 struct Origins {
+    /// Product expressions are finite program identities, like closure bodies.
+    pairs: Vec<[Edge; 2]>,
+    /// Reverse lookup for canonical field-expression IDs.
+    pair_ids: BTreeMap<[Edge; 2], usize>,
     /// Bodies with identical linked return equations have a single continuation.
     /// Lexical slots and actual inputs still participate in equation identity.
     representatives: BTreeMap<usize, usize>,
@@ -188,14 +194,19 @@ impl Origins {
             for &value in values {
                 let mut key = value;
                 let leaf = match value {
-                    Origin::Body(body, context) => {
+                    Origin::Body(body, context) | Origin::Pair(body, context) => {
+                        let summary = if matches!(value, Origin::Pair(..)) {
+                            Origin::Pair(body, 0)
+                        } else {
+                            Origin::Body(body, 0)
+                        };
                         let recursive = bindings.site.is_some_and(|site| {
                             self.reachable[context]
                                 .values()
                                 .any(|leaves| leaves.contains(&Origin::Factory(site)))
                         });
                         if recursive {
-                            key = Origin::Body(body, 0);
+                            key = summary;
                         }
                         for (&outer, origins) in &self.reachable[context] {
                             if recursive {
@@ -208,7 +219,7 @@ impl Origins {
                             }
                             reachable.entry(outer).or_default().extend(origins);
                         }
-                        Origin::Body(body, 0)
+                        summary
                     }
                     provider @ (Origin::Provider(..) | Origin::Factory(_)) => provider,
                 };
@@ -245,6 +256,14 @@ impl Origins {
         match *edge {
             Edge::Formal(slot) => bindings.slots.get(&slot).cloned().unwrap_or_default(),
             Edge::Local(body) => Values::from([Origin::Body(body, self.environment(bindings))]),
+            Edge::Pair(ref fields) => {
+                let id = *self.pair_ids.entry((**fields).clone()).or_insert_with(|| {
+                    let id = self.pairs.len();
+                    self.pairs.push((**fields).clone());
+                    id
+                });
+                Values::from([Origin::Pair(id, self.environment(bindings))])
+            }
             _ => self
                 .equations
                 .entry((bindings.clone(), edge.clone()))
@@ -310,6 +329,20 @@ impl Origins {
     fn evaluate(&mut self, graph: &Graph, bindings: &Bindings, edge: &Edge) -> Values {
         let mut result = Values::new();
         match edge {
+            Edge::ResultOf(receiver, _, super::Output::Field(index)) => {
+                // The receiver can have crossed a factory call since zip.
+                // Resolve the selected field against its original slots.
+                for value in self.demand(bindings, receiver) {
+                    if let Origin::Pair(id, context) = value {
+                        let field = self.pairs[id][*index].clone();
+                        let captured = Bindings {
+                            slots: self.captures[context].clone(),
+                            ..*bindings
+                        };
+                        result.extend(self.demand(&captured, &field));
+                    }
+                }
+            }
             Edge::ResultOf(operation, _, super::Output::Awaited(_)) => {
                 result.extend(self.demand(bindings, operation));
             }

@@ -293,7 +293,8 @@
 - [ ] Report leaking native-test children and registrations with owner and creation site.
 - [x] Preserve callable effects through zipped product fields and iteration (df3101b2).
 - [x] Keep unread child failures ahead of late-close notes under inherited cancellation (cc03b94e, 77b63d61).
-- [ ] Carry mapper retention checks through product-field selection.
+- [x] Carry mapper retention checks through product-field selection.
+- [x] Register generic Pair parameters in scheduler effect summaries (7a0e3826).
 - [ ] Bound string array comparisons, replace-all, blank scans, joins and byte encoding (df3101b2).
 - [x] Bound search, repetition, byte scans and hexadecimal decoding on scheduled paths (2c9f91fe).
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).

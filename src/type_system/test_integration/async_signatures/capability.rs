@@ -5,6 +5,12 @@ use crate::type_system::errors::{TypeError, capability::CapabilityError};
 
 pub(super) fn scheduler_tracks_zipped_callbacks() {
     let source = include_str!("../../../../test-projects/async-blocking-zip/src/main.op");
+    let helper = source.replace("##\n  Description:", "let invoke = f(item: Pair<string, f(string): void>): void =>\n    let render = item.second\n    render('blocked')\n    return void\n\n##\n  Description:")
+        .replace("let both = choices.zip(safe)", "let tags = ['tag']\n    let both = tags.zip(choices)")
+        .replace("let render = pair.first\n        render('blocked')", "invoke(pair)");
+    super::accepted(&helper.replace("tags.zip(choices)", "tags.zip(safe)"));
+    let blocked = super::check(&helper).expect_err("Pair parameter invokes the blocking field");
+    assert!(blocked.contains("invoke -> display -> print"), "{blocked}");
     for program in [
         source.to_owned(),
         source
