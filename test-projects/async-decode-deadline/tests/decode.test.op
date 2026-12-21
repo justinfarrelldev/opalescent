@@ -1,10 +1,16 @@
-import bytes_from_hex, bytes_decode_utf8 as decode from standard
+import bytes_to_hex, bytes_from_hex, bytes_decode_utf8 as decode from standard
 import timeout from standard.async
 
 let read_text = async f(): string errors HexDecodeError, InvalidUtf8Error, EmbeddedNulError, AllocationFailureError =>
     let callback = decode
     let parse = bytes_from_hex
-    return propagate callback(propagate parse('30313233343536373839303132333435363738393031323334353637383930f09f998231'))
+    let input = '30313233343536373839303132333435363738393031323334353637383930f09f998231'
+    let data = propagate parse(input)
+    let text = propagate callback(data)
+    let encode = bytes_to_hex
+    let hex = encode(data)
+    expect hex to be input
+    return text
 
 scenario bounded decoding:
     it should validate across boundaries and retire partial UTF-8 output:
@@ -17,6 +23,8 @@ scenario bounded decoding:
             expect injected to be false
             expect text to be '0123456789012345678901234567890🙂1'
             let data = propagate bytes_from_hex('00313233343536373839303132333435363738393031323334353637383930f09f998231ff')
+            let encoded = bytes_to_hex(data)
+            expect encoded to be '00313233343536373839303132333435363738393031323334353637383930f09f998231ff'
             let bad = loop =>
                 guard decode(data) into invalid else err =>
                     break value: '{err}'

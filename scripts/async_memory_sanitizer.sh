@@ -61,7 +61,7 @@ for project in "$@"; do
         array-copy) export OPAL_TEST_CHECKPOINT=1; edges=14 ;;
         array-prefix) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
         lazy-deadline) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
-        decode-deadline) export OPAL_TEST_CHECKPOINT=1; edges=20 ;;
+        decode-deadline) export OPAL_TEST_CHECKPOINT=1; edges=26 ;;
         byte-scans) export OPAL_TEST_CHECKPOINT=1; edges=22 ;;
         repeat-deadline) export OPAL_TEST_CHECKPOINT=1; edges=12 ;;
         replace-deadline) export OPAL_TEST_CHECKPOINT=1; edges=48 ;;

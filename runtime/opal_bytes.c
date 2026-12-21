@@ -31,7 +31,8 @@
 #include "opal_test_alloc.h"
 #endif
 
-extern char* opal_string_alloc(uint64_t size);
+extern char* opal_std_string_alloc_private(uint64_t size);
+extern void opal_string_release(char *value);
 
 typedef struct OpalBytes {
   size_t length;
@@ -286,7 +287,7 @@ BytesResult bytes_slice(OpalBytes *source, int32_t start, int32_t end) {
  * Hex encoding
  * ------------------------------------------------------------------------ */
 
-char *bytes_to_hex(OpalBytes *bytes) {
+char *opal_std_bytes_to_hex_chunked(OpalBytes *bytes, int32_t (*poll)(void)) {
   if (bytes == NULL) {
     opal_runtime_error("bytes_to_hex called with NULL Bytes pointer");
     return NULL;
@@ -297,12 +298,17 @@ char *bytes_to_hex(OpalBytes *bytes) {
     return NULL;
   }
   size_t encoded_length = (bytes->length * 2) + 1;
-  char *buffer = opal_string_alloc(encoded_length);
+  char *buffer = opal_std_string_alloc_private(encoded_length);
   if (buffer == NULL) {
     opal_runtime_error("out of memory: failed to allocate hex encoding buffer");
     return NULL;
   }
   for (size_t index = 0; index < bytes->length; ++index) {
+    /* Charge both output digits; the buffer stays private until terminated. */
+    if (poll && index % 16 == 0 && poll()) {
+      opal_string_release(buffer);
+      return NULL;
+    }
     uint8_t byte = bytes->data[index];
     buffer[(index * 2) + 0] =
         opal_bytes_nibble_to_hex_char((uint8_t)(byte >> 4));
@@ -311,6 +317,10 @@ char *bytes_to_hex(OpalBytes *bytes) {
   }
   buffer[bytes->length * 2] = '\0';
   return buffer;
+}
+
+char *bytes_to_hex(OpalBytes *bytes) {
+  return opal_std_bytes_to_hex_chunked(bytes, NULL);
 }
 
 static BytesResult opal_decode_hex(const char *hex, int32_t (*poll)(void)) {

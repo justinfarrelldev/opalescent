@@ -30,6 +30,8 @@ pub(in crate::codegen) enum Scan {
     Uri,
     /// Validate and copy a length-delimited UTF-8 buffer.
     Decode,
+    /// Encode bytes directly to a managed string, without an error packet.
+    EncodeHex,
     /// Decode hexadecimal pairs into a private Bytes buffer.
     Hex,
     /// Join a borrowed string array without publishing partial output.
@@ -70,6 +72,11 @@ impl Scan {
             Self::Primitive(name) => {
                 return error_types.is_empty()
                     && primitive::matches(name, parameters, return_types);
+            }
+            Self::EncodeHex => {
+                return *parameters == [crate::standard_helpers::Kind::Bytes.core()]
+                    && *return_types == [Text]
+                    && error_types.is_empty();
             }
             Self::Decode | Self::Hex => {
                 let (bytes, text) = if matches!(self, Self::Hex) {
@@ -122,6 +129,7 @@ impl Scan {
             b"opal_std_uri_encode_component" => Some(Self::Uri),
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
             b"bytes_from_hex" => Some(Self::Hex),
+            b"bytes_to_hex" => Some(Self::EncodeHex),
             b"opal_std_string_repeat" => Some(Self::Repeat),
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_join" => Some(Self::Join),
@@ -167,6 +175,16 @@ impl Scan {
         };
         if let Self::Primitive(name) = self {
             return primitive::emit(ctx, name, args, poll);
+        }
+        if let (Self::EncodeHex, &[bytes]) = (self, args) {
+            let signature = raw.fn_type(&[raw.into(), poll.get_type().into()], false);
+            let encode = declare(&ctx.module, "opal_std_bytes_to_hex_chunked", signature);
+            return ctx
+                .builder
+                .build_call(encode, &[bytes, poll.into()], "hex.text")?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| CodegenError::new("missing hex output"));
         }
         if let (Self::FindLast, &[text, needle]) = (self, args) {
             let packet = ctx.context.struct_type(&[word.into(), raw.into()], false);
@@ -341,6 +359,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Uri,
         Scan::Decode,
         Scan::Hex,
+        Scan::EncodeHex,
         Scan::Repeat,
         Scan::ReplaceAll,
         Scan::Join,

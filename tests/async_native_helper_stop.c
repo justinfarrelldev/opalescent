@@ -11,6 +11,7 @@ static unsigned stop_at(void) {
     if (getenv("OPAL_EXPECT_REPLACE_STOP")) return 5; /* second construction chunk */
     if (getenv("OPAL_EXPECT_HEX_STOP")) return 5;
     if (getenv("OPAL_EXPECT_DECODE_STOP")) return 10;
+    if (getenv("OPAL_EXPECT_ENCODE_STOP")) return 12; /* second encoding chunk */
     /* Index: helper entry, three 32-byte count chunks, two seek chunks. */
     return getenv("OPAL_EXPECT_INDEX_STOP") ? 6 : 3;
 }

@@ -85,6 +85,7 @@ for fixture in index-deadline scan-deadline range-deadline uri-deadline decode-d
     if [[ $fixture == byte-scans ]]; then export OPAL_EXPECT_BYTE_STOP=1; fi
     if [[ $fixture == decode-deadline ]]; then
         OPAL_EXPECT_HEX_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-hex" 0 '1 passed' "$injected"
+        OPAL_EXPECT_ENCODE_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-encode" 0 '1 passed' "$injected"
         export OPAL_EXPECT_DECODE_STOP=1
     fi
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-injected" 0 '1 passed' "$injected"

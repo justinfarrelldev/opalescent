@@ -1,4 +1,4 @@
-import bytes_from_hex, bytes_decode_utf8 as decode from standard
+import bytes_to_hex, bytes_from_hex, bytes_decode_utf8 as decode from standard
 
 ##
   Description: This source name must not overlap the private runtime allocator.
@@ -13,6 +13,9 @@ entry main = async f(): void errors HexDecodeError, InvalidUtf8Error, EmbeddedNu
     let input = '30313233343536373839303132333435363738393031323334353637383930f09f998231'
     let data = propagate bytes_from_hex(input)
     let _direct = propagate decode(data)
+    let encode = bytes_to_hex
+    let _hex = bytes_to_hex(data)
+    let _encoded = encode(data)
     let callback = decode
     let parse = bytes_from_hex
     let _indirect = propagate callback(propagate parse(input))
