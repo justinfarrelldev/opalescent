@@ -1,0 +1,9 @@
+import uri_encode_component as encode from standard
+
+##
+  Description: Stop during either pass over a temporary URI component.
+##
+entry main = async f(): void errors AllocationFailureError =>
+    let text = '0123456789012345678901234567890東京'
+    let _encoded = propagate encode('{text}{text}')
+    return void

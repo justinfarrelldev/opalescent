@@ -933,28 +933,50 @@ static int opal_uri_unreserved(unsigned char c) {
         (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~';
 }
 
-FsStringResult opal_std_uri_encode_component(const char *text) {
+/* The synchronous entry has no executor dependency. Scheduled calls borrow
+ * their source until both passes finish and publish only a complete buffer. */
+void opal_std_uri_encode_component_chunked(FsStringResult *result, const char *text,
+                                           int32_t (*poll)(void)) {
+    *result = (FsStringResult){NULL, NULL};
     static const char hex[] = "0123456789ABCDEF";
     const unsigned char *input = (const unsigned char *)text;
     size_t size = 1;
-    for (const unsigned char *p = input; *p; ++p) {
-        size_t count = opal_uri_unreserved(*p) ? 1 : 3;
-        if (size > SIZE_MAX - count) return (FsStringResult){NULL, "AllocationFailureError"};
+    for (size_t i = 0; input[i]; ++i) {
+        if (poll && i % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) return;
+        size_t count = opal_uri_unreserved(input[i]) ? 1 : 3;
+        if (size > SIZE_MAX - count) {
+            result->error = "AllocationFailureError";
+            return;
+        }
         size += count;
     }
-    char *value = opal_string_alloc(size);
-    if (!value) return (FsStringResult){NULL, "AllocationFailureError"};
+    char *value = opal_string_allocate(size, 0);
+    if (!value) {
+        result->error = "AllocationFailureError";
+        return;
+    }
     char *out = value;
-    for (const unsigned char *p = input; *p; ++p) {
-        if (opal_uri_unreserved(*p)) *out++ = (char)*p;
+    for (size_t i = 0; input[i]; ++i) {
+        if (poll && i % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) {
+            opal_string_release(value);
+            return;
+        }
+        unsigned char byte = input[i];
+        if (opal_uri_unreserved(byte)) *out++ = (char)byte;
         else {
             *out++ = '%';
-            *out++ = hex[*p >> 4];
-            *out++ = hex[*p & 15];
+            *out++ = hex[byte >> 4];
+            *out++ = hex[byte & 15];
         }
     }
     *out = '\0';
-    return (FsStringResult){value, NULL};
+    result->value = value;
+}
+
+FsStringResult opal_std_uri_encode_component(const char *text) {
+    FsStringResult result;
+    opal_std_uri_encode_component_chunked(&result, text, NULL);
+    return result;
 }
 
 // Advance over one run of whitespace or non-whitespace. Treat malformed bytes

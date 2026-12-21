@@ -18,9 +18,11 @@ pub(in crate::codegen) fn standard_count(
         && !env.source_borrow_modes.contains_key(binding)
 }
 
-/// Range operations share a single chunked ABI for scheduler callers.
+/// Fallible string scans use explicit packet storage on all targets.
 #[derive(Clone, Copy)]
-pub(in crate::codegen) enum Range {
+pub(in crate::codegen) enum StringScan {
+    /// Encode one component without interpreting URI delimiters.
+    Uri,
     /// Copy the selected span.
     Extract,
     /// Replace an empty span.
@@ -31,7 +33,7 @@ pub(in crate::codegen) enum Range {
     Replace,
 }
 
-impl Range {
+impl StringScan {
     /// Recognize actual runtime bindings, including local aliases.
     pub(in crate::codegen) fn resolve(
         env: &super::CodegenEnv<'_>,
@@ -45,6 +47,7 @@ impl Range {
             return None;
         }
         match function.get_name().to_bytes() {
+            b"opal_std_uri_encode_component" => Some(Self::Uri),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -65,8 +68,22 @@ impl Range {
             .ptr_type(inkwell::AddressSpace::default());
         let word = ctx.context.i64_type();
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
-        let out = ctx.builder.build_alloca(packet, "range.packet")?;
+        let out = ctx.builder.build_alloca(packet, "scan.packet")?;
         let poll = poll_callback(ctx);
+        if let (Self::Uri, &[text]) = (self, args) {
+            let signature = ctx.context.void_type().fn_type(
+                &[out.get_type().into(), raw.into(), poll.get_type().into()],
+                false,
+            );
+            let scan = declare(
+                &ctx.module,
+                "opal_std_uri_encode_component_chunked",
+                signature,
+            );
+            ctx.builder
+                .build_call(scan, &[out.into(), text, poll.into()], "")?;
+            return Ok(ctx.builder.build_load(out, "uri.result")?);
+        }
         let signature = ctx.context.void_type().fn_type(
             &[
                 out.get_type().into(),

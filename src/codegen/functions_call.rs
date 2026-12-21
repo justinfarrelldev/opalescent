@@ -182,8 +182,8 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
-    let range_scan = if super::suspension::can_unwind(current_function(codegen_context)?) {
-        super::suspension::scans::Range::resolve(env, function, callee)
+    let string_scan = if super::suspension::can_unwind(current_function(codegen_context)?) {
+        super::suspension::scans::StringScan::resolve(env, function, callee)
     } else {
         None
     };
@@ -425,8 +425,8 @@ pub fn codegen_call_expression<'context>(
             }
         }
 
-        if let Some(range) = range_scan {
-            return range.emit(codegen_context, &lowered_args);
+        if let Some(scan) = string_scan {
+            return scan.emit(codegen_context, &lowered_args);
         }
         if codegen_context.native_function_outcome(function).is_none()
             && uses_aggregate_result_dispatch(function)
@@ -519,7 +519,7 @@ pub fn codegen_call_expression<'context>(
             cleanup_result?;
             if codegen_context.native_function_outcome(function).is_none()
                 && (scalar_scan
-                    || range_scan.is_some()
+                    || string_scan.is_some()
                     || matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name)))
             {
                 super::suspension::after_helper(codegen_context, env)?;

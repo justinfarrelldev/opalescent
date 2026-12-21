@@ -259,6 +259,10 @@
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [x] Cross-link checked MinGW generations, reject a blocking replacement, exercise two admitted DLLs and verify unloading under Wine.
 - [x] Prevent Windows generation startup symbol collisions, verify singleton exports and exercise aggregate-returning helpers under Wine (5d770b30, 2f8c49f9).
+- [ ] Propagate cancellation and scheduler reachability through lazy module values; publish only complete caches (c130f831).
+- [ ] Bound generated fill, copy and zip loops and unwind their initialized prefixes (c130f831).
+- [ ] Exclude shadowing local lambdas from module helper instrumentation (c130f831).
+- [x] Bound both URI component encoding passes and release partial private buffers on cancellation.
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).
 - [x] Share Win64 aggregate call dispatch with frame clock constructors and terminal constraints (2a22020a).

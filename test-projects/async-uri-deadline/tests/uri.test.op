@@ -1,0 +1,18 @@
+import uri_encode_component as encode from standard
+import timeout from standard.async
+
+let component = async f(): string errors AllocationFailureError =>
+    let prefix = '01234567890123456789'
+    return propagate encode('{prefix}/% 東京?query')
+
+scenario cancellable encoding:
+    it should release the buffer if stopped in the encoding pass:
+        async f(): void =>
+            let injected = false
+            guard await timeout(component(), 5) into text else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect text to be '01234567890123456789%2F%25%20%E6%9D%B1%E4%BA%AC%3Fquery'
+            return void
