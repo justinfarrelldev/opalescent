@@ -1,0 +1,18 @@
+import append, reserve from standard
+import exit_process from process
+
+##
+  Description: Interrupt fresh copy paths with an owned element pending or a shared last element.
+##
+entry main = async f(): void =>
+    let source: string[] = ['first {1}', 'second {2}', 'third {3}']
+    let reserved = reserve(source, 8)
+    let mutable more = append(source, 'fourth {4}')
+    let shared = more
+    more.push('fifth {5}')
+    let snapshot = more
+    let tail = more.pop()
+    if tail is 'fifth 5' and source.length is 3 and reserved.length is 3 and shared.length is 4 and snapshot.length is 5 and more.length is 4:
+        return void
+    exit_process(2)
+    return void

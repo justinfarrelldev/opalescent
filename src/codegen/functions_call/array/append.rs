@@ -75,6 +75,13 @@ pub(in crate::codegen) fn lower<'context>(
     )?
     .ok_or_else(|| CodegenError::new("append receiver must have owned storage"))?;
     let value = codegen_expression(codegen, env, element, Some(element_type))?;
+    let owned_element = result_ownership(codegen, env, element, element_type) == Ownership::Owned;
+    let protect =
+        owned_element && crate::codegen::suspension::can_unwind(current_function(codegen)?);
+    if protect {
+        env.enter_operand_scope();
+        let _pending = hold_managed_value(codegen, env, element_type, value, false)?;
+    }
     let next_length = checked_length(codegen, env, length)?;
     let result = if let Some(slot) = donor {
         choose_destination(
@@ -97,12 +104,15 @@ pub(in crate::codegen) fn lower<'context>(
             .builder
             .build_in_bounds_gep(result_data, &[length], "append.slot")?
     };
-    if result_ownership(codegen, env, element, element_type) == Ownership::Borrowed {
+    if !owned_element {
         retain_new_binding_value_if_needed(codegen, element_type, value)?;
     }
     let owned = crate::codegen::binding_store::aggregate_transfer(codegen, element_type, value)?;
     codegen.builder.build_store(destination, owned)?;
     set_array_payload_length(codegen, env, result, next_length, "append")?;
+    if protect {
+        env.finish_construction(codegen)?;
+    }
     env.exit_scope_cleanup(codegen, &[])?;
     Ok(result.as_basic_value_enum())
 }
@@ -160,7 +170,7 @@ fn copy_destination<'context>(
         env,
         element_type,
         snapshot.data,
-        data,
+        (payload, data),
         snapshot.length,
     )?;
     Ok(payload)

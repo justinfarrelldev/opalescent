@@ -506,9 +506,17 @@ pub(super) fn copy_existing_array_elements<'context>(
     env: &mut CodegenEnv<'context>,
     element_core_type: &CoreType,
     source_ptr: PointerValue<'context>,
-    destination_ptr: PointerValue<'context>,
+    (payload, destination_ptr): (PointerValue<'context>, PointerValue<'context>),
     length: IntValue<'context>,
 ) -> Result<(), CodegenError> {
+    let protected = super::prefix::protect_partial_result(
+        codegen_context,
+        env,
+        "copy",
+        None,
+        payload,
+        element_core_type,
+    )?;
     let current_function = current_function(codegen_context)?;
     let loop_block = codegen_context
         .context
@@ -548,6 +556,7 @@ pub(super) fn copy_existing_array_elements<'context>(
         .build_conditional_branch(should_continue, body_block, exit_block)?;
 
     codegen_context.builder.position_at_end(body_block);
+    super::prefix::checkpoint_prefix(codegen_context, env, payload, index_value)?;
     // SAFETY: the copy loop guard ensures `index_value < length`, so the source index is in bounds.
     let source_slot = unsafe {
         codegen_context.builder.build_in_bounds_gep(
@@ -590,6 +599,9 @@ pub(super) fn copy_existing_array_elements<'context>(
         .build_unconditional_branch(loop_block)?;
 
     codegen_context.builder.position_at_end(exit_block);
+    if protected {
+        env.finish_construction(codegen_context)?;
+    }
     Ok(())
 }
 

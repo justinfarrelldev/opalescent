@@ -263,7 +263,8 @@
 - [x] Drain managed guard bindings on success and interruption in application value accessors (0fa1a008).
 - [x] Preserve initializer reachability on duplicate imports and passive lambda references (56108ae6).
 - [x] Reserve private array capacity without clearing unpublished storage on the scheduler.
-- [ ] Bound generated fill, copy and zip loops and unwind their initialized prefixes (c130f831).
+- [ ] Bound offset range copies in array insert/remove and release pending elements on interruption.
+- [x] Bound generated fill, copy and zip loops and unwind their initialized prefixes (c130f831).
 - [x] Exclude shadowing local lambdas from module helper instrumentation (c130f831).
 - [x] Bound both URI component encoding passes and release partial private buffers on cancellation.
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).

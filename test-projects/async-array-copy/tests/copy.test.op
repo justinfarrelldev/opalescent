@@ -1,0 +1,21 @@
+import append from standard
+import timeout from standard.async
+
+let copy = f(): string[] =>
+    let source: string[] = ['first {1}', 'second {2}', 'third {3}']
+    return append(source, 'fourth {4}')
+
+let grow = async f(): string[] =>
+    return copy()
+
+scenario cancelled copies:
+    it should retire the pending append operand and retained prefix:
+        async f(): void =>
+            let injected = false
+            guard await timeout(grow(), 5) into values else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect values.length to be 4
+            return void

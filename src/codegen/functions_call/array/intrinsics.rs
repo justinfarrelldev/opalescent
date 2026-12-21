@@ -16,6 +16,7 @@ use super::helpers::{
     retain_rc_element_if_needed, set_array_payload_length, store_array_binding,
     store_array_binding_with_mode, trap_on_invalid_array_state, validate_array_operation_metadata,
 };
+use super::prefix::{checkpoint_prefix, protect_partial_result};
 use crate::ast::Expr;
 use crate::codegen::binding_store::{
     Ownership, StoreMode, binding_requires_rc_cleanup, hold_managed_initializer,
@@ -471,7 +472,7 @@ fn codegen_array_reserve_call<'context>(
                 env,
                 &element_core_type,
                 base_ptr,
-                unique_ptr,
+                (unique_array, unique_ptr),
                 length_value,
             )?;
             set_array_payload_length(codegen_context, env, unique_array, length_value, "reserve")?;
@@ -496,7 +497,7 @@ fn codegen_array_reserve_call<'context>(
                 env,
                 &element_core_type,
                 base_ptr,
-                shared_ptr,
+                (shared_array, shared_ptr),
                 length_value,
             )?;
             set_array_payload_length(codegen_context, env, shared_array, length_value, "reserve")?;
@@ -560,7 +561,7 @@ fn codegen_array_reserve_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        result_ptr,
+        (result_array, result_ptr),
         length_value,
     )?;
     set_array_payload_length(codegen_context, env, result_array, length_value, "reserve")?;
@@ -767,6 +768,19 @@ fn codegen_array_push_call<'context>(
         .ok_or_else(|| CodegenError::new("push expects an array receiver"))?;
     let appended_value =
         codegen_expression(codegen_context, env, &args[0], Some(&element_core_type))?;
+    let owned_operand =
+        result_ownership(codegen_context, env, &args[0], &element_core_type) == Ownership::Owned;
+    let protect = owned_operand && suspension::can_unwind(current_function(codegen_context)?);
+    if protect {
+        env.enter_operand_scope();
+        let _pending = hold_managed_value(
+            codegen_context,
+            env,
+            &element_core_type,
+            appended_value,
+            false,
+        )?;
+    }
     // A mutable receiver denotes a slot. Read its payload only after the
     // operand has run, because a call in the operand can rebind the slot.
     let (_array_name, array_binding, base_ptr, length_value, capacity_value) =
@@ -921,7 +935,7 @@ fn codegen_array_push_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        grown_ptr,
+        (grown_array, grown_ptr),
         length_value,
     )?;
     // SAFETY: grown buffer is allocated for `next_length`, so `length_value` write index is valid.
@@ -979,7 +993,7 @@ fn codegen_array_push_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        fallback_ptr,
+        (fallback_array, fallback_ptr),
         length_value,
     )?;
     // SAFETY: fallback buffer is allocated for `next_length`, so `length_value` write index is valid.
@@ -1021,7 +1035,9 @@ fn codegen_array_push_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(cont_block);
-    if result_ownership(codegen_context, env, &args[0], &element_core_type) == Ownership::Owned {
+    if protect {
+        env.exit_scope_cleanup(codegen_context, &[])?;
+    } else if owned_operand {
         release_binding_value_if_needed(
             codegen_context,
             &element_core_type,
@@ -1183,13 +1199,6 @@ fn codegen_array_pop_call<'context>(
         .build_unconditional_branch(cont_block)?;
 
     codegen_context.builder.position_at_end(shared_block);
-    retain_rc_element_if_needed(
-        codegen_context,
-        env,
-        &element_core_type,
-        popped_value,
-        "pop.return.shared",
-    )?;
     let (result_array, result_ptr) = allocate_array_with_capacity(
         codegen_context,
         env,
@@ -1202,8 +1211,17 @@ fn codegen_array_pop_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        result_ptr,
+        (result_array, result_ptr),
         next_length,
+    )?;
+    // The original binding owns the popped value throughout copying. Take
+    // the result share only after the last possible interruption.
+    retain_rc_element_if_needed(
+        codegen_context,
+        env,
+        &element_core_type,
+        popped_value,
+        "pop.return.shared",
     )?;
     set_array_payload_length(codegen_context, env, result_array, next_length, "pop")?;
     store_array_binding_with_mode(
@@ -1329,64 +1347,6 @@ fn release_array_live_elements_if_needed<'context>(
 
     codegen_context.builder.position_at_end(exit_block);
     Ok(())
-}
-
-/// At the start of each iteration only slots below `index` are initialized.
-/// Publish that length before the cancellation edge can run a child visitor.
-pub(super) fn checkpoint_prefix<'ctx>(
-    ctx: &CodegenContext<'ctx>,
-    env: &mut CodegenEnv<'ctx>,
-    array: PointerValue<'ctx>,
-    index: inkwell::values::IntValue<'ctx>,
-) -> Result<(), CodegenError> {
-    if suspension::can_unwind(current_function(ctx)?) {
-        set_array_payload_length(ctx, env, array, index, "partial")?;
-        suspension::loop_checkpoint(ctx, env)?;
-    }
-    Ok(())
-}
-
-/// A native abort or a cooperative stop must release exactly the published
-/// prefix. Non-cancellable application loops need no provisional slot.
-pub(super) fn protect_partial_result<'ctx>(
-    ctx: &CodegenContext<'ctx>,
-    env: &mut CodegenEnv<'ctx>,
-    operation: &str,
-    callback: Option<FunctionValue<'ctx>>,
-    array: PointerValue<'ctx>,
-    element: &CoreType,
-) -> Result<bool, CodegenError> {
-    if callback
-        .and_then(|f| ctx.native_function_outcome(f))
-        .is_none()
-        && !suspension::can_unwind(current_function(ctx)?)
-    {
-        return Ok(false);
-    }
-    env.enter_operand_scope();
-    let name = env.next_name(&format!("{operation}.partial.owner"));
-    let slot =
-        crate::codegen::native_assertion_storage::entry_slot(ctx, array.get_type().into(), &name)?;
-    env.variables.insert(
-        name.clone(),
-        crate::codegen::expressions::VariableBinding {
-            alloca: slot,
-            core_type: CoreType::Array(Box::new(element.clone())),
-            length: None,
-            capacity: None,
-            is_mutable: false,
-        },
-    );
-    env.register_provisional_owner(&name);
-    crate::codegen::binding_store::initialize_binding_value(
-        ctx,
-        env,
-        &name,
-        array.into(),
-        "partial array result",
-        false,
-    )?;
-    Ok(true)
 }
 
 #[expect(

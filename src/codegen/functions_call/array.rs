@@ -13,6 +13,8 @@ mod editing;
 mod helpers;
 #[path = "array/intrinsics.rs"]
 mod intrinsics;
+#[path = "array/prefix.rs"]
+mod prefix;
 #[path = "array/zip.rs"]
 mod zip;
 
