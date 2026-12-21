@@ -240,7 +240,7 @@
 - [x] Validate declaration expression returns including comments and bound branching recursive factory projections (8c46bffc, 06b367bd).
 - [x] Bound the second scalar-index scan and unwind temporary receivers without publishing a stopped scalar.
 - [x] Reserve the native scalar scan symbols against source collisions (7daba3ef).
-- [ ] Share equivalent alternative factory projections without enumerating branch combinations (b3f587a0).
+- [x] Share equivalent alternative factory projections without enumerating branch combinations (b3f587a0).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

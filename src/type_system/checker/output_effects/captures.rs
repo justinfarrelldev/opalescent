@@ -105,6 +105,9 @@ struct Bindings {
 /// finite program identities. Ordinary invocation traversal is path independent.
 #[derive(Default)]
 struct Origins {
+    /// Bodies with identical linked return equations have a single continuation.
+    /// Lexical slots and actual inputs still participate in equation identity.
+    representatives: BTreeMap<usize, usize>,
     /// Projection ancestors (parent, body). All recursive edges to an active
     /// body share its entry, regardless of the number of recursive sites.
     paths: Vec<(Option<usize>, usize)>,
@@ -127,9 +130,31 @@ struct Origins {
 }
 
 impl Origins {
+    /// Compare all result positions, including mutable writebacks. Use linked
+    /// identities so distinct lexical captures never compare equal by spelling.
+    fn new(graph: &Graph) -> Self {
+        let mut summaries = BTreeMap::new();
+        for (&(body, position), edges) in &graph.returned {
+            summaries
+                .entry(body)
+                .or_insert_with(Vec::new)
+                .push((position, edges));
+        }
+        let mut classes = BTreeMap::new();
+        let representatives = summaries
+            .into_iter()
+            .map(|(body, summary)| (body, *classes.entry(summary).or_insert(body)))
+            .collect();
+        Self {
+            representatives,
+            ..Self::default()
+        }
+    }
+
     /// Distinguish calls through the same forwarding helper without widening
     /// unrelated nested applications of its internal factory call.
     fn projection_path(&mut self, parent: Option<usize>, site: usize, body: usize) -> usize {
+        let body = self.representatives.get(&body).copied().unwrap_or(body);
         let mut cursor = parent;
         while let Some(id) = cursor {
             let (previous, active) = self.paths[id];
@@ -398,7 +423,7 @@ impl Graph {
         if self.captures.checks.is_empty() || self.captures.sources.is_empty() {
             return Vec::new();
         }
-        Origins::default()
+        Origins::new(self)
             .retained(self)
             .into_iter()
             .filter_map(|(site, index, caller)| {
