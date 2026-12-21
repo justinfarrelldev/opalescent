@@ -310,6 +310,9 @@ impl Origins {
     fn evaluate(&mut self, graph: &Graph, bindings: &Bindings, edge: &Edge) -> Values {
         let mut result = Values::new();
         match edge {
+            Edge::ResultOf(operation, _, super::Output::Awaited(_)) => {
+                result.extend(self.demand(bindings, operation));
+            }
             Edge::ResultOf(factory, site, position) => {
                 for (body, invocation) in
                     self.invoke(graph, bindings, factory, *site, bindings.site)

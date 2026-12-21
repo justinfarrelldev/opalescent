@@ -3,6 +3,17 @@
 //! does not imply executing its body. Each application has its own actuals.
 use super::{Arguments, BTreeSet, Edge, Environment, Graph, Invocation, Output};
 
+/// Both forwarded results and destructuring select the outermost result,
+/// never a positional argument or a mutable writeback.
+pub(super) const fn select(mut edge: Edge, position: Option<usize>) -> Edge {
+    if let (Some(field), Edge::ResultOf(_, _, Output::Result(index) | Output::Awaited(index))) =
+        (position, &mut edge)
+    {
+        *index = field;
+    }
+    edge
+}
+
 /// A factory expression, the applications still needed to produce the
 /// requested callable, and the bindings captured by those applications.
 #[derive(Clone)]
@@ -18,6 +29,17 @@ struct Projection {
 }
 
 impl Projection {
+    /// A synchronous factory forwards the observation. Only an async body
+    /// consumes it, exposing a field that can itself be another operation.
+    fn awaited_result(&mut self, asynchronous: bool) -> Option<Output> {
+        let (true, Some((_, Output::Awaited(field), _))) = (asynchronous, self.sites.last()) else {
+            return None;
+        };
+        let selected = Output::Result(*field);
+        self.sites.pop();
+        Some(selected)
+    }
+
     /// Fork only the alternative; substitutions remain local to this path.
     fn with_target(&self, target: Edge) -> Self {
         Self {
@@ -113,10 +135,13 @@ impl Graph {
                     }
                 }
                 Edge::Local(node) => {
-                    let Some((_, position, captures)) = site else {
+                    let Some((_, mut position, captures)) = site else {
                         continue;
                     };
-                    if observe && state.sites.is_empty() && self.deadlines.bodies.contains(&node) {
+                    let asynchronous = self.deadlines.bodies.contains(&node);
+                    if let Some(selected) = state.awaited_result(asynchronous) {
+                        position = selected;
+                    } else if observe && state.sites.is_empty() && asynchronous {
                         results.push(Invocation {
                             target: Edge::Activated(node),
                             captured: state.environment,

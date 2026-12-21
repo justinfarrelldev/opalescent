@@ -30,6 +30,8 @@ mod writeback;
 enum Output {
     /// Declared success position.
     Result(usize),
+    /// Select a success field after executing one cold operation.
+    Awaited(usize),
     /// Caller binding updated through this argument.
     Writeback(usize),
 }
@@ -119,19 +121,6 @@ type Arguments = BTreeMap<usize, Edge>;
 pub(super) struct CallInputs(Arguments, BTreeMap<usize, Vec<String>>);
 
 impl Edge {
-    /// Native cancellation is checked only on the activated deadline path.
-    fn boundary(&self, protected: bool, constrained: bool) -> Option<(String, Boundary)> {
-        match self {
-            Self::Unverified(name) => Some((name.clone(), Boundary::Unverified)),
-            Self::Sink(name) => Some((name.clone(), Boundary::Blocking)),
-            Self::Acquisition(name) if !protected => Some((name.clone(), Boundary::Unprotected)),
-            Self::Uninterruptible(name) if constrained => {
-                Some((name.clone(), Boundary::Uninterruptible))
-            }
-            _ => None,
-        }
-    }
-
     /// Keep absent proof distinct from both pure code and known blocking work.
     fn imported(summary: Result<ImportedEffect, String>) -> Self {
         summary.map_or_else(Self::Unverified, Self::Foreign)
@@ -442,7 +431,7 @@ impl Graph {
             )) {
                 continue;
             }
-            if let Some((name, reason)) = edge.boundary(protected, deadline.is_none()) {
+            if let Some((name, reason)) = helper::boundary(&edge, protected, deadline.is_none()) {
                 path.push(name);
                 return Some((path, reason));
             }
@@ -614,9 +603,21 @@ impl TypeChecker {
         if let Expr::Lambda { span, .. } = *expr {
             return Some(Edge::Local(span.start.offset));
         }
+        if let Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            operand,
+            ..
+        } = expr
+        {
+            return Some(Edge::ResultOf(
+                Box::new(self.output_argument(operand)?),
+                expr.node_id().0,
+                Output::Awaited(0),
+            ));
+        }
         if let Expr::Parenthesized { ref expr, .. }
         | Expr::Unary {
-            operator: crate::ast::UnaryOp::Await | crate::ast::UnaryOp::Start(_),
+            operator: crate::ast::UnaryOp::Start(_),
             operand: ref expr,
             ..
         }
@@ -710,15 +711,11 @@ impl TypeChecker {
     /// Record a returned callable separately. Merely constructing or
     /// discarding its enclosing closure is not a call to its captured sink.
     pub(super) fn record_output_return(&mut self, expr: &Expr, position: usize, forwarded: bool) {
-        if let (Some(owner), Some(mut edge)) = (
+        if let (Some(owner), Some(edge)) = (
             self.symbol_table.current_function_span(),
             self.output_argument(expr),
         ) {
-            if forwarded {
-                if let Edge::ResultOf(_, _, Output::Result(index)) = &mut edge {
-                    *index = position;
-                }
-            }
+            let edge = projection::select(edge, forwarded.then_some(position));
             self.context
                 .output
                 .returned
@@ -745,14 +742,8 @@ impl TypeChecker {
         let projected = if let Expr::Loop { body, .. } = expr {
             self.break_result(body, position.unwrap_or_default())
         } else {
-            self.output_argument(expr).map(|mut edge| {
-                if let (Some(field), Edge::ResultOf(_, _, Output::Result(index))) =
-                    (position, &mut edge)
-                {
-                    *index = field;
-                }
-                edge
-            })
+            self.output_argument(expr)
+                .map(|edge| projection::select(edge, position))
         };
         if let Some(edge) = projected {
             self.context.output.aliases.insert(slot, edge);

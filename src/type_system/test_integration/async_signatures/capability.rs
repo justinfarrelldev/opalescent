@@ -41,6 +41,8 @@ import type StdoutWriteErrors from standard.errors
 let deliver = async f(text: string): void errors StdoutWriteErrors =>
     propagate await print_text_async(text)
     return void
+let prepare = async f(): Promise<void errors StdoutWriteErrors> =>
+    return deliver('one')
 let work = async f(): void errors StdoutWriteErrors =>
     {body}
     return void
@@ -52,6 +54,29 @@ entry main = async f(): void =>
     TypeChecker::new()
         .type_check_program(&parse_pipeline(&source))
         .map_err(|errors| format!("{errors:?}"))
+}
+
+#[test]
+fn deadline_tracks_the_operation_returned_by_an_await() {
+    for prepare in [
+        "let pending = await prepare()",
+        "let started = start prepare()\n    let pending = await started",
+    ] {
+        let prefix = format!("{prepare}\n    ");
+        composite_admission(&format!("{prefix}discard_promise(pending)"))
+            .expect("a returned operation is still cold");
+        for activation in [
+            "propagate await pending",
+            "let reports = await all_settled([pending])\n    for item in reports:\n        guard item else _err =>\n            continue",
+        ] {
+            let errors = composite_admission(&format!("{prefix}{activation}"))
+                .expect_err("await activates the returned operation");
+            assert!(
+                errors.contains("work -> prepare -> deliver -> print_text_async"),
+                "{errors}"
+            );
+        }
+    }
 }
 
 #[test]

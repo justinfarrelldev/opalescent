@@ -14,6 +14,24 @@ pub(super) enum Boundary {
     Unprotected,
 }
 
+/// Native cancellation is checked only on the activated deadline path.
+pub(super) fn boundary(
+    edge: &super::Edge,
+    protected: bool,
+    constrained: bool,
+) -> Option<(String, Boundary)> {
+    use super::Edge;
+    match edge {
+        Edge::Unverified(name) => Some((name.clone(), Boundary::Unverified)),
+        Edge::Sink(name) => Some((name.clone(), Boundary::Blocking)),
+        Edge::Acquisition(name) if !protected => Some((name.clone(), Boundary::Unprotected)),
+        Edge::Uninterruptible(name) if constrained => {
+            Some((name.clone(), Boundary::Uninterruptible))
+        }
+        _ => None,
+    }
+}
+
 /// At an indirect call the original operands belong to the helper, not the caller.
 pub(super) fn helper_remedy(sink: &str) -> String {
     match blocking(sink) {
