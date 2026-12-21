@@ -121,7 +121,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             .iter()
             .skip(depth)
             .any(|frame| !frame.deferred.is_empty())
-            || self.has_checked_close(depth)
+            || self.has_close(depth, false)
     }
 
     /// Keep evaluated results outside the exiting scopes. Only the normal
@@ -164,7 +164,8 @@ impl<'ctx> CodegenEnv<'ctx> {
             } else {
                 super::cleanup_return_scopes_preserving_codegen_env(context, env, owners)
             }
-        })
+        })?;
+        suspension::poll_drained(cg, self, None, Some((value, types)))
     }
 
     /// An outgoing error owns one string share, including when it is a

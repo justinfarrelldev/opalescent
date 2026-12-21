@@ -94,6 +94,33 @@ pub(in crate::codegen) fn poll_scope_exit<'ctx>(
     Ok(())
 }
 
+/// The terminal drain has already retired every lexical owner. A stop
+/// recorded under the shield displaces only the initialized return packet;
+/// never revisit the compile-time scope stack preserved for sibling edges.
+pub(in crate::codegen) fn poll_drained<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    failure: Option<inkwell::values::PointerValue<'ctx>>,
+    staged: Option<(BasicValueEnum<'ctx>, &[crate::type_system::types::CoreType])>,
+) -> Result<(), CodegenError> {
+    let function = current_function(cg)?;
+    if !can_unwind(function) {
+        return Ok(());
+    }
+    let poll = if is_helper(function) {
+        "opal_async_helper_poll"
+    } else {
+        "opal_async_loop_stop"
+    };
+    let resume = branch_on_stop(cg, None, poll, failure)?;
+    if let Some((packet, types)) = staged {
+        super::completed::drop_success(cg, packet, types, false)?;
+    }
+    finish_stop(cg, env)?;
+    cg.builder.position_at_end(resume);
+    Ok(())
+}
+
 /// Build the same lexical unwind for resumptions and non-suspending polls.
 fn emit_checkpoint<'ctx>(
     cg: &CodegenContext<'ctx>,
@@ -102,6 +129,19 @@ fn emit_checkpoint<'ctx>(
     poll: &str,
     failure: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
+    let resume = branch_on_stop(cg, child, poll, failure)?;
+    cancel(cg, env, child)?;
+    cg.builder.position_at_end(resume);
+    Ok(())
+}
+
+/// Leave the builder on the stop edge; the caller knows which owners remain.
+fn branch_on_stop<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    child: Option<BasicValueEnum<'ctx>>,
+    poll: &str,
+    failure: Option<inkwell::values::PointerValue<'ctx>>,
+) -> Result<inkwell::basic_block::BasicBlock<'ctx>, CodegenError> {
     let ctx = cg.context;
     let builder = &cg.builder;
     let function = current_function(cg)?;
@@ -134,20 +174,7 @@ fn emit_checkpoint<'ctx>(
         let report = declare(&cg.module, "opal_async_cancel_cleanup", ty);
         builder.build_call(report, &[error.into()], "")?;
     }
-    if is_helper(function) {
-        cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
-        // This is neither a success nor an error. Return a defined placeholder
-        // through the unchanged ABI; the caller tests the separate bit first.
-        if let Some(ty) = function.get_type().get_return_type() {
-            builder.build_return(Some(&ty.const_zero()))?;
-        } else {
-            builder.build_return(None)?;
-        }
-    } else {
-        cancel(cg, env, child)?;
-    }
-    builder.position_at_end(resume);
-    Ok(())
+    Ok(resume)
 }
 
 /// The child has no outstanding packet. Release its frame before draining
@@ -165,6 +192,25 @@ pub(super) fn cancel<'ctx>(
         builder.build_call(release, &[task.into()], "")?;
     }
     cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
+    finish_stop(cg, env)
+}
+
+/// Helpers forward the task-local stop bit; only an async frame can publish cancellation.
+fn finish_stop<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let builder = &cg.builder;
+    let function = current_function(cg)?;
+    if is_helper(function) {
+        if let Some(ty) = function.get_type().get_return_type() {
+            builder.build_return(Some(&ty.const_zero()))?;
+        } else {
+            builder.build_return(None)?;
+        }
+        return Ok(());
+    }
     super::supervision::joined_abort(cg, None)?;
     super::supervision::deliver(cg, env)?;
     let marker = declare(&cg.module, CANCEL_EXIT, ctx.void_type().fn_type(&[], false));

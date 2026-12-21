@@ -3,10 +3,11 @@ import cancellation_request from standard.system
 ##
   Description: Request cancellation only after receiving a live source.
 ##
-public let use_source = async f(open: f(): Promise<CancellationSource errors AllocationFailureError>): void errors AllocationFailureError =>
+public let use_source = async f(open: f(): Promise<CancellationSource errors AllocationFailureError>): string errors AllocationFailureError =>
     using source = propagate await open()
     cancellation_request(mutable ref source)
-    return void
+    let staged = 'ready {42}'
+    return staged
 
 ##
   Description: Exercise a fallible close with a synthetic provider, never a physical terminal.

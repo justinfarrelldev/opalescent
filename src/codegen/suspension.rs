@@ -37,7 +37,8 @@ pub(super) mod supervision;
 mod tests;
 mod unwind;
 pub(super) use unwind::{
-    after_helper, can_unwind, is_helper, loop_checkpoint, mark_helper, poll_scope_exit,
+    after_helper, can_unwind, is_helper, loop_checkpoint, mark_helper, poll_drained,
+    poll_scope_exit,
 };
 
 /// Mask cancellation only while invoking a registered cleanup action.

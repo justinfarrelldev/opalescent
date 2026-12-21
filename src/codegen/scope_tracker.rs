@@ -551,9 +551,16 @@ pub(super) fn emit_resource_close<'ctx>(
     handle: inkwell::values::PointerValue<'ctx>,
 ) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
     let close = declare_using_cleanup_scaffold(cg, operation, fallible);
+    let shield = super::suspension::can_unwind(super::expressions::current_function(cg)?);
+    if shield {
+        super::suspension::shield(cg, true)?;
+    }
     let call = cg
         .builder
         .build_call(close, &[handle.into()], "using.cleanup.call")?;
+    if shield {
+        super::suspension::shield(cg, false)?;
+    }
     if !fallible {
         return Ok(None);
     }
@@ -565,31 +572,20 @@ pub(super) fn emit_resource_close<'ctx>(
     Ok(Some(error.into_pointer_value()))
 }
 
-fn declare_using_cleanup_scaffold<'context>(
-    codegen_context: &CodegenContext<'context>,
-    cleanup_operation: &str,
-    returns_error: bool,
-) -> inkwell::values::FunctionValue<'context> {
-    let function_name = format!("__opal_using_cleanup_{cleanup_operation}");
-    if let Some(existing) = codegen_context.module.get_function(function_name.as_str()) {
-        return existing;
-    }
-    let resource_type = codegen_context
-        .context
-        .i8_type()
-        .ptr_type(AddressSpace::default());
-    let parameter_types = &[resource_type.as_basic_type_enum().into()];
-    let function_type = if returns_error {
-        resource_type.fn_type(parameter_types, false)
+fn declare_using_cleanup_scaffold<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    operation: &str,
+    fallible: bool,
+) -> inkwell::values::FunctionValue<'ctx> {
+    let name = format!("__opal_using_cleanup_{operation}");
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    let params = &[raw.as_basic_type_enum().into()];
+    let signature = if fallible {
+        raw.fn_type(params, false)
     } else {
-        codegen_context
-            .context
-            .void_type()
-            .fn_type(parameter_types, false)
+        cg.context.void_type().fn_type(params, false)
     };
-    codegen_context
-        .module
-        .add_function(function_name.as_str(), function_type, None)
+    super::suspension::declare(&cg.module, &name, signature)
 }
 
 pub(crate) fn cleanup_return_scopes_preserving_codegen_env<'context>(

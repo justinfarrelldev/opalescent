@@ -219,6 +219,7 @@
 - [x] Freeze recursive closure captures and separate independent projection contexts (b9887dd4).
 - [x] Retain unread nested failure order for interrupted batches and mappers (5d1a0c31).
 - [x] Reject resource-producing promise parameters independently of their construction site.
+- [x] Verify masked close delivery during acquisition, at publication and inside cleanup.
 - [x] Restrict recursive projection widening to actual lexical dependencies (fbbe70cf).
 - [x] Provide a bounded, owner-local coarse locality snapshot adapter with typed consent and availability outcomes.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).

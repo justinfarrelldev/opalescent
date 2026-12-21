@@ -7,7 +7,7 @@ use inkwell::values::{BasicValueEnum, PointerValue};
 
 impl<'ctx> CodegenEnv<'ctx> {
     /// A shadow hides the name, but not the close obligation on its storage.
-    pub(super) fn has_checked_close(&self, depth: usize) -> bool {
+    pub(super) fn has_close(&self, depth: usize, checked_only: bool) -> bool {
         let exiting = |name: &str, slot| {
             self.scope_stack
                 .iter()
@@ -15,7 +15,7 @@ impl<'ctx> CodegenEnv<'ctx> {
                 .any(|frame| frame.owns(name, slot))
         };
         let active = |close: &crate::codegen::expressions::UsingCleanupObligation<'_>| {
-            !close.consumed && !close.cleanup_errors.is_empty()
+            !close.consumed && (!checked_only || !close.cleanup_errors.is_empty())
         };
         self.using_cleanup_obligations.iter().any(|close| {
             active(close)
@@ -33,7 +33,7 @@ impl<'ctx> CodegenEnv<'ctx> {
 
     /// Check the remaining action list, not already consumed registrations.
     pub(in crate::codegen) fn has_checked_cleanup(&self, depth: usize) -> bool {
-        self.has_checked_close(depth)
+        self.has_close(depth, true)
             || self.scope_stack.iter().skip(depth).any(|frame| {
                 frame
                     .deferred
@@ -134,6 +134,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             suspension::completed::drop_success(cg, value, types, false)?;
         }
         if depth == 0 {
+            suspension::poll_drained(cg, self, Some(error), None)?;
             functions_call::emit_function_default_return(cg, function, Some(error))?;
         } else {
             suspension::poll_scope_exit(cg, self, Some(error))?;
@@ -176,10 +177,15 @@ impl<'ctx> CodegenEnv<'ctx> {
         &mut self,
         cg: &CodegenContext<'ctx>,
     ) -> Result<(), CodegenError> {
+        let staged = self.needs_staged_exit(0);
         if self.has_checked_cleanup(0) {
-            self.checked_success(cg, 0, &[], None)
+            self.checked_success(cg, 0, &[], None)?;
         } else {
-            super::cleanup_return_scopes_preserving_codegen_env(cg, self, &[])
+            super::cleanup_return_scopes_preserving_codegen_env(cg, self, &[])?;
         }
+        if staged {
+            suspension::poll_drained(cg, self, None, None)?;
+        }
+        Ok(())
     }
 }
