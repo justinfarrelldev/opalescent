@@ -1,11 +1,20 @@
-//! Borrow-only byte operations share their source signature with the ordinary
+//! Borrow-only text and byte operations share their source signature with the ordinary
 //! entry, plus an explicit poll. No partially owned result crosses this ABI.
 use super::{CodegenContext, CodegenError, CoreType, declare};
 use crate::standard_helpers::{Kind, lookup};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 
 /// Only helpers with reviewed chunked C implementations participate.
-pub(super) const NAMES: [&str; 7] = [
+pub(super) const NAMES: [&str; 16] = [
+    "string_find_index_or",
+    "string_find_last_index_or",
+    "string_contains",
+    "string_count",
+    "string_starts_with",
+    "string_ends_with",
+    "string_is_ascii",
+    "string_is_ascii_digits",
+    "string_equals_ignoring_ascii_case",
     "bytes_count",
     "bytes_find_index_or",
     "bytes_find_last_index_or",
@@ -15,19 +24,23 @@ pub(super) const NAMES: [&str; 7] = [
     "bytes_equals",
 ];
 
-/// Count predates the helper table and has an unprefixed ordinary symbol.
+/// Two legacy primitives predate the helper table and use unprefixed symbols.
 pub(super) fn binding(symbol: &str) -> Option<&'static str> {
-    if symbol == "bytes_count" {
-        return Some("bytes_count");
-    }
-    let name = symbol.strip_prefix("opal_std_")?;
-    NAMES
-        .into_iter()
-        .find(|&known| known == name && known != "bytes_count")
+    NAMES.into_iter().find(|&known| {
+        if matches!(known, "bytes_count" | "string_find_index_or") {
+            known == symbol
+        } else {
+            symbol.strip_prefix("opal_std_") == Some(known)
+        }
+    })
 }
 
 /// Constrain callback address comparison to the matching concrete ABI.
 pub(super) fn matches(name: &str, inputs: &[CoreType], results: &[CoreType]) -> bool {
+    if name == "string_find_index_or" {
+        return inputs == [CoreType::String, CoreType::String, CoreType::Int64]
+            && results == [CoreType::Int64];
+    }
     if name == "bytes_count" {
         return inputs == [Kind::Bytes.core(), CoreType::UInt8] && results == [CoreType::Int64];
     }
@@ -55,7 +68,7 @@ pub(super) fn emit<'ctx>(
         .iter()
         .map(|&value| {
             let basic = BasicValueEnum::try_from(value)
-                .map_err(|()| CodegenError::new("missing byte scan operand"))?;
+                .map_err(|()| CodegenError::new("missing primitive scan operand"))?;
             Ok(basic.get_type().into())
         })
         .collect::<Result<Vec<_>, CodegenError>>()?;
@@ -67,8 +80,8 @@ pub(super) fn emit<'ctx>(
     let symbol = format!("opal_std_{name}_chunked");
     let target = declare(&ctx.module, &symbol, result.fn_type(&inputs, false));
     ctx.builder
-        .build_call(target, &values, "bytes.scan")?
+        .build_call(target, &values, "primitive.scan")?
         .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new("missing byte scan result"))
+        .ok_or_else(|| CodegenError::new("missing primitive scan result"))
 }

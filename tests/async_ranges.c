@@ -35,7 +35,39 @@ static void check(FsStringResult expected, const char *text, int64_t first,
     assert(registered_string_count == 0);
 }
 
+static void check_search(const char *text, const char *needle) {
+    polls = stop = 0;
+    assert(opal_std_string_find_index_or_chunked(text, needle, -7, poll_range) ==
+           string_find_index_or(text, needle, -7));
+    assert(opal_std_string_find_last_index_or_chunked(text, needle, -7, poll_range) ==
+           opal_std_string_find_last_index_or(text, needle, -7));
+    assert(opal_std_string_count_chunked(text, needle, poll_range) == opal_std_string_count(text, needle));
+    assert(opal_std_string_contains_chunked(text, needle, poll_range) == opal_std_string_contains(text, needle));
+    assert(opal_std_string_starts_with_chunked(text, needle, poll_range) == opal_std_string_starts_with(text, needle));
+    assert(opal_std_string_ends_with_chunked(text, needle, poll_range) == opal_std_string_ends_with(text, needle));
+    assert(opal_std_string_equals_ignoring_ascii_case_chunked(text, needle, poll_range) ==
+           opal_std_string_equals_ignoring_ascii_case(text, needle));
+    ParseResultI64 expected = string_find_last_index_of_text(text, needle), actual;
+    polls = 0;
+    opal_std_string_find_last_index_of_text_chunked(&actual, text, needle, poll_range);
+    if (expected.error) assert(actual.error && !strcmp(expected.error, actual.error));
+    else assert(!actual.error && expected.value == actual.value);
+    unsigned count = polls;
+    for (stop = 1; stop <= count; ++stop) {
+        polls = 0;
+        actual = (ParseResultI64){99, "poison"};
+        opal_std_string_find_last_index_of_text_chunked(&actual, text, needle, poll_range);
+        assert(polls == stop && !actual.error && !actual.value);
+    }
+}
+
 int main(void) {
+    const char *patterns[] = {"", "a", "A", "ana", "bananana", "🙂🙂", "é🙂🙂é", "é", "aaa",
+                              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    for (size_t i = 0; i < sizeof patterns / sizeof *patterns; ++i) {
+        for (size_t j = 0; j < sizeof patterns / sizeof *patterns; ++j)
+            check_search(patterns[i], patterns[j]);
+    }
     const char *inputs[] = {"", "a", "é東京🙂", "\x80" "A", "\x80\x80", "0123456789012345678901234567890🙂xy"};
     const char *added = "0123456789012345678901234567890東京";
     for (size_t i = 0; i < sizeof inputs / sizeof *inputs; ++i) {

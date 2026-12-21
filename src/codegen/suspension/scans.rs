@@ -1,7 +1,7 @@
 //! A scalar scan borrows a live receiver and cannot suspend. The C loop
 //! stops on an inherited cancellation but never unwinds through native code.
 //! Callers must retire unregistered temporaries before `after_helper`.
-mod bytes;
+mod primitive;
 use super::{CodegenContext, CodegenError, can_unwind, declare};
 use crate::codegen::expressions::current_function;
 use crate::type_system::types::CoreType;
@@ -23,7 +23,9 @@ pub(in crate::codegen) fn standard_count(
 #[derive(Clone, Copy, Debug)]
 pub(in crate::codegen) enum Scan {
     /// Borrowed buffer predicate, count or search.
-    Bytes(&'static str),
+    Primitive(&'static str),
+    /// Last matching scalar index or a declared search error.
+    FindLast,
     /// Encode one component without interpreting URI delimiters.
     Uri,
     /// Validate and copy a length-delimited UTF-8 buffer.
@@ -56,8 +58,14 @@ impl Scan {
             return false;
         };
         let expected: &[CoreType] = match self {
-            Self::Bytes(name) => {
-                return error_types.is_empty() && bytes::matches(name, parameters, return_types);
+            Self::FindLast => {
+                return *parameters == [Text, Text]
+                    && *return_types == [Index]
+                    && !error_types.is_empty();
+            }
+            Self::Primitive(name) => {
+                return error_types.is_empty()
+                    && primitive::matches(name, parameters, return_types);
             }
             Self::Decode | Self::Hex => {
                 let (bytes, text) = if matches!(self, Self::Hex) {
@@ -108,7 +116,8 @@ impl Scan {
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
             b"string_replace_range" => Some(Self::Replace),
-            _ => bytes::binding(function.get_name().to_str().ok()?).map(Self::Bytes),
+            b"string_find_last_index_of_text" => Some(Self::FindLast),
+            _ => primitive::binding(function.get_name().to_str().ok()?).map(Self::Primitive),
         }
     }
 
@@ -143,8 +152,29 @@ impl Scan {
                 .ptr_type(inkwell::AddressSpace::default())
                 .const_null()
         };
-        if let Self::Bytes(name) = self {
-            return bytes::emit(ctx, name, args, poll);
+        if let Self::Primitive(name) = self {
+            return primitive::emit(ctx, name, args, poll);
+        }
+        if let (Self::FindLast, &[text, needle]) = (self, args) {
+            let packet = ctx.context.struct_type(&[word.into(), raw.into()], false);
+            let out = ctx.builder.build_alloca(packet, "search.packet")?;
+            let signature = ctx.context.void_type().fn_type(
+                &[
+                    out.get_type().into(),
+                    raw.into(),
+                    raw.into(),
+                    poll.get_type().into(),
+                ],
+                false,
+            );
+            let search = declare(
+                &ctx.module,
+                "opal_std_string_find_last_index_of_text_chunked",
+                signature,
+            );
+            ctx.builder
+                .build_call(search, &[out.into(), text, needle, poll.into()], "")?;
+            return Ok(ctx.builder.build_load(out, "search.result")?);
         }
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
         let out = ctx.builder.build_alloca(packet, "scan.packet")?;
@@ -308,13 +338,14 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Decode,
         Scan::Hex,
         Scan::Repeat,
+        Scan::FindLast,
         Scan::Extract,
         Scan::Insert,
         Scan::Delete,
         Scan::Replace,
     ]
     .into_iter()
-    .chain(bytes::NAMES.map(Scan::Bytes))
+    .chain(primitive::NAMES.map(Scan::Primitive))
     {
         if scan.matches(signature) {
             selected = select_callback(ctx, signature, selected, Some(scan))?;
@@ -381,7 +412,7 @@ pub(in crate::codegen) fn callback<'ctx>(
         .ok_or_else(|| CodegenError::new("missing scalar callback use site"))?;
     let native = native_callable::active(ctx);
     let kind = match scan {
-        Some(Scan::Bytes(name)) => name.to_owned(),
+        Some(Scan::Primitive(name)) => name.to_owned(),
         Some(operation) => format!("{operation:?}"),
         None => "count".to_owned(),
     };

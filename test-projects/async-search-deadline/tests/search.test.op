@@ -1,0 +1,38 @@
+import string_find_index_or, string_find_last_index_of_text, string_find_last_index_or, string_contains, string_count, string_starts_with, string_ends_with, string_is_ascii, string_is_ascii_digits, string_equals_ignoring_ascii_case from standard
+import timeout from standard.async
+
+let search = async f(): int64 errors StringSearchErrors =>
+    let find = string_find_last_index_of_text
+    let first = string_find_index_or
+    let last = string_find_last_index_or
+    let contains = string_contains
+    let count = string_count
+    let starts = string_starts_with
+    let ends = string_ends_with
+    let ascii = string_is_ascii
+    let digits = string_is_ascii_digits
+    let equal = string_equals_ignoring_ascii_case
+    let result = propagate find('é🙂01234567890123456789012345678901234567890123456789012345678901234ana', 'ana')
+    expect first('é🙂é🙂', '🙂é', -1) to be 1
+    expect last('é🙂banana', 'ana', -1) to be 5
+    expect last('banana', '', -7) to be -7
+    expect contains('banana', '') to be false
+    expect count('aaaaa', 'aa') to be 2
+    expect starts('🙂', '') to be true
+    expect ends('abc', 'abcd') to be false
+    expect ascii('é') to be false
+    expect digits('') to be false
+    expect equal('ÉA', 'Éa') to be true
+    return result
+
+scenario bounded search:
+    it should keep overlapping scalar positions and disjoint counts distinct:
+        async f(): void =>
+            let injected = false
+            guard await timeout(search(), 5) into position else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect position to be 67
+            return void

@@ -301,6 +301,40 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn synchronous_search_and_repeat_preserve_the_ordinary_runtime_abi() {
+    for (source, ordinary, checked) in [
+        (
+            include_str!("../../../test-projects/async-search-deadline/src/main.op"),
+            "@string_find_last_index_of_text(",
+            "@opal_std_string_find_last_index_of_text_chunked(",
+        ),
+        (
+            include_str!("../../../test-projects/async-repeat-deadline/src/main.op"),
+            "@opal_std_string_repeat(",
+            "@opal_std_string_repeat_chunked(",
+        ),
+    ] {
+        let context = Context::create();
+        let program = source.replace("async f", "f");
+        let module = compile_to_module(&context, Path::new("main.op"), &program)
+            .map_err(|(errors, _)| format!("{errors:?}"))
+            .expect("compile synchronous text queries");
+        module.verify().expect("text query signatures");
+        let ir = module.print_to_string().to_string();
+        assert!(ir.contains(ordinary));
+        assert!(!ir.contains("@opal_async_helper_poll"));
+        // A synchronous callback thunk can still use the explicit packet
+        // ABI but must not import the scheduler or install an active poll.
+        for call in ir
+            .lines()
+            .filter(|line| line.contains("call void") && line.contains(checked))
+        {
+            assert!(call.contains("null"), "{call}");
+        }
+    }
+}
+
+#[test]
 fn byte_scan_callbacks_do_not_introduce_synchronous_polling() {
     let source = include_str!("../../../test-projects/async-byte-scans/src/main.op");
     for scheduled in [false, true] {

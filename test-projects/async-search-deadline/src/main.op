@@ -1,0 +1,19 @@
+import string_find_index_or, string_find_last_index_of_text, string_find_last_index_or, string_contains, string_count, string_starts_with, string_ends_with, string_is_ascii, string_is_ascii_digits, string_equals_ignoring_ascii_case from standard
+
+##
+  Description: Check inner and outer search loops independently.
+##
+entry main = async f(): void errors StringSearchErrors =>
+    let digits = '01234567890123456789012345678901234567890123456789012345678901234'
+    let first = string_find_index_or
+    let _start = first(digits, digits, -1)
+    let _end = string_find_last_index_or(digits, '0', -1)
+    let _found = propagate string_find_last_index_of_text(digits, '4')
+    let _contains = string_contains(digits, 'x')
+    let _count = string_count(digits, 'x')
+    let _prefix = string_starts_with(digits, digits)
+    let _suffix = string_ends_with(digits, digits)
+    let _ascii = string_is_ascii(digits)
+    let _numeric = string_is_ascii_digits(digits)
+    let _equal = string_equals_ignoring_ascii_case(digits, digits)
+    return void

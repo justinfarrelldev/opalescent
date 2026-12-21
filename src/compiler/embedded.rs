@@ -36,6 +36,7 @@ fn write(source_file: &Path, dir: &Path) -> std::io::Result<()> {
         header!("opal_locality.h"),
         header!("opal_locality_host.h"),
         header!("opal_string_ranges.h"),
+        header!("opal_string_search.h"),
         header!("opal_rc.h"),
         header!("opal_runtime.h"),
         header!("opal_fs_errors.h"),

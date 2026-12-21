@@ -286,7 +286,7 @@
 - [x] Verify native cancellation constraints through composite consumers and distinguish discarded cold operations from execution.
 - [x] Follow the activation of a cold promise returned by another awaited operation (93665a7d).
 - [x] Reserve the private Bytes allocator symbol without capturing user declarations (f6399f83).
-- [ ] Bound search, repetition, byte scans and hexadecimal decoding on scheduled paths (2c9f91fe).
+- [x] Bound search, repetition, byte scans and hexadecimal decoding on scheduled paths (2c9f91fe).
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).
 - [x] Share Win64 aggregate call dispatch with frame clock constructors and terminal constraints (2a22020a).
