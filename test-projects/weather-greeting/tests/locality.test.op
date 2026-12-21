@@ -1,0 +1,29 @@
+import approximate_locality, locality_supported from standard
+import device_locality from ../src/device
+
+let forbidden = async f(): boolean =>
+    expect 'prompt' to be 'never called'
+    return false
+
+let outcome = f(permit: boolean): string =>
+    let result = loop =>
+        guard approximate_locality(permit) into _place else err =>
+            break result: '{err}'
+        break result: 'unexpected host data'
+    return result
+
+scenario coarse locality contract:
+    it should reject missing disclosure consent before host access:
+        async f(): void =>
+            expect outcome(false) to be 'LocalityDeniedError'
+            return void
+
+    it should never infer a city from the test machine or network:
+        async f(): void =>
+            let override = await device_locality('Orlando,FL', forbidden, 5)
+            let missing = await device_locality('', forbidden, 5)
+            expect override to be 'Orlando,FL'
+            expect missing to be ''
+            expect locality_supported() to be false
+            expect outcome(true) to be 'LocalityUnsupportedError'
+            return void

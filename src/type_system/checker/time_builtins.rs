@@ -23,10 +23,15 @@ const FRAME_CLOCK_TYPE_NAME: &str = "FrameClock";
 impl TypeChecker {
     /// Register additive time built-ins and their nominal error types.
     pub(super) fn register_time_builtins(&mut self) {
-        self.environment.register_type(
-            "CivilTimeUnavailableError".to_owned(),
-            stdlib_error_core_type("CivilTimeUnavailableError"),
-        );
+        for name in [
+            "CivilTimeUnavailableError",
+            "LocalityDeniedError",
+            "LocalityUnsupportedError",
+            "LocalityUnavailableError",
+        ] {
+            self.environment
+                .register_type(name.to_owned(), stdlib_error_core_type(name));
+        }
         self.register_time_builtin(
             "local_civil_seconds",
             Vec::new(),

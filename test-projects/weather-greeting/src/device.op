@@ -1,0 +1,27 @@
+import approximate_locality, locality_supported from standard
+import resolve_locality from ./location
+
+##
+  Description: Use only as the consented lookup callback to resolve_locality.
+    A missing host, denied access or unusable snapshot must suppress the GET.
+##
+let device_place = async f(): string =>
+    let place = loop =>
+        guard approximate_locality(true) into fields else err =>
+            break place: ''
+        guard fields.at(0) into city else err =>
+            break place: ''
+        if fields.length is 1:
+            break place: city
+        guard fields.at(1) into region else err =>
+            break place: ''
+        break place: '{city},{region}'
+    return place
+
+##
+  Description: Ask for use and disclosure permission before reading any device fields.
+##
+public let device_locality = async f(override: string, prompt: async f(): boolean, budget_ms: int32): string =>
+    if override is not '':
+        return override
+    return await resolve_locality('', locality_supported(), prompt, device_place, budget_ms)

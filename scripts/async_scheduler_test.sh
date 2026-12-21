@@ -7,10 +7,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -DPROVIDER -shared -fPIC tests/async_module.c -o "$tmp/poll.so"
 cp "$tmp/poll.so" "$tmp/drop.so"
-if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline barrier shield cleanup batch map civil ranges; fi
+if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline barrier shield cleanup batch map civil locality ranges; fi
 for case in "$@"; do
     echo "async-$case"
     extra=()
+    if [[ $case == locality ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -Wl,--gc-sections); fi
     if [[ $case == ranges ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -fno-builtin-memset -Wl,--gc-sections,--wrap=memset); fi
     if [[ $case == civil ]]; then extra+=(runtime/opal_runtime.c -Wl,--wrap=time); fi
     if [[ $case == module || $case == cleanup ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi

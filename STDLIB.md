@@ -836,6 +836,14 @@ Supported implementation surfaces include selected session lifecycle, one-event 
 
 Historical alternatives such as portable input packet streams or batched event pumps remain archived proposal records only. Use the selected declarations in `docs/design/stdlib-proposals/terminal-session-input/typed-event-session/typed_event_session.types.op` and `terminal_chords.types.op` as the source of truth.
 
+## Coarse locality
+
+Import `locality_supported` and `approximate_locality` from `standard`. The first checks whether the current host supplies a bounded snapshot. It does not request location access. Prefer a user override; otherwise ask permission to use **and disclose** the locality before calling `approximate_locality(consent)`.
+
+The result is a `string[]` containing a city and, if available, a second region field. Errors are `LocalityDeniedError` (including `false` consent), `LocalityUnsupportedError`, `LocalityUnavailableError` and `AllocationFailureError`. Standalone runs without a provider report unsupported. The runtime never infers a city from an IP address or time zone.
+
+An embedding host may install a current, permission-checked `OpalLocalitySnapshot` on its owner thread through `opal_std_install_locality` (`runtime/opal_locality_host.h`). The runtime copies bounded fields, not callbacks or device handles. Clear with `NULL` on expiry or revocation. Snapshots do not carry across run generations. No platform lookup runs on the scheduler.
+
 ## Time APIs
 
 ```opal

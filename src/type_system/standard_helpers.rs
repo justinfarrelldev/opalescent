@@ -138,6 +138,18 @@ static HELPERS: &[Helper] = &[
     helper("string_trim_trailing_whitespace", &[Text], Text, ALLOC),
     helper("string_to_ascii_lowercase", &[Text], Text, ALLOC),
     helper("string_to_ascii_uppercase", &[Text], Text, ALLOC),
+    helper("locality_supported", &[], Boolean, &[]),
+    helper(
+        "approximate_locality",
+        &[Boolean],
+        Strings,
+        &[
+            "LocalityDeniedError",
+            "LocalityUnsupportedError",
+            "LocalityUnavailableError",
+            "AllocationFailureError",
+        ],
+    ),
     helper("uri_encode_component", &[Text], Text, ALLOC),
     helper(
         "bytes_decode_utf8",

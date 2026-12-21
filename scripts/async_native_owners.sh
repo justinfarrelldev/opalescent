@@ -16,6 +16,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > "$OPAL_AUDIT_TMP/runtime.c"' \
     '    arg="$OPAL_AUDIT_TMP/runtime.c"' \
+    '    if [[ -n ${OPAL_LOCALITY_FIXTURE:-} ]]; then printf "#include \"%s\"\n" "$OPAL_LOCALITY_FIXTURE" >> "$arg"; fi' \
     '    if [[ -n ${OPAL_HELPER_STOP:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_HELPER_STOP" >> "$arg"' \
     '      args+=(-Wl,--wrap=opal_async_helper_poll -Wl,--wrap=opal_async_take_helper_stop)' \
@@ -40,7 +41,12 @@ run() {
     echo "async-$case: native worker balanced"
 }
 weather="$root/test-projects/weather-greeting"
-run weather-greeting 0 '46 passed' "$weather"
+run weather-greeting 0 '48 passed' "$weather"
+host="$tmp/weather-host"
+mkdir "$host"
+cp -r "$weather/src" "$weather/opal.toml" "$host/"
+cp -r "$weather/host" "$host/tests"
+OPAL_LOCALITY_FIXTURE="$root/tests/async_locality_host.c" run weather-host 0 '1 passed' "$host"
 # Keep intentional failures outside discovery. Exercise precisely the same
 # transport and application sources as the passing cases, under the RC audit.
 negative="$tmp/weather-negative"

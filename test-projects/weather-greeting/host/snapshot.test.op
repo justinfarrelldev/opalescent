@@ -1,0 +1,13 @@
+import device_locality from ../src/device
+
+let consent = async f(): boolean => true
+let refuse = async f(): boolean => false
+
+scenario a consented coarse host snapshot:
+    it should join the city and optional region only after consent:
+        async f(): void =>
+            let denied = await device_locality('', refuse, 5)
+            expect denied to be ''
+            let place = await device_locality('', consent, 5)
+            expect place to be 'Orlando,FL'
+            return void

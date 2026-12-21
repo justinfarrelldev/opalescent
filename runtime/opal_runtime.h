@@ -398,6 +398,9 @@ FsStringArrayResult string_split_lines(const char* value);
 /* Managed adapter: release a successful array with opal_rc_dec. */
 typedef struct { void *value; const char *error; } OpalSplitResult;
 OpalSplitResult opal_string_split_lines_managed(const char *text);
+
+#include "opal_locality_host.h"
+OpalSplitResult opal_std_approximate_locality(_Bool consent);
 _Bool opal_std_string_starts_with(const char *text, const char *prefix);
 _Bool opal_std_string_ends_with(const char *text, const char *suffix);
 _Bool opal_std_string_contains(const char *text, const char *needle);
