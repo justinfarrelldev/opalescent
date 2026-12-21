@@ -1,0 +1,20 @@
+import timeout from standard.async
+
+let edit = f(): string[] errors IndexOutOfBoundsError, AllocationFailureError =>
+    let source: string[] = ['a {1}', 'b {2}', 'c {3}']
+    return propagate source.insert(1, 'insert {4}')
+
+let work = async f(): string[] errors IndexOutOfBoundsError, AllocationFailureError =>
+    return propagate edit()
+
+scenario interrupted edits:
+    it should count the inserted element when cancellation precedes the first tail copy:
+        async f(): void =>
+            let injected = false
+            guard await timeout(work(), 5) into values else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect values.length to be 4
+            return void

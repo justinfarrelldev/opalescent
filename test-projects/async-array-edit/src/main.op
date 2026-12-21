@@ -1,0 +1,14 @@
+import exit_process from process
+
+##
+  Description: Interrupt prefix and tail copies on both sides of a managed edit.
+##
+entry main = async f(): void errors IndexOutOfBoundsError, AllocationFailureError =>
+    let original: string[] = ['a {1}', 'b {2}', 'c {3}', 'd {4}']
+    let inserted = propagate original.insert(2, 'middle {5}')
+    let restored, item = propagate inserted.remove_at(2)
+    let last = propagate restored.at(3)
+    if item is 'middle 5' and last is 'd 4' and restored.length is 4 and inserted.length is 5:
+        return void
+    exit_process(2)
+    return void

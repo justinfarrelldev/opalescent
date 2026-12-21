@@ -170,6 +170,14 @@ pub(super) fn codegen_array_insert_call<'context>(
         cont_block,
         "array.insert.alloc",
     )?;
+    let protected = super::prefix::protect_partial_result(
+        codegen_context,
+        env,
+        operation,
+        None,
+        result_array,
+        &element_core_type,
+    )?;
     let result_ptr = load_array_data_ptr_for_element_type(
         codegen_context,
         env,
@@ -182,7 +190,7 @@ pub(super) fn codegen_array_insert_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        result_ptr,
+        (result_array, result_ptr),
         zero,
         zero,
         index_value,
@@ -224,13 +232,16 @@ pub(super) fn codegen_array_insert_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        result_ptr,
+        (result_array, result_ptr),
         index_value,
         dest_after_insert,
         tail_count,
         "array.insert.tail",
     )?;
     set_array_payload_length(codegen_context, env, result_array, next_length, operation)?;
+    if protected {
+        env.finish_construction(codegen_context)?;
+    }
     let success_result =
         build_success_aggregate(codegen_context, result_array.as_basic_value_enum())?;
     codegen_context
@@ -375,6 +386,14 @@ pub(super) fn codegen_array_remove_at_call<'context>(
         cont_block,
         "array.remove_at.alloc",
     )?;
+    let protected = super::prefix::protect_partial_result(
+        codegen_context,
+        env,
+        operation,
+        None,
+        result_array,
+        &element_core_type,
+    )?;
     let result_ptr = load_array_data_ptr_for_element_type(
         codegen_context,
         env,
@@ -387,7 +406,7 @@ pub(super) fn codegen_array_remove_at_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        result_ptr,
+        (result_array, result_ptr),
         zero,
         zero,
         index_value,
@@ -408,13 +427,16 @@ pub(super) fn codegen_array_remove_at_call<'context>(
         env,
         &element_core_type,
         base_ptr,
-        result_ptr,
+        (result_array, result_ptr),
         source_after_removed,
         index_value,
         tail_count,
         "array.remove_at.tail",
     )?;
     set_array_payload_length(codegen_context, env, result_array, next_length, operation)?;
+    if protected {
+        env.finish_construction(codegen_context)?;
+    }
     // The source snapshot owns the removed element through any failed
     // allocation. Only the completed result takes an independent reference.
     retain_rc_element_if_needed(
@@ -517,7 +539,7 @@ fn copy_array_range_with_offsets<'context>(
     env: &mut CodegenEnv<'context>,
     element_core_type: &CoreType,
     source_ptr: PointerValue<'context>,
-    destination_ptr: PointerValue<'context>,
+    (payload, destination_ptr): (PointerValue<'context>, PointerValue<'context>),
     source_start: IntValue<'context>,
     destination_start: IntValue<'context>,
     count: IntValue<'context>,
@@ -577,6 +599,9 @@ fn copy_array_range_with_offsets<'context>(
         index_value,
         &env.next_name(format!("{name_prefix}.destination.index").as_str()),
     )?;
+    // Use the absolute destination offset: at the first tail poll the
+    // prefix and any inserted element are already independently owned.
+    super::prefix::checkpoint_prefix(codegen_context, env, payload, destination_index)?;
     // SAFETY: the loop count is derived from validated source ranges, keeping source_index in bounds.
     let source_slot = unsafe {
         codegen_context.builder.build_in_bounds_gep(
