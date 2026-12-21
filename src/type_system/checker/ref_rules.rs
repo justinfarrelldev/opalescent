@@ -336,11 +336,9 @@ impl TypeChecker {
             return Ok(argument_type);
         }
 
-        if matches!(expected_borrow, Some(BorrowKind::Owned)) {
-            self.move_affine_argument(argument, parameter_type)?;
-        } else {
-            self.ensure_affine_argument_available(argument)?;
-        }
+        // Structural callable types do not carry borrow modes. Only a verified
+        // reference parameter above may borrow an owner instead of moving it.
+        self.move_affine_argument(argument, parameter_type)?;
         Ok(argument_type)
     }
 
@@ -596,14 +594,6 @@ impl TypeChecker {
                     ));
                 }
             }
-        }
-        Ok(())
-    }
-
-    /// Ensure an affine argument treated as an implicit proposal borrow is available.
-    fn ensure_affine_argument_available(&self, argument: &Expr) -> Result<(), TypeError> {
-        if let Expr::Identifier { ref name, span, .. } = *argument {
-            self.ensure_owner_not_moved(name, span)?;
         }
         Ok(())
     }

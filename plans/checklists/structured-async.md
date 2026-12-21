@@ -232,7 +232,8 @@
 - [x] Keep nested closure argument positions distinct and avoid invoking unused local mapper closures in capture analysis (6dd63300).
 - [x] Retain independent readiness identities through provider and registration teardown; skip same-source retarget ownership changes (c1652860).
 - [x] Protect registered owners against moves, recheck close identity after acquisition, pair guard prelude closes and match explicit cleanup to the obligation (fcce4f46, 426a26a6).
-- [ ] Preserve invoked dependency capture constraints and repeated acyclic mapper wrapper positions (9bac7798).
+- [x] Preserve invoked dependency capture constraints and repeated acyclic mapper wrapper positions (9bac7798).
+- [x] Reject duplicate scoped close authority through structural callable aliases in guard handlers (ade48a51).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

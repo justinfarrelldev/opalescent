@@ -4,13 +4,17 @@ use super::{BTreeMap, BTreeSet, Edge, Expr, Graph, Span, TypeChecker, TypeError}
 use crate::ast::AstNode;
 use crate::type_system::checker::async_effects::invalid;
 
-/// Capture sources travel with dependency summaries. Only checks from the
-/// current module produce diagnostics, keeping their spans local.
+/// Capture constraints travel with dependency summaries. Blame a triggering
+/// local invocation when the provider itself belongs to another module.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Captures {
     /// Only module-level bodies lack a defining lexical invocation. Local
     /// lambdas have captures even when bound to a diagnostic display name.
     pub(super) module_bodies: BTreeSet<usize>,
+    /// Calls in the diagnostic module, before crossing a dependency boundary.
+    pub(super) local_calls: BTreeMap<usize, Span>,
+    /// Provider constraints originating outside the diagnostic module.
+    pub(super) imported: BTreeSet<usize>,
     /// Mapper inputs by the body that executes the mapping operation.
     pub(super) sources: BTreeMap<usize, Vec<Edge>>,
     /// Each concrete argument whose type contains a raw callback provider.
@@ -74,6 +78,8 @@ impl TypeChecker {
 enum Origin {
     /// Callable body and the lexical environment in which it was created.
     Body(usize, usize),
+    /// Summary-only marker for a factory call on a nested capture path.
+    Factory(usize),
     /// Concrete argument identified by call site and position.
     Provider(usize, usize),
 }
@@ -82,7 +88,18 @@ enum Origin {
 /// re-evaluate after rebinding the original arguments.
 type Values = BTreeSet<Origin>;
 /// Lexical slots in one abstract invocation, including outer captures.
-type Bindings = BTreeMap<usize, Values>;
+type Slots = BTreeMap<usize, Values>;
+
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+/// A finite invocation identity. No unbounded stack of caller IDs is retained.
+struct Bindings {
+    /// Site which instantiated the closure, distinguishing repeated wrappers.
+    site: Option<usize>,
+    /// Last caller in this module for dependency diagnostics.
+    local: Option<usize>,
+    /// Lexical values visible in this body.
+    slots: Slots,
+}
 
 /// Demand-driven equations. Both the leaves and the lexical slots come from
 /// finite program identities. Recursion never constructs a call string.
@@ -92,12 +109,12 @@ struct Origins {
     equations: BTreeMap<(Bindings, Edge), Values>,
     /// Keep exact nested identities on acyclic paths. Summarize only a
     /// recursive capture, retaining its reachable origins by argument slot.
-    environments: BTreeMap<(Bindings, BTreeMap<usize, Bindings>), usize>,
+    environments: BTreeMap<(Bindings, BTreeMap<usize, Slots>), usize>,
     /// Finite summaries of the bindings reachable from each environment.
-    reachable: Vec<Bindings>,
+    reachable: Vec<Slots>,
     /// Full closure values for each ID. Merge nested alternatives rather than
     /// dropping provider provenance when two abstract environments coincide.
-    captures: Vec<Bindings>,
+    captures: Vec<Slots>,
     /// Bodies reached with these exact arguments.
     invocations: BTreeSet<(usize, Bindings)>,
     /// New equation, invocation, or leaf discovered on this pass.
@@ -105,22 +122,27 @@ struct Origins {
 }
 
 impl Origins {
-    /// A repeated closure body closes a recursive context path. Never grow
+    /// A repeated factory site closes a recursive context path. Never grow
     /// the interning key across this edge, but keep the full callable edges
     /// in the stored environment for subsequent invocation.
-    fn environment(&mut self, defining_body: usize, bindings: &Bindings) -> usize {
-        let mut direct = Bindings::new();
-        let mut nested = BTreeMap::<usize, Bindings>::new();
-        let mut reachable = Bindings::new();
-        for (&slot, values) in bindings {
+    fn environment(&mut self, bindings: &Bindings) -> usize {
+        let mut direct = Bindings {
+            site: bindings.site,
+            local: bindings.local,
+            slots: Slots::new(),
+        };
+        let mut nested = BTreeMap::<usize, Slots>::new();
+        let mut reachable = Slots::new();
+        for (&slot, values) in &bindings.slots {
             for &value in values {
                 let mut key = value;
                 let leaf = match value {
                     Origin::Body(body, context) => {
-                        let recursive = body == defining_body
-                            || self.reachable[context]
+                        let recursive = bindings.site.is_some_and(|site| {
+                            self.reachable[context]
                                 .values()
-                                .any(|leaves| leaves.contains(&Origin::Body(defining_body, 0)));
+                                .any(|leaves| leaves.contains(&Origin::Factory(site)))
+                        });
                         if recursive {
                             key = Origin::Body(body, 0);
                         }
@@ -137,22 +159,28 @@ impl Origins {
                         }
                         Origin::Body(body, 0)
                     }
-                    provider @ Origin::Provider(..) => provider,
+                    provider @ (Origin::Provider(..) | Origin::Factory(_)) => provider,
                 };
-                direct.entry(slot).or_default().insert(key);
+                direct.slots.entry(slot).or_default().insert(key);
                 reachable.entry(slot).or_default().insert(leaf);
             }
+        }
+        if let Some(site) = bindings.site {
+            reachable
+                .entry(site)
+                .or_default()
+                .insert(Origin::Factory(site));
         }
         let id = *self
             .environments
             .entry((direct, nested))
             .or_insert_with(|| {
                 let next = self.captures.len();
-                self.captures.push(Bindings::new());
+                self.captures.push(Slots::new());
                 self.reachable.push(reachable);
                 next
             });
-        for (&slot, values) in bindings {
+        for (&slot, values) in &bindings.slots {
             let known = self.captures[id].entry(slot).or_default();
             let previous = known.len();
             known.extend(values);
@@ -164,10 +192,8 @@ impl Origins {
     /// Read the current solution and schedule unseen projections.
     fn demand(&mut self, bindings: &Bindings, edge: &Edge) -> Values {
         match *edge {
-            Edge::Formal(slot) => bindings.get(&slot).cloned().unwrap_or_default(),
-            Edge::Local(body) => {
-                Values::from([Origin::Body(body, self.environment(body, bindings))])
-            }
+            Edge::Formal(slot) => bindings.slots.get(&slot).cloned().unwrap_or_default(),
+            Edge::Local(body) => Values::from([Origin::Body(body, self.environment(bindings))]),
             _ => self
                 .equations
                 .entry((bindings.clone(), edge.clone()))
@@ -194,10 +220,16 @@ impl Origins {
                 continue;
             };
             let mut next = if graph.captures.module_bodies.contains(&body) {
-                Bindings::new()
+                Slots::new()
             } else {
                 self.captures[context].clone()
             };
+            let local = graph
+                .captures
+                .local_calls
+                .contains_key(&site)
+                .then_some(site)
+                .or(bindings.local);
             for (&index, &slot) in graph.formals.get(&body).into_iter().flatten() {
                 let mut actual = graph
                     .arguments
@@ -210,7 +242,14 @@ impl Origins {
                 }
                 next.insert(slot, actual);
             }
-            calls.push((body, next));
+            calls.push((
+                body,
+                Bindings {
+                    site: Some(site),
+                    local,
+                    slots: next,
+                },
+            ));
         }
         calls
     }
@@ -269,7 +308,7 @@ impl Origins {
 
     /// Iterate to the least fixed point, including new projection demands
     /// discovered when a previously unknown higher-order callee resolves.
-    fn retained(mut self, graph: &Graph) -> BTreeSet<(usize, usize)> {
+    fn retained(mut self, graph: &Graph) -> BTreeSet<(usize, usize, Option<usize>)> {
         let mut retained = BTreeSet::new();
         // Ordinary nongeneric callers can supply a transform, and invoking
         // a returned closure may require no arguments or checks of its own.
@@ -278,7 +317,7 @@ impl Origins {
                 .captures
                 .module_bodies
                 .iter()
-                .map(|&owner| (owner, Bindings::new())),
+                .map(|&owner| (owner, Bindings::default())),
         );
         let owned_sites = graph
             .calls
@@ -290,14 +329,21 @@ impl Origins {
             for (&(site, _), (callee, _)) in &graph.captures.checks {
                 // Only ownerless initializers need a synthetic invocation.
                 if !owned_sites.contains(&site) {
-                    self.execute(graph, &Bindings::new(), callee, site);
+                    self.execute(graph, &Bindings::default(), callee, site);
                 }
             }
             for (body, bindings) in self.invocations.clone() {
                 for edge in graph.captures.sources.get(&body).into_iter().flatten() {
                     for value in self.demand(&bindings, edge) {
                         if let Origin::Provider(site, index) = value {
-                            retained.insert((site, index));
+                            // The call that executes a returned closure, not the
+                            // earlier factory call, triggers the retention.
+                            let caller = if graph.captures.imported.contains(&site) {
+                                bindings.local
+                            } else {
+                                None
+                            };
+                            retained.insert((site, index, caller));
                         }
                     }
                 }
@@ -322,11 +368,13 @@ impl Graph {
         Origins::default()
             .retained(self)
             .into_iter()
-            .map(|key| {
-                invalid(
-                    self.captures.checks[&key].1,
-                    TypeChecker::RAW_CALLBACK_CAPTURE,
-                )
+            .filter_map(|(site, index, caller)| {
+                let span = if self.captures.imported.contains(&site) {
+                    self.captures.local_calls[&caller?]
+                } else {
+                    self.captures.checks[&(site, index)].1
+                };
+                Some(invalid(span, TypeChecker::RAW_CALLBACK_CAPTURE))
             })
             .collect()
     }

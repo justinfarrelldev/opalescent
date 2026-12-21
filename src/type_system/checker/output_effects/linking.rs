@@ -98,13 +98,15 @@ impl Linker {
                 .sources
                 .insert(self.id(module, body), sources);
         }
-        if module.is_empty() {
-            for (&(site, index), (callee, span)) in &source.captures.checks {
-                target.captures.checks.insert(
-                    (self.id(module, site), index),
-                    (self.edge(resolver, module, callee), *span),
-                );
+        for (&(site, index), (callee, span)) in &source.captures.checks {
+            let linked = self.id(module, site);
+            if !module.is_empty() {
+                target.captures.imported.insert(linked);
             }
+            target.captures.checks.insert(
+                (linked, index),
+                (self.edge(resolver, module, callee), *span),
+            );
         }
         for (&node, name) in &source.names {
             target.names.insert(self.id(module, node), name.clone());
@@ -153,6 +155,12 @@ impl Linker {
             let outgoing = calls
                 .iter()
                 .map(|(&site, (edge, span))| {
+                    if module.is_empty() {
+                        target
+                            .captures
+                            .local_calls
+                            .insert(self.id(module, site), *span);
+                    }
                     (
                         self.id(module, site),
                         (self.edge(resolver, module, edge), *span),
@@ -172,7 +180,7 @@ impl Graph {
         resolver: &ModuleResolver,
     ) -> Vec<super::TypeError> {
         self.scheduled.clear();
-        if self.roots.is_empty() && self.captures.checks.is_empty() {
+        if self.roots.is_empty() && self.captures.checks.is_empty() && self.calls.is_empty() {
             return Vec::new();
         }
         let mut linker = Linker::default();

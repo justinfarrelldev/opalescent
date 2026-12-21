@@ -52,6 +52,23 @@ fn protected_handles_cannot_move_to_duplicate_cleanup_slots() {
 }
 
 #[test]
+fn guard_prelude_alias_cannot_duplicate_close_authority() {
+    let source = include_str!("../../../../test-projects/async-manual-close/src/main.op")
+        .replace("let check_timer =", "let identity = f<T>(value: T): T => value\nlet check_timer =")
+        .replace("        propagate err", "        let copy = identity\n        let backup = copy(source)\n        defer release(backup)\n        propagate err");
+    for program in [
+        source.clone(),
+        source.replace(
+            "let source = propagate cancellation_source_new()\n    defer release(source)",
+            "using source = propagate cancellation_source_new()",
+        ),
+    ] {
+        let error = check(&program).expect_err("alias moved a protected owner");
+        assert!(error.contains("scoped close"), "{error}");
+    }
+}
+
+#[test]
 fn manual_close_resolves_after_initializer_bindings() {
     let source = include_str!("../../../../test-projects/async-using-registration/src/main.op")
         .replace("import yield_now", "import system_owned_wait_registration_drop as release, yield_now")

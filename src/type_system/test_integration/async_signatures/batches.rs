@@ -394,10 +394,61 @@ fn wrapped_launches_keep_distinct_capture_environments() {
 fn swapped_mapper_closures_preserve_argument_positions() {
     let wrapped = DEFERRED_MAPPER.replace("entry main", "let inspect = f(action: f(): void): void =>\n    return void\nlet wrap = f(first: f(): void, second: f(): void): f(): void =>\n    return f(): void =>\n        first()\n        return void\nentry main")
         .replace("    launch()", "    let cleared = prepare(empty, [identity], apply)\n    let unused = wrap(launch, cleared)\n    inspect(unused)\n    let safe = wrap(cleared, launch)\n    safe()");
-    accepted(&wrapped);
-    let error =
-        check(&wrapped.replace("    safe()", "    unused()")).expect_err("first slot retains");
-    assert!(error.contains("synchronous callback provider"), "{error}");
+    let repeated = wrapped
+        .replace(
+            "wrap(launch, cleared)",
+            "wrap(wrap(launch, cleared), cleared)",
+        )
+        .replace(
+            "wrap(cleared, launch)",
+            "wrap(wrap(cleared, launch), cleared)",
+        );
+    for program in [wrapped, repeated] {
+        accepted(&program);
+        let error =
+            check(&program.replace("    safe()", "    unused()")).expect_err("first slot retains");
+        assert!(error.contains("synchronous callback provider"), "{error}");
+    }
+}
+
+#[test]
+fn imported_mapper_launcher_checks_only_when_invoked() {
+    use super::{TypeChecker, parse_pipeline};
+    let (definitions, _) = DEFERRED_MAPPER
+        .split_once("entry main")
+        .expect("fixture entry");
+    let provider = format!(
+        "{definitions}##\n  Description: Return a delayed mapper launch.\n##\npublic make = f(): f(): void =>\n    return f(): void =>\n        let launch = prepare(passthrough, [identity], apply)\n        launch()\n        return void\nentry main = f(): void =>\n    return void\n"
+    );
+    let early = provider.replace("return f(): void =>\n        let launch = prepare(passthrough, [identity], apply)\n        launch()\n        return void", "return prepare(passthrough, [identity], apply)");
+    for module in [provider, early] {
+        let mut checker = TypeChecker::new();
+        checker.set_current_module_path(String::from("./provider"));
+        checker
+            .type_check_program(&parse_pipeline(&module))
+            .expect("creating a launcher is safe");
+        let check_client = |call: &str| {
+            let mut client = TypeChecker::new();
+            client.register_module_interface(
+                checker
+                    .module_interface("./provider")
+                    .expect("provider interface"),
+            );
+            let source = format!(
+                "import make from ./provider\nentry main = async f(): void =>\n    let action = make()\n{call}    return void\n"
+            );
+            client
+                .type_check_program(&parse_pipeline(&source))
+                .map_err(|errors| format!("{errors:?}"))
+        };
+        check_client("").expect("unused launcher");
+        let error =
+            check_client("    action()\n").expect_err("invoked dependency retains provider");
+        assert!(
+            error.contains("synchronous callback provider") && error.contains("SourceOffset(88)"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
