@@ -95,6 +95,19 @@ static void check_array_search(void) {
         assert(!opal_std_string_array_contains_chunked(array, "match", poll_range));
         assert(polls == stop);
     }
+    items[64] = "";
+    for (stop = 0; stop <= 6; ++stop) {
+        polls = 0;
+        FsStringResult joined = {"poison", "poison"};
+        opal_std_string_join_chunked(&joined, array, "", poll_range);
+        assert(!joined.error);
+        if (stop) assert(polls == stop && !joined.value);
+        else {
+            assert(polls == 6 && joined.value && !*joined.value);
+            opal_string_release(joined.value);
+        }
+        assert(!registered_string_count);
+    }
     opal_rc_dec(array);
 }
 

@@ -32,6 +32,8 @@ pub(in crate::codegen) enum Scan {
     Decode,
     /// Decode hexadecimal pairs into a private Bytes buffer.
     Hex,
+    /// Join a borrowed string array without publishing partial output.
+    Join,
     /// Replace every disjoint literal match in a private result.
     ReplaceAll,
     /// Repeat the source into an unpublished destination.
@@ -80,6 +82,7 @@ impl Scan {
                     && !error_types.is_empty();
             }
             Self::Uri => &[Text],
+            Self::Join => &[CoreType::Array(Box::new(Text)), Text],
             Self::ReplaceAll => &[Text, Text, Text],
             Self::Repeat => &[Text, Index],
             Self::Extract | Self::Delete => &[Text, Index, Index],
@@ -121,6 +124,7 @@ impl Scan {
             b"bytes_from_hex" => Some(Self::Hex),
             b"opal_std_string_repeat" => Some(Self::Repeat),
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
+            b"string_join" => Some(Self::Join),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -188,6 +192,8 @@ impl Scan {
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
         let out = ctx.builder.build_alloca(packet, "scan.packet")?;
         let adapter = match self {
+            Self::Join if args.len() == 3 => Some("opal_std_string_join_slice_chunked"),
+            Self::Join => Some("opal_std_string_join_chunked"),
             Self::ReplaceAll => Some("opal_std_string_replace_all_chunked"),
             Self::Repeat => Some("opal_std_string_repeat_chunked"),
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),
@@ -337,6 +343,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Hex,
         Scan::Repeat,
         Scan::ReplaceAll,
+        Scan::Join,
         Scan::FindLast,
         Scan::Extract,
         Scan::Insert,

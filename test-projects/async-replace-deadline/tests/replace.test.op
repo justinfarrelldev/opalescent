@@ -1,4 +1,4 @@
-import string_replace_all from standard
+import string_replace_all, string_join from standard
 import timeout from standard.async
 
 let build = async f(): string errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError =>
@@ -17,4 +17,10 @@ scenario bounded replacement:
             expect result to be '猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫a'
             let empty = propagate string_replace_all('abab', 'ab', '')
             expect empty to be ''
+            let combine = string_join
+            let parts = ['', result, '']
+            let joined = propagate combine(parts, '🥝')
+            expect joined to be '🥝{result}🥝'
+            let compact = propagate string_join(parts, '')
+            expect compact to be result
             return void

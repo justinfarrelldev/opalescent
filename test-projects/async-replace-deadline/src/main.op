@@ -1,4 +1,4 @@
-import string_replace_all from standard
+import string_replace_all, string_join from standard
 
 ##
   Description: Bound both disjoint replacement and failed prefix comparisons.
@@ -8,4 +8,8 @@ entry main = async f(): void errors AllocationFailureError, StringEmptyInputErro
     let substitute = string_replace_all
     let _expanded = propagate substitute(text, 'a', 'bb')
     let _unchanged = propagate string_replace_all(text, 'ab', 'z')
+    let values = ['', text, '']
+    let combine = string_join
+    let _joined = propagate combine(values, ':')
+    let _separated = propagate string_join(values, text)
     return void
