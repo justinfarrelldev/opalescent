@@ -259,6 +259,7 @@
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [x] Cross-link checked MinGW generations, reject a blocking replacement, exercise two admitted DLLs and verify unloading under Wine.
 - [x] Prevent Windows generation startup symbol collisions, verify singleton exports and exercise aggregate-returning helpers under Wine (5d770b30, 2f8c49f9).
+- [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).
 - [x] Share Win64 aggregate call dispatch with frame clock constructors and terminal constraints (2a22020a).
 - [x] Preserve explicit block returns in lifted callbacks and reconcile awaited integer return widths with both ABIs (72fdb92f).

@@ -1,7 +1,10 @@
 import prepare, read, decorate from ../src/provider
 
 let narrow = async f(): int32 =>
-    return 42
+    return +(42)
+
+let minimum = async f(): int8 =>
+    return -(128)
 
 let converted = async f(): int64 =>
     return (await narrow()) as int64
@@ -11,6 +14,8 @@ scenario expression results:
         async f(): void =>
             let answer = await converted()
             expect answer to be 42
+            let low = await minimum()
+            expect (low as int64) to be -128
             return void
 
     it should return one owned value through each suspended invocation:

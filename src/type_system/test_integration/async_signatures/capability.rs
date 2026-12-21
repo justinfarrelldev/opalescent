@@ -35,6 +35,23 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn contextual_packet_literals_respect_sign_and_range() {
+    let program = |ty: &str, expr: &str| {
+        format!(
+            "let small = async f(): {ty} =>\n    return {expr}\n\nentry main = async f(): void =>\n    let _n = await small()\n    return void\n"
+        )
+    };
+    for expr in ["(42)", "+42", "+(127)", "-(128)", "-(-127)"] {
+        super::accepted(&program("int8", expr));
+    }
+    super::accepted(&program("uint8", "+(255)"));
+    for expr in ["+(128)", "-(129)", "-(-128)", "+(42 as int32)"] {
+        super::check(&program("int8", expr)).expect_err(expr);
+    }
+    super::check(&program("uint8", "-(1)")).expect_err("negative unsigned result");
+}
+
+#[test]
 fn wrappers_cannot_erase_concrete_integer_packet_widths() {
     let source = include_str!("../../../../test-projects/async-return-width/src/main.op")
         .replace("+(await narrow())", "await narrow()");

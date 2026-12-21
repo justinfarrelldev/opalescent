@@ -7,6 +7,40 @@ use crate::token::Span;
 use crate::type_system::errors::TypeError;
 use alloc::{collections::BTreeSet, format, string::String};
 
+/// Only signs and grouping preserve a contextual literal. General constant
+/// folding also traverses casts, which already specify a concrete width.
+fn signed_literal(mut expr: &crate::ast::Expr) -> Option<i128> {
+    use crate::ast::{Expr, LiteralValue, UnaryOp};
+    let mut negative = false;
+    loop {
+        match *expr {
+            Expr::Literal {
+                value: LiteralValue::Integer(value),
+                ..
+            } => {
+                let value = i128::from(value);
+                return if negative {
+                    value.checked_neg()
+                } else {
+                    Some(value)
+                };
+            }
+            Expr::Parenthesized {
+                expr: ref inner, ..
+            } => expr = inner,
+            Expr::Unary {
+                operator: ref sign @ (UnaryOp::Plus | UnaryOp::Negate),
+                ref operand,
+                ..
+            } => {
+                negative ^= *sign == UnaryOp::Negate;
+                expr = operand;
+            }
+            _ => return None,
+        }
+    }
+}
+
 impl TypeChecker {
     /// Reconcile a checked result with its physical return slot. An integer
     /// packet keeps its type across aliases and arbitrary wrapping expressions;
@@ -33,7 +67,12 @@ impl TypeChecker {
             // Keep ordinary synchronous integer reconciliation. Async calls
             // publish a typed packet whose representation cannot be changed
             // by the observer's expected type.
-            if !self.context.is_async {
+            if !self.context.is_async
+                || signed_literal(expr).is_some_and(|value| {
+                    super::helpers::integer_bounds(expected)
+                        .is_some_and(|(lo, hi)| (lo..=hi).contains(&value))
+                })
+            {
                 return Ok(expected.clone());
             }
             return Err(super::async_effects::invalid(
