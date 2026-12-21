@@ -28,7 +28,7 @@ pub(super) fn codegen_using_statement<'context>(
         Some(acquisition),
         crate::type_system::rc_analysis::ReuseSources::default(),
     )?;
-    register_using_cleanup_obligation(env, &binding.name, None)?;
+    register_using_cleanup_obligation(codegen_context, env, &binding.name, None)?;
     super::codegen_statement(codegen_context, env, body)?;
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {
@@ -244,13 +244,14 @@ pub(super) fn register_defer<'ctx>(
             let [Expr::Identifier { ref name, .. }] = args[..] else {
                 return Err(CodegenError::new("manual close requires a direct owner"));
             };
-            return register_using_cleanup_obligation(env, name, Some(operation));
+            return register_using_cleanup_obligation(cg, env, name, Some(operation));
         }
     }
     env.register_defer(cg, expr)
 }
 
 fn register_using_cleanup_obligation<'context>(
+    cg: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     binding: &str,
     manual: Option<&str>,
@@ -281,8 +282,11 @@ fn register_using_cleanup_obligation<'context>(
             "manual close does not match acquired handle",
         ));
     }
+    // Registration is a compile-time association with the initialized owner
+    // slot, not a fallible runtime allocation. Only after this association
+    // can a pending stop unwind without either leaking or double closing.
     env.register_using_cleanup_obligation(binding, cleanup_operation, cleanup_errors, transfer);
-    Ok(())
+    crate::codegen::suspension::loop_checkpoint(cg, env)
 }
 
 /// One semantic close registry for both delivery and cancellation.

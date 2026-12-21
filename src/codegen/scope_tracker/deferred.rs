@@ -89,7 +89,7 @@ fn invoke_cleanup<'ctx>(
         let results = cleanup_results(cg, env, call)
             .unwrap_or_else(|| vec![infer_core_type_from_expr(cg, env, call)]);
         let packet = codegen_expression(cg, env, call, None)?;
-        return suspension::completed::discard_outcome(cg, packet, &results, |failure| {
+        return suspension::completed::discard_outcome(cg, packet, &results, None, |failure| {
             let prior = cause
                 .as_deref()
                 .map(|expr| {

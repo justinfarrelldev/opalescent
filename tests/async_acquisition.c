@@ -116,19 +116,71 @@ static void *open_immediate(void) {
     FsHandleResult source = cancellation_source_new();
     assert(source.value && !source.error);
     acquired = source.value;
+    if (stop_point == DURING_OPEN) opal_async_request_stop(opal_current_task);
     return acquired;
 }
 
 static void exercise_infallible(void) {
     fail_open = fail_close = 0;
-    for (int stop = 0; stop <= 1; ++stop) {
-        stop_point = stop ? DURING_CLOSE : NO_STOP;
+    for (int stop = 0; stop <= 2; ++stop) {
+        stop_point = stop == 2 ? DURING_OPEN : stop ? DURING_CLOSE : NO_STOP;
         closes = visits = 0;
         OpalAsyncTask *root = use_immediate(open_immediate);
         opal_async_run_virtual(root);
         assert(!visits && closes == 1 && !acquired && !root->shield_depth);
-        assert(root->cancelled == stop && !root->result && !root->suppressed);
+        assert(root->cancelled == (stop != 0) && !root->result && !root->suppressed);
         opal_async_release(root);
+        ++decisions;
+    }
+}
+
+typedef struct { OpalAsyncTask *consumer; unsigned turn; } Observer;
+static int supervised;
+static void unexpected_success(void *packet) { (void)packet; abort(); }
+
+/* FIFO: admit the consumer, let it submit its open, let the provider
+ * publish, then cancel before the consumer gets its next turn. */
+static int32_t observe_session(void *frame) {
+    Observer *state = frame;
+    switch (state->turn++) {
+        case 0:
+            state->consumer = use_session(open_source);
+            if (supervised) opal_async_supervise(state->consumer, offsetof(FsHandleResult, error), 1, "start session");
+            opal_async_start_owned(state->consumer, unexpected_success);
+            return OPAL_ASYNC_YIELD;
+        case 1:
+            assert(state->consumer->child && !acquired);
+            return OPAL_ASYNC_YIELD;
+        case 2:
+            assert(state->consumer->state == OPAL_READY && acquired && !closes);
+            opal_async_request_cancel(state->consumer);
+            opal_async_wait(frame, state->consumer);
+            return OPAL_ASYNC_WAIT;
+        default: {
+            assert(closes == 1 && !acquired && visits == 1);
+            char *direct = opal_async_cancel_result(state->consumer, supervised ? -1 : (int64_t)offsetof(FsHandleResult, error));
+            char *propagated = opal_async_take_supervised();
+            char *expected = supervised ? propagated : direct;
+            assert(expected && !strcmp(expected, close_failure));
+            assert(!(supervised ? direct : propagated));
+            opal_string_release(expected);
+            opal_async_release(state->consumer);
+            assert(!opal_current_task->suppressed);
+            return OPAL_ASYNC_DONE;
+        }
+    }
+}
+
+static void exercise_explicit(void) {
+    stop_point = NO_STOP;
+    fail_open = 0;
+    fail_close = 1;
+    for (supervised = 0; supervised <= 1; ++supervised) {
+        closes = visits = 0;
+        OpalAsyncTask *observer = opal_async_new(sizeof(Observer), observe_session);
+        opal_async_run_virtual(observer);
+        assert(!observer->suppressed && !observer->result);
+        opal_async_release(observer);
         ++decisions;
     }
 }
@@ -136,6 +188,7 @@ static void exercise_infallible(void) {
 int __wrap_main(void) {
     opal_runtime_init();
     for (fail_close = 0; fail_close <= 1; ++fail_close) exercise_delivery();
+    exercise_explicit();
     exercise_infallible();
     opal_rc_release_module_roots();
     printf("%d acquisition decisions\n", decisions);

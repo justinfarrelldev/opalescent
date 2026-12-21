@@ -111,6 +111,17 @@ impl<'ctx> CodegenEnv<'ctx> {
         result
     }
 
+    /// The acquisition packet may already have closed a late handle. Root
+    /// its private failure before joining children or invoking other cleanup.
+    pub(in crate::codegen) fn checked_stop(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        late: Option<PointerValue<'ctx>>,
+    ) -> Result<(), CodegenError> {
+        let error = self.preserving_owners(|env| env.drain_checked(cg, 0, &[], late, true))?;
+        self.arbitrate_cleanup(cg, 0, error, None)
+    }
+
     /// A failing cleanup displaces every staged success share. A nested
     /// lexical exit instead propagates through the still-live outer scopes.
     pub(in crate::codegen) fn checked_success(
@@ -127,6 +138,18 @@ impl<'ctx> CodegenEnv<'ctx> {
         } else {
             self.drain_checked(cg, depth, transfers, None, true)?
         };
+        self.arbitrate_cleanup(cg, depth, error, staged)
+    }
+
+    /// Stop and success share one error arbitration path after the drain.
+    fn arbitrate_cleanup(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        depth: usize,
+        error: PointerValue<'ctx>,
+        staged: Option<(BasicValueEnum<'ctx>, &[CoreType])>,
+    ) -> Result<(), CodegenError> {
+        let function = current_function(cg)?;
         let failed = cg.context.append_basic_block(function, "cleanup.failed");
         let success = cg.context.append_basic_block(function, "cleanup.success");
         let ok = cg.builder.build_is_null(error, "cleanup.ok")?;
@@ -136,7 +159,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             suspension::completed::drop_success(cg, value, types, false)?;
         }
         if depth == 0 {
-            if pending {
+            if suspension::can_unwind(function) {
                 suspension::poll_drained(cg, self, Some(error), None)?;
                 // Only the async frame publishes joined child failures. It
                 // commits pending siblings after those children, not here.

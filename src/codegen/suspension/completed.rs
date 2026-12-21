@@ -150,7 +150,7 @@ pub(super) fn observe_stop<'ctx>(
             ctx.void_type().fn_type(&[child.get_type().into()], false),
         );
         b.build_call(drop_child, &[child.into()], "")?;
-        unwind::cancel(cg, env, None)?;
+        unwind::cancel(cg, env, None, None)?;
         b.position_at_end(resume);
         return Ok(());
     };
@@ -171,9 +171,28 @@ pub(super) fn observe_stop<'ctx>(
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing admission context"))?;
-    dispose_packet(cg, packet, success, fallible)?;
+    // Only a direct acquisition can contribute a declared close failure
+    // here. The temporary is consumed before any generated suspension.
+    let late = if success
+        .iter()
+        .any(|ty| matches!(resource_close(ty), Some((_, true))))
+    {
+        let ptr = ctx.i8_type().ptr_type(inkwell::AddressSpace::default());
+        let slot = b.build_alloca(ptr, "late.close")?;
+        b.build_store(slot, ptr.const_null())?;
+        Some(slot)
+    } else {
+        None
+    };
+    dispose_packet(cg, packet, success, fallible, late)?;
     b.build_call(leave, &[prior.into()], "")?;
-    unwind::cancel(cg, env, Some(child))?;
+    let failure = late
+        .map(|slot| {
+            b.build_load(slot, "late.failure")
+                .map(BasicValueEnum::into_pointer_value)
+        })
+        .transpose()?;
+    unwind::cancel(cg, env, Some(child), failure)?;
     b.position_at_end(resume);
     Ok(())
 }
@@ -185,11 +204,12 @@ pub(super) fn dispose_packet<'ctx>(
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],
     fallible: bool,
+    late: Option<PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
     if !fallible {
-        return drop_success(cg, packet, success, false);
+        return retire_success(cg, packet, success, false, late);
     }
-    discard_outcome(cg, packet, success, |error| {
+    discard_outcome(cg, packet, success, late, |error| {
         suppress_failure(cg, error, "opal_async_unread")
     })
 }
@@ -249,29 +269,39 @@ pub(in crate::codegen) fn record_cleanup<'ctx>(
     primary: Option<PointerValue<'ctx>>,
     error: PointerValue<'ctx>,
 ) -> Result<(), CodegenError> {
-    if let Some(slot) = primary {
-        let pending = env
-            .scope_stack
-            .iter()
-            .rev()
-            .any(|frame| frame.pending_cleanup == Some(slot));
-        let record = declare(
-            &cg.module,
-            if pending {
-                "opal_error_stage_cleanup"
-            } else {
-                "opal_error_record_cleanup"
-            },
-            cg.context
-                .void_type()
-                .fn_type(&[slot.get_type().into(), error.get_type().into()], false),
-        );
-        cg.builder
-            .build_call(record, &[slot.into(), error.into()], "")?;
-        Ok(())
-    } else {
-        suppress_failure(cg, error, "opal_async_suppress_cleanup")
-    }
+    let Some(slot) = primary else {
+        return suppress_failure(cg, error, "opal_async_suppress_cleanup");
+    };
+    let pending = env
+        .scope_stack
+        .iter()
+        .rev()
+        .any(|frame| frame.pending_cleanup == Some(slot));
+    accumulate(cg, slot, error, pending)
+}
+
+/// Both runtime accumulators ignore a null success sentinel and take the
+/// failure share before the provider can be released.
+fn accumulate<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    slot: PointerValue<'ctx>,
+    error: PointerValue<'ctx>,
+    pending: bool,
+) -> Result<(), CodegenError> {
+    let record = declare(
+        &cg.module,
+        if pending {
+            "opal_error_stage_cleanup"
+        } else {
+            "opal_error_record_cleanup"
+        },
+        cg.context
+            .void_type()
+            .fn_type(&[slot.get_type().into(), error.get_type().into()], false),
+    );
+    cg.builder
+        .build_call(record, &[slot.into(), error.into()], "")?;
+    Ok(())
 }
 
 /// The error sentinel decides which payload was initialized.
@@ -279,6 +309,7 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
     cg: &CodegenContext<'ctx>,
     packet: BasicValueEnum<'ctx>,
     success: &[CoreType],
+    late: Option<PointerValue<'ctx>>,
     failure: impl FnOnce(PointerValue<'ctx>) -> Result<(), CodegenError>,
 ) -> Result<(), CodegenError> {
     let ctx = cg.context;
@@ -297,7 +328,7 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
     failure(error)?;
     b.build_unconditional_branch(join)?;
     b.position_at_end(succeeded);
-    drop_success(cg, packet, success, true)?;
+    retire_success(cg, packet, success, true, late)?;
     b.build_unconditional_branch(join)?;
     b.position_at_end(join);
     Ok(())
@@ -335,17 +366,37 @@ pub(in crate::codegen) fn drop_success<'ctx>(
     success: &[CoreType],
     fallible: bool,
 ) -> Result<(), CodegenError> {
+    retire_success(cg, packet, success, fallible, None)
+}
+
+/// Only compiler-registered opaque resources have close authority.
+fn resource_close(ty: &CoreType) -> Option<(&'static str, bool)> {
+    let CoreType::Generic {
+        ref name,
+        ref type_args,
+    } = *ty
+    else {
+        return None;
+    };
+    if !type_args.is_empty() {
+        return None;
+    }
+    crate::codegen::statements::cleanup_registration_for_type(name)
+        .map(|(operation, errors, _)| (operation, !errors.is_empty()))
+}
+
+/// A direct using consumer may transfer a late failure to its checked drain.
+/// Other semantic destructors can only report failures to their owner.
+fn retire_success<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    packet: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    fallible: bool,
+    late: Option<PointerValue<'ctx>>,
+) -> Result<(), CodegenError> {
     for (i, ty) in success.iter().enumerate().rev() {
         let linear = async_types::linear(ty);
-        let resource = match *ty {
-            CoreType::Generic {
-                ref name,
-                ref type_args,
-            } if type_args.is_empty() => {
-                crate::codegen::statements::cleanup_registration_for_type(name)
-            }
-            _ => None,
-        };
+        let resource = resource_close(ty);
         if !linear && resource.is_none() && !binding_store::binding_requires_rc_cleanup(cg, ty) {
             continue;
         }
@@ -361,7 +412,7 @@ pub(in crate::codegen) fn drop_success<'ctx>(
         } else {
             packet
         };
-        if let Some((name, errors, _)) = resource {
+        if let Some((name, checked)) = resource {
             // No lexical registration was installed: the initialized packet
             // owns the handle until the synchronous close has returned.
             let BasicValueEnum::PointerValue(handle) = value else {
@@ -369,15 +420,16 @@ pub(in crate::codegen) fn drop_success<'ctx>(
                     "late acquisition requires an opaque resource pointer",
                 ));
             };
-            if let Some(error) = crate::codegen::scope_tracker::emit_resource_close(
-                cg,
-                name,
-                !errors.is_empty(),
-                handle,
-            )? {
-                on_close_error(cg, error, || {
-                    suppress_failure(cg, error, "opal_async_suppress_cleanup")
-                })?;
+            if let Some(error) =
+                crate::codegen::scope_tracker::emit_resource_close(cg, name, checked, handle)?
+            {
+                if let Some(slot) = late {
+                    accumulate(cg, slot, error, true)?;
+                } else {
+                    on_close_error(cg, error, || {
+                        suppress_failure(cg, error, "opal_async_suppress_cleanup")
+                    })?;
+                }
             }
         } else if linear {
             super::settled::drop_linear(cg, ty, value)?;

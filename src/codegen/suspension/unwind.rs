@@ -137,7 +137,7 @@ fn emit_checkpoint<'ctx>(
     failure: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
     let resume = branch_on_stop(cg, child, poll, failure)?;
-    cancel(cg, env, child)?;
+    cancel(cg, env, child, None)?;
     cg.builder.position_at_end(resume);
     Ok(())
 }
@@ -190,6 +190,7 @@ pub(super) fn cancel<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     child: Option<BasicValueEnum<'ctx>>,
+    late: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<(), CodegenError> {
     let ctx = cg.context;
     let builder = &cg.builder;
@@ -202,8 +203,8 @@ pub(super) fn cancel<'ctx>(
     // cleanups still have a checked failure channel on explicit cancellation.
     // The same accumulator sends independent siblings to the cancellation
     // report instead when an inherited stop or supervision won.
-    if super::needs_frame(current_function(cg)?) && env.has_checked_cleanup(0) {
-        env.checked_success(cg, 0, &[], None)?;
+    if super::needs_frame(current_function(cg)?) && (late.is_some() || env.has_checked_cleanup(0)) {
+        env.checked_stop(cg, late)?;
     } else {
         cleanup_return_scopes_preserving_codegen_env(cg, env, &[])?;
     }

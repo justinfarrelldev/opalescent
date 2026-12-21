@@ -43,7 +43,7 @@ pub(super) fn visitor<'ctx>(
             "result.slot",
         )?;
         let packet = b.build_load(ptr, "result.packet")?;
-        completed::dispose_packet(cg, packet, success, !fallible.is_empty())?;
+        completed::dispose_packet(cg, packet, success, !fallible.is_empty(), None)?;
     }
     b.build_return(None)?;
     b.position_at_end(caller);

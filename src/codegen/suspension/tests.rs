@@ -77,7 +77,23 @@ fn late_acquisition_closes_only_on_initialized_success() {
             immediate.extend(sites);
         }
     }
-    assert_eq!(immediate.len(), 1, "one immediate close: {immediate:?}");
+    // Both consumers can stop at the first poll after registration. That
+    // unwind is exclusive with the ordinary lexical return.
+    for paths in [&immediate, &closes] {
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|name| name.starts_with("cancel.unwind"))
+                .count(),
+            1,
+            "{paths:?}"
+        );
+    }
+    assert_eq!(
+        immediate.len(),
+        2,
+        "registered stop or normal return: {immediate:?}"
+    );
     assert_eq!(
         closes
             .iter()
@@ -88,8 +104,8 @@ fn late_acquisition_closes_only_on_initialized_success() {
     );
     assert_eq!(
         closes.len(),
-        2,
-        "one ordinary close and one late close: {closes:?}"
+        3,
+        "registered stop, normal return or late close: {closes:?}"
     );
 }
 
