@@ -403,7 +403,11 @@ fn swapped_mapper_closures_preserve_argument_positions() {
             "wrap(cleared, launch)",
             "wrap(wrap(cleared, launch), cleared)",
         );
-    for program in [wrapped, repeated] {
+    let forwarded = repeated.replace("wrap(", "relay(").replace(
+        "entry main",
+        "let relay = f(one: f(): void, two: f(): void): f(): void => wrap(one, two)\nentry main",
+    );
+    for program in [wrapped, repeated, forwarded] {
         accepted(&program);
         let error =
             check(&program.replace("    safe()", "    unused()")).expect_err("first slot retains");
@@ -447,6 +451,70 @@ fn imported_mapper_launcher_checks_only_when_invoked() {
         assert!(
             error.contains("synchronous callback provider") && error.contains("SourceOffset(88)"),
             "{error}"
+        );
+    }
+}
+
+#[test]
+fn forwarding_helper_reuse_is_not_a_recursive_capture() {
+    use super::{TypeChecker, parse_pipeline};
+    let (definitions, _) = DEFERRED_MAPPER
+        .split_once("entry main")
+        .expect("fixture entry");
+    let provider = format!(
+        "{definitions}##\n  Description: Retaining factory.\n##\npublic bad = f(): f(): void =>\n    return prepare(passthrough, [identity], apply)\n##\n  Description: Clearing factory.\n##\npublic good = f(): f(): void =>\n    return prepare(empty, [identity], apply)\nentry main = f(): void =>\n    return void\n"
+    );
+    // Vary implicit vs explicit returns independently at all three boundaries.
+    for mask in 0_u8..8 {
+        let module = if mask & 1 != 0 {
+            provider.replace("=>\n    return prepare", "=> prepare")
+        } else {
+            provider.clone()
+        };
+        let mut checker = TypeChecker::new();
+        checker.set_current_module_path(String::from("./provider"));
+        checker
+            .type_check_program(&parse_pipeline(&module))
+            .expect("factories alone are safe");
+        let check_client = |action: &str| {
+            let mut client = TypeChecker::new();
+            client.register_module_interface(
+                checker
+                    .module_interface("./provider")
+                    .expect("provider interface"),
+            );
+            let source = format!(
+                "import bad, good from ./provider
+let wrap = f(x: f(): void, y: f(): void): f(): void =>
+    return f(): void =>
+        x()
+        return void
+let relay = f(x: f(): void, y: f(): void): f(): void =>
+    return wrap(x, y)
+let build = f(a: f(): f(): void, b: f(): f(): void): f(): void =>
+    return relay(relay(a(), b()), good())
+entry main = async f(): void =>
+    let unused = build(bad, good)
+    let safe = build(good, bad)
+    {action}()
+    return void\n"
+            );
+            let mut program = source;
+            if mask & 2 != 0 {
+                program = program.replace("=>\n    return wrap", "=> wrap");
+            }
+            if mask & 4 != 0 {
+                program = program.replace("=>\n    return relay", "=> relay");
+            }
+            client
+                .type_check_program(&parse_pipeline(&program))
+                .map_err(|errors| format!("{errors:?}"))
+        };
+        check_client("safe").expect("only the clearing path is invoked");
+        let error = check_client("unused").expect_err("retaining path accepted");
+        assert!(
+            error.contains("synchronous callback provider"),
+            "{mask}: {error}"
         );
     }
 }

@@ -452,6 +452,17 @@ impl TypeChecker {
                         arg_expr,
                         &param_type,
                     )?;
+                    // Structural T is copyable in the helper body. A borrowed
+                    // T could therefore be forwarded as an owned value. Check
+                    // the actual storage, not unrelated factory result types.
+                    if Self::core_type_contains_variable(&parameters[index])
+                        && self.core_type_contains_affine_resource(&arg_type)
+                    {
+                        return Err(super::async_effects::invalid(
+                            arg_expr.span(),
+                            "a generic parameter cannot hide an affine resource; declare a concrete borrowed parameter",
+                        ));
+                    }
                     Self::validate_operation_parameter(
                         &parameters[index],
                         &arg_type,

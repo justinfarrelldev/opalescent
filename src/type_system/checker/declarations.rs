@@ -705,6 +705,24 @@ impl TypeChecker {
         }
     }
 
+    /// A declaration's expression body is wrapped in a block. Preserve the
+    /// callable producer just as for an expression-bodied lambda.
+    fn check_declaration_body(
+        &mut self,
+        body: &Stmt,
+        returns: &[CoreType],
+    ) -> Result<(), TypeError> {
+        self.type_check_stmt_with_return(body, Some(returns))?;
+        if let Stmt::Block { ref statements, .. } = *body {
+            if let [Stmt::Expression { ref expr, .. }] = statements[..] {
+                if returns.first().is_some_and(Self::carries_callable) {
+                    self.record_output_return(expr, 0, false);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Type check a function body within a dedicated parameter scope, enforcing return compatibility.
     fn type_check_function_declaration(
         &mut self,
@@ -796,7 +814,7 @@ impl TypeChecker {
                 checker.register_parameter_ownership(param, core_type)?;
             }
 
-            checker.type_check_stmt_with_return(params.body, Some(return_core_types.as_slice()))
+            checker.check_declaration_body(params.body, &return_core_types)
         });
 
         let escaping_errors = self.end_escaping_error_collection();

@@ -69,6 +69,26 @@ fn guard_prelude_alias_cannot_duplicate_close_authority() {
 }
 
 #[test]
+fn generic_borrow_cannot_recreate_an_owned_cleanup_slot() {
+    let source = include_str!("../../../../test-projects/async-manual-close/src/main.op")
+        .replace("let check_timer =", "let identity = f<T>(value: T): T => value\nlet relay = f<T>(ref value: T): T =>\n    let copy = identity\n    return copy(value)\nlet check_timer =")
+        .replace("        propagate err", "        let backup = relay(ref source)\n        defer release(backup)\n        propagate err");
+    for program in [
+        source.clone(),
+        source.replace(
+            "let source = propagate cancellation_source_new()\n    defer release(source)",
+            "using source = propagate cancellation_source_new()",
+        ),
+    ] {
+        for call in ["relay(ref source)", "relay<CancellationSource>(ref source)"] {
+            let error = check(&program.replace("relay(ref source)", call))
+                .expect_err("borrow created a second close");
+            assert!(error.contains("affine resource"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn manual_close_resolves_after_initializer_bindings() {
     let source = include_str!("../../../../test-projects/async-using-registration/src/main.op")
         .replace("import yield_now", "import system_owned_wait_registration_drop as release, yield_now")

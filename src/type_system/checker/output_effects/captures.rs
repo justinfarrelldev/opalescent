@@ -93,7 +93,7 @@ type Slots = BTreeMap<usize, Values>;
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 /// A finite invocation identity. No unbounded stack of caller IDs is retained.
 struct Bindings {
-    /// Site which instantiated the closure, distinguishing repeated wrappers.
+    /// Interned, cycle-free projection path to the closure factory.
     site: Option<usize>,
     /// Last caller in this module for dependency diagnostics.
     local: Option<usize>,
@@ -102,9 +102,14 @@ struct Bindings {
 }
 
 /// Demand-driven equations. Both the leaves and the lexical slots come from
-/// finite program identities. Recursion never constructs a call string.
+/// finite program identities. Ordinary invocation traversal is path independent.
 #[derive(Default)]
 struct Origins {
+    /// Projection path nodes (parent, site). Repeated sites point back to the
+    /// original node instead of extending a recursive path indefinitely.
+    paths: Vec<(Option<usize>, usize)>,
+    /// Canonical node for each distinct path extension.
+    path_ids: BTreeMap<(Option<usize>, usize), usize>,
     /// Projected values keyed by invocation, including recursive results.
     equations: BTreeMap<(Bindings, Edge), Values>,
     /// Keep exact nested identities on acyclic paths. Summarize only a
@@ -122,7 +127,25 @@ struct Origins {
 }
 
 impl Origins {
-    /// A repeated factory site closes a recursive context path. Never grow
+    /// Distinguish calls through the same forwarding helper without widening
+    /// unrelated nested applications of its internal factory call.
+    fn projection_path(&mut self, parent: Option<usize>, site: usize) -> usize {
+        let mut cursor = parent;
+        while let Some(id) = cursor {
+            let (previous, call) = self.paths[id];
+            if call == site {
+                return id;
+            }
+            cursor = previous;
+        }
+        *self.path_ids.entry((parent, site)).or_insert_with(|| {
+            let id = self.paths.len();
+            self.paths.push((parent, site));
+            id
+        })
+    }
+
+    /// A repeated factory path closes a recursive context path. Never grow
     /// the interning key across this edge, but keep the full callable edges
     /// in the stored environment for subsequent invocation.
     fn environment(&mut self, bindings: &Bindings) -> usize {
@@ -245,7 +268,7 @@ impl Origins {
             calls.push((
                 body,
                 Bindings {
-                    site: Some(site),
+                    site: Some(self.projection_path(None, site)),
                     local,
                     slots: next,
                 },
@@ -259,7 +282,9 @@ impl Origins {
         let mut result = Values::new();
         match edge {
             Edge::ResultOf(factory, site, position) => {
-                for (body, invocation) in self.invoke(graph, bindings, factory, *site) {
+                let path = self.projection_path(bindings.site, *site);
+                for (body, mut invocation) in self.invoke(graph, bindings, factory, *site) {
+                    invocation.site = Some(path);
                     for returned in graph.returned.get(&(body, *position)).into_iter().flatten() {
                         result.extend(self.demand(&invocation, returned));
                     }

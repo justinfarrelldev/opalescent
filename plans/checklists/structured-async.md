@@ -235,6 +235,7 @@
 - [x] Preserve invoked dependency capture constraints and repeated acyclic mapper wrapper positions (9bac7798).
 - [x] Reject duplicate scoped close authority through structural callable aliases in guard handlers (ade48a51).
 - [x] Preserve issued cancellation observations independently of scoped request authority and release the final token share on unwind.
+- [x] Reject affine generic borrow forwarding, preserve repeated helper projection paths and retain declared expression factory results (b01ade81, aaabada9).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work
