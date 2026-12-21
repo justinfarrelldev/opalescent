@@ -673,9 +673,7 @@ impl TypeChecker {
                 span,
                 ..
             } => {
-                let returns_value = return_types.as_deref().is_some_and(|types| {
-                    !types.is_empty() && !matches!(types, &[Type::Basic { name: ref result_name, .. }] if matches!(result_name.as_str(), "void" | "unit"))
-                });
+                let returns_value = crate::ast::declares_result(return_types.as_deref());
                 let normalized = crate::ast::declaration_body(body, returns_value);
                 self.in_callable(
                     metadata.is_async,

@@ -8,6 +8,68 @@ use crate::type_system::errors::TypeError;
 use alloc::{collections::BTreeSet, format, string::String};
 
 impl TypeChecker {
+    /// A completed child's integer field already has a concrete layout. Unlike
+    /// a literal, the payload cannot take its width from the parent's result.
+    pub(super) fn check_await_return(
+        expected: &crate::type_system::types::CoreType,
+        actual: &crate::type_system::types::CoreType,
+        mut expr: &crate::ast::Expr,
+    ) -> Result<(), TypeError> {
+        use crate::ast::{AstNode, Expr, UnaryOp};
+        if expected == actual
+            || !super::helpers::is_integer_type(expected)
+            || !super::helpers::is_integer_type(actual)
+        {
+            return Ok(());
+        }
+        while let Expr::Parenthesized {
+            expr: ref inner, ..
+        }
+        | Expr::Propagate {
+            call: ref inner, ..
+        } = *expr
+        {
+            expr = inner;
+        }
+        if matches!(
+            *expr,
+            Expr::Unary {
+                operator: UnaryOp::Await,
+                ..
+            }
+        ) {
+            return Err(super::async_effects::invalid(
+                expr.span(),
+                &format!(
+                    "awaited integer result has type `{actual}`, not `{expected}`; convert it explicitly before returning"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Lifted block lambdas are statement bodies. Only an expression lambda
+    /// has an implicit value; a discarded statement is not a return packet.
+    pub(super) fn check_block_lambda_return(
+        statements: &[crate::ast::Stmt],
+        returns: &[crate::type_system::types::CoreType],
+    ) -> Result<(), TypeError> {
+        use crate::ast::Stmt;
+        use crate::type_system::types::CoreType;
+        if !matches!(*returns, [] | [CoreType::Unit]) {
+            let mut body = statements
+                .iter()
+                .filter(|s| !matches!(**s, Stmt::Comment { .. }));
+            if let (Some(&Stmt::Expression { span, .. }), None) = (body.next(), body.next()) {
+                return Err(super::async_effects::invalid(
+                    span,
+                    "a value-producing block lambda needs an explicit `return`",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve an unlabeled forwarding expression once. Its eventual labels,
     /// not the intermediate cold handle, determine this return's shape.
     pub(super) fn resolve_return_shape(

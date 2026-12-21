@@ -9,8 +9,8 @@ trap 'rm -rf "$tmp"' EXIT
 reject() {
     local case=$1 mode=$2
     shift 2
-    mkdir "$tmp/$case"
-    cd "$tmp/$case"
+    mkdir "$tmp/$case-$mode"
+    cd "$tmp/$case-$mode"
     cp "$root/test-projects/async-$case/opal.toml" .
     mkdir src
     if [[ -d $root/test-projects/async-$case/src ]]; then cp -r "$root/test-projects/async-$case/src/." src; fi
@@ -119,6 +119,9 @@ reject blocking-returned build 'later -> display -> print' 'print_async'
 reject blocking-backedge build 'main -> forward -> display -> print' 'print_async'
 reject blocking-map build 'display -> print' 'print_async'
 reject blocking-unsigned build 'print_async(uint16_to_string(high))'
+reject return-width build 'awaited integer result' 'int64'
+reject return-width test 'awaited integer result' 'int64'
+reject lifted-result test 'explicit `return`'
 reject native-import-blocking test 'invoke -> render -> print' 'print_async'
 reject label-reassign build "expected label 'left'"
 reject blocking-size build 'print_int64' 'propagate await print_async(42)'

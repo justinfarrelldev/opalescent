@@ -81,8 +81,17 @@ pub(super) fn functions(
                     ref name,
                     ref parameters,
                     ref body,
+                    ref return_types,
                     ..
-                } => Some((name.clone(), parameters.clone(), body.clone())),
+                } => Some((
+                    name.clone(),
+                    parameters.clone(),
+                    crate::ast::declaration_body(
+                        body,
+                        crate::ast::declares_result(return_types.as_deref()),
+                    )
+                    .into_owned(),
+                )),
                 Decl::Let {
                     ref binding,
                     ref initializer,

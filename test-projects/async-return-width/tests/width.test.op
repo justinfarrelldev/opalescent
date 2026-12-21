@@ -1,0 +1,7 @@
+import wide from ../src/main
+
+scenario checked widths:
+    it should reject the unconverted packet before native lowering:
+        async f(): void =>
+            let _n = await wide()
+            return void

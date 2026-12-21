@@ -11,6 +11,11 @@ use crate::ast::{
 use crate::token::Span;
 use alloc::string::String;
 
+/// Only non-unit declaration results need an owned return operand.
+pub fn declares_result(types: Option<&[super::Type]>) -> bool {
+    types.is_some_and(|results| !results.is_empty() && !matches!(results, &[super::Type::Basic { ref name, .. }] if matches!(name.as_str(), "void" | "unit")))
+}
+
 /// A declaration's sole expression is its result when a value is declared.
 /// Reuse the block and statement identities for the return and its payload;
 /// preserve the expression identity used for effects, types and RC analysis.

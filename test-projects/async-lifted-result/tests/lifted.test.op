@@ -1,0 +1,7 @@
+scenario explicit block returns:
+    it should reject a lifted nonvoid block with only a discarded expression:
+        async f(): void =>
+            let invalid = async f(): int64 =>
+                'not a result'
+            let _n = await invalid()
+            return void

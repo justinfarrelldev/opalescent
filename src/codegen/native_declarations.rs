@@ -198,13 +198,8 @@ fn emit_body<'context>(
     if super::suspension::is_helper(function) {
         super::suspension::loop_checkpoint(codegen, env)?;
     }
-    let normalized = crate::ast::declaration_body(
-        body,
-        !matches!(*return_types.as_slice(), [] | [CoreType::Unit]),
-    );
-    let result = env.with_loop_isolated(|environment| {
-        codegen_statement(codegen, environment, normalized.as_ref())
-    });
+    let result =
+        env.with_loop_isolated(|environment| codegen_statement(codegen, environment, body));
     env.current_function_return_types.pop();
     result?;
     if codegen

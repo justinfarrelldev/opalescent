@@ -849,8 +849,7 @@ impl TypeChecker {
         }
     }
 
-    /// Validate a return statement against the function's expected return type,
-    /// guaranteeing both presence and compatibility.
+    /// Validate the arity and types of a return statement.
     fn type_check_return(
         &mut self,
         values: &[LabeledValue],
@@ -862,7 +861,6 @@ impl TypeChecker {
             type_name: "<unknown>".to_owned(),
             span: TypeError::span_from_span(span),
         })?;
-
         self.record_callable_return(expected, values);
         if let Some(resolved) = self.resolve_return_shape(values, span)? {
             if resolved.return_types.len() != expected.len() {
@@ -876,6 +874,7 @@ impl TypeChecker {
             for (expected_type, value_type) in
                 expected.iter().zip(resolved.return_types.into_iter())
             {
+                Self::check_await_return(expected_type, &value_type, &values[0].value)?;
                 self.check_value_escape_in(&values[0].value, &value_type, "escape through return")?;
                 let reconciled_type = if self.types_compatible(expected_type, &value_type)
                     || matches!(value_type, CoreType::Variable(_))
@@ -958,6 +957,7 @@ impl TypeChecker {
             } else {
                 self.type_check_expr(&value.value)?
             };
+            Self::check_await_return(expected_type, &value_type, &value.value)?;
             self.check_value_escape_in(&value.value, &value_type, "escape through return")?;
             let reconciled_type = if self.types_compatible(expected_type, &value_type)
                 || matches!(value_type, CoreType::Variable(_))
