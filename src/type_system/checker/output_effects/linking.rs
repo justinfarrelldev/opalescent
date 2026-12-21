@@ -210,7 +210,9 @@ impl Graph {
         for (module, ids) in linker.ids {
             let names = ids
                 .into_values()
-                .filter(|id| reached.contains(id))
+                // Only module declarations are addressed by export name.
+                // A reached lexical lambda can shadow an unrelated helper.
+                .filter(|id| reached.contains(id) && graph.captures.module_bodies.contains(id))
                 .filter_map(|id| graph.names.remove(&id))
                 .collect::<BTreeSet<_>>();
             if !names.is_empty() {
