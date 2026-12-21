@@ -725,18 +725,13 @@ fn codegen_registered_fallible_constructor<'context>(
         entry.runtime_symbol,
     )
     .ok_or_else(|| CodegenError::new(format!("{} declaration missing", entry.runtime_symbol)))?;
-    let call_site = codegen_context.builder.build_call(
+    crate::codegen::functions_call::aggregate_call(
+        codegen_context,
+        env,
         runtime_function,
-        ordered_args.as_slice(),
-        &env.next_name("fallible.constructor.call"),
-    )?;
-    let Some(fallible_constructor_value) = call_site.try_as_basic_value().basic() else {
-        return Err(CodegenError::new(format!(
-            "{} should return an error-bearing aggregate",
-            entry.runtime_symbol
-        )));
-    };
-    Ok(fallible_constructor_value)
+        &ordered_args,
+        "fallible.constructor.call",
+    )
 }
 #[doc = "Lower product constructors to plain LLVM struct values or heap-backed nominal payloads."]
 #[expect(

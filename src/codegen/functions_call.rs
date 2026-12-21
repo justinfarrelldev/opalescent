@@ -53,11 +53,13 @@ pub(super) use self::error_propagation::{
 };
 use self::error_propagation::{is_direct_error_value_expression, propagate_error_value_return};
 use self::functions_call_helpers::normalize_guard_success_value_for_core_type;
+pub(super) use self::functions_call_helpers::{
+    aggregate_call, emit_function_default_return, guard_payload,
+};
 use self::functions_call_helpers::{
     caller_returns_error_aggregate, current_function, expected_argument_core_type,
     lower_array_argument, uses_aggregate_result_dispatch,
 };
-pub(super) use self::functions_call_helpers::{emit_function_default_return, guard_payload};
 use self::string_array_calls::maybe_lower_specialized_string_array_call;
 pub(crate) use self::tail::declare_external_imported_function;
 pub(crate) use self::using_cleanup::emit_cleanup_aware_error_return;
@@ -429,65 +431,7 @@ pub fn codegen_call_expression<'context>(
         if codegen_context.native_function_outcome(function).is_none()
             && uses_aggregate_result_dispatch(function)
         {
-            if let Some(return_type) = function.get_type().get_return_type() {
-                if return_type.is_struct_type() {
-                    let result_struct_type = return_type.into_struct_type();
-                    if result_struct_type.count_fields() >= 2 {
-                        let result_alloca = codegen_context.builder.build_alloca(
-                            result_struct_type,
-                            env.next_name("call.result").as_str(),
-                        )?;
-                        let call = codegen_context.builder.build_call(
-                            function,
-                            lowered_args.as_slice(),
-                            env.next_name("call").as_str(),
-                        )?;
-                        if let Some(result_value) = call.try_as_basic_value().basic() {
-                            codegen_context
-                                .builder
-                                .build_store(result_alloca, result_value)?;
-                        } else {
-                            return Err(CodegenError::new(String::from(
-                                "aggregate error-abi call should return struct result",
-                            )));
-                        }
-                        return codegen_context
-                            .builder
-                            .build_load(result_alloca, env.next_name("call.result.load").as_str())
-                            .map_err(CodegenError::from);
-                    }
-                }
-            }
-
-            let result_param = function
-                .get_type()
-                .get_param_types()
-                .first()
-                .copied()
-                .ok_or_else(|| {
-                    CodegenError::new(String::from(
-                        "aggregate runtime call missing result storage parameter",
-                    ))
-                })?;
-            let result_struct_type = result_param
-                .into_pointer_type()
-                .get_element_type()
-                .into_struct_type();
-            let result_alloca = codegen_context
-                .builder
-                .build_alloca(result_struct_type, env.next_name("call.result").as_str())?;
-            let mut call_args = Vec::with_capacity(lowered_args.len().saturating_add(1));
-            call_args.push(result_alloca.into());
-            call_args.extend(lowered_args);
-            let _call = codegen_context.builder.build_call(
-                function,
-                call_args.as_slice(),
-                env.next_name("call").as_str(),
-            )?;
-            return codegen_context
-                .builder
-                .build_load(result_alloca, env.next_name("call.result.load").as_str())
-                .map_err(CodegenError::from);
+            return aggregate_call(codegen_context, env, function, &lowered_args, "call");
         }
 
         if scalar_scan {

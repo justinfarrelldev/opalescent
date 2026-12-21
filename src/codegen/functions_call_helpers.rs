@@ -21,6 +21,48 @@ use inkwell::IntPredicate;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, PointerValue};
 
+/// Emit one application packet using the declaration's ABI. In particular,
+/// specialized expression lowerings must not assume two-word C returns are
+/// direct on Win64. Argument expressions have already been evaluated once.
+pub(in crate::codegen) fn aggregate_call<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    function: FunctionValue<'ctx>,
+    args: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
+    name: &str,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let signature = function.get_type();
+    if let Some(inkwell::types::BasicTypeEnum::StructType(_)) = signature.get_return_type() {
+        return cg
+            .builder
+            .build_call(function, args, &env.next_name(name))?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("missing direct aggregate result"));
+    }
+    if !uses_aggregate_result_dispatch(function) {
+        return Err(CodegenError::new(
+            "missing runtime aggregate result parameter",
+        ));
+    }
+    let result_type = signature.get_param_types()[0]
+        .into_pointer_type()
+        .get_element_type()
+        .into_struct_type();
+    let storage = cg
+        .builder
+        .build_alloca(result_type, &env.next_name("call.result"))?;
+    let mut actuals = Vec::with_capacity(args.len().saturating_add(1));
+    actuals.push(storage.into());
+    actuals.extend_from_slice(args);
+    let _call = cg
+        .builder
+        .build_call(function, &actuals, &env.next_name(name))?;
+    Ok(cg
+        .builder
+        .build_load(storage, &env.next_name("call.result.load"))?)
+}
+
 /// Lower the unchanged legacy data/length array-argument ABI in one helper.
 pub(super) fn lower_array_argument<'context>(
     codegen_context: &CodegenContext<'context>,

@@ -100,16 +100,13 @@ fn codegen_terminal_constrain_expression<'context>(
                 .into(),
         );
     }
-    let call = codegen_context.builder.build_call(
+    crate::codegen::functions_call::aggregate_call(
+        codegen_context,
+        env,
         runtime_function,
-        args.as_slice(),
-        &env.next_name("terminal.constrain"),
-    )?;
-    call.try_as_basic_value().basic().ok_or_else(|| {
-        CodegenError::new(String::from(
-            "terminal constrained runtime helper should return an error-bearing aggregate",
-        ))
-    })
+        &args,
+        "terminal.constrain",
+    )
 }
 
 pub fn codegen_expression<'context>(
