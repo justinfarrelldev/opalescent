@@ -8,44 +8,42 @@ use crate::type_system::errors::TypeError;
 use alloc::{collections::BTreeSet, format, string::String};
 
 impl TypeChecker {
-    /// A completed child's integer field already has a concrete layout. Unlike
-    /// a literal, the payload cannot take its width from the parent's result.
-    pub(super) fn check_await_return(
+    /// Reconcile a checked result with its physical return slot. An integer
+    /// packet keeps its type across aliases and arbitrary wrapping expressions;
+    /// only a contextual literal can take its representation from the slot.
+    pub(super) fn return_operand_type(
+        &self,
         expected: &crate::type_system::types::CoreType,
-        actual: &crate::type_system::types::CoreType,
-        mut expr: &crate::ast::Expr,
-    ) -> Result<(), TypeError> {
-        use crate::ast::{AstNode, Expr, UnaryOp};
-        if expected == actual
-            || !super::helpers::is_integer_type(expected)
-            || !super::helpers::is_integer_type(actual)
+        actual: crate::type_system::types::CoreType,
+        expr: &crate::ast::Expr,
+    ) -> Result<crate::type_system::types::CoreType, TypeError> {
+        use super::helpers::{coerce_literal_to_expected, is_integer_type, type_mismatch_error};
+        use crate::ast::AstNode;
+        use crate::type_system::types::CoreType;
+        if self.types_compatible(expected, &actual)
+            || matches!(actual, CoreType::Variable(_))
+            || matches!(*expected, CoreType::Variable(_))
         {
-            return Ok(());
+            return Ok(actual);
         }
-        while let Expr::Parenthesized {
-            expr: ref inner, ..
+        if let Some(literal) = coerce_literal_to_expected(expected, expr, &actual) {
+            return Ok(literal);
         }
-        | Expr::Propagate {
-            call: ref inner, ..
-        } = *expr
-        {
-            expr = inner;
-        }
-        if matches!(
-            *expr,
-            Expr::Unary {
-                operator: UnaryOp::Await,
-                ..
+        if is_integer_type(expected) && is_integer_type(&actual) {
+            // Keep ordinary synchronous integer reconciliation. Async calls
+            // publish a typed packet whose representation cannot be changed
+            // by the observer's expected type.
+            if !self.context.is_async {
+                return Ok(expected.clone());
             }
-        ) {
             return Err(super::async_effects::invalid(
                 expr.span(),
                 &format!(
-                    "awaited integer result has type `{actual}`, not `{expected}`; convert it explicitly before returning"
+                    "integer result has type `{actual}`, not `{expected}`; convert it explicitly before returning"
                 ),
             ));
         }
-        Ok(())
+        Err(type_mismatch_error(expected, None, &actual, expr.span()))
     }
 
     /// Lifted block lambdas are statement bodies. Only an expression lambda

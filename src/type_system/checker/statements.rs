@@ -15,7 +15,7 @@ mod expression;
 use super::control_flow::{GuardBindingInfo, GuardCheckRequest, GuardUsage};
 use super::helpers::{
     coerce_literal_to_expected, ensure_boolean_type, ensure_integer_type, invalid_operation_error,
-    is_integer_type, type_mismatch_error,
+    type_mismatch_error,
 };
 use crate::ast::{AstNode, Expr, LabeledValue, LetBinding, LiteralValue, Stmt, Type};
 use crate::token::Span;
@@ -874,23 +874,9 @@ impl TypeChecker {
             for (expected_type, value_type) in
                 expected.iter().zip(resolved.return_types.into_iter())
             {
-                Self::check_await_return(expected_type, &value_type, &values[0].value)?;
                 self.check_value_escape_in(&values[0].value, &value_type, "escape through return")?;
-                let reconciled_type = if self.types_compatible(expected_type, &value_type)
-                    || matches!(value_type, CoreType::Variable(_))
-                    || matches!(expected_type, &CoreType::Variable(_))
-                {
-                    value_type
-                } else if is_integer_type(expected_type) && is_integer_type(&value_type) {
-                    expected_type.clone()
-                } else {
-                    return Err(type_mismatch_error(
-                        expected_type,
-                        None,
-                        &value_type,
-                        values[0].value.span(),
-                    ));
-                };
+                let reconciled_type =
+                    self.return_operand_type(expected_type, value_type, &values[0].value)?;
 
                 self.add_constraint(TypeConstraint::equality(
                     expected_type.clone(),
@@ -957,27 +943,9 @@ impl TypeChecker {
             } else {
                 self.type_check_expr(&value.value)?
             };
-            Self::check_await_return(expected_type, &value_type, &value.value)?;
             self.check_value_escape_in(&value.value, &value_type, "escape through return")?;
-            let reconciled_type = if self.types_compatible(expected_type, &value_type)
-                || matches!(value_type, CoreType::Variable(_))
-                || matches!(expected_type, &CoreType::Variable(_))
-            {
-                value_type
-            } else if let Some(adjusted) =
-                coerce_literal_to_expected(expected_type, &value.value, &value_type)
-            {
-                adjusted
-            } else if is_integer_type(expected_type) && is_integer_type(&value_type) {
-                expected_type.clone()
-            } else {
-                return Err(type_mismatch_error(
-                    expected_type,
-                    None,
-                    &value_type,
-                    value.value.span(),
-                ));
-            };
+            let reconciled_type =
+                self.return_operand_type(expected_type, value_type, &value.value)?;
 
             self.add_constraint(TypeConstraint::equality(
                 expected_type.clone(),

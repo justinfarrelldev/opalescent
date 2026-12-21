@@ -867,7 +867,6 @@ impl TypeChecker {
                         });
                     }
                     let expr_type = checker.type_check_expr(expr)?;
-                    Self::check_await_return(&return_core_types[0], &expr_type, expr)?;
                     checker.check_value_escape_in(expr, &expr_type, "escape through return")?;
                     if Self::carries_callable(&expr_type) {
                         checker.record_output_return(expr, 0, false);

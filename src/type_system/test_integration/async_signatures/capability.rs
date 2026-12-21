@@ -35,6 +35,25 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn wrappers_cannot_erase_concrete_integer_packet_widths() {
+    let source = include_str!("../../../../test-projects/async-return-width/src/main.op")
+        .replace("+(await narrow())", "await narrow()");
+    for expr in [
+        "await narrow()",
+        "+(await narrow())",
+        "-(await narrow())",
+        "bnot (await narrow())",
+        "(await narrow()) + (1 as int32)",
+        "\n    let n = await narrow()\n    return n",
+    ] {
+        let program = source.replace("=> await narrow()", &format!("=> {expr}"));
+        let diagnostic = super::check(&program).expect_err("concrete packet must not change width");
+        assert!(diagnostic.contains("int64"), "{expr}: {diagnostic}");
+    }
+    super::accepted(&source.replace("=> await narrow()", "=> (await narrow()) as int64"));
+}
+
+#[test]
 fn expression_body_must_prove_its_declared_result() {
     let invalid = provider("'not an integer'", false);
     admission(invalid).expect_err("mismatched return cannot publish a scheduler proof");

@@ -1,6 +1,18 @@
 import prepare, read, decorate from ../src/provider
 
+let narrow = async f(): int32 =>
+    return 42
+
+let converted = async f(): int64 =>
+    return (await narrow()) as int64
+
 scenario expression results:
+    it should explicitly convert an awaited integer before publication:
+        async f(): void =>
+            let answer = await converted()
+            expect answer to be 42
+            return void
+
     it should return one owned value through each suspended invocation:
         async f(): void =>
             let initial = decorate('42')

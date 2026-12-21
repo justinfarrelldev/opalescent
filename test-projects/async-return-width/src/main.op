@@ -4,7 +4,7 @@ let narrow = async f(): int32 =>
 ##
   Description: Reject implicit integer widening at a forwarded await boundary.
 ##
-public wide = async f(): int64 => await narrow()
+public wide = async f(): int64 => +(await narrow())
 
 ##
   Description: The invalid helper is reachable from the scheduler.
