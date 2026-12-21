@@ -1,0 +1,14 @@
+import discard_promise from standard.async
+
+##
+  Description: A resource acquisition cannot be accepted as ordinary cold work.
+##
+public consume = f(pending: Promise<CancellationSource errors AllocationFailureError>): void =>
+    discard_promise(pending)
+    return void
+
+##
+  Description: Reject the signature without needing a caller in this module.
+##
+entry main = f(): void =>
+    return void

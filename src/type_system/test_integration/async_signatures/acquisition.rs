@@ -219,6 +219,31 @@ fn helper_acquisition_is_checked_only_when_scheduled() {
 }
 
 #[test]
+fn resource_acquisitions_cannot_arrive_as_operation_parameters() {
+    for body in [
+        "discard_promise(pending)",
+        "propagate await pending",
+        "using value = propagate await pending",
+        "let value = propagate await pending",
+        "let running = start independent pending\n    let value = propagate await running",
+    ] {
+        let source = format!("import discard_promise from standard.async
+import cancellation_request from standard.system
+let consume = async f(pending: Promise<CancellationSource errors AllocationFailureError>): void errors AllocationFailureError =>
+    {body}
+    return void
+entry main = f(): void =>
+    return void
+");
+        let error = check(&source).expect_err("acquisition moved through a parameter");
+        assert!(
+            error.contains("using source = propagate await"),
+            "{body}: {error}"
+        );
+    }
+}
+
+#[test]
 fn resource_producing_operations_belong_only_to_direct_using() {
     for expression in [
         "discard_promise(open())",

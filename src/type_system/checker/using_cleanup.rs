@@ -138,6 +138,23 @@ pub(super) enum Acquisition {
     Awaited(crate::ast::NodeId),
 }
 
+/// Resource-producing promises cannot be moved to a parameter, even in
+/// a separately checked provider where the construction site isn't visible.
+/// Passing a *factory* remains valid: it can be called directly in `using`.
+pub(super) fn acquisition_parameter(ty: &CoreType) -> bool {
+    crate::type_system::async_types::outcome(ty)
+        .is_some_and(|(success, _)| contains_resource(success))
+}
+
+/// A close obligation on any success field constrains the whole operation.
+fn contains_resource(fields: &[CoreType]) -> bool {
+    fields.iter().any(|ty| {
+        direct_resource_type_name(ty)
+            .and_then(cleanup_registration)
+            .is_some()
+    })
+}
+
 /// Grant authority only to the outer call, never its arguments or a
 /// nested timeout. An asynchronous acquisition also needs propagation.
 fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
@@ -265,11 +282,7 @@ impl TypeChecker {
             let awaited = outcome.is_some();
             let fields =
                 outcome.map_or_else(|| core::slice::from_ref(result), |(success, _)| success);
-            if !fields.iter().any(|ty| {
-                direct_resource_type_name(ty)
-                    .and_then(cleanup_registration)
-                    .is_some()
-            }) {
+            if !contains_resource(fields) {
                 continue;
             }
             let id = callee.direct_callee().node_id();

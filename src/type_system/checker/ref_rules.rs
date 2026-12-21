@@ -190,6 +190,12 @@ impl TypeChecker {
         core_type: &CoreType,
     ) -> Result<(), TypeError> {
         self.validate_native_world_parameter_mode(parameter, core_type)?;
+        if super::using_cleanup::acquisition_parameter(core_type) {
+            return Err(super::async_effects::invalid(
+                parameter.span,
+                "resource acquisition cannot move through a promise parameter; pass the factory and use `using source = propagate await open(...)` directly",
+            ));
+        }
         if crate::type_system::async_types::is_started(core_type) {
             return Err(super::async_effects::invalid(
                 parameter.span,
