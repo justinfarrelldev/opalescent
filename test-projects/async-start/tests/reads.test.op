@@ -1,10 +1,54 @@
-import argument, read, supervise from ./reads
-import sleep_ms from standard.async
+import argument, read, supervise, propagate_first from ./reads
+import error_suppressed_at, error_suppressed_length from standard
+import sleep_ms, timeout from standard.async
 
 double Events replaces record from ./events
     as used by ./reads
 
 scenario read lifetimes:
+    it should join a cancelled sibling and finish close before returning a read failure:
+        async f(): void errors IndexOutOfBoundsError =>
+            let log = new Events
+            stub log('started first') returns 1
+            stub log('started second') returns 2
+            stub log('finished first') returns 3
+            stub log('released first') returns 4
+            stub log('released second') returns 5
+            stub log('closed') returns 6
+            guard await timeout(propagate_first(60000), 111) into _result else err =>
+                expect '{err}' to be 'invalid digit \'a\' in input'
+                expect error_suppressed_length(err) to be 1
+                let closed = propagate error_suppressed_at(err, 0)
+                expect '{closed}' to be 'invalid digit \'c\' in input'
+                expect log to have been called exactly 6 times
+                verify log
+                return void
+            expect false to be true
+            return void
+
+    it should preserve the observed failure and suppress a completed sibling before close:
+        async f(): void errors IndexOutOfBoundsError =>
+            let log = new Events
+            stub log('started first') returns 1
+            stub log('started second') returns 2
+            stub log('finished second') returns 3
+            stub log('released second') returns 4
+            stub log('finished first') returns 5
+            stub log('released first') returns 6
+            stub log('closed') returns 7
+            guard await propagate_first(1) into _result else err =>
+                expect '{err}' to be 'invalid digit \'a\' in input'
+                expect error_suppressed_length(err) to be 2
+                let sibling = propagate error_suppressed_at(err, 0)
+                let closed = propagate error_suppressed_at(err, 1)
+                expect '{sibling}' to be 'invalid digit \'b\' in input'
+                expect '{closed}' to be 'invalid digit \'c\' in input'
+                expect log to have been called exactly 7 times
+                verify log
+                return void
+            expect false to be true
+            return void
+
     it should evaluate an argument once before starting the body:
         async f(): void errors InvalidDurationError, ParseError =>
             let log = new Events

@@ -284,7 +284,7 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [x] 822–824 Supervision versus independence, interrupted wait vs no stale wait, three exact source sites.
 - [x] Explicit cancellation fallback: `async-cancel-report` returned success silently despite two unread descendant errors. Report both in order after root drain, preserving exit success. Supervision watchdog, four sanitizer projects and nine injected cancellation edges passed after shared report formatting. Outgoing identity attachment and cross-subtree ordering still require separate coverage.
 - [x] Ordinary failure publication: red recovered propagation had zero attachments, a separate cancellation report and `IndexOutOfBoundsError`; native nested errors and expired child each showed zero instead of one. Stage owned identities per joining task, attach only to the checked error field before publication, and transfer cancellation reports on observation. Reuse the same finish path for timeout; bounded metadata retires omitted shares. All nine gates passed including 13 balanced workers and recovered nested source assertions (`aggregate57.log`).
-- [ ] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.
+- [x] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.
 - [x] 827–829 Settled reads, early break obligation and 100 operations with eight permits.
 - [ ] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
 - [ ] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.

@@ -83,7 +83,7 @@ run defer-await 0 '4 passed'
 run defer-failure 0 '8 passed'
 run propagate-suppression 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
-run start 0 '7 passed'
+run start 0 '9 passed'
 run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"

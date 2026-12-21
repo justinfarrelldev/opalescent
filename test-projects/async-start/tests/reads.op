@@ -28,3 +28,20 @@ public let supervise = async f(): int64 errors InvalidDurationError, ParseError 
     let first = propagate await slow
     let second = await fast
     return first + second
+
+let close = async f(): void errors InvalidDurationError, ParseError =>
+    propagate await sleep_ms(10)
+    let _close = record('closed')
+    let _failure = propagate string_to_int64('close')
+    return void
+
+##
+  Description: Observe a failing first read while its sibling is pending or already failed.
+##
+public let propagate_first = async f(second_delay: int32): int64 errors InvalidDurationError, ParseError =>
+    defer propagate await close()
+    let first = start independent read('first', 100, 'alpha')
+    let second = start independent read('second', second_delay, 'beta')
+    let a = propagate await first
+    let b = propagate await second
+    return a + b
