@@ -1,0 +1,12 @@
+import uri_encode_component as encode, string_extract_range as extract from standard
+
+##
+  Description: Invoke standard fallible scanners through local callback bindings.
+##
+entry main = async f(): void errors StringMutationErrors =>
+    let component = encode
+    let select = extract
+    let text = '0123456789012345678901234567890東京'
+    let encoded = propagate component('{text}{text}')
+    let _slice = propagate select(encoded, 1, 66)
+    return void

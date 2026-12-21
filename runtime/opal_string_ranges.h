@@ -1,4 +1,4 @@
-/* Scheduler-only range operations. Inputs remain borrowed from the caller;
+/* Range operations for scheduler and poll-free callback thunks. Inputs remain borrowed from the caller;
  * a stopped operation returns an empty packet and no share crosses the ABI.
  * The poll never suspends or runs other tasks inside a string mutation. */
 #ifndef OPAL_STRING_RANGES_H
@@ -8,7 +8,7 @@ typedef int32_t (*OpalRangePoll)(void);
 
 static int opal_range_copy(char *out, const char *src, size_t n, OpalRangePoll poll) {
     while (n) {
-        if (poll()) return 0;
+        if (poll && poll()) return 0;
         size_t chunk = n < OPAL_SCALAR_SCAN_BYTES ? n : OPAL_SCALAR_SCAN_BYTES;
         memcpy(out, src, chunk);
         out += chunk;
@@ -36,7 +36,7 @@ void opal_std_string_range_chunked(FsStringResult *out, const char *text,
     size_t start = 0, end = 0, length = 0;
     int64_t seen = 0;
     while (text[length]) {
-        if (length % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) return;
+        if (poll && length % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) return;
         if (opal_utf8_is_scalar_start((unsigned char)text[length])) {
             if (seen == first) start = length;
             if (seen == last) {
@@ -63,7 +63,7 @@ void opal_std_string_range_chunked(FsStringResult *out, const char *text,
     size_t middle = 0;
     if (replacement) {
         while (replacement[middle]) {
-            if (middle % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) return;
+            if (poll && middle % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) return;
             ++middle;
         }
     } else {

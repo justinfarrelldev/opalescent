@@ -19,7 +19,7 @@ pub(in crate::codegen) fn standard_count(
 }
 
 /// Fallible string scans use explicit packet storage on all targets.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(in crate::codegen) enum StringScan {
     /// Encode one component without interpreting URI delimiters.
     Uri,
@@ -34,6 +34,27 @@ pub(in crate::codegen) enum StringScan {
 }
 
 impl StringScan {
+    /// Only fallible callbacks with the exact managed string packet layout.
+    fn matches(self, signature: &CoreType) -> bool {
+        use CoreType::{Int64 as Index, String as Text};
+        let CoreType::Function {
+            ref parameters,
+            ref return_types,
+            ref error_types,
+            ..
+        } = *signature
+        else {
+            return false;
+        };
+        let expected: &[CoreType] = match self {
+            Self::Uri => &[Text],
+            Self::Extract | Self::Delete => &[Text, Index, Index],
+            Self::Insert => &[Text, Index, Text],
+            Self::Replace => &[Text, Index, Index, Text],
+        };
+        parameters == expected && *return_types == [Text] && !error_types.is_empty()
+    }
+
     /// Recognize actual runtime bindings, including local aliases.
     pub(in crate::codegen) fn resolve(
         env: &super::CodegenEnv<'_>,
@@ -43,6 +64,15 @@ impl StringScan {
         let crate::ast::Expr::Identifier { ref name, .. } = *callee.direct_callee() else {
             return None;
         };
+        Self::binding(env, function, name)
+    }
+
+    /// The same identity check applies when taking a callback address.
+    pub(in crate::codegen) fn binding(
+        env: &super::CodegenEnv<'_>,
+        function: inkwell::values::FunctionValue<'_>,
+        name: &str,
+    ) -> Option<Self> {
         if function.count_basic_blocks() != 0 || env.source_borrow_modes.contains_key(name) {
             return None;
         }
@@ -62,6 +92,17 @@ impl StringScan {
         ctx: &CodegenContext<'ctx>,
         args: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        self.emit_packet(ctx, args, true)
+    }
+
+    /// Both indirect ABIs use the same initialized C packet. A null callback
+    /// keeps synchronous-only code independent of the executor.
+    fn emit_packet<'ctx>(
+        self,
+        ctx: &CodegenContext<'ctx>,
+        args: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
+        scheduled: bool,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let raw = ctx
             .context
             .i8_type()
@@ -69,7 +110,15 @@ impl StringScan {
         let word = ctx.context.i64_type();
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
         let out = ctx.builder.build_alloca(packet, "scan.packet")?;
-        let poll = poll_callback(ctx);
+        let poll = if scheduled {
+            poll_callback(ctx)
+        } else {
+            ctx.context
+                .i32_type()
+                .fn_type(&[], false)
+                .ptr_type(inkwell::AddressSpace::default())
+                .const_null()
+        };
         if let (Self::Uri, &[text]) = (self, args) {
             let signature = ctx.context.void_type().fn_type(
                 &[out.get_type().into(), raw.into(), poll.get_type().into()],
@@ -201,11 +250,36 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
     signature: &CoreType,
     code: PointerValue<'ctx>,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
-    if !is_count_type(signature) || !can_unwind(current_function(ctx)?) {
+    if !can_unwind(current_function(ctx)?) {
         return Ok(code);
     }
-    let ordinary = count_callback(ctx, signature, false)?.into_pointer_value();
-    let checked = count_callback(ctx, signature, true)?.into_pointer_value();
+    if is_count_type(signature) {
+        return select_callback(ctx, signature, code, None);
+    }
+    let mut selected = code;
+    for scan in [
+        StringScan::Uri,
+        StringScan::Extract,
+        StringScan::Insert,
+        StringScan::Delete,
+        StringScan::Replace,
+    ] {
+        if scan.matches(signature) {
+            selected = select_callback(ctx, signature, selected, Some(scan))?;
+        }
+    }
+    Ok(selected)
+}
+
+/// Several scans can share a signature. Compare addresses, not just types.
+fn select_callback<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    signature: &CoreType,
+    code: PointerValue<'ctx>,
+    scan: Option<StringScan>,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let ordinary = callback(ctx, signature, scan, false)?.into_pointer_value();
+    let checked = callback(ctx, signature, scan, true)?.into_pointer_value();
     let selected = ctx.builder.build_int_compare(
         inkwell::IntPredicate::EQ,
         code,
@@ -223,12 +297,13 @@ fn is_count_type(signature: &CoreType) -> bool {
     matches!(*signature, CoreType::Function { ref parameters, ref return_types, ref error_types, .. } if *parameters == [CoreType::String] && *return_types == [CoreType::Int64] && error_types.is_empty())
 }
 
-/// A standard count borrows its string; only the caller owns the argument
+/// A standard scan borrows its strings; only the caller owns the argument
 /// and can unwind it. The thunk therefore returns the scan placeholder in
 /// the normal success lane and leaves stop delivery to the indirect caller.
-pub(in crate::codegen) fn count_callback<'ctx>(
+pub(in crate::codegen) fn callback<'ctx>(
     ctx: &CodegenContext<'ctx>,
     signature: &CoreType,
+    scan: Option<StringScan>,
     scheduled: bool,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     use crate::codegen::{functions_call::native::indirect, native_callable, types};
@@ -240,24 +315,25 @@ pub(in crate::codegen) fn count_callback<'ctx>(
         ..
     } = *signature
     else {
-        return Err(CodegenError::new("scalar count requires a callback type"));
+        return Err(CodegenError::new("string scan requires a callback type"));
     };
-    if !is_count_type(signature) {
-        return Err(CodegenError::new(
-            "scalar count callback signature mismatch",
-        ));
+    if !scan.map_or_else(
+        || is_count_type(signature),
+        |operation| operation.matches(signature),
+    ) {
+        return Err(CodegenError::new("string scan callback signature mismatch"));
     }
     let saved = ctx
         .builder
         .get_insert_block()
         .ok_or_else(|| CodegenError::new("missing scalar callback use site"))?;
     let native = native_callable::active(ctx);
-    let symbol = match (native, scheduled) {
-        (true, true) => "__opal.scalar.count.native.checked",
-        (true, false) => "__opal.scalar.count.native",
-        (false, true) => "__opal.scalar.count.checked",
-        (false, false) => "__opal.scalar.count",
-    };
+    let kind = scan.map_or_else(|| "count".to_owned(), |operation| format!("{operation:?}"));
+    let symbol = &format!(
+        "__opal.scalar.{kind}{}{}",
+        if native { ".native" } else { "" },
+        if scheduled { ".checked" } else { "" }
+    );
     let erased = types::core_type_to_llvm(ctx.context, signature).into_pointer_type();
     if let Some(existing) = ctx.module.get_function(symbol) {
         return Ok(existing
@@ -277,7 +353,10 @@ pub(in crate::codegen) fn count_callback<'ctx>(
     let text = thunk
         .get_first_param()
         .ok_or_else(|| CodegenError::new("missing scalar callback argument"))?;
-    let count = if scheduled {
+    let packet = if let Some(operation) = scan {
+        let args = thunk.get_param_iter().map(Into::into).collect::<Vec<_>>();
+        operation.emit_packet(ctx, &args, scheduled)?
+    } else if scheduled {
         emit_length(ctx, text, true)?
     } else {
         let ty = ctx
@@ -292,10 +371,10 @@ pub(in crate::codegen) fn count_callback<'ctx>(
             .ok_or_else(|| CodegenError::new("scalar count omitted result"))?
     };
     if let Some(outcome) = outcome {
-        let result = outcome.build_completed(ctx, Some(count))?;
+        let result = outcome.build_completed(ctx, Some(packet))?;
         ctx.builder.build_return(Some(&result))?;
     } else {
-        ctx.builder.build_return(Some(&count))?;
+        ctx.builder.build_return(Some(&packet))?;
     }
     ctx.builder.position_at_end(saved);
     Ok(thunk

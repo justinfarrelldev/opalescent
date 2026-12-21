@@ -216,6 +216,8 @@
 - [x] Diagnose unsupported cancellation at the deadline call through cold factories, moves and projected callbacks.
 - [x] Follow activated promise parameters without executing passive results in deadline analysis.
 - [x] Preserve recursive callback substitutions before rebinding factory parameters.
+- [ ] Freeze recursive closure captures and separate independent projection contexts (b9887dd4).
+- [ ] Retain unread nested failure order for interrupted batches and mappers (5d1a0c31).
 - [x] Provide a bounded, owner-local coarse locality snapshot adapter with typed consent and availability outcomes.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).
 - [x] Restore shadowed builtin bindings and retire failed import aliases on same-checker retry (936cea92).
@@ -271,6 +273,7 @@
 - [x] Bound generated fill, copy and zip loops and unwind their initialized prefixes (c130f831).
 - [x] Exclude shadowing local lambdas from module helper instrumentation (c130f831).
 - [x] Bound both URI component encoding passes and release partial private buffers on cancellation.
+- [x] Bound first-class fallible string scans and preserve the native and application packet ABIs.
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).
 - [x] Share Win64 aggregate call dispatch with frame clock constructors and terminal constraints (2a22020a).
