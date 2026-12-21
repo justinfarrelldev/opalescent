@@ -14,8 +14,8 @@ pub(super) fn validate_entry(program: &Program, module: &Module<'_>) -> Result<(
     let scheduled = program.declarations.iter().any(|decl| {
         matches!(*decl,
             Decl::Function { is_entry: true, ref metadata, ref return_types, .. }
-                if metadata.is_async && matches!(return_types.as_deref(),
-                    Some(&[crate::ast::Type::Basic { ref name, .. }]) if name == "void")
+                if metadata.is_async && crate::codegen::functions::declaration_results(return_types.as_deref())
+                    .is_ok_and(|results| results == [crate::type_system::types::CoreType::Unit])
         )
     });
     let ctx = module.get_context();

@@ -66,6 +66,20 @@ pub fn top_level_value_accessor_name(name: &str) -> String {
     format!("__opalescent_value_{name}")
 }
 
+/// The source result ABI before async and error-packet lowering. An
+/// omitted annotation has exactly the same result as an explicit unit.
+pub(crate) fn declaration_results(
+    types: Option<&[crate::ast::Type]>,
+) -> Result<Vec<CoreType>, CodegenError> {
+    let Some(types) = types else {
+        return Ok(vec![CoreType::Unit]);
+    };
+    types
+        .iter()
+        .map(ast_type_to_core_type_for_signature)
+        .collect()
+}
+
 #[doc = "Lower a function declaration and optionally emit a C main wrapper."]
 #[expect(
     clippy::too_many_lines,
@@ -103,15 +117,7 @@ pub fn codegen_function_declaration<'context>(
         .iter()
         .map(|parameter| ast_type_to_core_type_for_signature(&parameter.param_type))
         .collect::<Result<Vec<_>, _>>()?;
-    let returns = return_types.as_ref().map_or_else(
-        || Ok(vec![CoreType::Unit]),
-        |types| {
-            types
-                .iter()
-                .map(ast_type_to_core_type_for_signature)
-                .collect::<Result<Vec<_>, _>>()
-        },
-    )?;
+    let returns = declaration_results(return_types.as_deref())?;
     let error_core_types = error_types
         .iter()
         .map(|error_type| CoreType::Generic {

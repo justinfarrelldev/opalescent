@@ -24,6 +24,22 @@ fn checked_reload_rechecks_callers_before_replacing_the_active_image() {
     );
 }
 
+#[test]
+fn checked_reload_admits_every_unit_spelling() {
+    let project = tempfile::tempdir().expect("project");
+    let src = project.path().join("src");
+    fs::create_dir_all(&src).expect("source directory");
+    for annotation in ["", ": unit"] {
+        let source = format!(
+            "##\n  Description: Complete without a value in the checked image.\n##\nentry main = async f(){annotation} =>\n    return void\n"
+        );
+        fs::write(src.join("main.op"), source).expect("unit entry");
+        // SAFETY: Trusted compiler and local fixture, no external state.
+        let mut host = unsafe { AsyncProjectHost::load(project.path()) }.expect("unit entry");
+        assert_eq!(host.run(), 0_i32);
+    }
+}
+
 fn exercise_generations() {
     let project = tempfile::tempdir().expect("project");
     let src = project.path().join("src");

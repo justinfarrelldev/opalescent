@@ -244,7 +244,7 @@
 - [x] Share equivalent alternative factory projections without enumerating branch combinations (b3f587a0).
 - [x] Recheck a complete async application generation before loading it, with isolated symbols and rollback on incompatible dependency changes.
 - [x] Preserve managed module roots through repeated execution after rollback, check managed entry results and observe changed provider behavior (4cf6d54c).
-- [ ] Accept all semantic unit entries in the checked project loader (793f79a1).
+- [x] Accept all semantic unit entries in the checked project loader (793f79a1).
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
