@@ -2,6 +2,7 @@
  * provider is running, at delivery, or inside the registered close itself. */
 #include <assert.h>
 
+extern OpalAsyncTask *use_immediate(void *(*open)(void));
 extern OpalAsyncTask *use_source(OpalAsyncTask *(*open)(void));
 extern OpalAsyncTask *use_session(OpalAsyncTask *(*open)(void));
 static int fail_open, visits, closes, fail_close, decisions;
@@ -111,9 +112,31 @@ static void exercise_delivery(void) {
     }
 }
 
+static void *open_immediate(void) {
+    FsHandleResult source = cancellation_source_new();
+    assert(source.value && !source.error);
+    acquired = source.value;
+    return acquired;
+}
+
+static void exercise_infallible(void) {
+    fail_open = fail_close = 0;
+    for (int stop = 0; stop <= 1; ++stop) {
+        stop_point = stop ? DURING_CLOSE : NO_STOP;
+        closes = visits = 0;
+        OpalAsyncTask *root = use_immediate(open_immediate);
+        opal_async_run_virtual(root);
+        assert(!visits && closes == 1 && !acquired && !root->shield_depth);
+        assert(root->cancelled == stop && !root->result && !root->suppressed);
+        opal_async_release(root);
+        ++decisions;
+    }
+}
+
 int __wrap_main(void) {
     opal_runtime_init();
     for (fail_close = 0; fail_close <= 1; ++fail_close) exercise_delivery();
+    exercise_infallible();
     opal_rc_release_module_roots();
     printf("%d acquisition decisions\n", decisions);
     return 0;

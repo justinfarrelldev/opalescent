@@ -51,7 +51,9 @@ fn late_acquisition_closes_only_on_initialized_success() {
     lower(&module, None).expect("lower acquisition");
     module.verify().expect("valid lowered acquisition");
     let mut closes = Vec::new();
+    let mut immediate = Vec::new();
     for function in module.get_functions() {
+        let mut sites = Vec::new();
         for block in function.get_basic_block_iter() {
             for inst in block.get_instructions() {
                 if inst.get_opcode() == InstructionOpcode::Call
@@ -60,11 +62,22 @@ fn late_acquisition_closes_only_on_initialized_success() {
                         .to_string()
                         .contains("@__opal_using_cleanup_cancellation_source_drop")
                 {
-                    closes.push(block.get_name().to_string_lossy().into_owned());
+                    sites.push(block.get_name().to_string_lossy().into_owned());
                 }
             }
         }
+        // Resumer symbols are anonymous. Only the awaiting consumer can
+        // have a late packet, alongside its ordinary lexical close.
+        if sites
+            .iter()
+            .any(|block| block.starts_with("cancel.success"))
+        {
+            closes.extend(sites);
+        } else {
+            immediate.extend(sites);
+        }
     }
+    assert_eq!(immediate.len(), 1, "one immediate close: {immediate:?}");
     assert_eq!(
         closes
             .iter()

@@ -278,7 +278,7 @@
 - [x] Bound both URI component encoding passes and release partial private buffers on cancellation.
 - [x] Bound first-class fallible string scans and preserve the native and application packet ABIs.
 - [x] Bound UTF-8 byte decoding and retire private output on cancellation.
-- [ ] Deliver stops after infallible void closes and retain terminal cleanup siblings until arbitration (9ab62827).
+- [x] Deliver stops after infallible void closes and retain terminal cleanup siblings until arbitration (9ab62827).
 - [x] Preserve supervised cleanup failures across explicit cancellation (e41580f1).
 - [ ] Verify declared cleanup failure delivery when explicit cancellation interrupts the body before cleanup begins.
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).

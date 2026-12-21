@@ -22,10 +22,7 @@ use crate::codegen::error_abi::{
     build_void_success_aggregate, intern_variant_name, is_error_abi_struct_type,
 };
 use crate::codegen::expressions::{CodegenEnv, LoopContext, VariableBinding, codegen_expression};
-use crate::codegen::scope_tracker::{
-    cleanup_return_scopes_preserving_codegen_env,
-    cleanup_scopes_to_depth_with_malloc_string_release,
-};
+use crate::codegen::scope_tracker::cleanup_scopes_to_depth_with_malloc_string_release;
 use crate::codegen::statements::{
     codegen_statement, codegen_statement_on_edge, unwind_scope_without_cleanup,
 };
@@ -628,7 +625,7 @@ pub(super) fn codegen_return_statement_reusing<'context>(
         );
     }
     if values.is_empty() {
-        cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+        env.cleanup_void(codegen_context)?;
         let _ret = codegen_context.emit_application_return(None)?;
         return Ok(());
     }
@@ -642,7 +639,7 @@ pub(super) fn codegen_return_statement_reusing<'context>(
         lower_return_operands(codegen_context, env, values, &expected_return_types, reuse)?;
     if let &[value] = lowered.as_slice() {
         if value.is_struct_value() && value.into_struct_value().get_type().count_fields() == 0 {
-            cleanup_return_scopes_preserving_codegen_env(codegen_context, env, &[])?;
+            env.cleanup_void(codegen_context)?;
             let _ret = codegen_context.emit_application_return(None)?;
             return Ok(());
         }

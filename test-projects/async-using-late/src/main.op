@@ -17,6 +17,14 @@ public let use_session = async f(open: f(): Promise<TerminalSession errors Alloc
     return void
 
 ##
+  Description: Exercise a non-fallible return after immediate registration.
+##
+public let use_immediate = async f(open: f(): CancellationSource): void =>
+    using source = open()
+    cancellation_request(mutable ref source)
+    return void
+
+##
   Description: Compile the acquisition consumer independently of its provider.
 ##
 entry main = f(): void =>
