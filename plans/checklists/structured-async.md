@@ -236,6 +236,7 @@
 - [x] Reject duplicate scoped close authority through structural callable aliases in guard handlers (ade48a51).
 - [x] Preserve issued cancellation observations independently of scoped request authority and release the final token share on unwind.
 - [x] Synchronize sticky cancellation publication and share generation checks between terminal and system wait observers.
+- [x] Retire ordinary wait registration cells independently of wait entries and preserve authority checks across suspension.
 - [x] Reject affine generic borrow forwarding, preserve repeated helper projection paths and retain declared expression factory results (b01ade81, aaabada9).
 - [x] Poll inherited cancellation during long scalar-length scans; release evaluated receivers before delivering stop.
 - [x] Validate declaration expression returns including comments and bound branching recursive factory projections (8c46bffc, 06b367bd).

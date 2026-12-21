@@ -113,7 +113,7 @@ fn manual_close_resolves_after_initializer_bindings() {
     let source = include_str!("../../../../test-projects/async-using-registration/src/main.op")
         .replace("import yield_now", "import system_owned_wait_registration_drop as release, yield_now")
         .replace("using registration =", "let readiness_sources = [readiness]\n    let registration =")
-        .replace("wait_set, readiness)", "wait_set, guard readiness_sources.at(0) into selected else readiness)\n    defer release(registration)");
+        .replace("system_wait_set_register_owned(mutable ref wait_set, readiness)", "system_wait_set_register_owned(mutable ref wait_set, guard readiness_sources.at(0) into selected else readiness)\n    defer release(registration)");
     accepted(&source);
     let error =
         check(&source.replace("into selected", "into release")).expect_err("shadowed close");

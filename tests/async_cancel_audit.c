@@ -84,7 +84,10 @@ static int32_t stop_parked(void *data) {
 static int closed_sets;
 void __wrap___opal_using_cleanup_system_wait_set_drop(void *handle) {
     OpalSystemWaitSet *set = handle;
-    assert(set && set->count == 1);
+    assert(set && set->count == 2);
+    /* Ordinary entries remain registered until removal or set teardown. */
+    assert(set->entries[1].active == (selected_edge == closed_sets * 2 + 1));
+    assert((set->entries[1].source != NULL) == set->entries[1].active);
     assert(!set->entries[0].active && !set->entries[0].source);
     ++closed_sets;
     system_wait_set_drop(set);

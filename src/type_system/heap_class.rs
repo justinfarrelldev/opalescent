@@ -43,6 +43,7 @@ pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
         | "FrameClock"
         | "CancellationToken"
         | "SystemReadinessSource"
+        | "SystemWaitRegistration"
         | "StdoutWriter"
         | "StdoutTerminal" => Some(HeapClass::ReferenceCounted),
         "TemporaryDirectory" | "TerminalProcess" | "ApplicationExecutable" => {

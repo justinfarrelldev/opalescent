@@ -1,5 +1,6 @@
 import yield_now from standard.async
 import process_control_source_new, monotonic_timer_new, monotonic_timer_readiness_source from standard.system
+import system_wait_set_register, system_wait_set_remove from standard.system
 import system_wait_set_new, system_wait_set_register_owned, system_owned_wait_registration_remove from standard.system
 
 let monitor = async f(remove_early: boolean): void errors AllocationFailureError, ProcessControlUnavailableError, SystemWaitSetError =>
@@ -8,7 +9,11 @@ let monitor = async f(remove_early: boolean): void errors AllocationFailureError
     using wait_set = propagate system_wait_set_new()
     let readiness = monotonic_timer_readiness_source(ref timer)
     using registration = propagate system_wait_set_register_owned(mutable ref wait_set, readiness)
+    let ordinary = propagate system_wait_set_register(mutable ref wait_set, readiness)
+    let second_view = ordinary
     await yield_now()
+    propagate system_wait_set_remove(mutable ref wait_set, ordinary)
+    propagate system_wait_set_remove(mutable ref wait_set, second_view)
     if remove_early:
         propagate system_owned_wait_registration_remove(mutable ref registration)
     await yield_now()

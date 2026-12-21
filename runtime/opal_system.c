@@ -126,8 +126,8 @@ struct OpalSystemWaitSet {
 
 struct OpalSystemWaitRegistration {
   OpalSystemWaitSet *wait_set;
-  uint64_t id;
-  int removed;
+  /* Entries are append-only. An index survives growth of the backing array. */
+  size_t index;
 };
 
 struct OpalSystemOwnedWaitRegistration {
@@ -603,6 +603,26 @@ FsHandleResult system_wait_set_new(void) {
   return opal_handle_success(wait_set);
 }
 
+static OpalWaitEntry *opal_ordinary_entry(OpalSystemWaitRegistration *registration) {
+  OpalSystemWaitSet *set = registration->wait_set;
+  if (!set || registration->index >= set->count) return NULL;
+  OpalWaitEntry *entry = &set->entries[registration->index];
+  return entry->authority == &registration->wait_set ? entry : NULL;
+}
+
+/* Dropping the last ordinary handle relinquishes only the right to remove
+ * the entry. The wait set still owns that entry and its readiness share. */
+static void opal_wait_registration_drop(void *payload, void ***stack, size_t *top, size_t *capacity) {
+  (void)stack;
+  (void)top;
+  (void)capacity;
+  OpalSystemWaitRegistration *registration = payload;
+  if (!registration->wait_set) return;
+  OpalWaitEntry *entry = opal_ordinary_entry(registration);
+  if (!entry) abort();
+  entry->authority = NULL;
+}
+
 FsHandleResult system_wait_set_register(void *wait_set_ptr, void *source_ptr) {
   OpalSystemWaitSet *wait_set = (OpalSystemWaitSet *)wait_set_ptr;
   OpalSystemReadinessSource *source = (OpalSystemReadinessSource *)source_ptr;
@@ -615,7 +635,8 @@ FsHandleResult system_wait_set_register(void *wait_set_ptr, void *source_ptr) {
   if (!opal_wait_set_ensure_capacity(wait_set)) {
     return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
   }
-  registration = (OpalSystemWaitRegistration *)calloc(1, sizeof(OpalSystemWaitRegistration));
+  registration = opal_rc_alloc_tracked(sizeof(*registration), opal_wait_registration_drop,
+                                       OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS);
   if (!registration) {
     return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
   }
@@ -623,7 +644,7 @@ FsHandleResult system_wait_set_register(void *wait_set_ptr, void *source_ptr) {
   *entry = (OpalWaitEntry){.id = wait_set->next_id++, .authority = &registration->wait_set};
   opal_wait_entry_source(entry, source);
   registration->wait_set = wait_set;
-  registration->id = entry->id;
+  registration->index = wait_set->count - 1;
   return opal_handle_success(registration);
 }
 
@@ -631,20 +652,11 @@ FsVoidResult system_wait_set_remove(void *wait_set_ptr, void *registration_ptr) 
   OpalSystemWaitSet *wait_set = (OpalSystemWaitSet *)wait_set_ptr;
   OpalSystemWaitRegistration *registration =
       (OpalSystemWaitRegistration *)registration_ptr;
-  OpalWaitEntry *entry;
   if (registration && !registration->wait_set) return opal_void_error(OPAL_REGISTRATION_INVALID);
-  if (!wait_set || !registration || registration->wait_set != wait_set) {
-    return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
-  }
-  if (registration->removed) {
-    return opal_void_success();
-  }
-  entry = opal_wait_set_find_entry(wait_set, registration->id);
-  if (!entry) {
-    return opal_void_error(OPAL_SYSTEM_WAIT_SET_ERROR);
-  }
-  opal_wait_entry_source(entry, NULL);
-  registration->removed = 1;
+  if (registration && registration->wait_set != wait_set) return opal_void_error("SystemWaitSetError.WrongSet");
+  OpalWaitEntry *entry = registration ? opal_ordinary_entry(registration) : NULL;
+  if (!entry) return opal_void_error("SystemWaitSetError.UnauthenticatedRegistration");
+  if (entry->active) opal_wait_entry_source(entry, NULL);
   return opal_void_success();
 }
 

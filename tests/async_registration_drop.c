@@ -85,12 +85,22 @@ int main(void) {
         assert(!set->entries[i].active && !set->entries[i].source);
     }
     OpalSystemWaitRegistration *ordinary = system_wait_set_register(set, source).value;
+    OpalSystemWaitSet *other = system_wait_set_new().value;
+    assert(!strcmp(system_wait_set_remove(other, ordinary).error, "SystemWaitSetError.WrongSet"));
+    OpalSystemWaitRegistration copy = *ordinary;
+    assert(!strcmp(system_wait_set_remove(set, &copy).error, "SystemWaitSetError.UnauthenticatedRegistration"));
+    assert(set->entries[32].active && set->entries[32].source == source);
+    OpalSystemWaitRegistration *discarded = system_wait_set_register(set, source).value;
+    opal_rc_dec(discarded);
+    assert(!set->entries[33].authority && set->entries[33].active);
     assert(ordinary && !system_owned_wait_registration_remove(handles[1]).error);
     assert(!system_owned_wait_registration_remove(handles[1]).error);
     assert(!system_owned_wait_registration_retarget(handles[3], source).error);
     __opal_using_cleanup_system_wait_set_drop(set);
     assert(!ordinary->wait_set);
-    free(ordinary);
+    assert(!strcmp(system_wait_set_remove(other, ordinary).error, "SystemWaitSetError.RegistrationLifetimeInvalid"));
+    opal_rc_dec(ordinary);
+    system_wait_set_drop(other);
     for (size_t i = 1; i < 32; i += 2) {
         const char *invalid = "SystemWaitSetError.RegistrationLifetimeInvalid";
         assert(!strcmp(system_owned_wait_registration_retarget(handles[i], source).error, invalid));
