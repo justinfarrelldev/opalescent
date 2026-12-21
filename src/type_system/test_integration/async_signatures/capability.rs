@@ -35,6 +35,15 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn only_reads_reach_a_lazy_initializers_blocking_helper() {
+    let source = "let load = f(): int64 =>\n    print('blocking')\n    return 3\nlet cached: int64 = load()\nentry main = async f(): void =>\n    let _use = cached\n    return void\n";
+    let error = super::check(source).expect_err("first read invokes the initializer");
+    assert!(error.contains("cached -> load -> print"), "{error}");
+    super::accepted(&source.replace("let _use = cached", "let _use = 1"));
+    super::accepted(&source.replace("let _use = cached", "let cached = 1\n    let _use = cached"));
+}
+
+#[test]
 fn contextual_packet_literals_respect_sign_and_range() {
     let program = |ty: &str, expr: &str| {
         format!(

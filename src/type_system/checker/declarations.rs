@@ -827,7 +827,10 @@ impl TypeChecker {
         initializer: &Expr,
         visibility: &AstVisibility,
     ) -> Result<(), TypeError> {
-        self.type_check_let_statement(binding, Some(initializer))?;
+        self.context.output.initializer(Some(binding.span));
+        let result = self.type_check_let_statement(binding, Some(initializer));
+        self.context.output.initializer(None);
+        result?;
 
         let inferred_type = self
             .symbol_table()

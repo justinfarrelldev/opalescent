@@ -29,5 +29,10 @@ int32_t __wrap_opal_async_take_helper_stop(void) {
     return stopped;
 }
 __attribute__((destructor)) static void check_unwind(void) {
-    assert(helper_checks == stop_at() && helper_stops == 1);
+    assert(helper_stops == 1);
+    if (getenv("OPAL_EXPECT_LAZY_RETRY")) {
+        assert(helper_checks > stop_at()); /* A fresh initializer actually ran. */
+    } else {
+        assert(helper_checks == stop_at());
+    }
 }

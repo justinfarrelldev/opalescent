@@ -53,10 +53,20 @@ pub(super) fn emit<'ctx>(
     let outcome = ctx
         .native_function_outcome(accessor)
         .ok_or_else(|| CodegenError::new("missing native value outcome"))?;
+    let init_name = symbol("value_init", &value.identity)?;
+    if value.scheduled {
+        let initializer = crate::codegen::native_declarations::declare_source_function(
+            ctx,
+            &init_name,
+            &[],
+            &value.signature,
+        )?;
+        crate::codegen::suspension::mark_helper(ctx, initializer);
+    }
     let init = crate::codegen::native_declarations::emit_source_function(
         ctx,
         env,
-        &symbol("value_init", &value.identity)?,
+        &init_name,
         &[],
         &value.signature,
         &value.body,
@@ -91,6 +101,8 @@ pub(super) fn emit<'ctx>(
         .basic()
         .ok_or_else(|| CodegenError::new("missing native initializer result"))?
         .into_struct_value();
+    // A stopped initializer returns a placeholder, not a completed outcome.
+    crate::codegen::suspension::after_helper(ctx, env)?;
     let branches = outcome.branch_after_call(ctx, result)?;
     ctx.builder.position_at_end(branches.aborted);
     ctx.builder.build_return(Some(&result))?;

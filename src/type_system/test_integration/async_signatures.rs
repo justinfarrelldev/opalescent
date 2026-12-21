@@ -208,11 +208,11 @@ fn missing_provider_effects_cannot_authorize_scheduler_execution() {
 }
 
 #[test]
-fn projected_callback_requires_the_factory_revision_only_when_invoked() {
+fn projected_callback_requires_revision_when_factory_or_callback_executes() {
     let provider = || {
         let mut checker = TypeChecker::new();
         checker.set_current_module_path("pkg/factory.op".to_owned());
-        let library = "public identity = f(callback: f(): void): f(): void => callback\n\nentry main = f(): void =>\n    return void\n";
+        let library = "public identity = f(callback: f(): void): f(): void => callback\npublic passive = f(): void =>\n    return void\n\nentry main = f(): void =>\n    return void\n";
         checker
             .type_check_program(&parse_pipeline(library))
             .expect("factory");
@@ -282,18 +282,30 @@ fn projected_callback_requires_the_factory_revision_only_when_invoked() {
                 alias.module_path = "./factory".to_owned();
                 caller.register_module_interface(alias);
                 let source = format!(
-                    "import identity from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\n{before}\nlet box = f<T>(callback: T): T[] => [callback]\n\nentry main = async f(): void =>\n{call}    return void\n\n{after}\n"
+                    "import identity, passive from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\n{before}\nlet box = f<T>(callback: T): T[] => [callback]\n\nentry main = async f(): void =>\n{call}    return void\n\n{after}\n"
                 );
-                let result = caller.type_check_program(&parse_pipeline(&source));
-                if invokes_factory_result && !verified {
-                    let errors = result.expect_err("projected unknown factory");
-                    let text = errors.first().expect("diagnostic").to_string();
-                    assert!(
-                        text.contains("unverified scheduler") && text.contains("::identity"),
-                        "{text}"
-                    );
-                } else {
-                    result.expect("verified or never invoked");
+                // Reading the lazy value executes identity(silent) even if
+                // its result is discarded. Passing a function reference to
+                // preserve instead must still require an actual invocation.
+                for (program, runs, target) in [
+                    (source.clone(), !call.is_empty(), "::identity"),
+                    (
+                        source.replace("identity(silent)", "passive"),
+                        invokes_factory_result,
+                        "::passive",
+                    ),
+                ] {
+                    let result = caller.type_check_program(&parse_pipeline(&program));
+                    if runs && !verified {
+                        let errors = result.expect_err("unknown executed provider");
+                        let text = errors.first().expect("diagnostic").to_string();
+                        assert!(
+                            text.contains("unverified scheduler") && text.contains(target),
+                            "{text}"
+                        );
+                    } else {
+                        result.expect("verified or never invoked");
+                    }
                 }
             }
         }

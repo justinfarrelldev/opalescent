@@ -399,6 +399,10 @@ pub fn codegen_top_level_value_declaration<'context>(
     codegen_context.builder.build_return(Some(&cached_value))?;
 
     codegen_context.builder.position_at_end(init_block);
+    if codegen_context.scheduler_helpers.contains(binding_name) {
+        super::suspension::mark_helper(codegen_context, accessor_function);
+        super::suspension::loop_checkpoint(codegen_context, env)?;
+    }
     let initialized_value = crate::codegen::expressions::codegen_expression(
         codegen_context,
         env,

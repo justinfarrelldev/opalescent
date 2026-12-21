@@ -454,6 +454,7 @@ impl TypeChecker {
                     .uses
                     .insert(span.start.offset, binding_span.start.offset);
             }
+            self.record_accessor_read(name, binding_span, span);
             self.record_native_parameter_read(binding_span);
             return Ok(core_type);
         }

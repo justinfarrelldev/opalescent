@@ -169,6 +169,46 @@ impl Linker {
                 .collect();
             target.calls.insert(self.id(module, node), outgoing);
         }
+        self.link_reads(resolver, module, source, target);
+    }
+
+    /// Reserve a fresh call identity for the zero-argument initializer, not
+    /// the source node that may itself be invoked with callback arguments.
+    fn link_reads(
+        &mut self,
+        resolver: &ModuleResolver,
+        module: &str,
+        source: &Graph,
+        target: &mut Graph,
+    ) {
+        for &(owner, ref read, span) in &source.lazy.reads {
+            use super::lazy::Read;
+            let edge = match *read {
+                Read::Local(slot) => Edge::Local(self.id(module, slot)),
+                Read::Imported(Err(ref name)) => Edge::Unverified(name.clone()),
+                Read::Imported(Ok(ref import)) => {
+                    let provider = &import.provider;
+                    match resolver
+                        .effects(provider)
+                        .filter(|g| g.revision == import.revision)
+                    {
+                        Some(graph) if graph.lazy.slots.contains(&import.slot) => {
+                            self.pending.insert(provider.clone());
+                            Edge::Local(self.id(provider, import.slot))
+                        }
+                        Some(_) => continue,
+                        None => Edge::Unverified(format!("{provider}::{}", import.export)),
+                    }
+                }
+            };
+            let site = self.next;
+            self.next = self.next.checked_add(1).expect("effect graph too large");
+            target
+                .calls
+                .entry(self.id(module, owner))
+                .or_default()
+                .insert(site, (edge, span));
+        }
     }
 }
 

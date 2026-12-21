@@ -215,6 +215,34 @@ fn windows_exports_the_callable_factory() {
 }
 
 #[test]
+fn lazy_initialization_only_publishes_after_the_helper_stop_check() {
+    let context = Context::create();
+    let source = "let make = f(n: int64): int64 =>\n    let mutable i = 0\n    while i < n:\n        i = i + 1\n    return i\nlet cached: int64 = make(100)\n##\n  Description: Scheduled read of a lazily initialized constant.\n##\nentry main = async f(): void =>\n    let _value = cached\n    return void\n";
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile lazy helper");
+    let body = |name| {
+        module
+            .get_function(name)
+            .expect("defined")
+            .print_to_string()
+            .to_string()
+    };
+    assert!(body("make").contains("@opal_async_helper_poll"));
+    let init = body("__opalescent_value_cached");
+    let (_, publish) = init
+        .split_once("@opal_async_helper_stopped")
+        .expect("test stopped before publishing");
+    assert!(publish.contains("store i1 true"), "{init}");
+    assert!(
+        module
+            .print_to_string()
+            .to_string()
+            .contains("call i32 @opal_async_take_helper_stop")
+    );
+}
+
+#[test]
 fn recursive_helpers_poll_but_unreachable_synchronous_loops_do_not() {
     let context = Context::create();
     let source = include_str!("../../../test-projects/async-recursive-deadline/src/main.op");

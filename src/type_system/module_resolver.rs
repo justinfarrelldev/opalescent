@@ -530,6 +530,8 @@ impl ModuleInterface {
 /// Preserve the exported name across aliases so call rules do not depend on spelling.
 #[derive(Debug, Clone)]
 struct ImportOrigin {
+    /// Lexical binding identity; a local with the same name is not an import.
+    binding: Span,
     /// Bare or relative module specifier.
     module: String,
     /// Identifier in the exporting module.
@@ -772,6 +774,7 @@ impl ModuleResolver {
         module_bindings.insert(
             local_name.to_owned(),
             ImportOrigin {
+                binding: span,
                 module: source_module.to_owned(),
                 export: export.to_owned(),
             },
@@ -787,7 +790,25 @@ impl ModuleResolver {
             .map(|origin| origin.module.as_str())
     }
 
-    /// Only resolve public identities. An offset alone is module-local.
+    /// Match a value read to its actual import, not to a lexical shadow.
+    pub(super) fn imported_initializer(
+        &self,
+        module: &str,
+        local: &str,
+        binding: Span,
+    ) -> Option<Result<ImportedEffect, String>> {
+        let origin = self.import_name_bindings.get(module)?.get(local)?;
+        if origin.binding != binding {
+            return None;
+        }
+        let interface = self.modules.get(&origin.module)?;
+        match interface.exports.get(&origin.export)?.symbol_type {
+            SymbolType::Function | SymbolType::Type => None,
+            _ => self.imported_effect(module, local),
+        }
+    }
+
+    /// Resolve an imported call to the defining module's sealed revision.
     pub(super) fn imported_effect(
         &self,
         module: &str,

@@ -350,6 +350,9 @@ pub(super) fn codegen_identifier<'context>(
             accessor_binding.accessor_name
         ))
     })?;
+    // Imported accessors can be defined in another LLVM module. Check the
+    // stop bit before inspecting a native outcome or using a returned share.
+    super::suspension::after_helper(codegen_context, env)?;
     if let Some(outcome) = codegen_context.native_function_outcome(accessor_function) {
         let result = result.into_struct_value();
         let branches = outcome.branch_after_call(codegen_context, result)?;

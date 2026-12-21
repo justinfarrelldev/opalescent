@@ -125,8 +125,7 @@ pub(super) fn functions(
                     signature
                 };
                 result.push(SourceFunction {
-                    scheduled: !is_value
-                        && !crate::type_system::async_types::is_async_callable(&signature)
+                    scheduled: !crate::type_system::async_types::is_async_callable(&signature)
                         && helpers.is_some_and(|names| names.contains(&name)),
                     module: path.clone(),
                     identity: loaded.declaration_identity(&name),

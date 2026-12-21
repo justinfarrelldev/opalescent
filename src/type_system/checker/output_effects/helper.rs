@@ -65,7 +65,7 @@ impl TypeChecker {
 
     /// Keep one witness per body, including when exported through a module.
     fn record_helper_effect(&mut self, effect: Sink) {
-        if let Some(owner) = self.symbol_table.current_function_span() {
+        if let Some(owner) = self.effect_owner() {
             self.context
                 .output
                 .sinks

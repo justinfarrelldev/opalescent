@@ -14,6 +14,7 @@ mod arrays;
 pub(super) mod branches;
 mod captures;
 mod helper;
+mod lazy;
 mod linking;
 extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -188,6 +189,8 @@ impl Ord for Revision {
 /// their starting byte but must retain separate execution and argument edges.
 #[derive(Debug, Default, Clone)]
 pub(in crate::type_system) struct Graph {
+    /// Initialization effects of reading module values.
+    lazy: lazy::Accessors,
     /// Shared across export views but not subsequent checks.
     pub(in crate::type_system) revision: Revision,
     /// Lexical operands frozen before later writebacks, not linked identities.
@@ -296,9 +299,12 @@ impl Graph {
                     initializer: Expr::Lambda { span, params, .. },
                     ..
                 } => (&binding.name, &binding.span, span, params),
-                Decl::Let { binding, .. } if binding.type_annotation.is_some() => {
-                    let slot = binding.span.start.offset;
-                    graph.aliases.insert(slot, Edge::Forward(slot));
+                Decl::Let { binding, .. } => {
+                    graph.declare_accessor(binding);
+                    if binding.type_annotation.is_some() {
+                        let slot = binding.span.start.offset;
+                        graph.aliases.insert(slot, Edge::Forward(slot));
+                    }
                     continue;
                 }
                 _ => continue,
@@ -839,7 +845,7 @@ impl TypeChecker {
         let CallInputs(mut actuals, labels) = inputs;
         let site = callee.node_id().0;
         if let Some(callback) = self.intrinsic_callback(callee, &mut actuals) {
-            if let Some(owner) = self.symbol_table.current_function_span() {
+            if let Some(owner) = self.effect_owner() {
                 self.context
                     .output
                     .calls
@@ -865,7 +871,7 @@ impl TypeChecker {
     ) -> Result<(), TypeError> {
         let span = callee.span();
         let site = callee.node_id().0;
-        let Some(owner) = self.symbol_table.current_function_span() else {
+        let Some(owner) = self.effect_owner() else {
             return Ok(());
         };
         let id = owner.start.offset;

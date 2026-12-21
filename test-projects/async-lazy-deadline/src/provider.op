@@ -1,0 +1,10 @@
+let make = f(text: string): string =>
+    let mutable i: int64 = 0
+    while i < 4:
+        i = i + 1
+    return '{text}:{i}'
+
+##
+  Description: The first interrupted read must not publish a placeholder.
+##
+public let cached: string = make('input {42}')
