@@ -165,6 +165,54 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn recursive_factory_freezes_the_callee_of_a_nullary_projection() {
+    let caller = "let safe = f(): int64 => 42
+let good = f(): f(): int64 => safe
+let bad = f(): f(): int64 => work
+let compute = async f(cb: f(): int64): int64 => cb()
+let prepare = f(x: f(): f(): int64, y: f(): int64, again: boolean): Promise<int64> =>
+    if again:
+        return prepare(good, x(), false)
+    return compute(y)
+entry main = async f(): void =>
+    guard await timeout(prepare(bad, safe, true), 5) into _value else err =>
+        return void
+    return void";
+    let blocked = provider("print('wait')\n    return 42", true);
+    let failure = with_work(blocked, caller).expect_err("the original factory supplies work");
+    assert!(
+        failure.contains("UnsupportedDeadline") && failure.contains("work -> print"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn recursive_factory_resolves_forwarded_actuals_before_rebinding() {
+    let caller = "let safe = f(): int64 => 42
+let passthrough = f(cb: f(): int64): f(): int64 => cb
+let compute = async f(cb: f(): int64): int64 => cb()
+let prepare = f(x: f(): int64, y: f(): int64, again: boolean): Promise<int64> =>
+    if again:
+        return prepare(safe, passthrough(x), false)
+    return compute(y)
+entry main = async f(): void =>
+    guard await timeout(prepare(work, safe, true), 5) into _value else err =>
+        return void
+    return void";
+    let blocked = provider("print('wait')\n    return 42", true);
+    with_work(
+        blocked.clone(),
+        &caller.replace("passthrough(x)", "passthrough(y)"),
+    )
+    .expect("uninvoked x");
+    let failure = with_work(blocked, caller).expect_err("original x is invoked");
+    assert!(
+        failure.contains("UnsupportedDeadline") && failure.contains("work -> print"),
+        "{failure}"
+    );
+}
+
+#[test]
 fn only_reads_reach_a_lazy_initializers_blocking_helper() {
     let source = "let load = f(): int64 =>\n    print('blocking')\n    return 3\nlet cached: int64 = load()\nentry main = async f(): void =>\n    let _use = cached\n    return void\n";
     let error = super::check(source).expect_err("first read invokes the initializer");

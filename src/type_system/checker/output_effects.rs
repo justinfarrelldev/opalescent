@@ -21,6 +21,7 @@ mod linking;
 extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 mod projection;
+mod snapshots;
 mod writeback;
 
 /// A normal result and a mutable argument may have the same ordinal.
@@ -195,6 +196,8 @@ pub(in crate::type_system) struct Graph {
     lazy: lazy::Accessors,
     /// Cold execution constraints are distinct from scheduler calls.
     deadlines: deadline::Deadlines,
+    /// Linked, finite call identities for delayed actuals.
+    snapshots: snapshots::Snapshots,
     /// Shared across export views but not subsequent checks.
     pub(in crate::type_system) revision: Revision,
     /// Lexical operands frozen before later writebacks, not linked identities.
@@ -376,9 +379,10 @@ impl Graph {
     /// A nested closure extends its defining substitution, not its caller's
     /// positional parameter space. Remove stale entries on recursive calls.
     fn bind_formals(&self, node: usize, arguments: &Arguments, environment: &mut Arguments) {
+        let frozen = self.freeze_actuals(arguments, environment);
         for (index, &binding) in self.formals.get(&node).into_iter().flatten() {
             environment.remove(&binding);
-            if let Some(actual) = arguments.get(index) {
+            if let Some(actual) = frozen.get(index) {
                 environment.insert(binding, actual.clone());
             }
         }

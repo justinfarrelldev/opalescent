@@ -281,6 +281,7 @@ impl Graph {
                 }
             }
         }
+        graph.reserve_snapshots(linker.next);
         let mut reached = BTreeSet::new();
         let mut errors = graph.root_diagnostics(&mut reached);
         errors.extend(graph.capture_diagnostics());
