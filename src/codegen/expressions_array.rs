@@ -933,7 +933,11 @@ fn allocate_array_or_reuse<'context>(
     old_array: Option<PointerValue<'context>>,
 ) -> Result<PointerValue<'context>, CodegenError> {
     let (element_size, element_align) = array_element_layout(codegen_context, element_core_type)?;
-    let alloc_fn = declare_or_get_opal_array_alloc(codegen_context, old_array.is_some());
+    // A newly reserved array has no visible elements. Its drop visitor sees
+    // only the prefix published by construction, never uninitialized capacity.
+    let private = length.get_zero_extended_constant() == Some(0)
+        && super::suspension::can_unwind(current_function(codegen_context)?);
+    let alloc_fn = declare_or_get_opal_array_alloc(codegen_context, old_array.is_some(), private);
     let drop_children_fn = array_drop_children_fn_ptr(codegen_context, element_core_type)?;
     let mut arguments = Vec::with_capacity(6);
     arguments.extend(old_array.map(BasicMetadataValueEnum::from));
@@ -1261,9 +1265,12 @@ pub(crate) fn load_array_data_ptr_for_element_type<'context>(
 fn declare_or_get_opal_array_alloc<'context>(
     codegen_context: &CodegenContext<'context>,
     reuse: bool,
+    private: bool,
 ) -> FunctionValue<'context> {
     let name = if reuse {
         "opal_array_alloc_reusing"
+    } else if private {
+        "opal_std_array_reserve_private"
     } else {
         "opal_array_alloc"
     };

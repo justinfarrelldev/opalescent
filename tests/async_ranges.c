@@ -65,5 +65,18 @@ int main(void) {
     assert(largest_fill <= OPAL_SCALAR_SCAN_BYTES);
     opal_string_release(copy.value);
     assert(!registered_string_count);
+
+    /* Reserve private capacity without clearing unpublished elements. */
+    largest_fill = 0;
+    void *array = opal_array_alloc(1, 1, 0, 4096, NULL);
+    assert(array && largest_fill >= 4096);
+    opal_rc_dec(array);
+    largest_fill = 0;
+    array = opal_std_array_reserve_private(1, 1, 0, 4096, NULL);
+    assert(array && opal_array_len(array) == 0 && opal_array_cap(array) == 4096);
+    assert(largest_fill <= OPAL_SCALAR_SCAN_BYTES);
+    opal_rc_dec(array);
+    assert(!opal_std_array_reserve_private(1, 1, 1, 4096, NULL));
+    assert(!opal_std_array_reserve_private(8, 8, 0, SIZE_MAX, NULL));
     return 0;
 }

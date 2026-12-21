@@ -212,6 +212,25 @@ fn codegen_array_filled_call<'context>(
     )?;
 
     let current_function = current_function(codegen_context)?;
+    let owned_seed =
+        result_ownership(codegen_context, env, &args[1], &element_core_type) == Ownership::Owned;
+    let protected = protect_partial_result(
+        codegen_context,
+        env,
+        "array_filled",
+        None,
+        result_array,
+        &element_core_type,
+    )?;
+    if protected && owned_seed {
+        let _seed = hold_managed_value(
+            codegen_context,
+            env,
+            &element_core_type,
+            filled_value,
+            false,
+        )?;
+    }
     let loop_block = codegen_context
         .context
         .append_basic_block(current_function, &env.next_name("array_filled.loop"));
@@ -249,6 +268,7 @@ fn codegen_array_filled_call<'context>(
         .build_conditional_branch(should_continue, body_block, exit_block)?;
 
     codegen_context.builder.position_at_end(body_block);
+    checkpoint_prefix(codegen_context, env, result_array, index_value)?;
     // SAFETY: `index_value < length_value` from the loop condition, so the slot is in bounds.
     let destination_slot = unsafe {
         codegen_context.builder.build_in_bounds_gep(
@@ -292,7 +312,10 @@ fn codegen_array_filled_call<'context>(
         length_value,
         "array_filled",
     )?;
-    if result_ownership(codegen_context, env, &args[1], &element_core_type) == Ownership::Owned {
+    if protected {
+        env.finish_construction(codegen_context)?;
+    }
+    if owned_seed {
         release_binding_value_if_needed(
             codegen_context,
             &element_core_type,
@@ -1308,17 +1331,34 @@ fn release_array_live_elements_if_needed<'context>(
     Ok(())
 }
 
+/// At the start of each iteration only slots below `index` are initialized.
+/// Publish that length before the cancellation edge can run a child visitor.
+pub(super) fn checkpoint_prefix<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    array: PointerValue<'ctx>,
+    index: inkwell::values::IntValue<'ctx>,
+) -> Result<(), CodegenError> {
+    if suspension::can_unwind(current_function(ctx)?) {
+        set_array_payload_length(ctx, env, array, index, "partial")?;
+        suspension::loop_checkpoint(ctx, env)?;
+    }
+    Ok(())
+}
+
 /// A native abort or a cooperative stop must release exactly the published
 /// prefix. Non-cancellable application loops need no provisional slot.
-fn protect_partial_result<'ctx>(
+pub(super) fn protect_partial_result<'ctx>(
     ctx: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     operation: &str,
-    callback: FunctionValue<'ctx>,
+    callback: Option<FunctionValue<'ctx>>,
     array: PointerValue<'ctx>,
     element: &CoreType,
 ) -> Result<bool, CodegenError> {
-    if ctx.native_function_outcome(callback).is_none()
+    if callback
+        .and_then(|f| ctx.native_function_outcome(f))
+        .is_none()
         && !suspension::can_unwind(current_function(ctx)?)
     {
         return Ok(false);
@@ -1421,7 +1461,7 @@ fn codegen_array_map_call<'context>(
         codegen_context,
         env,
         "map",
-        callback_function,
+        Some(callback_function),
         result_array,
         &output_element_core_type,
     )?;
@@ -1619,7 +1659,7 @@ fn codegen_array_filter_call<'context>(
         codegen_context,
         env,
         "filter",
-        callback_function,
+        Some(callback_function),
         result_array,
         &input_element_core_type,
     )?;

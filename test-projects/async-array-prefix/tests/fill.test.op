@@ -1,0 +1,20 @@
+import array_filled from standard
+import timeout from standard.async
+
+let build = f(text: string): string[] =>
+    return array_filled(4, 'filled {text}')
+
+let make = async f(): string[] =>
+    return build('owned {42}')
+
+scenario interrupted fills:
+    it should release the published prefix and the seed on stop:
+        async f(): void =>
+            let injected = false
+            guard await timeout(make(), 5) into values else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect values.length to be 4
+            return void

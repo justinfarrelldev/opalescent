@@ -260,6 +260,9 @@
 - [x] Cross-link checked MinGW generations, reject a blocking replacement, exercise two admitted DLLs and verify unloading under Wine.
 - [x] Prevent Windows generation startup symbol collisions, verify singleton exports and exercise aggregate-returning helpers under Wine (5d770b30, 2f8c49f9).
 - [x] Propagate cancellation and scheduler reachability through lazy module values; publish only complete caches (c130f831).
+- [ ] Drain managed guard bindings on success and interruption in application value accessors (0fa1a008).
+- [ ] Preserve initializer reachability on duplicate imports and passive lambda references (56108ae6).
+- [x] Reserve private array capacity without clearing unpublished storage on the scheduler.
 - [ ] Bound generated fill, copy and zip loops and unwind their initialized prefixes (c130f831).
 - [x] Exclude shadowing local lambdas from module helper instrumentation (c130f831).
 - [x] Bound both URI component encoding passes and release partial private buffers on cancellation.

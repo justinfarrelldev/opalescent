@@ -109,6 +109,14 @@ pub(super) fn codegen_array_zip_call<'context>(
         .append_basic_block(current_function, &env.next_name("zip.exit"));
     let (result_array, result_data_ptr) =
         allocate_array_with_capacity(codegen_context, env, "zip", &pair_core_type, zipped_length)?;
+    let protected = super::intrinsics::protect_partial_result(
+        codegen_context,
+        env,
+        "zip",
+        None,
+        result_array,
+        &pair_core_type,
+    )?;
     let result_alloca = codegen_context
         .builder
         .build_alloca(result_array.get_type(), &env.next_name("zip.result.ptr"))?;
@@ -143,6 +151,7 @@ pub(super) fn codegen_array_zip_call<'context>(
         .build_conditional_branch(should_continue, body_block, exit_block)?;
 
     codegen_context.builder.position_at_end(body_block);
+    super::intrinsics::checkpoint_prefix(codegen_context, env, result_array, index_value)?;
     // SAFETY: the loop guard ensures `index_value < zipped_length <= left_length_value`, so this left-array access is in bounds.
     let left_slot = unsafe {
         codegen_context.builder.build_in_bounds_gep(
@@ -211,6 +220,9 @@ pub(super) fn codegen_array_zip_call<'context>(
 
     codegen_context.builder.position_at_end(exit_block);
     set_array_payload_length(codegen_context, env, result_array, zipped_length, "zip")?;
+    if protected {
+        env.finish_construction(codegen_context)?;
+    }
     let final_result_ptr = codegen_context
         .builder
         .build_load(result_alloca, &env.next_name("zip.result.final"))?;

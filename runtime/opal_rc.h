@@ -262,6 +262,13 @@ void opal_rc_debug_note_free(OpalRcDebugCounterKind kind);
 size_t opal_array_data_offset(const void *array, size_t elem_align);
 
 /**
+ * Scheduler-private reservation has the ordinary allocation ABI, but requires
+ * len == 0. Only the initialized prefix may be published to readers or drops.
+ */
+void *opal_std_array_reserve_private(size_t elem_size, size_t elem_align, size_t len, size_t cap,
+                                     void (*drop_children_fn)(void *, void ***, size_t *, size_t *));
+
+/*
  * opal_array_alloc — allocate an RC-backed array payload using opal_rc_alloc.
  *
  * The returned pointer is the start of the array payload header. The payload

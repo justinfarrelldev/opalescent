@@ -1,0 +1,15 @@
+import array_filled from standard
+import exit_process from process
+
+##
+  Description: Cancel at every prefix of a managed fill and two nested pair arrays.
+##
+entry main = async f(): void =>
+    let left: string[] = array_filled(4, 'left {1}')
+    let right: string[] = ['right {2}', 'right {3}', 'right {4}']
+    let pairs = left.zip(right)
+    let nested = pairs.zip(left)
+    if nested.length is 3:
+        return void
+    exit_process(1)
+    return void
