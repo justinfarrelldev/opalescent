@@ -8,7 +8,6 @@ pub(super) enum Image {
     /// Ordinary application or integration binary.
     Executable,
     /// Rechecked whole-project library with a private entry ABI.
-    #[cfg(target_os = "linux")]
     CheckedReload,
 }
 
@@ -17,7 +16,6 @@ impl Image {
     pub(super) const fn relocation(self) -> RelocMode {
         match self {
             Self::Executable => RelocMode::Default,
-            #[cfg(target_os = "linux")]
             Self::CheckedReload => RelocMode::PIC,
         }
     }

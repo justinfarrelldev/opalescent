@@ -1,4 +1,4 @@
-//! Checked whole-project reload on Linux. Unlike the raw C plugin loader,
+//! Checked whole-project reload on supported desktop hosts. Unlike the raw C plugin loader,
 //! this host accepts only source projects, never unverified object metadata.
 use crate::compiler::{CompileError, reload};
 use core::ffi::{c_char, c_int};

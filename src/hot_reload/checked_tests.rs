@@ -17,7 +17,7 @@ fn checked_reload_rechecks_callers_before_replacing_the_active_image() {
         "checked generation execution",
     )
     .expect("generation worker");
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
     assert!(
         stdout.contains("[9]\n[9]\n[10]\n[10]\n"),
         "old and new provider results: {stdout}"
@@ -96,7 +96,9 @@ entry main = async f(): void errors StdoutWriteErrors =>
     assert_ne!(replacement, original, "changed provider installed");
     assert!(!original.exists(), "old generation retired");
     assert!(
-        replacement.join("program.so").is_file(),
+        replacement
+            .join(format!("program{}", std::env::consts::DLL_SUFFIX))
+            .is_file(),
         "new image remains available for module pins"
     );
     assert_eq!(host.run(), 0_i32, "new entry");

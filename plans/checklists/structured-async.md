@@ -257,6 +257,8 @@
 - [x] Avoid an output-sized fill before range copies and preserve boundary zero for leading continuation bytes (accd7f57, 5c5ce6b7).
 - [x] Bound direct Unicode range scans and edits on the scheduler; retire partial copies and temporary operands before stop delivery.
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
+- [x] Cross-link checked MinGW generations, reject a blocking replacement, exercise two admitted DLLs and verify unloading under Wine.
+- [ ] Align implicit non-void declaration results with checker, native and application return lowering across scheduled imports.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

@@ -8,7 +8,6 @@ mod compiler_helpers;
 mod object;
 /// Project check pipeline used by editor integrations.
 pub mod project_check;
-#[cfg(target_os = "linux")]
 pub(crate) mod reload;
 
 use crate::ast::{Decl, Expr, NodeId, Program};
@@ -969,10 +968,7 @@ fn compile_project_with_linker(
             .unwrap_or_default();
         imported_signatures.weak_free = weak_free;
         imported_signatures.scheduler_helpers = scheduled.take(module_path);
-        #[cfg(target_os = "linux")]
-        {
-            imported_signatures.repeatable_entry = matches!(image, object::Image::CheckedReload);
-        }
+        imported_signatures.repeatable_entry = matches!(image, object::Image::CheckedReload);
         imported_signatures.cold_requests = requests.clone();
         let module_symbol_signatures = discovered_interfaces
             .get(module_path)
@@ -1003,11 +999,13 @@ fn compile_project_with_linker(
 
         let object_ext = object_file_extension(target);
         let object_path = output_dir.join(format!("module_{index}{object_ext}"));
-        #[cfg(target_os = "linux")]
-        if matches!(image, object::Image::CheckedReload)
-            && is_main_module_path(project_dir, module_path)
-        {
-            reload::validate_entry(program, &llvm_module)?;
+        if matches!(image, object::Image::CheckedReload) {
+            reload::prepare_module(
+                program,
+                &llvm_module,
+                target,
+                is_main_module_path(project_dir, module_path),
+            )?;
         }
         object::emit(&llvm_module, &object_path, target, image.relocation())
             .map_err(CompileError::Codegen)?;
