@@ -1,0 +1,20 @@
+import timeout from standard.async
+
+let extract = f(prefix: string): string =>
+    let scalar = guard ('{prefix}{prefix}東京').at(63) into found else 'missing'
+    return scalar
+
+let compute = async f(): string =>
+    return extract('0123456789012345678901234567890')
+
+scenario scalar extraction:
+    it should cancel the second scan without allocating or publishing a scalar:
+        async f(): void =>
+            let injected = false
+            guard await timeout(compute(), 5) into scalar else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect scalar to be '京'
+            return void

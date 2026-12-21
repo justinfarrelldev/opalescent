@@ -236,6 +236,30 @@ fn recursive_helpers_poll_but_unreachable_synchronous_loops_do_not() {
 }
 
 #[test]
+fn scalar_scan_symbols_cannot_capture_user_functions() {
+    let source = "let opal_string_length_chunked = f(): int64 => 1
+let opal_string_index_chunked = f(): int64 => 2
+##
+  Description: Private source functions do not supply the scan ABI.
+##
+entry main = async f(): void =>
+    let text = 'été'
+    let _length = text.length
+    let _first = guard text.at(0) into found else 'x'
+    let _one = opal_string_length_chunked()
+    let _two = opal_string_index_chunked()
+    return void
+";
+    let context = Context::create();
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile private functions");
+    module
+        .verify()
+        .expect("runtime ABI is distinct from source functions");
+}
+
+#[test]
 fn scheduled_scalar_scans_only_poll_on_cancellable_paths() {
     let source = "import string_length as count from standard
 ##
@@ -260,7 +284,10 @@ entry main = async f(): void =>
             .map_err(|(errors, _)| format!("{errors:?}"))
             .expect("compile scan paths");
         let ir = module.print_to_string().to_string();
-        let checked = ir.matches("call i64 @opal_string_length_chunked").count();
+        let checked = ir
+            .matches("call i64 @opal_std_string_length_chunked")
+            .count();
+        assert_eq!(ir.contains("@opal_std_string_index_chunked"), scheduled);
         assert_eq!(checked, if scheduled { 4 } else { 0 }, "{ir}");
         assert_eq!(ir.contains("@opal_async_helper_poll"), scheduled);
     }

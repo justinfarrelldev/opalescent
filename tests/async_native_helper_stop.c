@@ -4,8 +4,12 @@
 #include <assert.h>
 static unsigned helper_checks;
 static unsigned helper_stops;
+static unsigned stop_at(void) {
+    /* Index: helper entry, three 32-byte count chunks, two seek chunks. */
+    return getenv("OPAL_EXPECT_INDEX_STOP") ? 6 : 3;
+}
 int32_t __wrap_opal_async_helper_poll(void) {
-    if (++helper_checks == 3) {
+    if (++helper_checks == stop_at()) {
         assert(opal_current_task && opal_current_task->deadline_owner);
         assert(opal_running_queue->virtual_time);
         opal_running_queue->virtual_ms = opal_current_task->expires_at;
@@ -25,5 +29,5 @@ int32_t __wrap_opal_async_take_helper_stop(void) {
     return stopped;
 }
 __attribute__((destructor)) static void check_unwind(void) {
-    assert(helper_checks == 3 && helper_stops == 1);
+    assert(helper_checks == stop_at() && helper_stops == 1);
 }

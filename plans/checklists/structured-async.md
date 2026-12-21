@@ -238,6 +238,9 @@
 - [x] Reject affine generic borrow forwarding, preserve repeated helper projection paths and retain declared expression factory results (b01ade81, aaabada9).
 - [x] Poll inherited cancellation during long scalar-length scans; release evaluated receivers before delivering stop.
 - [x] Validate declaration expression returns including comments and bound branching recursive factory projections (8c46bffc, 06b367bd).
+- [x] Bound the second scalar-index scan and unwind temporary receivers without publishing a stopped scalar.
+- [x] Reserve the native scalar scan symbols against source collisions (7daba3ef).
+- [ ] Share equivalent alternative factory projections without enumerating branch combinations (b3f587a0).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

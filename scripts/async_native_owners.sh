@@ -61,7 +61,7 @@ for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done
 # Select the expected primary independently of the observed runtime outcome.
-for fixture in scan-deadline helper-cleanup; do
+for fixture in index-deadline scan-deadline helper-cleanup; do
     run "$fixture" 0 '1 passed'
     project="$root/test-projects/async-$fixture"
     injected="$tmp/$fixture-injected"
@@ -70,8 +70,9 @@ for fixture in scan-deadline helper-cleanup; do
     awk '{n+=sub(/let injected = false/, "let injected = true"); print} END{exit n != 1}' \
         "$project"/tests/*.test.op >"$injected/tests/stop.test.op"
     if [[ $fixture == helper-cleanup ]]; then export OPAL_EXPECT_NESTED_CLEANUP=1; fi
+    if [[ $fixture == index-deadline ]]; then export OPAL_EXPECT_INDEX_STOP=1; fi
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-injected" 0 '1 passed' "$injected"
-    unset OPAL_EXPECT_NESTED_CLEANUP
+    unset OPAL_EXPECT_NESTED_CLEANUP OPAL_EXPECT_INDEX_STOP
 done
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'

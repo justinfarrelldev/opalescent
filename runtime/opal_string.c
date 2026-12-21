@@ -524,17 +524,44 @@ int64_t string_length(const char* value) {
 /* Only generated cancellable callers supply the poll. No allocation or
  * pointer escapes this scan; a stopped count is never consumed by the caller.
  * Chunk by bytes, not scalars, so even continuation runs are bounded. */
-int64_t opal_string_length_chunked(const char *value, int32_t (*poll)(void)) {
+enum { OPAL_SCALAR_SCAN_BYTES = 32 };
+int64_t opal_std_string_length_chunked(const char *value, int32_t (*poll)(void)) {
     if (!value) return string_length(value);
     const unsigned char *cursor = (const unsigned char *)value;
     int64_t length = 0;
     while (*cursor) {
         if (poll()) return 0;
-        for (unsigned i = 0; i < 32 && *cursor; ++i) {
+        for (unsigned i = 0; i < OPAL_SCALAR_SCAN_BYTES && *cursor; ++i) {
             if (opal_utf8_is_scalar_start(*cursor++)) ++length;
         }
     }
     return length;
+}
+
+static char *opal_copy_scalar(const unsigned char *start, const unsigned char *end) {
+    size_t scalar_length = (size_t)(end - start);
+    char* result = (char*)opal_string_alloc(scalar_length + 1u);
+    if (!result) { fprintf(stderr, "Runtime error: out of memory\n"); exit(1); }
+    memcpy(result, start, scalar_length);
+    result[scalar_length] = '\0';
+    return result;
+}
+
+/* Only reached after the generated bounds check. Seek without recounting;
+ * allocate after the final poll so a stopped operation owns no new share. */
+char *opal_std_string_index_chunked(const char *value, int64_t index, int32_t (*poll)(void)) {
+    const unsigned char *cursor = (const unsigned char *)value;
+    const unsigned char *start = NULL;
+    while (*cursor) {
+        if (poll()) return NULL;
+        for (unsigned i = 0; i < OPAL_SCALAR_SCAN_BYTES && *cursor; ++i, ++cursor) {
+            if (!opal_utf8_is_scalar_start(*cursor)) continue;
+            if (start) return opal_copy_scalar(start, cursor);
+            if (index-- == 0) start = cursor;
+        }
+    }
+    if (!start) abort();
+    return opal_copy_scalar(start, cursor);
 }
 
 char* string_index(const char* value, int64_t index) {
@@ -568,12 +595,7 @@ char* string_index(const char* value, int64_t index) {
         opal_array_bounds_error((uint64_t)index, (uint64_t)length);
     }
 
-    size_t scalar_length = (size_t)(end - start);
-    char* result = (char*)opal_string_alloc(scalar_length + 1u);
-    if (!result) { fprintf(stderr, "Runtime error: out of memory\n"); exit(1); }
-    memcpy(result, start, scalar_length);
-    result[scalar_length] = '\0';
-    return result;
+    return opal_copy_scalar(start, end);
 }
 
 int64_t string_find_index_or(const char* value, const char* search_text, int64_t fallback_index) {

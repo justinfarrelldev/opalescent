@@ -440,6 +440,15 @@ fn emit_string_index_success_call<'context>(
     index_value: IntValue<'context>,
     name_prefix: &str,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
+    if super::suspension::can_unwind(current_function(codegen_context)?) {
+        return super::suspension::scans::string_index(
+            codegen_context,
+            env,
+            string_value,
+            index_value,
+            name_prefix,
+        );
+    }
     let string_index_fn =
         crate::codegen::functions_stdlib::declare_stdlib_function(codegen_context, "string_index")
             .ok_or_else(|| CodegenError::new(String::from("string_index declaration missing")))?;
