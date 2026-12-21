@@ -24,6 +24,7 @@ fn write(source_file: &Path, dir: &Path) -> std::io::Result<()> {
     source.write_all(super::RUNTIME_SOURCE.as_bytes())?;
     for (name, contents) in [
         header!("opal_portability.h"),
+        header!("opal_cancellation.h"),
         header!("opal_async_worker.h"),
         header!("opal_async_observer.h"),
         header!("opal_async_scope.h"),

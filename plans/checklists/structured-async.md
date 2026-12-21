@@ -235,6 +235,7 @@
 - [x] Preserve invoked dependency capture constraints and repeated acyclic mapper wrapper positions (9bac7798).
 - [x] Reject duplicate scoped close authority through structural callable aliases in guard handlers (ade48a51).
 - [x] Preserve issued cancellation observations independently of scoped request authority and release the final token share on unwind.
+- [x] Synchronize sticky cancellation publication and share generation checks between terminal and system wait observers.
 - [x] Reject affine generic borrow forwarding, preserve repeated helper projection paths and retain declared expression factory results (b01ade81, aaabada9).
 - [x] Poll inherited cancellation during long scalar-length scans; release evaluated receivers before delivering stop.
 - [x] Validate declaration expression returns including comments and bound branching recursive factory projections (8c46bffc, 06b367bd).
@@ -243,6 +244,7 @@
 - [x] Share equivalent alternative factory projections without enumerating branch combinations (b3f587a0).
 - [x] Recheck a complete async application generation before loading it, with isolated symbols and rollback on incompatible dependency changes.
 - [x] Preserve managed module roots through repeated execution after rollback, check managed entry results and observe changed provider behavior (4cf6d54c).
+- [ ] Accept all semantic unit entries in the checked project loader (793f79a1).
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

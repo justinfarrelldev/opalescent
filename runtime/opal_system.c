@@ -1,5 +1,6 @@
 #include "opal_portability.h"
 #include "opal_rc.h"
+#include "opal_cancellation.h"
 
 #if !OPAL_WINDOWS
 #include <signal.h>
@@ -29,8 +30,6 @@ typedef struct {
 #define OPAL_PARSE_RESULT_U64_DEFINED 1
 #endif
 
-typedef struct OpalCancellationSource OpalCancellationSource;
-typedef struct OpalCancellationToken OpalCancellationToken;
 typedef struct OpalMonotonicDeadline OpalMonotonicDeadline;
 typedef struct OpalMonotonicTimer OpalMonotonicTimer;
 typedef struct OpalSystemReadinessSource OpalSystemReadinessSource;
@@ -81,15 +80,6 @@ enum {
   OPAL_PROCESS_CONTROL_TRANSLATE_GENERATION_EXHAUSTED = 2,
 };
 
-struct OpalCancellationSource {
-  uint64_t generation;
-  int requested;
-};
-
-struct OpalCancellationToken {
-  OpalCancellationSource *source;
-  uint64_t generation;
-};
 
 struct OpalMonotonicDeadline {
   int64_t milliseconds;
@@ -733,7 +723,7 @@ FsHandleResult system_wait_set_wait_sync(void *wait_set_ptr, void *cancellation_
   }
   for (;;) {
     OpalSystemWaitWake *wake;
-    if (token->source->requested && token->generation == token->source->generation) {
+    if (opal_token_requested(token)) {
       wake = (OpalSystemWaitWake *)calloc(1, sizeof(OpalSystemWaitWake));
       if (!wake) {
         return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
@@ -766,7 +756,11 @@ FsHandleResult cancellation_source_new(void) {
     return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
   }
   source->generation = 1;
+#if OPAL_WINDOWS
   source->requested = 0;
+#else
+  atomic_init(&source->requested, 0);
+#endif
   return opal_handle_success(source);
 }
 
@@ -801,7 +795,11 @@ void cancellation_request(void *source_ptr) {
   if (!source) {
     return;
   }
-  source->requested = 1;
+#if OPAL_WINDOWS
+  InterlockedExchange(&source->requested, 1);
+#else
+  atomic_store_explicit(&source->requested, 1, memory_order_release);
+#endif
 }
 
 FsHandleResult monotonic_timer_new(void) {

@@ -1,5 +1,6 @@
 #include "opal_portability.h"
 #include "opal_rc.h"
+#include "opal_cancellation.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -226,15 +227,6 @@ typedef struct OpalTerminalSinglePointerPayload {
   void *value;
 } OpalTerminalSinglePointerPayload;
 
-typedef struct OpalCancellationSourceForIo {
-  uint64_t generation;
-  int requested;
-} OpalCancellationSourceForIo;
-
-typedef struct OpalCancellationTokenForIo {
-  OpalCancellationSourceForIo *source;
-  uint64_t generation;
-} OpalCancellationTokenForIo;
 
 typedef struct OpalTerminalKeyOccurrencePressPayload {
   void *count;
@@ -1626,10 +1618,9 @@ FsHandleResult terminal_session_size_sync(void *opaque_session) {
 
 FsHandleResult terminal_session_read_event_sync(void *opaque_session, void *wait,
                                                 void *cancellation_token) {
-  OpalCancellationTokenForIo *token = (OpalCancellationTokenForIo *)cancellation_token;
   OpalTerminalSession *session = (OpalTerminalSession *)opaque_session;
   void *event = NULL;
-  if (token != NULL && token->source != NULL && token->source->requested) {
+  if (opal_token_requested(cancellation_token)) {
     return stdout_handle_success(opal_terminal_simple_event(12));
   }
   if (session == NULL || session->closed) {
