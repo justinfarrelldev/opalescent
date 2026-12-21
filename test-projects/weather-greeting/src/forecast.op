@@ -1,0 +1,11 @@
+import resolve_locality from ./location
+import fetch_forecast from ./lookup
+import type Forecast, WeatherReply from ./request.types
+
+##
+  Description: Choose both adapters at construction and return one weather outcome.
+    The shared consent and location deadline ends before the GET budget starts.
+##
+public let local_forecast = async f(override: string, supported: boolean, prompt: async f(): boolean, lookup: async f(): string, get: async f(string, int32): WeatherReply, location_ms: int32, request_ms: int32): Forecast =>
+    let place = await resolve_locality(override, supported, prompt, lookup, location_ms)
+    return await fetch_forecast(place, get, request_ms)

@@ -213,6 +213,7 @@
 - [x] 7774339d parenthesized direct calls: red application and native codegen both rejected grouped borrowed functions as incompatible callback ABI. Preserve direct names through grouping for calls and deferred registration. Three sanitizer projects and 20 native worker audits passed, including readonly and mutable calls. Re-review pending. Original reported defects confirmed corrected, neither review is approval.
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
+- [x] Compose location consent and weather adapters into one outcome and prove zero requests after denial, invalid input or stalled providers.
 - [x] Preserve checked guard success ownership, grouped consumption, batch arity and admission-ordered failure reporting (87c13589, c7bbd2a0).
 - [x] Resolve loop-local callable aliases, guard identity breaks and erased Error inspector arguments (2f32a42c).
 - [x] Preserve limit proofs, mapper element layouts and callback effects, and order cancellation and nested batch failures (1e68d8a0, 6335b008, f7006e76).
@@ -249,6 +250,7 @@
 - [x] Bound indirect standard scalar counts through application and native callback ABIs, retiring temporary arguments before stop delivery.
 - [x] Resolve array scalar callbacks by local binding identity through alias collisions (ff155a91, b468cfe7).
 - [x] Reject incomplete body checks and detached stale effect summaries even when exported names, spans and types still match.
+- [ ] Freeze export proof at check completion and resolve provisional native aliases only against the finished dependency (ebf127dc, de866ee5).
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

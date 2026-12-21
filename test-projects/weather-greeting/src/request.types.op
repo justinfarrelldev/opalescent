@@ -5,3 +5,11 @@
 public type WeatherReply:
     status: int32
     body: Bytes
+
+##
+  Description: One validated coarse locality and a trusted scene name.
+    A neutral scene may retain a locality even if the service is unavailable.
+##
+public type Forecast:
+    locality: string
+    scene: string

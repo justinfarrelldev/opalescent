@@ -1,4 +1,7 @@
 import resolve_locality from ../src/location
+import local_forecast from ../src/forecast
+import mock_get from ./transport
+import double Requests from ./transport
 import sleep_ms, timeout from standard.async
 
 let forbidden_prompt = async f(): boolean =>
@@ -33,6 +36,68 @@ let stalled_lookup = async f(): string =>
         return ''
     expect 'lookup' to be 'cancelled'
     return 'Orlando,FL'
+
+scenario forecast privacy:
+    it should disclose nothing when permission or location is missing:
+        async f(): void =>
+            let calls = new Requests
+            let deny = async f(): boolean => false
+            let missing = async f(): string => ''
+            let denied = await local_forecast('', true, deny, forbidden_lookup, mock_get, 5, 10)
+            let unsupported = await local_forecast('', false, forbidden_prompt, forbidden_lookup, mock_get, 5, 10)
+            let unavailable = await local_forecast('', true, delayed_prompt, missing, mock_get, 5, 10)
+            expect denied.scene to be 'neutral'
+            expect unsupported.scene to be 'neutral'
+            expect unavailable.scene to be 'neutral'
+            expect denied.locality to be ''
+            expect calls to have been called exactly 0 times
+            verify calls
+            return void
+
+    it should join both stalled providers without dispatching even a fallback GET:
+        async f(): void errors TimeoutError, InvalidDurationError =>
+            let calls = new Requests
+            let denied = propagate await timeout(local_forecast('', true, stalled_prompt, forbidden_lookup, mock_get, 5, 10), 16)
+            let missing = propagate await timeout(local_forecast('', true, delayed_prompt, stalled_lookup, mock_get, 5, 10), 16)
+            expect denied.scene to be 'neutral'
+            expect missing.scene to be 'neutral'
+            expect calls to have been called exactly 0 times
+            verify calls
+            return void
+
+    it should reject coordinates and unsafe display text without contacting the service:
+        async f(): void =>
+            let calls = new Requests
+            for input in ['28.54,-81.38', 'City/route', 'City\nSecond line']:
+                let result = await local_forecast(input, true, forbidden_prompt, forbidden_lookup, mock_get, 5, 10)
+                expect result.scene to be 'neutral'
+                expect result.locality to be ''
+            expect calls to have been called exactly 0 times
+            verify calls
+            return void
+
+    it should send only the approved coarse locality under a separate GET budget:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let found = async f(): string => 'Orlando,FL'
+            let result = await local_forecast('', true, delayed_prompt, found, mock_get, 5, 4)
+            expect result.locality to be 'Orlando,FL'
+            expect result.scene to be 'rain'
+            expect calls to have been called once
+            verify calls
+            return void
+
+    it should retain the user locality when a weather request expires:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 6
+            let result = await local_forecast('Orlando,FL', true, forbidden_prompt, forbidden_lookup, mock_get, 5, 10)
+            expect result.locality to be 'Orlando,FL'
+            expect result.scene to be 'neutral'
+            expect calls to have been called once
+            verify calls
+            return void
 
 scenario locality permission:
     it should prefer a user override without contacting the host:

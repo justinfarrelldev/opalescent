@@ -40,7 +40,7 @@ run() {
     echo "async-$case: native worker balanced"
 }
 weather="$root/test-projects/weather-greeting"
-run weather-greeting 0 '41 passed' "$weather"
+run weather-greeting 0 '46 passed' "$weather"
 # Keep intentional failures outside discovery. Exercise precisely the same
 # transport and application sources as the passing cases, under the RC audit.
 negative="$tmp/weather-negative"
