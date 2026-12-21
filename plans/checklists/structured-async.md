@@ -214,7 +214,7 @@
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).
-- [ ] Prevent same-checker retries from certifying a failed export at a recycled source offset (e9fbe620).
+- [x] Prevent same-checker retries from certifying a failed export at a recycled source offset (e9fbe620).
 - [x] Compose location consent and weather adapters into one outcome and prove zero requests after denial, invalid input or stalled providers.
 - [x] Preserve checked guard success ownership, grouped consumption, batch arity and admission-ordered failure reporting (87c13589, c7bbd2a0).
 - [x] Resolve loop-local callable aliases, guard identity breaks and erased Error inspector arguments (2f32a42c).

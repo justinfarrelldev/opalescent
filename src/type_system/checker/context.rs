@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 /// Ad-hoc context stacks pushed and popped while descending nested constructs.
 #[derive(Default)]
 pub(super) struct TypeCheckContext {
+    /// Top-level value slots, including signatures whose bodies later failed.
+    pub(super) revision_values: Vec<(String, crate::token::Span)>,
     /// Resolved synchronous effects reachable from async execution.
     pub(super) output: super::output_effects::Graph,
     /// Whether the innermost callable may suspend.

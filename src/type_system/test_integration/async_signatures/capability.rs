@@ -43,6 +43,44 @@ fn failed_provider_check_cannot_publish_scheduler_capability() {
 }
 
 #[test]
+fn retry_cannot_resolve_a_failed_function_inside_a_fresh_export() {
+    let mut checker = TypeChecker::new();
+    checker.set_current_module_path("./work".to_owned());
+    let failed = "let stale = f(): int64 => missing()\n";
+    checker
+        .type_check_program(&parse_pipeline(failed))
+        .expect_err("unresolved call");
+    let retry =
+        "public work = f(): int64 => stale()\n\nentry main = f(): void =>\n    return void\n";
+    let errors = checker
+        .type_check_program(&parse_pipeline(retry))
+        .expect_err("stale is not declared in this revision");
+    let diagnostic = format!("{errors:?}");
+    assert!(diagnostic.contains("stale"), "{diagnostic}");
+}
+
+#[test]
+fn retry_at_same_offset_cannot_certify_an_earlier_failed_export() {
+    let mut checker = TypeChecker::new();
+    checker.set_current_module_path("./work".to_owned());
+    let failed = "public work = f(): int64 => missing()\n";
+    checker
+        .type_check_program(&parse_pipeline(failed))
+        .expect_err("unresolved call");
+    let retry = "public safe = f(): int64 => 42\n\nentry main = f(): void =>\n    return void\n";
+    checker
+        .type_check_program(&parse_pipeline(retry))
+        .expect("valid retry");
+    checker.set_current_module_path("./other".to_owned());
+    let view = checker
+        .module_interface("./work")
+        .expect("retained dependency");
+    assert!(view.exports.contains_key("safe"));
+    assert!(!view.exports.contains_key("work"));
+    admission(view).expect_err("failed work must not inherit safe's proof");
+}
+
+#[test]
 fn reading_an_interface_cannot_recertify_replaced_exports() {
     let source = "public work = f(): int64 =>\n    print('wait')\n    return 42\n\npublic pure_work = f(): int64 => 42\n\nentry main = f(): void =>\n    return void\n";
     let mut checker = TypeChecker::new();

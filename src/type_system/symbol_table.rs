@@ -222,6 +222,17 @@ impl SymbolTable {
             .insert(symbol.name.clone(), symbol);
     }
 
+    /// Retire a module declaration on recheck, not an unrelated shadow.
+    pub(super) fn retire_declaration(&mut self, name: &str, location: Span) {
+        let symbols = &mut self.scopes[self.current_scope.0].symbols;
+        if symbols
+            .get(name)
+            .is_some_and(|symbol| symbol.source_location == location)
+        {
+            symbols.remove(name);
+        }
+    }
+
     /// Register a symbol in a specific scope
     ///
     /// This is useful when you need to register symbols in a scope

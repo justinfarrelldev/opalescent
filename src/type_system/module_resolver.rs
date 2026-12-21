@@ -569,11 +569,19 @@ impl ModuleResolver {
         standard_modules::register_standard_modules(self);
     }
 
-    /// Do not reuse a previous body proof during a subsequent checking pass.
+    /// Native checking installs prerequisite types separately. Keep those,
+    /// but no earlier value (even from an aborted pass) belongs to this graph.
     pub(super) fn begin_body_check(&mut self, module: &str) {
-        if let Some(interface) = self.modules.get_mut(module) {
-            interface.effects = None;
-            interface.checked_exports = None;
+        let Some(interface) = self.modules.get_mut(module) else {
+            return;
+        };
+        interface.effects = None;
+        interface.checked_exports = None;
+        interface.callable_values.clear();
+        interface.function_borrow_kinds.clear();
+        interface.function_return_labels.clear();
+        for declarations in [&mut interface.exports, &mut interface.private_symbols] {
+            declarations.retain(|_, symbol| symbol.symbol_type == SymbolType::Type);
         }
     }
 

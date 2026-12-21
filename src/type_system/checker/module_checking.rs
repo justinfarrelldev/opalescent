@@ -37,6 +37,20 @@ impl TypeChecker {
 
     /// Begin a new body revision before registering any declarations.
     pub(super) fn begin_body_check(&mut self, program: &crate::ast::Program) {
+        use crate::ast::Decl;
+        // A failed let initializer can leave a signature that never made it
+        // into the public or private interface. Retire those slots too.
+        for (name, span) in self.context.revision_values.drain(..) {
+            self.symbol_table.retire_declaration(&name, span);
+            self.function_return_labels.remove(&name);
+        }
+        self.context
+            .revision_values
+            .extend(program.declarations.iter().filter_map(|decl| match *decl {
+                Decl::Function { ref name, span, .. } => Some((name.clone(), span)),
+                Decl::Let { ref binding, .. } => Some((binding.name.clone(), binding.span)),
+                _ => None,
+            }));
         self.module_resolver
             .begin_body_check(&self.current_module_path);
         self.context.output = super::output_effects::Graph::new(program);
