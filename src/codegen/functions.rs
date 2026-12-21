@@ -399,6 +399,9 @@ pub fn codegen_top_level_value_declaration<'context>(
     codegen_context.builder.build_return(Some(&cached_value))?;
 
     codegen_context.builder.position_at_end(init_block);
+    // Named guard bindings belong to this invocation, not the cache or the
+    // caller. Operand scopes alone cannot own their separate lexical shares.
+    env.enter_function_frame(false);
     if codegen_context.scheduler_helpers.contains(binding_name) {
         super::suspension::mark_helper(codegen_context, accessor_function);
         super::suspension::loop_checkpoint(codegen_context, env)?;
@@ -410,6 +413,7 @@ pub fn codegen_top_level_value_declaration<'context>(
         Some(core_type),
     )?;
     retain_new_binding_value_if_needed(codegen_context, core_type, initialized_value)?;
+    env.exit_scope_cleanup(codegen_context, &[])?;
     super::binding_store::register_module_root(codegen_context, core_type, initialized_value)?;
     codegen_context
         .builder

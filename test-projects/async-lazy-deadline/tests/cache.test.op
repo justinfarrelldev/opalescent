@@ -12,10 +12,10 @@ scenario lazy initialization:
                 expect injected to be true
                 expect '{err}' to be 'TimeoutError'
                 let retry = await read()
-                expect retry to be 'input 42:4'
+                expect retry to be 'input%2042:4'
                 expect label to be retry
                 return void
             expect injected to be false
-            expect initial to be 'input 42:4'
+            expect initial to be 'input%2042:4'
             expect label to be initial
             return void

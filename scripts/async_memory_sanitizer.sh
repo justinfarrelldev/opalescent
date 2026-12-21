@@ -56,7 +56,7 @@ for project in "$@"; do
         scan-callback) export OPAL_TEST_CHECKPOINT=1; edges=11 ;;
         # Scan and copy chunks: extract 5, insert 7, delete 4, replace 7.
         array-prefix) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
-        lazy-deadline) export OPAL_TEST_CHECKPOINT=1; edges=8 ;;
+        lazy-deadline) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
         uri-deadline) export OPAL_TEST_CHECKPOINT=1; edges=6 ;;
         range-deadline) export OPAL_TEST_CHECKPOINT=1; edges=23 ;;
         cold-argument) export OPAL_TEST_ENTRY=1; edges=2 ;;

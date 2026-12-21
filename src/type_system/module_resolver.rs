@@ -12,6 +12,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use super::checker::output_effects::Graph;
 
+mod scheduler;
 /// Built-in module registration helpers shared by resolver initialization.
 mod standard_modules;
 /// Core I/O and bytes symbol declarations for the `standard` module.
@@ -759,7 +760,7 @@ impl ModuleResolver {
             .entry(module_path.to_owned())
             .or_default();
 
-        if let Some(origin) = module_bindings.get(local_name) {
+        if let Some(origin) = module_bindings.get_mut(local_name) {
             if origin.module != source_module || origin.export != export {
                 return Err(TypeError::ImportNameConflict {
                     name: local_name.to_owned(),
@@ -768,9 +769,10 @@ impl ModuleResolver {
                     span: TypeError::span_from_span(span),
                 });
             }
+            // The symbol table installs the most recent identical import.
+            origin.binding = span;
             return Ok(());
         }
-
         module_bindings.insert(
             local_name.to_owned(),
             ImportOrigin {
@@ -798,40 +800,22 @@ impl ModuleResolver {
         binding: Span,
     ) -> Option<Result<ImportedEffect, String>> {
         let origin = self.import_name_bindings.get(module)?.get(local)?;
-        if origin.binding != binding {
+        if origin.binding != binding || !origin.is_accessor(self) {
             return None;
         }
-        let interface = self.modules.get(&origin.module)?;
-        match interface.exports.get(&origin.export)?.symbol_type {
-            SymbolType::Function | SymbolType::Type => None,
-            _ => self.imported_effect(module, local),
-        }
+        origin.effect(self)
     }
 
-    /// Resolve an imported call to the defining module's sealed revision.
+    /// Only resolve public identities. An offset alone is module-local.
     pub(super) fn imported_effect(
         &self,
         module: &str,
         local: &str,
     ) -> Option<Result<ImportedEffect, String>> {
-        let origin = self.import_name_bindings.get(module)?.get(local)?;
-        if self.builtins.contains(&origin.module) {
-            return None;
-        }
-        let summary = self.modules.get(&origin.module).and_then(|interface| {
-            let snapshot = interface.checked_exports.as_ref()?;
-            if !snapshot.provisional {
-                interface.checked_effects()?;
-            }
-            let symbol = snapshot.symbols.get(&origin.export)?;
-            Some(ImportedEffect {
-                provider: snapshot.provider.clone(),
-                export: origin.export.clone(),
-                slot: symbol.source_location.start.offset,
-                revision: snapshot.revision.clone(),
-            })
-        });
-        Some(summary.ok_or_else(|| format!("{}::{}", origin.module, origin.export)))
+        self.import_name_bindings
+            .get(module)?
+            .get(local)?
+            .effect(self)
     }
 
     /// Read the shared graph without cloning the interface or declaration ASTs.

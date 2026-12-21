@@ -207,26 +207,28 @@ fn missing_provider_effects_cannot_authorize_scheduler_execution() {
     }
 }
 
+/// Generate a fresh revision with both passive function declaration styles.
+fn projection_provider() -> crate::type_system::module_resolver::ModuleInterface {
+    let mut checker = TypeChecker::new();
+    checker.set_current_module_path("pkg/factory.op".to_owned());
+    let library = "public identity = f(callback: f(): void): f(): void => callback\npublic passive = f(): void =>\n    return void\npublic let exported = f(): void =>\n    return void\n\nentry main = f(): void =>\n    return void\n";
+    checker
+        .type_check_program(&parse_pipeline(library))
+        .expect("factory");
+    checker
+        .module_interface("pkg/factory.op")
+        .expect("interface")
+}
+
 #[test]
 fn projected_callback_requires_revision_when_factory_or_callback_executes() {
-    let provider = || {
-        let mut checker = TypeChecker::new();
-        checker.set_current_module_path("pkg/factory.op".to_owned());
-        let library = "public identity = f(callback: f(): void): f(): void => callback\npublic passive = f(): void =>\n    return void\n\nentry main = f(): void =>\n    return void\n";
-        checker
-            .type_check_program(&parse_pipeline(library))
-            .expect("factory");
-        checker
-            .module_interface("pkg/factory.op")
-            .expect("interface")
-    };
-    let original = provider();
+    let original = projection_provider();
     let mut missing = original.clone();
     missing.effects = None;
     for (view, verified) in [
         (original.clone(), true),
         (missing, false),
-        (provider(), false),
+        (projection_provider(), false),
     ] {
         for (call, invokes_factory_result) in [
             ("", false),
@@ -282,7 +284,7 @@ fn projected_callback_requires_revision_when_factory_or_callback_executes() {
                 alias.module_path = "./factory".to_owned();
                 caller.register_module_interface(alias);
                 let source = format!(
-                    "import identity, passive from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\n{before}\nlet box = f<T>(callback: T): T[] => [callback]\n\nentry main = async f(): void =>\n{call}    return void\n\n{after}\n"
+                    "import identity, passive, exported from ./factory\n\nlet silent = f(): void =>\n    return void\n\nlet preserve = f(callback: f(): void): f(): void => callback\n{before}\nlet box = f<T>(callback: T): T[] => [callback]\n\nentry main = async f(): void =>\n{call}    return void\n\n{after}\n"
                 );
                 // Reading the lazy value executes identity(silent) even if
                 // its result is discarded. Passing a function reference to
@@ -293,6 +295,11 @@ fn projected_callback_requires_revision_when_factory_or_callback_executes() {
                         source.replace("identity(silent)", "passive"),
                         invokes_factory_result,
                         "::passive",
+                    ),
+                    (
+                        source.replace("identity(silent)", "exported"),
+                        invokes_factory_result,
+                        "::exported",
                     ),
                 ] {
                     let result = caller.type_check_program(&parse_pipeline(&program));

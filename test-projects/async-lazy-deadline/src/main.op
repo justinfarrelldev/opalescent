@@ -1,4 +1,5 @@
 import cached as label from ./provider
+import cached as label from ./provider
 import exit_process from process
 
 let local: string = 'first {label}'
@@ -7,7 +8,7 @@ let local: string = 'first {label}'
   Description: Audit cancellation while filling nested lazy caches.
 ##
 entry main = async f(): void =>
-    if local is 'first input 42:4':
+    if local is 'first input%2042:4':
         return void
     exit_process(2)
     return void
