@@ -190,8 +190,6 @@ impl Ord for Revision {
 pub(in crate::type_system) struct Graph {
     /// Shared across export views but not subsequent checks.
     pub(in crate::type_system) revision: Revision,
-    /// Canonical source identity, unaffected by relative import views.
-    pub(in crate::type_system) provider: String,
     /// Lexical operands frozen before later writebacks, not linked identities.
     frozen: BTreeMap<usize, Edge>,
     /// Deferred generic capture constraints.

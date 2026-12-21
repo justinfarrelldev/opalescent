@@ -906,7 +906,7 @@ impl TypeChecker {
         self.clear_constraints();
         self.clear_warnings();
         self.clear_expression_metadata();
-        self.context.output = super::output_effects::Graph::new(program);
+        self.begin_body_check(program);
 
         let mut errors: Vec<TypeError> = Vec::new();
         let mut skipped_decls: Vec<usize> = Vec::new();
@@ -967,7 +967,7 @@ impl TypeChecker {
         self.sync_current_module_adt_fields();
 
         if errors.is_empty() {
-            self.context.output.checked(&self.current_module_path);
+            self.finish_body_check();
             if let Err(entry_error) = Self::validate_entry_points(program) {
                 Err(vec![entry_error])
             } else {

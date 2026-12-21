@@ -43,6 +43,29 @@ fn failed_provider_check_cannot_publish_scheduler_capability() {
 }
 
 #[test]
+fn reading_an_interface_cannot_recertify_replaced_exports() {
+    let source = "public work = f(): int64 =>\n    print('wait')\n    return 42\n\npublic pure_work = f(): int64 => 42\n\nentry main = f(): void =>\n    return void\n";
+    let mut checker = TypeChecker::new();
+    checker.set_current_module_path("./work".to_owned());
+    checker
+        .type_check_program(&parse_pipeline(source))
+        .expect("checked");
+    let mut replaced = checker.module_interface("./work").expect("provider");
+    let slot = replaced.exports["pure_work"].source_location;
+    replaced
+        .exports
+        .get_mut("work")
+        .expect("work")
+        .source_location = slot;
+    checker.register_module_interface(replaced);
+    let view = checker
+        .module_interface("./work")
+        .expect("updated signatures");
+    let error = admission(view).expect_err("getter must not bind old equations to a replacement");
+    assert!(error.contains("invoke -> ./work::work"), "{error}");
+}
+
+#[test]
 fn changing_only_the_export_slot_cannot_redirect_an_effect_summary() {
     let mut view = provider(
         "print('wait')\n    return 42\n\npublic pure_work = f(): int64 =>\n    return 42",

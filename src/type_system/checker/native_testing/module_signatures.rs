@@ -14,7 +14,7 @@ impl TypeChecker {
         program: &Program,
     ) -> Result<(Program, ModuleInterface), Vec<TypeError>> {
         let mut errors = Vec::new();
-        self.context.output = crate::type_system::checker::output_effects::Graph::new(program);
+        self.begin_body_check(program);
         let mut functions = Vec::new();
         let mut constants = Vec::new();
         for declaration in &program.declarations {
@@ -83,6 +83,7 @@ impl TypeChecker {
                 interface.register_function_borrow_kinds(name.clone(), modes.to_vec());
             }
         }
+        interface.prepare_effects(&self.context.output);
         Ok((
             Program {
                 declarations: functions,
@@ -115,7 +116,7 @@ impl TypeChecker {
         }
         self.sync_current_module_adt_fields();
         if errors.is_empty() {
-            self.context.output.checked(&self.current_module_path);
+            self.finish_body_check();
             Ok(())
         } else {
             Err(errors)

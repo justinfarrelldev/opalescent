@@ -119,7 +119,7 @@ reject blocking-returned build 'later -> display -> print' 'print_async'
 reject blocking-backedge build 'main -> forward -> display -> print' 'print_async'
 reject blocking-map build 'display -> print' 'print_async'
 reject blocking-unsigned build 'print_async(uint16_to_string(high))'
-reject native-import-blocking test 'render -> print' 'print_async'
+reject native-import-blocking test 'invoke -> render -> print' 'print_async'
 reject label-reassign build "expected label 'left'"
 reject blocking-size build 'print_int64' 'propagate await print_async(42)'
 reject blocking-session build 'terminal_session_open_sync' 'outside the scheduler'

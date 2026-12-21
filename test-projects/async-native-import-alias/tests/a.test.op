@@ -1,0 +1,16 @@
+import world Seed from ./z
+import compute from ./z
+import yield_now from standard.async
+
+let selected = compute
+
+let invoke = async f(): int64 =>
+    await yield_now()
+    return selected()
+
+scenario checked imports:
+    it should resolve a module alias against completed helper metadata:
+        async f(): void =>
+            let value = await invoke()
+            expect value to be 42
+            return void

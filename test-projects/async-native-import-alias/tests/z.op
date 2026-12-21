@@ -1,0 +1,8 @@
+##
+  Description: Safe helper whose body is checked after preparing import aliases.
+##
+public let compute = f(): int64 => 42
+
+world Seed:
+    setup: f(): int64 =>
+        return 1

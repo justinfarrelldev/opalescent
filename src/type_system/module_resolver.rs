@@ -316,6 +316,10 @@ pub(super) struct ImportedEffect {
 /// The module path is intentionally excluded: aliases preserve identity.
 #[derive(Debug)]
 struct CheckedExports {
+    /// Canonical location, independent of the caller's relative import view.
+    provider: String,
+    /// A native declaration pass can reserve an identity, never a body proof.
+    provisional: bool,
     /// Identity of the equations solved for these declarations.
     revision: super::checker::output_effects::Revision,
     /// Public types and binding offsets used to resolve imported calls.
@@ -366,27 +370,33 @@ pub struct ModuleInterface {
 }
 
 impl ModuleInterface {
-    /// Publish only the graph that finished checking this provider's bodies.
-    /// Provisional signatures remain available to check mutual references.
-    pub(super) fn bind_effects(&mut self, graph: &Graph) {
+    /// Reserve the defining revision while checking native module constants.
+    /// No executable summary is available until the body pass commits it.
+    pub(super) fn prepare_effects(&mut self, graph: &Graph) {
+        self.snapshot_exports(graph, true);
+    }
+
+    /// Capture declaration identity at the checker boundary, never in a getter.
+    fn snapshot_exports(&mut self, graph: &Graph, provisional: bool) {
         self.effects = None;
-        self.checked_exports = None;
-        let Some(summary) = graph.for_export(&self.module_path) else {
-            return;
-        };
         self.checked_exports = Some(alloc::sync::Arc::new(CheckedExports {
-            revision: summary.revision.clone(),
+            provider: self.module_path.clone(),
+            provisional,
+            revision: graph.revision.clone(),
             symbols: self.exports.clone(),
             modes: self.function_borrow_kinds.clone(),
             accessors: self.callable_values.clone(),
         }));
-        self.effects = Some(ModuleEffects(alloc::sync::Arc::new(summary)));
+        if !provisional && !self.module_path.is_empty() {
+            self.effects = Some(ModuleEffects(alloc::sync::Arc::new(graph.for_export())));
+        }
     }
 
     /// Apply the same admission rule to direct imports and linked edges.
     fn checked_effects(&self) -> Option<&Graph> {
         let graph = self.effects.as_ref()?.0.as_ref();
-        (self.checked_exports.as_ref()?.revision == graph.revision).then_some(graph)
+        let snapshot = self.checked_exports.as_ref()?;
+        (!snapshot.provisional && snapshot.revision == graph.revision).then_some(graph)
     }
 
     /// Build an empty interface for `module_path`.
@@ -557,6 +567,21 @@ impl ModuleResolver {
     /// Register built-in module interfaces used by import resolution.
     fn register_standard_modules(&mut self) {
         standard_modules::register_standard_modules(self);
+    }
+
+    /// Do not reuse a previous body proof during a subsequent checking pass.
+    pub(super) fn begin_body_check(&mut self, module: &str) {
+        if let Some(interface) = self.modules.get_mut(module) {
+            interface.effects = None;
+            interface.checked_exports = None;
+        }
+    }
+
+    /// Freeze the checked export surface alongside its completed equations.
+    pub(super) fn finish_body_check(&mut self, module: &str, graph: &Graph) {
+        if let Some(interface) = self.modules.get_mut(module) {
+            interface.snapshot_exports(graph, false);
+        }
     }
 
     /// Register a complete module interface.
@@ -759,13 +784,16 @@ impl ModuleResolver {
             return None;
         }
         let summary = self.modules.get(&origin.module).and_then(|interface| {
-            let graph = interface.checked_effects()?;
-            let symbol = interface.exports.get(&origin.export)?;
+            let snapshot = interface.checked_exports.as_ref()?;
+            if !snapshot.provisional {
+                interface.checked_effects()?;
+            }
+            let symbol = snapshot.symbols.get(&origin.export)?;
             Some(ImportedEffect {
-                provider: graph.provider.clone(),
+                provider: snapshot.provider.clone(),
                 export: origin.export.clone(),
                 slot: symbol.source_location.start.offset,
-                revision: graph.revision.clone(),
+                revision: snapshot.revision.clone(),
             })
         });
         Some(summary.ok_or_else(|| format!("{}::{}", origin.module, origin.export)))

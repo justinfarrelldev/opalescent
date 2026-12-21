@@ -32,11 +32,20 @@ impl TypeChecker {
 
     /// Fetch a cloned module interface for inspection and tests.
     pub fn module_interface(&self, module_path: &str) -> Option<ModuleInterface> {
-        let mut interface = self.module_resolver.module_interface(module_path)?;
-        if module_path == self.current_module_path {
-            interface.bind_effects(&self.context.output);
-        }
-        Some(interface)
+        self.module_resolver.module_interface(module_path)
+    }
+
+    /// Begin a new body revision before registering any declarations.
+    pub(super) fn begin_body_check(&mut self, program: &crate::ast::Program) {
+        self.module_resolver
+            .begin_body_check(&self.current_module_path);
+        self.context.output = super::output_effects::Graph::new(program);
+    }
+
+    /// Seal only after all body diagnostics and constraint solving succeed.
+    pub(super) fn finish_body_check(&mut self) {
+        self.module_resolver
+            .finish_body_check(&self.current_module_path, &self.context.output);
     }
 
     /// A callable stored as a module value has an accessor ABI. An immutable

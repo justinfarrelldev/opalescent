@@ -1,7 +1,18 @@
 import world Seed from ./z
 import render from ./z
 
+let selected = render
+
+let invoke = async f(): void =>
+    selected()
+    return void
+
 scenario imported effects:
+    it should reject a blocking renderer through its module alias:
+        async f(): void =>
+            await invoke()
+            return void
+
     it should reject an imported blocking renderer:
         async f(): void =>
             render()
