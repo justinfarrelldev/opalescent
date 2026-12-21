@@ -5,6 +5,7 @@
 extern OpalAsyncTask *use_immediate(void *(*open)(void));
 extern OpalAsyncTask *use_source(OpalAsyncTask *(*open)(void));
 extern OpalAsyncTask *use_session(OpalAsyncTask *(*open)(void));
+extern OpalAsyncTask *use_with_child(OpalAsyncTask *(*open)(void));
 static int fail_open, visits, closes, fail_close, decisions;
 static enum { NO_STOP, DURING_OPEN, AT_DELIVERY, DURING_CLOSE } stop_point;
 static const char close_failure[] = "TerminalSessionRestoreError";
@@ -135,7 +136,9 @@ static void exercise_infallible(void) {
 }
 
 typedef struct { OpalAsyncTask *consumer; unsigned turn; } Observer;
-static int supervised;
+static int supervised, with_child;
+extern int64_t error_suppressed_length(const char *error);
+extern FsStringResult error_suppressed_at(const char *error, int64_t index);
 static void unexpected_success(void *packet) { (void)packet; abort(); }
 
 /* FIFO: admit the consumer, let it submit its open, let the provider
@@ -144,7 +147,7 @@ static int32_t observe_session(void *frame) {
     Observer *state = frame;
     switch (state->turn++) {
         case 0:
-            state->consumer = use_session(open_source);
+            state->consumer = with_child ? use_with_child(open_source) : use_session(open_source);
             if (supervised) opal_async_supervise(state->consumer, offsetof(FsHandleResult, error), 1, "start session");
             opal_async_start_owned(state->consumer, unexpected_success);
             return OPAL_ASYNC_YIELD;
@@ -163,6 +166,12 @@ static int32_t observe_session(void *frame) {
             char *expected = supervised ? propagated : direct;
             assert(expected && !strcmp(expected, close_failure));
             assert(!(supervised ? direct : propagated));
+            assert(error_suppressed_length(expected) == with_child);
+            if (with_child) {
+                FsStringResult child = error_suppressed_at(expected, 0);
+                assert(!child.error && !strcmp(child.value, "invalid digit 'u' in input"));
+                opal_string_release(child.value);
+            }
             opal_string_release(expected);
             opal_async_release(state->consumer);
             assert(!opal_current_task->suppressed);
@@ -185,10 +194,28 @@ static void exercise_explicit(void) {
     }
 }
 
+static void exercise_unread_child(void) {
+    fail_open = 0;
+    fail_close = 1;
+    stop_point = AT_DELIVERY;
+    closes = visits = 0;
+    OpalAsyncTask *root = use_with_child(open_source);
+    opal_async_run_virtual(root);
+    assert(root->cancelled && !root->result && !root->shield_depth);
+    assert(closes == 1 && visits == 1 && !acquired);
+    assert(root->suppressed && root->suppressed->count == 2);
+    assert(root->suppressed->children == 1);
+    assert(!strcmp(root->suppressed->names[0], "invalid digit 'u' in input"));
+    assert(!strcmp(root->suppressed->names[1], close_failure));
+    opal_async_release(root);
+    ++decisions;
+}
+
 int __wrap_main(void) {
     opal_runtime_init();
     for (fail_close = 0; fail_close <= 1; ++fail_close) exercise_delivery();
-    exercise_explicit();
+    for (with_child = 0; with_child <= 1; ++with_child) exercise_explicit();
+    exercise_unread_child();
     exercise_infallible();
     opal_rc_release_module_roots();
     printf("%d acquisition decisions\n", decisions);

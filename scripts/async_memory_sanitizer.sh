@@ -127,7 +127,7 @@ for project in "$@"; do
         annotated-output) printf 'target/program\nhello\nagain\n' | cmp - output.log ;;
         diagnostic-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
         diagnostic) printf 'target/program\nhello\n42\ntrue\n' | cmp - output.log ;;
-        using-late) printf 'target/program\n19 acquisition decisions\n' | cmp - output.log ;;
+        using-late) printf 'target/program\n22 acquisition decisions\n' | cmp - output.log ;;
         cold-argument) printf 'target/program\nsecond\nfirst 1\n' | cmp - output.log ;;
     esac
     awk '/^async RC audit passed$/{ok=1} END{exit !ok}' audit.log || { head -50 audit.log; exit 1; }

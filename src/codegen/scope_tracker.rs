@@ -518,7 +518,8 @@ impl<'context> CodegenEnv<'context> {
             self.retire_unobserved(codegen_context, &transferred_slots, |ty| {
                 settlement(ty).is_some()
             })?;
-            super::suspension::start::commit_notes(codegen_context, primary_cleanup_error)?;
+            let established = primary_cleanup_error.filter(|&slot| !self.pending_decision(slot));
+            super::suspension::start::commit_notes(codegen_context, established)?;
         }
         while self.scope_stack.len() > target_depth {
             let active_transfers: Vec<_> = transferred_slots

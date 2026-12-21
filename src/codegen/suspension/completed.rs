@@ -272,12 +272,7 @@ pub(in crate::codegen) fn record_cleanup<'ctx>(
     let Some(slot) = primary else {
         return suppress_failure(cg, error, "opal_async_suppress_cleanup");
     };
-    let pending = env
-        .scope_stack
-        .iter()
-        .rev()
-        .any(|frame| frame.pending_cleanup == Some(slot));
-    accumulate(cg, slot, error, pending)
+    accumulate(cg, slot, error, env.pending_decision(slot))
 }
 
 /// Both runtime accumulators ignore a null success sentinel and take the

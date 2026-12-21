@@ -111,6 +111,15 @@ impl<'ctx> CodegenEnv<'ctx> {
         result
     }
 
+    /// A provisional identity can still lose to inherited cancellation.
+    /// Keep both child notes and cleanup siblings independent until then.
+    pub(in crate::codegen) fn pending_decision(&self, slot: PointerValue<'ctx>) -> bool {
+        self.scope_stack
+            .iter()
+            .rev()
+            .any(|frame| frame.pending_cleanup == Some(slot))
+    }
+
     /// The acquisition packet may already have closed a late handle. Root
     /// its private failure before joining children or invoking other cleanup.
     pub(in crate::codegen) fn checked_stop(

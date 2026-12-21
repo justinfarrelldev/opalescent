@@ -1,4 +1,5 @@
 import cancellation_request from standard.system
+import string_to_int64 from standard
 
 ##
   Description: Request cancellation only after receiving a live source.
@@ -14,6 +15,19 @@ public let use_source = async f(open: f(): Promise<CancellationSource errors All
 ##
 public let use_session = async f(open: f(): Promise<TerminalSession errors AllocationFailureError>): void errors AllocationFailureError, TerminalSessionRestoreError =>
     using _session = propagate await open()
+    return void
+
+let fail_child = async f(): void errors ParseError =>
+    let _value = propagate string_to_int64('unread')
+    return void
+
+##
+  Description: Join a failed child when a stop bypasses ordinary observation.
+##
+public let use_with_child = async f(open: f(): Promise<TerminalSession errors AllocationFailureError>): void errors AllocationFailureError, TerminalSessionRestoreError, ParseError =>
+    let job = start independent fail_child()
+    using _session = propagate await open()
+    propagate await job
     return void
 
 ##
