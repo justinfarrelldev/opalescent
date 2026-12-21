@@ -4,6 +4,8 @@ use alloc::string::String;
 use miette::{Diagnostic, SourceSpan};
 use thiserror::Error;
 
+pub mod capability;
+use capability::CapabilityError;
 /// Source-span helpers for type-checking diagnostics.
 mod type_error_impl;
 /** Warning diagnostics. */
@@ -895,18 +897,10 @@ pub enum TypeError {
         /// Span of the import item requesting private access.
         span: SourceSpan,
     },
-    /// An imported call lacks evidence for execution on a scheduler worker.
-    #[error("unverified scheduler and cancellation effects: {path}")]
-    #[diagnostic(code(opalescent::type_system::unknown_effects), help("{help}"))]
-    UnverifiedSchedulerCall {
-        /// Dependency chain through the first unknown boundary.
-        path: String,
-        /// How to establish or avoid the required proof.
-        help: &'static str,
-        /// Local call that requires the missing proof.
-        #[label("cannot verify this call on the scheduler")]
-        span: SourceSpan,
-    },
+    /// Scheduler or deadline admission failed along a resolved call path.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Capability(#[from] CapabilityError),
     /// Blocking operation reached on a local scheduler worker.
     #[error("{message}")]
     #[diagnostic(code(opalescent::type_system::blocking_async_call), help("{help}"))]

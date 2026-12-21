@@ -1,6 +1,7 @@
 //! An exported type is not proof that its executable body was checked.
 use super::{TypeChecker, parse_pipeline};
 use crate::type_system::ModuleInterface;
+use crate::type_system::errors::{TypeError, capability::CapabilityError};
 
 fn provider(body: &str, valid: bool) -> ModuleInterface {
     let source = format!(
@@ -93,15 +94,17 @@ entry main = async f(): void =>
             let errors = result.expect_err("deadline through imported promise parameter");
             let site = source.find("bound(task)").expect("caller");
             let at_call = errors.iter().any(|error| {
-                let crate::type_system::errors::TypeError::ConstraintSolvingFailed {
-                    ref reason,
+                let TypeError::Capability(CapabilityError::UnsupportedDeadline {
+                    reason,
+                    ref path,
                     span,
-                } = *error
+                    ..
+                }) = *error
                 else {
                     return false;
                 };
                 reason.contains("deadline reaches uninterruptible native work")
-                    && reason.contains("compute -> work -> print")
+                    && path.contains("compute -> work -> print")
                     && span.offset() == site
             });
             assert!(at_call, "{errors:?}");

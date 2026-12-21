@@ -1,0 +1,16 @@
+import prepare as schedule from ./adapter
+import timeout from standard.async
+
+let display = f(message: string): void =>
+    print(message)
+    return void
+
+##
+  Description: The deadline must identify the blocking callback after a move.
+##
+entry main = async f(): void =>
+    let pending = schedule(display)
+    let moved = pending
+    guard await timeout(moved, 10) into _value else err =>
+        return void
+    return void

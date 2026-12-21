@@ -1,0 +1,12 @@
+let run = async f(callback: f(string): void): int64 =>
+    callback('message')
+    return 1
+
+let forward = f(task: Promise<int64>): Promise<int64> =>
+    return task
+
+##
+  Description: Forward a cold callback through a private identity helper.
+##
+public prepare = f(render: f(string): void): Promise<int64> =>
+    return forward(run(render))

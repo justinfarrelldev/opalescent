@@ -6,6 +6,7 @@ use super::{
     helper_remedy,
 };
 use crate::ast::Expr;
+use crate::type_system::errors::capability::CapabilityError;
 
 /// Constraints survive export. A linked provider's async bodies are not
 /// local scheduler roots, but still terminate a cold factory projection.
@@ -103,11 +104,11 @@ impl Graph {
                 );
                 let path = path.join(" -> ");
                 errors.push(match boundary {
-                    Boundary::Unverified => TypeError::UnverifiedSchedulerCall {
+                    Boundary::Unverified => CapabilityError::UnverifiedSchedulerCall {
                         path,
                         help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
                         span: TypeError::span_from_span(*span),
-                    },
+                    }.into(),
                     Boundary::Unprotected => super::super::async_effects::invalid(*span, &format!(
                         "{path}; resource acquisition requires a scoped close; use `using source = propagate open(...)` inside the helper"
                     )),
@@ -145,15 +146,20 @@ impl Graph {
                     else {
                         continue;
                     };
-                    let reason = match boundary {
-                        Boundary::Unverified => "deadline cannot verify cancellation; recheck this dependency with its callers or use a trusted cancellation adapter".to_owned(),
-                        Boundary::Blocking => format!("deadline reaches uninterruptible native work; {}", helper_remedy(path.last().map_or("", String::as_str))),
+                    let (reason, help) = match boundary {
+                        Boundary::Unverified => ("deadline cannot verify cancellation", "recheck this dependency with its callers or use a trusted cancellation adapter".to_owned()),
+                        Boundary::Blocking => ("deadline reaches uninterruptible native work", helper_remedy(path.last().map_or("", String::as_str))),
                         Boundary::Unprotected => continue,
                     };
-                    errors.push(super::super::async_effects::invalid(
-                        caller.unwrap_or(span),
-                        &format!("{reason}: {}", path.join(" -> ")),
-                    ));
+                    errors.push(
+                        CapabilityError::UnsupportedDeadline {
+                            reason,
+                            help,
+                            path: path.join(" -> "),
+                            span: TypeError::span_from_span(caller.unwrap_or(span)),
+                        }
+                        .into(),
+                    );
                     reported.insert((owner, index));
                     break;
                 }
