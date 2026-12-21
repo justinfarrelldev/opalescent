@@ -298,6 +298,7 @@
 - [ ] Bound string array comparisons, replace-all, blank scans, joins and byte encoding (df3101b2).
 - [x] Resolve zipped fields against their defining callback environment (62eb0298).
 - [x] Track raw mapper providers by selected argument field path (d00173dc).
+- [x] Reject truncated input before advancing UTF-8 blank scans (15bf88a4).
 - [x] Bound search, repetition, byte scans and hexadecimal decoding on scheduled paths (2c9f91fe).
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).

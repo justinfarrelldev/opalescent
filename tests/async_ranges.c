@@ -79,6 +79,14 @@ static void check_array_search(void) {
 
 int main(void) {
     check_array_search();
+    /* A truncated scalar must not consume the terminator as part of a
+     * whitespace character and continue beyond the input object. */
+    const char *invalid[] = {"\xE2\x80", "\xC2", "\xF0\x90", "\xF0\x90\x80", "\xE2@\x80", "\xC0\xA0"};
+    stop = polls = 0;
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        assert(!opal_std_string_is_blank_chunked(invalid[i], poll_range));
+        assert(!string_is_blank(invalid[i]));
+    }
     const char *patterns[] = {"", "\x80", "A\x80", "a", "A", "ana", "bananana", "🙂🙂", "é🙂🙂é", "é", "aaa",
                               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
     for (size_t i = 0; i < sizeof patterns / sizeof *patterns; ++i) {

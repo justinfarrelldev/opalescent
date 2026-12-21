@@ -461,27 +461,22 @@ static int opal_utf8_decode_scalar(const unsigned char* cursor, uint32_t* codepo
         *scalar_len = 1u;
         return 1;
     }
-    if ((cursor[0] & 0xE0u) == 0xC0u) {
-        *codepoint = ((uint32_t)(cursor[0] & 0x1Fu) << 6) | (uint32_t)(cursor[1] & 0x3Fu);
-        *scalar_len = 2u;
-        return 1;
+    /* Unvalidated C strings (notably argv) may end inside a scalar. Read
+     * each continuation only after proving the preceding byte wasn't NUL. */
+    const unsigned char lead = cursor[0];
+    if (lead < 0xC2u || lead > 0xF4u) return 0;
+    const size_t width = lead < 0xE0u ? 2u : lead < 0xF0u ? 3u : 4u;
+    uint32_t scalar = lead & (0x7Fu >> width);
+    for (size_t i = 1; i < width; ++i) {
+        const unsigned char next = cursor[i];
+        if ((next & 0xC0u) != 0x80u) return 0;
+        scalar = (scalar << 6) | (next & 0x3Fu);
     }
-    if ((cursor[0] & 0xF0u) == 0xE0u) {
-        *codepoint = ((uint32_t)(cursor[0] & 0x0Fu) << 12)
-                   | ((uint32_t)(cursor[1] & 0x3Fu) << 6)
-                   | (uint32_t)(cursor[2] & 0x3Fu);
-        *scalar_len = 3u;
-        return 1;
-    }
-    if ((cursor[0] & 0xF8u) == 0xF0u) {
-        *codepoint = ((uint32_t)(cursor[0] & 0x07u) << 18)
-                   | ((uint32_t)(cursor[1] & 0x3Fu) << 12)
-                   | ((uint32_t)(cursor[2] & 0x3Fu) << 6)
-                   | (uint32_t)(cursor[3] & 0x3Fu);
-        *scalar_len = 4u;
-        return 1;
-    }
-    return 0;
+    if ((width == 3 && scalar < 0x800u) || (width == 4 && scalar < 0x10000u) ||
+        (scalar >= 0xD800u && scalar <= 0xDFFFu) || scalar > 0x10FFFFu) return 0;
+    *codepoint = scalar;
+    *scalar_len = width;
+    return 1;
 }
 
 static int opal_is_unicode_white_space(uint32_t codepoint) {
