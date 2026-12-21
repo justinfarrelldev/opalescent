@@ -30,6 +30,8 @@ pub(in crate::codegen) enum Scan {
     Decode,
     /// Decode hexadecimal pairs into a private Bytes buffer.
     Hex,
+    /// Repeat the source into an unpublished destination.
+    Repeat,
     /// Copy the selected span.
     Extract,
     /// Replace an empty span.
@@ -68,6 +70,7 @@ impl Scan {
                     && !error_types.is_empty();
             }
             Self::Uri => &[Text],
+            Self::Repeat => &[Text, Index],
             Self::Extract | Self::Delete => &[Text, Index, Index],
             Self::Insert => &[Text, Index, Text],
             Self::Replace => &[Text, Index, Index, Text],
@@ -100,6 +103,7 @@ impl Scan {
             b"opal_std_uri_encode_component" => Some(Self::Uri),
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
             b"bytes_from_hex" => Some(Self::Hex),
+            b"opal_std_string_repeat" => Some(Self::Repeat),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -144,6 +148,21 @@ impl Scan {
         }
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
         let out = ctx.builder.build_alloca(packet, "scan.packet")?;
+        if let (Self::Repeat, &[text, count]) = (self, args) {
+            let signature = ctx.context.void_type().fn_type(
+                &[
+                    out.get_type().into(),
+                    raw.into(),
+                    word.into(),
+                    poll.get_type().into(),
+                ],
+                false,
+            );
+            let repeat = declare(&ctx.module, "opal_std_string_repeat_chunked", signature);
+            ctx.builder
+                .build_call(repeat, &[out.into(), text, count, poll.into()], "")?;
+            return Ok(ctx.builder.build_load(out, "repeat.result")?);
+        }
         let unary = match self {
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),
             Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
@@ -288,6 +307,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Uri,
         Scan::Decode,
         Scan::Hex,
+        Scan::Repeat,
         Scan::Extract,
         Scan::Insert,
         Scan::Delete,

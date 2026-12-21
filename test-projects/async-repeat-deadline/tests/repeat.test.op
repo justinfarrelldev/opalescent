@@ -1,0 +1,21 @@
+import string_repeat as repeat from standard
+import timeout from standard.async
+
+let build = async f(): string errors AllocationFailureError, StringEmptyInputError, StringNegativeCountError =>
+    let callback = repeat
+    return propagate callback('猫', 23)
+
+scenario bounded repetition:
+    it should split copies inside a scalar without publishing the prefix:
+        async f(): void errors AllocationFailureError, StringEmptyInputError, StringNegativeCountError =>
+            let injected = false
+            guard await timeout(build(), 5) into result else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect result.length to be 23
+            expect result to be '猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫'
+            let empty = propagate repeat(result, 0)
+            expect empty to be ''
+            return void

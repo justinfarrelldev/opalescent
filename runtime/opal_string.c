@@ -1091,18 +1091,50 @@ FsStringResult opal_std_string_replace_all(const char *text, const char *needle,
     return (FsStringResult){output, NULL};
 }
 
-FsStringResult opal_std_string_repeat(const char *text, int64_t count) {
+static FsStringResult opal_repeat_text(const char *text, int64_t count, int32_t (*poll)(void)) {
     if (!*text) return (FsStringResult){NULL, "StringEmptyInputError"};
     if (count < 0) return (FsStringResult){NULL, "StringNegativeCountError"};
-    size_t width = strlen(text);
+    size_t width = 0;
+    if (!poll) width = strlen(text);
+    else while (text[width]) {
+        if (width % OPAL_SCALAR_SCAN_BYTES == 0 && poll()) return (FsStringResult){NULL, NULL};
+        ++width;
+    }
     if ((uint64_t)count > (SIZE_MAX - 1) / width)
         return (FsStringResult){NULL, "AllocationFailureError"};
     size_t bytes = (size_t)count * width;
-    char *output = opal_string_alloc(bytes + 1);
+    char *output = opal_std_string_alloc_private(bytes + 1);
     if (!output) return (FsStringResult){NULL, "AllocationFailureError"};
-    for (size_t i = 0; i < bytes; i += width) memcpy(output + i, text, width);
+    // Carry the budget across repetitions: neither a long source nor many
+    // short copies can bypass a checkpoint. The prefix is never published.
+    size_t offset = 0, remaining = 0;
+    for (size_t i = 0; i < bytes;) {
+        if (!remaining) {
+            if (poll && poll()) {
+                opal_string_release(output);
+                return (FsStringResult){NULL, NULL};
+            }
+            remaining = poll ? OPAL_SCALAR_SCAN_BYTES : width;
+        }
+        size_t take = width - offset;
+        if (take > remaining) take = remaining;
+        memcpy(output + i, text + offset, take);
+        i += take;
+        remaining -= take;
+        offset += take;
+        if (offset == width) offset = 0;
+    }
     output[bytes] = '\0';
     return (FsStringResult){output, NULL};
+}
+
+FsStringResult opal_std_string_repeat(const char *text, int64_t count) {
+    return opal_repeat_text(text, count, NULL);
+}
+
+void opal_std_string_repeat_chunked(FsStringResult *out, const char *text,
+                                    int64_t count, int32_t (*poll)(void)) {
+    *out = opal_repeat_text(text, count, poll);
 }
 
 int8_t string_is_blank(const char* value) {

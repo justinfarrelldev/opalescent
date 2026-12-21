@@ -1,0 +1,10 @@
+import string_repeat as repeat from standard
+
+##
+  Description: Exercise long input and many short copies through both entry points.
+##
+entry main = async f(): void errors AllocationFailureError, StringEmptyInputError, StringNegativeCountError =>
+    let text = propagate repeat('猫', 23)
+    let callback = repeat
+    let _longer = propagate callback(text, 2)
+    return void
