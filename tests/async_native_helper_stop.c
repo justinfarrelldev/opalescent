@@ -8,6 +8,7 @@ static unsigned stop_at(void) {
     /* Three hex sizing chunks, three pair chunks, then two UTF-8
      * validation and two copying chunks. Interrupt each private buffer. */
     if (getenv("OPAL_EXPECT_BYTE_STOP")) return 8; /* second count chunk after hex */
+    if (getenv("OPAL_EXPECT_REPLACE_STOP")) return 5; /* second construction chunk */
     if (getenv("OPAL_EXPECT_HEX_STOP")) return 5;
     if (getenv("OPAL_EXPECT_DECODE_STOP")) return 10;
     /* Index: helper entry, three 32-byte count chunks, two seek chunks. */

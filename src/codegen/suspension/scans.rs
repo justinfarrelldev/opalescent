@@ -32,6 +32,8 @@ pub(in crate::codegen) enum Scan {
     Decode,
     /// Decode hexadecimal pairs into a private Bytes buffer.
     Hex,
+    /// Replace every disjoint literal match in a private result.
+    ReplaceAll,
     /// Repeat the source into an unpublished destination.
     Repeat,
     /// Copy the selected span.
@@ -78,6 +80,7 @@ impl Scan {
                     && !error_types.is_empty();
             }
             Self::Uri => &[Text],
+            Self::ReplaceAll => &[Text, Text, Text],
             Self::Repeat => &[Text, Index],
             Self::Extract | Self::Delete => &[Text, Index, Index],
             Self::Insert => &[Text, Index, Text],
@@ -117,6 +120,7 @@ impl Scan {
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
             b"bytes_from_hex" => Some(Self::Hex),
             b"opal_std_string_repeat" => Some(Self::Repeat),
+            b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -183,35 +187,24 @@ impl Scan {
         }
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
         let out = ctx.builder.build_alloca(packet, "scan.packet")?;
-        if let (Self::Repeat, &[text, count]) = (self, args) {
-            let signature = ctx.context.void_type().fn_type(
-                &[
-                    out.get_type().into(),
-                    raw.into(),
-                    word.into(),
-                    poll.get_type().into(),
-                ],
-                false,
-            );
-            let repeat = declare(&ctx.module, "opal_std_string_repeat_chunked", signature);
-            ctx.builder
-                .build_call(repeat, &[out.into(), text, count, poll.into()], "")?;
-            return Ok(ctx.builder.build_load(out, "repeat.result")?);
-        }
-        let unary = match self {
+        let adapter = match self {
+            Self::ReplaceAll => Some("opal_std_string_replace_all_chunked"),
+            Self::Repeat => Some("opal_std_string_repeat_chunked"),
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),
             Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
             Self::Hex => Some("opal_std_bytes_from_hex_chunked"),
             _ => None,
         };
-        if let (Some(symbol), &[text]) = (unary, args) {
-            let signature = ctx.context.void_type().fn_type(
-                &[out.get_type().into(), raw.into(), poll.get_type().into()],
-                false,
-            );
+        if let Some(symbol) = adapter {
+            let mut values = vec![out.into()];
+            values.extend_from_slice(args);
+            values.push(poll.into());
+            let signature = ctx
+                .context
+                .void_type()
+                .fn_type(&primitive::inputs(&values)?, false);
             let scan = declare(&ctx.module, symbol, signature);
-            ctx.builder
-                .build_call(scan, &[out.into(), text, poll.into()], "")?;
+            ctx.builder.build_call(scan, &values, "")?;
             return Ok(ctx.builder.build_load(out, "scan.result")?);
         }
         let signature = ctx.context.void_type().fn_type(
@@ -343,6 +336,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Decode,
         Scan::Hex,
         Scan::Repeat,
+        Scan::ReplaceAll,
         Scan::FindLast,
         Scan::Extract,
         Scan::Insert,

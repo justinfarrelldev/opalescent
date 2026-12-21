@@ -1,0 +1,20 @@
+import string_replace_all from standard
+import timeout from standard.async
+
+let build = async f(): string errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError =>
+    let substitute = string_replace_all
+    return propagate substitute('aaa', 'aa', '猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫')
+
+scenario bounded replacement:
+    it should retire a private prefix or publish every disjoint match:
+        async f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError =>
+            let injected = false
+            guard await timeout(build(), 5) into result else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect result to be '猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫a'
+            let empty = propagate string_replace_all('abab', 'ab', '')
+            expect empty to be ''
+            return void

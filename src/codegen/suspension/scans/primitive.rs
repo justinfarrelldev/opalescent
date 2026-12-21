@@ -63,6 +63,20 @@ pub(super) fn matches(name: &str, inputs: &[CoreType], results: &[CoreType]) -> 
     })
 }
 
+/// Scan adapters take the checked scalar or pointer operands verbatim.
+pub(super) fn inputs<'ctx>(
+    values: &[BasicMetadataValueEnum<'ctx>],
+) -> Result<Vec<inkwell::types::BasicMetadataTypeEnum<'ctx>>, CodegenError> {
+    values
+        .iter()
+        .map(|&value| {
+            let basic = BasicValueEnum::try_from(value)
+                .map_err(|()| CodegenError::new("missing scan operand"))?;
+            Ok(basic.get_type().into())
+        })
+        .collect()
+}
+
 /// Derive the primitive C signature from the checked operands. The types are
 /// pointers, uint8 and int64; predicates use the ordinary C boolean ABI.
 pub(super) fn emit<'ctx>(
@@ -73,14 +87,7 @@ pub(super) fn emit<'ctx>(
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let mut values = args.to_vec();
     values.push(poll.into());
-    let inputs = values
-        .iter()
-        .map(|&value| {
-            let basic = BasicValueEnum::try_from(value)
-                .map_err(|()| CodegenError::new("missing primitive scan operand"))?;
-            Ok(basic.get_type().into())
-        })
-        .collect::<Result<Vec<_>, CodegenError>>()?;
+    let inputs = inputs(&values)?;
     let result = if name == "string_is_blank"
         || lookup(name).is_some_and(|helper| helper.result == Kind::Boolean)
     {

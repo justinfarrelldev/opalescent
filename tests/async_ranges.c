@@ -61,6 +61,27 @@ static void check_search(const char *text, const char *needle) {
     }
 }
 
+static void check_replace(const char *text, const char *pattern) {
+    const char *added = "é🙂0123456789012345678901234567890123456789";
+    FsStringResult expected = opal_std_string_replace_all(text, pattern, added), actual;
+    polls = stop = 0;
+    opal_std_string_replace_all_chunked(&actual, text, pattern, added, poll_range);
+    if (expected.error) {
+        assert(!actual.value && !strcmp(expected.error, actual.error));
+    } else {
+        assert(!actual.error && !strcmp(expected.value, actual.value));
+        opal_string_release(expected.value);
+        opal_string_release(actual.value);
+    }
+    unsigned count = polls;
+    for (stop = 1; stop <= count; ++stop) {
+        polls = 0;
+        actual = (FsStringResult){"poison", "poison"};
+        opal_std_string_replace_all_chunked(&actual, text, pattern, added, poll_range);
+        assert(polls == stop && !actual.value && !actual.error && !registered_string_count);
+    }
+}
+
 static void check_array_search(void) {
     void *array = opal_array_alloc(sizeof(char *), _Alignof(char *), 65, 65, NULL);
     const char **items = opal_array_data(array, _Alignof(char *));
@@ -90,8 +111,10 @@ int main(void) {
     const char *patterns[] = {"", "\x80", "A\x80", "a", "A", "ana", "bananana", "🙂🙂", "é🙂🙂é", "é", "aaa",
                               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
     for (size_t i = 0; i < sizeof patterns / sizeof *patterns; ++i) {
-        for (size_t j = 0; j < sizeof patterns / sizeof *patterns; ++j)
+        for (size_t j = 0; j < sizeof patterns / sizeof *patterns; ++j) {
             check_search(patterns[i], patterns[j]);
+            check_replace(patterns[i], patterns[j]);
+        }
     }
     const char *inputs[] = {"", "a", "é東京🙂", "\x80" "A", "\x80\x80", "0123456789012345678901234567890🙂xy"};
     const char *added = "0123456789012345678901234567890東京";

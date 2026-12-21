@@ -1,0 +1,11 @@
+import string_replace_all from standard
+
+##
+  Description: Bound both disjoint replacement and failed prefix comparisons.
+##
+entry main = async f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError =>
+    let text = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    let substitute = string_replace_all
+    let _expanded = propagate substitute(text, 'a', 'bb')
+    let _unchanged = propagate string_replace_all(text, 'ab', 'z')
+    return void
