@@ -291,7 +291,9 @@
 - [x] Join unread children before committing inner cleanup siblings (6ba145ad).
 - [x] Bound scheduled array predicate callbacks and preserve raw byte substring semantics (90442797).
 - [ ] Report leaking native-test children and registrations with owner and creation site.
-- [ ] Preserve callable effects through zipped product fields and iteration (df3101b2).
+- [x] Preserve callable effects through zipped product fields and iteration (df3101b2).
+- [ ] Keep unread child failures ahead of late-close notes under inherited cancellation (cc03b94e, 77b63d61).
+- [ ] Carry mapper retention checks through product-field selection.
 - [ ] Bound string array comparisons, replace-all, blank scans, joins and byte encoding (df3101b2).
 - [x] Bound search, repetition, byte scans and hexadecimal decoding on scheduled paths (2c9f91fe).
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).

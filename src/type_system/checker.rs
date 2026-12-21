@@ -748,7 +748,8 @@ impl TypeChecker {
         let owner_applied = substitution.apply(owner);
         let expected_field_type = substitution.apply(field_type);
         if let CoreType::Generic {
-            name: owner_name, ..
+            name: owner_name,
+            type_args,
         } = owner_applied
         {
             self.adt_field_type(&owner_name, &field_name).map_or_else(
@@ -757,13 +758,20 @@ impl TypeChecker {
                         .or(owner_span)
                         .map_or_else(TypeError::unknown_span, TypeError::span_from_span);
                     Err(TypeError::MissingField {
-                        type_name: owner_name,
+                        type_name: owner_name.clone(),
                         field_name,
                         span: diagnostic_span,
                     })
                 },
                 |actual_field_type| {
-                    let actual_applied = substitution.apply(actual_field_type);
+                    // Instantiate against this receiver, not the template's
+                    // shared variables: nested Pair projections may bind the
+                    // same field name to unrelated concrete types.
+                    let actual_applied = self.resolve_generic_adt_field_type(
+                        &owner_name,
+                        &type_args,
+                        actual_field_type,
+                    );
                     self.unify(
                         &actual_applied,
                         &expected_field_type,

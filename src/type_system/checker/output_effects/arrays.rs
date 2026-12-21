@@ -4,6 +4,39 @@ use super::{Arguments, Edge, Output, TypeChecker};
 use crate::ast::{AstNode, Expr};
 
 impl TypeChecker {
+    /// A real module member has its own summary, even if its name matches
+    /// an array intrinsic or a built-in Pair field.
+    pub(super) fn intrinsic_member<'ast>(
+        &self,
+        callee: &'ast Expr,
+    ) -> Option<(&'ast Expr, &'ast str)> {
+        let Expr::Member { object, member, .. } = callee else {
+            return None;
+        };
+        if Self::output_name(callee)
+            .is_some_and(|key| self.symbol_table.lookup(key.as_ref()).is_some())
+        {
+            return None;
+        }
+        Some((object, member))
+    }
+
+    /// Delay selection until the receiver's formal and factory substitutions
+    /// are known. Nested zips can select more than one field in succession.
+    pub(super) fn pair_field(&self, expr: &Expr) -> Option<Edge> {
+        let (receiver, member) = self.intrinsic_member(expr)?;
+        let index = match member {
+            "first" => 0,
+            "second" => 1,
+            _ => return None,
+        };
+        Some(Edge::ResultOf(
+            Box::new(self.output_argument(receiver)?),
+            expr.node_id().0,
+            Output::Field(index),
+        ))
+    }
+
     /// Persistent edits return a new collection. Do not mutate the source
     /// binding, which can still be used independently after the edit.
     pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {
@@ -26,6 +59,13 @@ impl TypeChecker {
             match method {
                 "at" | "pop" | "filter" | "remove_at" => (Some(object), None),
                 "insert" => (Some(object), args.get(1)),
+                "zip" => {
+                    let fields = [object, args.first()?].map(|expr| {
+                        self.output_argument(expr)
+                            .unwrap_or_else(|| Edge::alternatives([]))
+                    });
+                    return Some(Edge::Pair(Box::new(fields)));
+                }
                 "map" | "reduce" => {
                     let callback = self.output_argument(args.last()?)?;
                     let initial = if method == "reduce" {

@@ -50,7 +50,7 @@ impl Environment {
     fn freeze(&mut self, graph: &Graph, value: Edge) -> Edge {
         match value {
             Edge::Local(body) if !graph.captures.module_bodies.contains(&body) => {}
-            Edge::ResultOf(..) => {}
+            Edge::ResultOf(..) | Edge::Pair(_) => {}
             _ => return value,
         }
         let captures = dependencies(graph, &value, &self.slots);
@@ -112,6 +112,7 @@ fn dependencies(graph: &Graph, value: &Edge, slots: &Arguments) -> Arguments {
                 }
             }
             Edge::Alternatives(ref options) => pending.extend(options),
+            Edge::Pair(ref fields) => pending.extend(fields.iter()),
             Edge::Header(site, slot) => pending.extend(graph.backedges.get(&(site, slot))),
             Edge::Forward(slot) => pending.extend(graph.initializers.get(&slot)),
             Edge::ResultOf(ref callee, site, _) => {

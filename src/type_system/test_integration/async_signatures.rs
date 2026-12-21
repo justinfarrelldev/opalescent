@@ -112,6 +112,7 @@ fn immediate_callback_borrows_require_the_declared_mode() {
 
 #[test]
 fn scheduler_reachability_tracks_callback_invocation_not_storage() {
+    capability::scheduler_tracks_zipped_callbacks();
     let source = "let compute = f(): int64 =>\n    return 1\n\nlet unused = f(): int64 =>\n    return 2\n\nlet invoke = f(callback: f(): int64, ignored: f(): int64): int64 =>\n    return callback()\n\nentry main = async f(): void =>\n    let _value = invoke(compute, unused)\n    return void\n";
     let mut checker = TypeChecker::new();
     checker

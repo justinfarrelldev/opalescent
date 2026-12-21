@@ -3,6 +3,38 @@ use super::{TypeChecker, parse_pipeline};
 use crate::type_system::ModuleInterface;
 use crate::type_system::errors::{TypeError, capability::CapabilityError};
 
+pub(super) fn scheduler_tracks_zipped_callbacks() {
+    let source = include_str!("../../../../test-projects/async-blocking-zip/src/main.op");
+    for program in [
+        source.to_owned(),
+        source
+            .replace(
+                "let both = choices.zip(safe)",
+                "let nested = choices.zip(safe)\n    let both = nested.zip(safe)",
+            )
+            .replace(
+                "let render = pair.first",
+                "let inner = pair.first\n        let render = inner.first",
+            ),
+        source
+            .replace("pair.first", "pair.second")
+            .replace("choices.zip(safe)", "safe.zip(choices)"),
+    ] {
+        let errors = super::check(&program).expect_err("zipped blocking callback");
+        assert!(errors.contains("display -> print"), "{errors}");
+        let swapped = if program.contains("pair.second") {
+            program.replace("safe.zip(choices)", "choices.zip(safe)")
+        } else {
+            program.replace("choices.zip(safe)", "safe.zip(choices)")
+        };
+        super::accepted(&swapped);
+    }
+    let async_pair = "import print_text_async from standard.async\nimport timeout from standard.async\nimport type StdoutWriteErrors from standard.errors\n\nlet deliver = async f(text: string): void errors StdoutWriteErrors =>\n    propagate await print_text_async(text)\n    return void\n\nlet skip = async f(_text: string): void errors StdoutWriteErrors =>\n    return void\n\nentry main = async f(): void =>\n    let left = [deliver]\n    let right = [skip]\n    let choices = left.zip(right)\n    for pair in choices:\n        let send = pair.first\n        guard await timeout(send('late'), 5) else err =>\n            return void\n    return void\n";
+    let errors = super::check(async_pair).expect_err("deadline on zipped writer");
+    assert!(errors.contains("deliver -> print_text_async"), "{errors}");
+    super::accepted(&async_pair.replace("pair.first", "pair.second"));
+}
+
 fn provider(body: &str, valid: bool) -> ModuleInterface {
     let source = format!(
         "public work = f(): int64 =>\n    {body}\n\nentry main = f(): void =>\n    return void\n"

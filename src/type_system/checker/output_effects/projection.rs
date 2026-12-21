@@ -40,6 +40,17 @@ impl Projection {
         Some(selected)
     }
 
+    /// A projected value carries its defining environment, not the arguments
+    /// supplied to the factory that returned it.
+    fn into_value(self, target: Edge) -> Invocation {
+        Invocation {
+            target,
+            captured: self.environment,
+            path: self.witness,
+            arguments: Arguments::new(),
+        }
+    }
+
     /// Fork only the alternative; substitutions remain local to this path.
     fn with_target(&self, target: Edge) -> Self {
         Self {
@@ -98,19 +109,15 @@ impl Graph {
             match target {
                 // No remaining projection can prove which callable an
                 // unchecked factory returned. Keep its original boundary.
-                Edge::Unverified(_) => results.push(Invocation {
-                    target,
-                    captured: state.environment,
-                    path: state.witness,
-                    arguments: Arguments::new(),
-                }),
+                Edge::Unverified(_) => results.push(state.into_value(target)),
                 Edge::ColdNative(name) if observe && site.is_some() && state.sites.is_empty() => {
-                    results.push(Invocation {
-                        target: Edge::Uninterruptible(name),
-                        captured: state.environment,
-                        path: state.witness,
-                        arguments: Arguments::new(),
-                    });
+                    results.push(state.into_value(Edge::Uninterruptible(name)));
+                }
+                Edge::Pair(fields) => {
+                    if let Some((_, Output::Field(index), _)) = site {
+                        state.target = fields[index].clone();
+                        pending.push(state);
+                    }
                 }
                 Edge::Alternatives(options) => {
                     state.sites.extend(site);

@@ -81,6 +81,10 @@ impl TypeChecker {
         match *ty {
             CoreType::Function { .. } | CoreType::Variable(_) => true,
             CoreType::Array(ref element) => Self::carries_callable(element),
+            CoreType::Generic {
+                ref name,
+                ref type_args,
+            } if name == "Pair" => type_args.iter().any(Self::carries_callable),
             _ => async_types::linear(ty),
         }
     }

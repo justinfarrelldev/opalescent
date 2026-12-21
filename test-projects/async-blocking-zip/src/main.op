@@ -1,0 +1,18 @@
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let ignore = f(_text: string): void =>
+    return void
+
+##
+  Description: Selecting one zipped field invokes only its own callback.
+##
+entry main = async f(): void =>
+    let choices = [display]
+    let safe = [ignore]
+    let both = choices.zip(safe)
+    for pair in both:
+        let render = pair.first
+        render('blocked')
+    return void

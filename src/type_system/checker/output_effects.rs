@@ -32,6 +32,8 @@ enum Output {
     Result(usize),
     /// Select a success field after executing one cold operation.
     Awaited(usize),
+    /// A field of the built-in zipped product, not a function result.
+    Field(usize),
     /// Caller binding updated through this argument.
     Writeback(usize),
 }
@@ -100,6 +102,8 @@ enum Edge {
     ColdNative(String),
     /// Projection reached an executed async body, not its cold constructor.
     Activated(usize),
+    /// Zipping keeps the two element origins independent until selection.
+    Pair(Box<[Self; 2]>),
     /// Projected only on activation, never on construction or discard.
     Uninterruptible(String),
     /// Source identity distinguishes a captured outer formal from an inner
@@ -462,6 +466,7 @@ impl Graph {
                     ));
                 }
                 Edge::Formal(_)
+                | Edge::Pair(_)
                 | Edge::Foreign(..)
                 | Edge::ColdNative(_)
                 | Edge::Uninterruptible(_)
@@ -665,6 +670,9 @@ impl TypeChecker {
             ];
             return Some(Edge::alternatives(candidates.into_iter().flatten()));
         }
+        if let Some(field) = self.pair_field(expr) {
+            return Some(field);
+        }
         self.named_argument(&Self::output_name(expr)?)
     }
 
@@ -802,20 +810,6 @@ impl TypeChecker {
         self.context.output.aliases.insert(binding, edge);
     }
 
-    /// Array methods are resolved against `[t]`, not the receiver spelling.
-    /// A real imported function with the same name has its own summary.
-    fn intrinsic_member<'ast>(&self, callee: &'ast Expr) -> Option<(&'ast Expr, &'ast str)> {
-        let Expr::Member { object, member, .. } = callee else {
-            return None;
-        };
-        if Self::output_name(callee)
-            .is_some_and(|key| self.symbol_table.lookup(key.as_ref()).is_some())
-        {
-            return None;
-        }
-        Some((object, member))
-    }
-
     /// Capture each operand before evaluating the next: a later argument can
     /// replace a binding, but cannot retroactively change an earlier value.
     pub(super) fn snapshot_input(&self, inputs: &mut CallInputs, index: usize, expr: &Expr) {
@@ -876,7 +870,9 @@ impl TypeChecker {
             return Ok(());
         };
         let id = owner.start.offset;
-        let indirect = if Self::output_name(callee).is_none() {
+        let key = Self::output_name(callee)
+            .filter(|key| self.symbol_table.lookup(key.as_ref()).is_some());
+        let indirect = if key.is_none() {
             self.output_argument(callee)
         } else {
             None
@@ -885,7 +881,7 @@ impl TypeChecker {
         if self.context.is_async {
             graph.roots.insert(id);
         }
-        let Some(key) = Self::output_name(callee) else {
+        let Some(key) = key else {
             if let Some(edge) = indirect {
                 graph
                     .calls

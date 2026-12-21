@@ -45,6 +45,7 @@ reject native-pty test 'finish -> close -> terminal_process_stop' 'outside the s
 reject native-workspace test 'temporary_directory_create' 'finish -> cleanup -> temporary_directory_remove' 'synchronous World setup and cleanup'
 reject native-poll-helper test 'poll -> expect eventually' 'make the polling helper async'
 reject blocking-generic-assign build 'display -> print' 'print_async'
+reject blocking-zip build 'display -> print' 'print_async'
 reject blocking-for build 'display -> print' 'print_async'
 reject blocking-at build 'main -> display -> print' 'print_async'
 reject blocking-grouped build 'main -> display -> print' 'print_async'

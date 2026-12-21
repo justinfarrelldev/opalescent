@@ -36,6 +36,10 @@ impl Linker {
             Edge::Frozen(_) | Edge::Activated(_) => {
                 Edge::Unverified(format!("{module}::invalid traversal identity"))
             }
+            Edge::Pair(fields) => Edge::Pair(Box::new([
+                self.edge(resolver, module, &fields[0]),
+                self.edge(resolver, module, &fields[1]),
+            ])),
             Edge::Local(node) => Edge::Local(self.id(module, *node)),
             Edge::Formal(slot) => Edge::Formal(self.id(module, *slot)),
             Edge::Forward(slot) => Edge::Forward(self.id(module, *slot)),
