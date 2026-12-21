@@ -312,8 +312,26 @@ pub(super) struct ImportedEffect {
     pub revision: super::checker::output_effects::Revision,
 }
 
+/// Copy the checked callable boundary once, not once per local import.
+/// The module path is intentionally excluded: aliases preserve identity.
+#[derive(Debug)]
+struct CheckedExports {
+    /// Identity of the equations solved for these declarations.
+    revision: super::checker::output_effects::Revision,
+    /// Public types and binding offsets used to resolve imported calls.
+    symbols: BTreeMap<String, SymbolInfo>,
+    /// Source address modes are not represented by structural function types.
+    modes: BTreeMap<String, Vec<BorrowKind>>,
+    /// Distinguish accessor calls from source function declarations.
+    accessors: BTreeSet<String>,
+}
+
 /// Export/import view for one module path.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::partial_pub_fields,
+    reason = "only a completed provider check can bind a public interface to its effect summary"
+)]
 pub struct ModuleInterface {
     /// Symbols visible to importers.
     pub exports: BTreeMap<String, SymbolInfo>,
@@ -330,6 +348,9 @@ pub struct ModuleInterface {
     /// Symbolic effects shared across imports; invocation and construction
     /// stay distinct until the caller supplies actual arguments.
     pub effects: Option<ModuleEffects>,
+    /// Matched independently of the detachable graph. Cloning a relative
+    /// import view preserves the check, replacing only its summary does not.
+    checked_exports: Option<alloc::sync::Arc<CheckedExports>>,
     /// Ordered function parameter borrow metadata keyed by exported/local symbol name.
     pub function_borrow_kinds: BTreeMap<String, Vec<BorrowKind>>,
     /// Availability gate applied before imports from this interface are resolved.
@@ -345,6 +366,29 @@ pub struct ModuleInterface {
 }
 
 impl ModuleInterface {
+    /// Publish only the graph that finished checking this provider's bodies.
+    /// Provisional signatures remain available to check mutual references.
+    pub(super) fn bind_effects(&mut self, graph: &Graph) {
+        self.effects = None;
+        self.checked_exports = None;
+        let Some(summary) = graph.for_export(&self.module_path) else {
+            return;
+        };
+        self.checked_exports = Some(alloc::sync::Arc::new(CheckedExports {
+            revision: summary.revision.clone(),
+            symbols: self.exports.clone(),
+            modes: self.function_borrow_kinds.clone(),
+            accessors: self.callable_values.clone(),
+        }));
+        self.effects = Some(ModuleEffects(alloc::sync::Arc::new(summary)));
+    }
+
+    /// Apply the same admission rule to direct imports and linked edges.
+    fn checked_effects(&self) -> Option<&Graph> {
+        let graph = self.effects.as_ref()?.0.as_ref();
+        (self.checked_exports.as_ref()?.revision == graph.revision).then_some(graph)
+    }
+
     /// Build an empty interface for `module_path`.
     #[must_use]
     pub fn new(module_path: String) -> Self {
@@ -366,6 +410,7 @@ impl ModuleInterface {
             function_return_labels: BTreeMap::new(),
             callable_values: alloc::collections::BTreeSet::new(),
             effects: None,
+            checked_exports: None,
             function_borrow_kinds: BTreeMap::new(),
             availability,
             namespaces: Vec::new(),
@@ -515,7 +560,17 @@ impl ModuleResolver {
     }
 
     /// Register a complete module interface.
-    pub fn register_module_interface(&mut self, interface: ModuleInterface) {
+    pub fn register_module_interface(&mut self, mut interface: ModuleInterface) {
+        // Validate the import view once, before resolving any of its edges.
+        // Preserve type information but never infer scheduler safety from it.
+        if interface.checked_exports.as_ref().is_some_and(|checked| {
+            checked.symbols != interface.exports
+                || checked.modes != interface.function_borrow_kinds
+                || checked.accessors != interface.callable_values
+        }) {
+            interface.effects = None;
+            interface.checked_exports = None;
+        }
         self.builtins.remove(&interface.module_path);
         self.modules
             .insert(interface.module_path.clone(), interface);
@@ -704,7 +759,7 @@ impl ModuleResolver {
             return None;
         }
         let summary = self.modules.get(&origin.module).and_then(|interface| {
-            let graph = &interface.effects.as_ref()?.0;
+            let graph = interface.checked_effects()?;
             let symbol = interface.exports.get(&origin.export)?;
             Some(ImportedEffect {
                 provider: graph.provider.clone(),
@@ -718,11 +773,7 @@ impl ModuleResolver {
 
     /// Read the shared graph without cloning the interface or declaration ASTs.
     pub(super) fn effects(&self, module: &str) -> Option<&Graph> {
-        self.modules
-            .get(module)?
-            .effects
-            .as_ref()
-            .map(|shared| shared.0.as_ref())
+        self.modules.get(module)?.checked_effects()
     }
 
     /// The result type determines close authority for any installed adapter,

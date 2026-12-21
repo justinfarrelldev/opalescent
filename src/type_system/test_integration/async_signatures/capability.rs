@@ -1,0 +1,67 @@
+//! An exported type is not proof that its executable body was checked.
+use super::{TypeChecker, parse_pipeline};
+use crate::type_system::ModuleInterface;
+
+fn provider(body: &str, valid: bool) -> ModuleInterface {
+    let source = format!(
+        "public work = f(): int64 =>\n    {body}\n\nentry main = f(): void =>\n    return void\n"
+    );
+    let mut checker = TypeChecker::new();
+    checker.set_current_module_path("./work".to_owned());
+    let result = checker.type_check_program(&parse_pipeline(&source));
+    assert_eq!(result.is_ok(), valid, "{result:?}");
+    checker
+        .module_interface("./work")
+        .expect("public signature")
+}
+
+fn admission(view: ModuleInterface) -> Result<(), String> {
+    let mut checker = TypeChecker::new();
+    checker.register_module_interface(view);
+    let caller = "import work as run from ./work
+import timeout from standard.async
+let invoke = f(callback: f(): int64): int64 => callback()
+let compute = async f(): int64 => invoke(run)
+let prepare = f(): Promise<int64> => compute()
+entry main = async f(): void =>
+    let pending = prepare()
+    guard await timeout(pending, 5) into _result else err =>
+        return void
+    return void
+";
+    checker
+        .type_check_program(&parse_pipeline(caller))
+        .map_err(|errors| format!("{errors:?}"))
+}
+
+#[test]
+fn failed_provider_check_cannot_publish_scheduler_capability() {
+    admission(provider("return 42", true)).expect("checked provider");
+    let failed = provider("return missing()", false);
+    let error = admission(failed).expect_err("incomplete body cannot establish scheduler effects");
+    assert!(error.contains("invoke -> ./work::work"), "{error}");
+}
+
+#[test]
+fn changing_only_the_export_slot_cannot_redirect_an_effect_summary() {
+    let mut view = provider(
+        "print('wait')\n    return 42\n\npublic pure_work = f(): int64 =>\n    return 42",
+        true,
+    );
+    let slot = view.exports["pure_work"].source_location;
+    view.exports.get_mut("work").expect("work").source_location = slot;
+    let error = admission(view).expect_err("signature no longer describes the checked slot");
+    assert!(error.contains("invoke -> ./work::work"), "{error}");
+}
+
+#[test]
+fn a_previous_body_cannot_certify_a_replacement_with_the_same_signature() {
+    let old = provider("return 42", true);
+    let mut replacement = provider("print('wait')\n    return 42", true);
+    let blocking = admission(replacement.clone()).expect_err("fresh blocking body");
+    assert!(blocking.contains("print_async"), "{blocking}");
+    replacement.effects = old.effects;
+    let error =
+        admission(replacement).expect_err("mismatched summary must not hide a changed body");
+    assert!(error.contains("invoke -> ./work::work"), "{error}");
+}

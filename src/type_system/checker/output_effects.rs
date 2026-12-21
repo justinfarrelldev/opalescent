@@ -344,21 +344,6 @@ impl Graph {
         }
     }
 
-    /// Keep the equations intact. In particular, a returned callable can
-    /// have both captured formals and its own independent argument list.
-    pub(super) fn export(
-        &self,
-        interface: &mut crate::type_system::module_resolver::ModuleInterface,
-    ) {
-        let mut graph = self.clone();
-        // Reachability is local to this compilation, not a property of the export.
-        graph.scheduled.clear();
-        graph.provider.clone_from(&interface.module_path);
-        interface.effects = Some(crate::type_system::module_resolver::ModuleEffects(
-            alloc::sync::Arc::new(graph),
-        ));
-    }
-
     /// A nested closure extends its defining substitution, not its caller's
     /// positional parameter space. Remove stale entries on recursive calls.
     fn bind_formals(&self, node: usize, arguments: &Arguments, environment: &mut Arguments) {

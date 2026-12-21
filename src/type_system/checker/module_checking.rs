@@ -34,7 +34,7 @@ impl TypeChecker {
     pub fn module_interface(&self, module_path: &str) -> Option<ModuleInterface> {
         let mut interface = self.module_resolver.module_interface(module_path)?;
         if module_path == self.current_module_path {
-            self.context.output.export(&mut interface);
+            interface.bind_effects(&self.context.output);
         }
         Some(interface)
     }

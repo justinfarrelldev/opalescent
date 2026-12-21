@@ -248,6 +248,7 @@
 - [x] Accept all semantic unit entries in the checked project loader (793f79a1).
 - [x] Bound indirect standard scalar counts through application and native callback ABIs, retiring temporary arguments before stop delivery.
 - [x] Resolve array scalar callbacks by local binding identity through alias collisions (ff155a91, b468cfe7).
+- [x] Reject incomplete body checks and detached stale effect summaries even when exported names, spans and types still match.
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
@@ -289,7 +290,7 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [ ] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
 - [ ] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.
 - [ ] 837–838 Indivisible acquisition registration; process cancellation before/during/after grace and reaping.
-- [ ] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
+- [x] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
 - [x] Prioritize scheduler imports over unrelated project documentation in editor hovers (4f0cba28).
 - [ ] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.
 - [x] 847 Retire suspended provider: real dlopen/drop/observation tests `tests/async_module.c`.

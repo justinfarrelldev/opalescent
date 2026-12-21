@@ -115,6 +115,7 @@ impl TypeChecker {
         }
         self.sync_current_module_adt_fields();
         if errors.is_empty() {
+            self.context.output.checked(&self.current_module_path);
             Ok(())
         } else {
             Err(errors)

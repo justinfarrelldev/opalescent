@@ -173,6 +173,22 @@ impl Linker {
 }
 
 impl Graph {
+    /// Seal the provider only after checking all bodies and constraints.
+    /// This includes libraries, for which a process entry is not required.
+    pub(in crate::type_system::checker) fn checked(&mut self, module: &str) {
+        module.clone_into(&mut self.provider);
+    }
+
+    /// Keep formal equations intact, excluding compilation-local reachability.
+    pub(in crate::type_system) fn for_export(&self, module: &str) -> Option<Self> {
+        if self.provider.is_empty() || self.provider != module {
+            return None;
+        }
+        let mut graph = self.clone();
+        graph.scheduled.clear();
+        Some(graph)
+    }
+
     /// Diagnose only roots in this module, including shared providers once.
     /// Translate the reached body IDs back while the linker's mapping lives.
     pub(in crate::type_system::checker) fn diagnostics(
