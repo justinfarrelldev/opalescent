@@ -94,6 +94,10 @@ enum Edge {
     Acquisition(String),
     /// A resolved blocking standard function used as a value.
     Sink(String),
+    /// Scheduler-safe construction of an operation with no active stop protocol.
+    ColdNative(String),
+    /// Projected only on activation, never on construction or discard.
+    Uninterruptible(String),
     /// Source identity distinguishes a captured outer formal from an inner
     /// formal at the same argument position.
     Formal(usize),
@@ -113,6 +117,19 @@ type Arguments = BTreeMap<usize, Edge>;
 pub(super) struct CallInputs(Arguments, BTreeMap<usize, Vec<String>>);
 
 impl Edge {
+    /// Native cancellation is checked only on the activated deadline path.
+    fn boundary(&self, protected: bool, constrained: bool) -> Option<(String, Boundary)> {
+        match self {
+            Self::Unverified(name) => Some((name.clone(), Boundary::Unverified)),
+            Self::Sink(name) => Some((name.clone(), Boundary::Blocking)),
+            Self::Acquisition(name) if !protected => Some((name.clone(), Boundary::Unprotected)),
+            Self::Uninterruptible(name) if constrained => {
+                Some((name.clone(), Boundary::Uninterruptible))
+            }
+            _ => None,
+        }
+    }
+
     /// Keep absent proof distinct from both pure code and known blocking work.
     fn imported(summary: Result<ImportedEffect, String>) -> Self {
         summary.map_or_else(Self::Unverified, Self::Foreign)
@@ -423,6 +440,10 @@ impl Graph {
             )) {
                 continue;
             }
+            if let Some((name, reason)) = edge.boundary(protected, deadline.is_none()) {
+                path.push(name);
+                return Some((path, reason));
+            }
             match edge {
                 Edge::Alternatives(options) => {
                     for target in options {
@@ -449,21 +470,13 @@ impl Graph {
                         protected,
                     ));
                 }
-                Edge::Formal(_) | Edge::Foreign(..) => {}
-                Edge::Unverified(name) => {
-                    path.push(name);
-                    return Some((path, Boundary::Unverified));
-                }
-                Edge::Acquisition(name) => {
-                    if !protected {
-                        path.push(name);
-                        return Some((path, Boundary::Unprotected));
-                    }
-                }
-                Edge::Sink(sink) => {
-                    path.push(sink);
-                    return Some((path, Boundary::Blocking));
-                }
+                Edge::Formal(_)
+                | Edge::Foreign(..)
+                | Edge::ColdNative(_)
+                | Edge::Uninterruptible(_)
+                | Edge::Unverified(_)
+                | Edge::Acquisition(_)
+                | Edge::Sink(_) => {}
                 Edge::ResultOf(factory, site, position) => {
                     for mut call in
                         self.project(*factory, Some((site, position)), environment, path)
@@ -671,6 +684,9 @@ impl TypeChecker {
             .imported_effect(&self.current_module_path, name)
         {
             return Some(Edge::imported(summary));
+        }
+        if let Some(boundary) = self.native_operation(name) {
+            return Some(boundary);
         }
         let export = self.output_export(name, symbol.source_location);
         if super::using_cleanup::produces_resource(&symbol.core_type)

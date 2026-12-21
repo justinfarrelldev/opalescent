@@ -6,6 +6,8 @@ use super::{OUTSIDE, Remedy, Span, TypeChecker, TypeError, blocking};
 pub(super) enum Boundary {
     /// Known synchronous operation.
     Blocking,
+    /// Scheduler-safe service without an active cancellation adapter.
+    Uninterruptible,
     /// Missing dependency summary.
     Unverified,
     /// Missing cancellation-safe resource registration.

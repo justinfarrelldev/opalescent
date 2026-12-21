@@ -82,6 +82,14 @@ impl Graph {
                     path: state.witness,
                     arguments: Arguments::new(),
                 }),
+                Edge::ColdNative(name) if observe && site.is_some() && state.sites.is_empty() => {
+                    results.push(Invocation {
+                        target: Edge::Uninterruptible(name),
+                        captured: state.environment,
+                        path: state.witness,
+                        arguments: Arguments::new(),
+                    });
+                }
                 Edge::Alternatives(options) => {
                     state.sites.extend(site);
                     pending.extend(options.into_iter().map(|edge| state.with_target(edge)));

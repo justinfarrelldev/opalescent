@@ -72,6 +72,24 @@ impl Invocation {
 }
 
 impl TypeChecker {
+    /// Queue removal is cancellable, but an admitted write or flush can
+    /// wait indefinitely for the sink. This is independent of scheduler
+    /// blocking: constructing or awaiting the operation is normally safe.
+    pub(super) fn native_operation(&self, name: &str) -> Option<Edge> {
+        let export = self
+            .module_resolver
+            .builtin_export(&self.current_module_path, name)?;
+        match export {
+            "print_async"
+            | "println_async"
+            | "print_text_async"
+            | "flush_standard_output_async"
+            | "writer_write_async"
+            | "writer_flush_async" => Some(Edge::ColdNative(export.to_owned())),
+            _ => None,
+        }
+    }
+
     /// Construction and activation need not share a caller or even a module.
     pub(in crate::type_system::checker) fn activate_operation(&mut self, operand: &Expr) {
         if let (Some(owner), Some(edge)) = (self.effect_owner(), self.output_argument(operand)) {
@@ -153,6 +171,7 @@ impl Graph {
                 );
                 let path = path.join(" -> ");
                 errors.push(match boundary {
+                    Boundary::Uninterruptible => continue,
                     Boundary::Unverified => CapabilityError::UnverifiedSchedulerCall {
                         path,
                         help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
@@ -201,6 +220,7 @@ impl Graph {
                     };
                     let (reason, help) = match boundary {
                         Boundary::Unverified => ("deadline cannot verify cancellation", "recheck this dependency with its callers or use a trusted cancellation adapter".to_owned()),
+                        Boundary::Uninterruptible => ("deadline reaches uninterruptible native work", "an active output write or flush cannot be interrupted; move output outside the deadline and await it separately".to_owned()),
                         Boundary::Blocking => ("deadline reaches uninterruptible native work", helper_remedy(path.last().map_or("", String::as_str))),
                         Boundary::Unprotected => continue,
                     };

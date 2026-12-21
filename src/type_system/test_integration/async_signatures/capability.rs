@@ -36,6 +36,48 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn output_service_is_scheduler_safe_but_not_deadline_safe() {
+    for (expression, boundary) in [
+        ("print_text_async('test')", "print_text_async"),
+        (
+            "flush_standard_output_async()",
+            "flush_standard_output_async",
+        ),
+        ("println_async('test')", "println_async"),
+        ("print_async(3)", "print_async"),
+    ] {
+        for constrained in [false, true] {
+            let operation = if constrained {
+                "timeout(pending, 5)"
+            } else {
+                "pending"
+            };
+            let source = format!(
+                "import {boundary}, timeout from standard.async
+entry main = async f(): void =>
+    let pending = {expression}
+    guard await {operation} else err =>
+        return void
+    return void
+"
+            );
+            let result = TypeChecker::new().type_check_program(&parse_pipeline(&source));
+            if constrained {
+                let errors = result.expect_err("an active write may never finish");
+                let message = format!("{errors:?}");
+                assert!(
+                    message.contains("deadline reaches uninterruptible native work")
+                        && message.contains(boundary),
+                    "{message}"
+                );
+            } else {
+                result.expect("ordinary output joins in-flight work");
+            }
+        }
+    }
+}
+
+#[test]
 fn deadline_proof_follows_named_cold_factory_and_called_formals() {
     let safe = provider("return 42", true);
     admission(safe.clone()).expect("all code is checked");

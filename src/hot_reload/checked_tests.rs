@@ -40,6 +40,57 @@ fn checked_reload_admits_every_unit_spelling() {
     }
 }
 
+#[test]
+fn checked_reload_rejects_uninterruptible_output_with_unchanged_signature() {
+    let project = tempfile::tempdir().expect("project");
+    let src = project.path().join("src");
+    fs::create_dir_all(&src).expect("source directory");
+    fs::write(
+        src.join("main.op"),
+        "import timeout from standard.async
+import deliver from ./output
+##
+  Description: Constrain the imported operation, not its construction.
+##
+entry main = async f(): void =>
+    guard await timeout(deliver(), 100) else _error =>
+        return void
+    return void
+",
+    )
+    .expect("entry");
+    let provider = "import type StdoutWriteErrors from standard.errors
+##
+  Description: Deliver an update.
+##
+public deliver = async f(): void errors StdoutWriteErrors =>
+    return void
+";
+    let output = src.join("output.op");
+    fs::write(&output, provider).expect("initial provider");
+    // SAFETY: Only the trusted local no-op generation is executed.
+    let mut host = unsafe { AsyncProjectHost::load(project.path()) }.expect("initial image");
+    let original = host.mapping();
+    let replacement = format!(
+        "import print_text_async from standard.async\n{}",
+        provider.replace(
+            "return void",
+            "propagate await print_text_async('update')\n    return void"
+        )
+    );
+    fs::write(output, replacement).expect("same signature, different cancellation contract");
+    // SAFETY: Trusted source; rejection must precede loading the new image.
+    let error = unsafe { host.reload(project.path()) }.expect_err("uninterruptible provider");
+    let message = format!("{error:?}");
+    assert!(
+        message.contains("deadline reaches uninterruptible native work")
+            && message.contains("deliver -> print_text_async"),
+        "{message}"
+    );
+    assert_eq!(host.mapping(), original);
+    assert_eq!(host.run(), 0_i32);
+}
+
 fn exercise_generations() {
     let project = tempfile::tempdir().expect("project");
     let src = project.path().join("src");

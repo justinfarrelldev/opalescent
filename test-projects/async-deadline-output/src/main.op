@@ -1,0 +1,10 @@
+import timeout from standard.async
+import prepare from ./adapter
+
+##
+  Description: Reject a deadline that could wait on a stalled output service.
+##
+entry main = async f(): void =>
+    guard await timeout(prepare('hello'), 5) else err =>
+        return void
+    return void

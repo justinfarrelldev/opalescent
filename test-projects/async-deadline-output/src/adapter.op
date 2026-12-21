@@ -1,0 +1,14 @@
+import print_text_async as send from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let deliver = async f(text: string): void errors StdoutWriteErrors =>
+    propagate await send(text)
+    return void
+
+let invoke = f(write: async f(string): void errors StdoutWriteErrors, text: string): Promise<void errors StdoutWriteErrors> => write(text)
+
+##
+  Description: Forward a cold write through a callback.
+##
+public prepare = f(text: string): Promise<void errors StdoutWriteErrors> =>
+    return invoke(deliver, text)

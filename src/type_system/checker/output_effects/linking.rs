@@ -48,7 +48,11 @@ impl Linker {
             Edge::Alternatives(options) => {
                 Edge::alternatives(options.iter().map(|item| self.edge(resolver, module, item)))
             }
-            Edge::Acquisition(_) | Edge::Sink(_) | Edge::Unverified(_) => edge.clone(),
+            Edge::Acquisition(_)
+            | Edge::Sink(_)
+            | Edge::Unverified(_)
+            | Edge::ColdNative(_)
+            | Edge::Uninterruptible(_) => edge.clone(),
             Edge::Foreign(import) => {
                 let provider = &import.provider;
                 let unknown = || Edge::Unverified(format!("{provider}::{}", import.export));
