@@ -42,6 +42,33 @@ fn failed_provider_check_cannot_publish_scheduler_capability() {
     assert!(error.contains("invoke -> ./work::work"), "{error}");
 }
 
+fn retry_with_builtin_print(failed: &str) {
+    let mut checker = TypeChecker::new();
+    checker.set_current_module_path("./work".to_owned());
+    checker
+        .type_check_program(&parse_pipeline(failed))
+        .expect_err("unresolved call");
+    let retry = "public work = f(): int64 =>\n    print('wait')\n    return 42\n\nentry main = f(): void =>\n    return void\n";
+    checker
+        .type_check_program(&parse_pipeline(retry))
+        .expect("builtin print is in scope");
+    let view = checker.module_interface("./work").expect("replacement");
+    let diagnostic = admission(view).expect_err("builtin print must block scheduler admission");
+    assert!(diagnostic.contains("print_async"), "{diagnostic}");
+}
+
+#[test]
+fn retry_restores_the_builtin_beneath_a_failed_import_alias() {
+    retry_with_builtin_print(
+        "import string_length as print from standard\npublic work = f(): int64 => missing()\n",
+    );
+}
+
+#[test]
+fn retry_restores_the_builtin_beneath_a_failed_local_shadow() {
+    retry_with_builtin_print("let print = f(s: string): void => missing()\n");
+}
+
 #[test]
 fn retry_cannot_resolve_a_failed_function_inside_a_fresh_export() {
     let mut checker = TypeChecker::new();

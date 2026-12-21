@@ -569,6 +569,12 @@ impl ModuleResolver {
         standard_modules::register_standard_modules(self);
     }
 
+    /// Import aliases and outgoing edges belong to the importing revision.
+    pub(super) fn clear_revision_imports(&mut self, module: &str) {
+        self.import_name_bindings.remove(module);
+        self.dependency_graph.remove(module);
+    }
+
     /// Native checking installs prerequisite types separately. Keep those,
     /// but no earlier value (even from an aborted pass) belongs to this graph.
     pub(super) fn begin_body_check(&mut self, module: &str) {

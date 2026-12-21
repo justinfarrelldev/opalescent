@@ -214,6 +214,7 @@
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).
+- [x] Restore shadowed builtin bindings and retire failed import aliases on same-checker retry (936cea92).
 - [x] Prevent same-checker retries from certifying a failed export at a recycled source offset (e9fbe620).
 - [x] Compose location consent and weather adapters into one outcome and prove zero requests after denial, invalid input or stalled providers.
 - [x] Preserve checked guard success ownership, grouped consumption, batch arity and admission-ordered failure reporting (87c13589, c7bbd2a0).
@@ -253,6 +254,7 @@
 - [x] Resolve array scalar callbacks by local binding identity through alias collisions (ff155a91, b468cfe7).
 - [x] Reject incomplete body checks and detached stale effect summaries even when exported names, spans and types still match.
 - [x] Freeze export proof at check completion and resolve provisional native aliases only against the finished dependency (ebf127dc, de866ee5).
+- [ ] Bound direct Unicode range scans and edits on the scheduler; retire partial copies and temporary operands before stop delivery.
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 

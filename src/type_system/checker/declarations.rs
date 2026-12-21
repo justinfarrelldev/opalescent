@@ -901,8 +901,11 @@ impl TypeChecker {
         Ok(())
     }
 
-    /// Type check an entire program, collecting all discovered errors.
-    pub fn type_check_program(&mut self, program: &Program) -> Result<(), Vec<TypeError>> {
+    /// Check declarations within a revision, collecting all discovered errors.
+    pub(crate) fn type_check_program_part(
+        &mut self,
+        program: &Program,
+    ) -> Result<(), Vec<TypeError>> {
         self.clear_constraints();
         self.clear_warnings();
         self.clear_expression_metadata();

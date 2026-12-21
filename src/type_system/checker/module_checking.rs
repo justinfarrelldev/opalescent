@@ -16,6 +16,17 @@ use crate::type_system::type_mapping::ast_type_to_core_type;
 use crate::type_system::types::CoreType;
 use alloc::{format, string::String, vec::Vec};
 
+/// A retry starts in the same lexical environment as the first check, while
+/// dependency interfaces can be replaced independently between revisions.
+pub(super) struct LexicalBaseline {
+    /// Compiler-installed symbols, including any hidden by user declarations.
+    symbols: crate::type_system::symbol_table::SymbolTable,
+    /// Source-independent borrow modes and ownership identities.
+    ownership: super::OwnershipState,
+    /// Names of ordered results before import or declaration shadowing.
+    labels: alloc::collections::BTreeMap<String, Vec<String>>,
+}
+
 impl TypeChecker {
     /// Set the canonical path for the module currently being type checked.
     pub fn set_current_module_path(&mut self, module_path: String) {
@@ -35,22 +46,30 @@ impl TypeChecker {
         self.module_resolver.module_interface(module_path)
     }
 
-    /// Begin a new body revision before registering any declarations.
-    pub(super) fn begin_body_check(&mut self, program: &crate::ast::Program) {
-        use crate::ast::Decl;
-        // A failed let initializer can leave a signature that never made it
-        // into the public or private interface. Retire those slots too.
-        for (name, span) in self.context.revision_values.drain(..) {
-            self.symbol_table.retire_declaration(&name, span);
-            self.function_return_labels.remove(&name);
-        }
-        self.context
-            .revision_values
-            .extend(program.declarations.iter().filter_map(|decl| match *decl {
-                Decl::Function { ref name, span, .. } => Some((name.clone(), span)),
-                Decl::Let { ref binding, .. } => Some((binding.name.clone(), binding.span)),
-                _ => None,
+    /// Check a fresh program revision. Native projects may subsequently check
+    /// a value partition against this revision's prerequisite declarations.
+    pub fn type_check_program(
+        &mut self,
+        program: &crate::ast::Program,
+    ) -> Result<(), Vec<TypeError>> {
+        if let Some(initial) = self.context.baseline.as_deref() {
+            self.symbol_table.clone_from(&initial.symbols);
+            self.ownership.clone_from(&initial.ownership);
+            self.function_return_labels.clone_from(&initial.labels);
+            self.module_resolver
+                .clear_revision_imports(&self.current_module_path);
+        } else {
+            self.context.baseline = Some(Box::new(LexicalBaseline {
+                symbols: self.symbol_table.clone(),
+                ownership: self.ownership.clone(),
+                labels: self.function_return_labels.clone(),
             }));
+        }
+        self.type_check_program_part(program)
+    }
+
+    /// Reset executable declarations, retaining prerequisite types and imports.
+    pub(super) fn begin_body_check(&mut self, program: &crate::ast::Program) {
         self.module_resolver
             .begin_body_check(&self.current_module_path);
         self.context.output = super::output_effects::Graph::new(program);

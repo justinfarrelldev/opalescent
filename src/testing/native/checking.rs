@@ -174,7 +174,7 @@ impl ModuleCompilation {
         let (prerequisites, values) = ordinary_checking_phases(&program);
         check_ordinary_program(&mut checker, &prerequisites, &module.path)?;
         checker.native_sync_source_type_metadata();
-        check_ordinary_program(&mut checker, &values, &module.path)?;
+        check_ordinary_result(checker.type_check_program_part(&values), &module.path)?;
         self.interfaces.insert(
             module.path.clone(),
             checked_interface(&checker, &module.path)?,
@@ -404,7 +404,15 @@ fn check_ordinary_program(
     program: &Program,
     path: &Path,
 ) -> Result<(), NativeCheckError> {
-    if let Err(errors) = checker.type_check_program(program) {
+    check_ordinary_result(checker.type_check_program(program), path)
+}
+
+/// Library modules need no process entry in either checking partition.
+fn check_ordinary_result(
+    result: Result<(), Vec<TypeError>>,
+    path: &Path,
+) -> Result<(), NativeCheckError> {
+    if let Err(errors) = result {
         let errors: Vec<_> = errors
             .into_iter()
             .filter(|error| !matches!(*error, TypeError::MissingEntryPoint { .. }))
