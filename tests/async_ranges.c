@@ -61,7 +61,24 @@ static void check_search(const char *text, const char *needle) {
     }
 }
 
+static void check_array_search(void) {
+    void *array = opal_array_alloc(sizeof(char *), _Alignof(char *), 65, 65, NULL);
+    const char **items = opal_array_data(array, _Alignof(char *));
+    for (size_t i = 0; i < 64; ++i) items[i] = "";
+    items[64] = "match";
+    polls = stop = 0;
+    assert(opal_std_string_array_find_index_or_chunked(array, "match", -7, poll_range) == 64);
+    assert(polls == 3);
+    for (stop = 1; stop <= 3; ++stop) {
+        polls = 0;
+        assert(!opal_std_string_array_contains_chunked(array, "match", poll_range));
+        assert(polls == stop);
+    }
+    opal_rc_dec(array);
+}
+
 int main(void) {
+    check_array_search();
     const char *patterns[] = {"", "\x80", "A\x80", "a", "A", "ana", "bananana", "🙂🙂", "é🙂🙂é", "é", "aaa",
                               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
     for (size_t i = 0; i < sizeof patterns / sizeof *patterns; ++i) {

@@ -1137,24 +1137,32 @@ void opal_std_string_repeat_chunked(FsStringResult *out, const char *text,
     *out = opal_repeat_text(text, count, poll);
 }
 
-int8_t string_is_blank(const char* value) {
+_Bool opal_std_string_is_blank_chunked(const char* value, int32_t (*poll)(void)) {
     if (!value) { fprintf(stderr, "Runtime error: string_is_blank called with NULL string pointer\n"); exit(1); }
-    if (value[0] == '\0') {
-        return 1;
-    }
+    size_t remaining = 0;
     const unsigned char* cursor = (const unsigned char*)value;
     while (*cursor != '\0') {
         uint32_t codepoint = 0u;
         size_t scalar_len = 0u;
+        /* Reserve a whole scalar before decoding even malformed input. */
+        if (remaining < 4) {
+            if (poll && poll()) return 0;
+            remaining = OPAL_SCALAR_SCAN_BYTES;
+        }
         if (!opal_utf8_decode_scalar(cursor, &codepoint, &scalar_len)) {
             return 0;
         }
         if (!opal_is_unicode_white_space(codepoint)) {
             return 0;
         }
+        remaining -= scalar_len;
         cursor += scalar_len;
     }
     return 1;
+}
+
+int8_t string_is_blank(const char* value) {
+    return opal_std_string_is_blank_chunked(value, NULL);
 }
 
 FsStringResult string_trim_whitespace(const char* value) {

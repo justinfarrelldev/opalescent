@@ -15,6 +15,28 @@ static int opal_search_stopped(OpalSearchPoll poll, unsigned *budget) {
     return 0;
 }
 
+/* A single budget spans elements. Charge the terminator or first mismatch
+ * too, so neither repeated empty strings nor one huge prefix evade polls. */
+int64_t opal_std_string_array_find_index_or_chunked(const void *values, const char *value,
+                                                     int64_t fallback, OpalSearchPoll poll) {
+    size_t count = opal_array_len(values);
+    if (!count) return fallback;
+    const char *const *items = opal_array_data_const(values, _Alignof(char *));
+    unsigned budget = 0;
+    for (size_t i = 0; i < count; ++i) {
+        for (size_t j = 0; ; ++j) {
+            if (opal_search_stopped(poll, &budget)) return fallback;
+            if (items[i][j] != value[j]) break;
+            if (!value[j]) return (int64_t)i;
+        }
+    }
+    return fallback;
+}
+
+_Bool opal_std_string_array_contains_chunked(const void *values, const char *value, OpalSearchPoll poll) {
+    return opal_std_string_array_find_index_or_chunked(values, value, -1, poll) >= 0;
+}
+
 static int64_t opal_search_text(const char *text, const char *needle, OpalSearchMode mode,
                                 int64_t fallback, OpalSearchPoll poll, int *stopped) {
     if (!*needle) return fallback;

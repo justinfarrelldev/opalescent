@@ -1,3 +1,4 @@
+import string_array_find_index_or, string_array_contains, string_is_blank from standard
 import string_find_index_or, string_find_last_index_of_text, string_find_last_index_or, string_contains, string_count, string_starts_with, string_ends_with, string_is_ascii, string_is_ascii_digits, string_equals_ignoring_ascii_case from standard
 import timeout from standard.async
 
@@ -24,6 +25,14 @@ let search = async f(): int64 errors StringSearchErrors =>
     expect digits('') to be false
     expect equal('ÉA', 'Éa') to be true
     let words = ['1', '01234567890123456789012345678901234567890123456789012345678901234', '2猫']
+    let member = string_array_contains
+    let blank = string_is_blank
+    expect member(words, '2猫') to be true
+    expect member(words, '01234567890123456789012345678901234567890123456789012345678901235') to be false
+    expect string_array_find_index_or(words, '2猫', -1) to be 2
+    expect string_array_find_index_or(words, '', -7) to be -7
+    expect blank('                               　　') to be true
+    expect blank('　x') to be false
     let flags = words.map(string_is_ascii)
     let numeric = words.filter(string_is_ascii_digits)
     expect flags to be [true, true, false]

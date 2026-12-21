@@ -1,3 +1,4 @@
+import string_array_find_index_or, string_array_contains, string_is_blank from standard
 import string_find_index_or, string_find_last_index_of_text, string_find_last_index_or, string_contains, string_count, string_starts_with, string_ends_with, string_is_ascii, string_is_ascii_digits, string_equals_ignoring_ascii_case from standard
 
 ##
@@ -17,6 +18,10 @@ entry main = async f(): void errors StringSearchErrors =>
     let _numeric = string_is_ascii_digits(digits)
     let _equal = string_equals_ignoring_ascii_case(digits, digits)
     let words = ['1', digits]
+    let locate = string_array_find_index_or
+    let _index = locate(words, digits, -1)
+    let _member = string_array_contains(words, digits)
+    let _blank = string_is_blank('                               　　')
     let _mapped = words.map(string_is_ascii)
     let _filtered = words.filter(string_is_ascii_digits)
     return void

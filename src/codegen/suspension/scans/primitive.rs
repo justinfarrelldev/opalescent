@@ -5,7 +5,10 @@ use crate::standard_helpers::{Kind, lookup};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 
 /// Only helpers with reviewed chunked C implementations participate.
-pub(super) const NAMES: [&str; 16] = [
+pub(super) const NAMES: [&str; 19] = [
+    "string_array_find_index_or",
+    "string_array_contains",
+    "string_is_blank",
     "string_find_index_or",
     "string_find_last_index_or",
     "string_contains",
@@ -24,10 +27,13 @@ pub(super) const NAMES: [&str; 16] = [
     "bytes_equals",
 ];
 
-/// Two legacy primitives predate the helper table and use unprefixed symbols.
+/// Legacy primitives predate the helper table and use unprefixed symbols.
 pub(super) fn binding(symbol: &str) -> Option<&'static str> {
     NAMES.into_iter().find(|&known| {
-        if matches!(known, "bytes_count" | "string_find_index_or") {
+        if matches!(
+            known,
+            "bytes_count" | "string_find_index_or" | "string_is_blank"
+        ) {
             known == symbol
         } else {
             symbol.strip_prefix("opal_std_") == Some(known)
@@ -37,6 +43,9 @@ pub(super) fn binding(symbol: &str) -> Option<&'static str> {
 
 /// Constrain callback address comparison to the matching concrete ABI.
 pub(super) fn matches(name: &str, inputs: &[CoreType], results: &[CoreType]) -> bool {
+    if name == "string_is_blank" {
+        return inputs == [CoreType::String] && results == [Kind::Boolean.core()];
+    }
     if name == "string_find_index_or" {
         return inputs == [CoreType::String, CoreType::String, CoreType::Int64]
             && results == [CoreType::Int64];
@@ -72,7 +81,9 @@ pub(super) fn emit<'ctx>(
             Ok(basic.get_type().into())
         })
         .collect::<Result<Vec<_>, CodegenError>>()?;
-    let result = if lookup(name).is_some_and(|helper| helper.result == Kind::Boolean) {
+    let result = if name == "string_is_blank"
+        || lookup(name).is_some_and(|helper| helper.result == Kind::Boolean)
+    {
         ctx.context.bool_type()
     } else {
         ctx.context.i64_type()
