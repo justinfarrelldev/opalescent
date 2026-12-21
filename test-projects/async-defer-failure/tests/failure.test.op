@@ -1,4 +1,4 @@
-import yield_now, timeout, sleep_ms from standard.async
+import yield_now, timeout, sleep_ms, cancel_operation from standard.async
 import string_to_int64, error_cause, error_suppressed_length, error_suppressed_at from standard
 
 let close = async f(input: string): void errors ParseError =>
@@ -91,7 +91,56 @@ let nested = async f(mode: int64): void errors ParseError =>
     expect false to be true
     return void
 
+let terminal = async f(): string errors InvalidDurationError, ParseError =>
+    defer propagate await close('outer')
+    defer propagate await delayed()
+    return 'ready {42}'
+
+let stop_supervised = async f(): void errors InvalidDurationError, ParseError =>
+    let active = start propagate terminal()
+    propagate await sleep_ms(1)
+    await cancel_operation(active)
+    return void
+
 scenario checked cleanup:
+    it should propagate a supervised error committed during explicit cancellation:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await stop_supervised() else err =>
+                expect '{err}' to be 'invalid digit \'i\' in input'
+                expect error_suppressed_length(err) to be 8
+                let last = propagate error_suppressed_at(err, 7)
+                expect '{last}' to be 'invalid digit \'o\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should return independent terminal failures through the cancellation call:
+        async f(): void errors InvalidDurationError, IndexOutOfBoundsError =>
+            let active = start independent terminal()
+            propagate await sleep_ms(1)
+            guard await cancel_operation(active) else err =>
+                expect '{err}' to be 'invalid digit \'i\' in input'
+                expect error_suppressed_length(err) to be 8
+                let last = propagate error_suppressed_at(err, 7)
+                expect '{last}' to be 'invalid digit \'o\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should report terminal cleanup siblings independently on inherited cancellation:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await timeout(terminal(), 5) into _reply else err =>
+                expect '{err}' to be 'TimeoutError'
+                expect error_suppressed_length(err) to be 2
+                let first = propagate error_suppressed_at(err, 0)
+                let last = propagate error_suppressed_at(err, 1)
+                expect error_suppressed_length(first) to be 7
+                expect '{first}' to be 'invalid digit \'i\' in input'
+                expect '{last}' to be 'invalid digit \'o\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should keep supervision primary when it interrupts a failing cleanup:
         async f(): void errors IndexOutOfBoundsError =>
             guard await supervised_cleanup() else err =>

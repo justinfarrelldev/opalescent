@@ -51,6 +51,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         depth: usize,
         transfers: &[String],
         body: Option<PointerValue<'ctx>>,
+        pending_decision: bool,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
         let initial = body.unwrap_or_else(|| {
             cg.context
@@ -66,7 +67,7 @@ impl<'ctx> CodegenEnv<'ctx> {
             .scope_stack
             .pop()
             .ok_or_else(|| CodegenError::new("missing cleanup accumulator frame"))?;
-        frame.pending_cleanup = (depth != 0).then_some(slot);
+        frame.pending_cleanup = pending_decision.then_some(slot);
         self.scope_stack.insert(depth, frame);
         self.drain_frames(
             cg,
@@ -91,7 +92,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         transfers: &[String],
         body: Option<PointerValue<'ctx>>,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
-        self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, body))
+        self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, body, false))
     }
 
     /// Preserve the compile-time lexical prefix while emitting an exit branch.
@@ -119,12 +120,13 @@ impl<'ctx> CodegenEnv<'ctx> {
         transfers: &[String],
         staged: Option<(BasicValueEnum<'ctx>, &[CoreType])>,
     ) -> Result<(), CodegenError> {
-        let error = if depth == 0 {
-            self.checked_return(cg, transfers, None)?
-        } else {
-            self.drain_checked(cg, depth, transfers, None)?
-        };
         let function = current_function(cg)?;
+        let pending = suspension::can_unwind(function);
+        let error = if depth == 0 {
+            self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, None, pending))?
+        } else {
+            self.drain_checked(cg, depth, transfers, None, true)?
+        };
         let failed = cg.context.append_basic_block(function, "cleanup.failed");
         let success = cg.context.append_basic_block(function, "cleanup.success");
         let ok = cg.builder.build_is_null(error, "cleanup.ok")?;
@@ -134,7 +136,10 @@ impl<'ctx> CodegenEnv<'ctx> {
             suspension::completed::drop_success(cg, value, types, false)?;
         }
         if depth == 0 {
-            suspension::poll_drained(cg, self, Some(error), None)?;
+            if pending {
+                suspension::poll_drained(cg, self, Some(error), None)?;
+                suspension::completed::commit_cleanup(cg, error)?;
+            }
             functions_call::emit_function_default_return(cg, function, Some(error))?;
         } else {
             suspension::poll_scope_exit(cg, self, Some(error))?;

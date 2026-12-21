@@ -109,6 +109,8 @@ pub(in crate::codegen) fn poll_drained<'ctx>(
     }
     let poll = if is_helper(function) {
         "opal_async_helper_poll"
+    } else if failure.is_some() {
+        "opal_async_cleanup_stop"
     } else {
         "opal_async_loop_stop"
     };

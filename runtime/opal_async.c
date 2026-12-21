@@ -88,6 +88,7 @@ struct OpalAsyncTask {
     int joining;
     OpalAsyncState state;
     int stop_requested;
+    int explicit_cancel; /* The owner still observes declared failures. */
     int helper_unwinding;
     uint32_t shield_depth;
     int activated;
@@ -333,6 +334,22 @@ int32_t opal_async_loop_stop(void) {
     if (!opal_current_task->stop_requested && opal_current_task->deadline_owner)
         opal_deadline_poll(opal_current_task);
     return opal_current_task->stop_requested;
+}
+
+/* A direct cancel joins a started task without withdrawing its checked
+ * failure channel. Inherited cancellation still wins over that observation. */
+void opal_async_request_cancel(OpalAsyncTask *task) {
+    if (!opal_current_task || task->owner != opal_current_task) abort();
+    if (!task->stop_requested) task->explicit_cancel = 1;
+    opal_async_request_stop(task);
+}
+
+/* Only a real terminal cleanup failure may take this path. Keep the typed
+ * packet for supervision or cancel_operation while its owner is still live. */
+int32_t opal_async_cleanup_stop(void) {
+    if (!opal_async_loop_stop()) return 0;
+    OpalAsyncTask *task = opal_current_task;
+    return !task->explicit_cancel || !task->owner || task->owner->stop_requested;
 }
 
 /* A synchronous body can also be called outside a scheduler. A stopped

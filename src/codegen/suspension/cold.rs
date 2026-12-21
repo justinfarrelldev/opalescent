@@ -149,7 +149,7 @@ pub(super) fn observe<'ctx>(
     let continuation = cg.context.append_basic_block(function, "after.wait");
     let b = &cg.builder;
     if cancellation.is_some() {
-        let request = declare(&cg.module, "opal_async_request_stop", action);
+        let request = declare(&cg.module, "opal_async_request_cancel", action);
         b.build_call(request, &[task.into()], "")?;
     }
     super::supervision::record(cg, env, operand, true)?;
