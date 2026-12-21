@@ -22,6 +22,7 @@ extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 mod projection;
 mod snapshots;
+use snapshots::Environment;
 mod writeback;
 
 /// A normal result and a mutable argument may have the same ordinal.
@@ -79,6 +80,8 @@ fn blocking(name: &str) -> Option<Remedy> {
 /// unqualified name that could resolve to a different local shadow.
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
 enum Edge {
+    /// Path-local value captured during linked traversal only.
+    Frozen(usize),
     /// Body offset in the current module.
     Local(usize),
     /// Project a specific result position after resolving aliases and formals.
@@ -196,8 +199,6 @@ pub(in crate::type_system) struct Graph {
     lazy: lazy::Accessors,
     /// Cold execution constraints are distinct from scheduler calls.
     deadlines: deadline::Deadlines,
-    /// Linked, finite call identities for delayed actuals.
-    snapshots: snapshots::Snapshots,
     /// Shared across export views but not subsequent checks.
     pub(in crate::type_system) revision: Revision,
     /// Lexical operands frozen before later writebacks, not linked identities.
@@ -379,25 +380,20 @@ impl Graph {
     /// A nested closure extends its defining substitution, not its caller's
     /// positional parameter space. Remove stale entries on recursive calls.
     fn bind_formals(&self, node: usize, arguments: &Arguments, environment: &mut Arguments) {
-        let frozen = self.freeze_actuals(arguments, environment);
         for (index, &binding) in self.formals.get(&node).into_iter().flatten() {
             environment.remove(&binding);
-            if let Some(actual) = frozen.get(index) {
+            if let Some(actual) = arguments.get(index) {
                 environment.insert(binding, actual.clone());
             }
         }
     }
 
-    /// Bind a forwarded parameter against the current invocation only.
-    fn actuals(&self, site: usize, outer: &Arguments) -> Arguments {
-        self.arguments
-            .get(&site)
-            .into_iter()
-            .flatten()
-            .filter_map(|(&index, edge)| {
-                edge.resolve(self, outer).map(|resolved| (index, resolved))
-            })
-            .collect()
+    /// Use a stable source name even when the target was reached indirectly.
+    fn witness_name(&self, node: usize) -> String {
+        self.names
+            .get(&node)
+            .cloned()
+            .unwrap_or_else(|| "lambda".to_owned())
     }
 
     /// Specialize the traversal, not the function. A recursive helper can
@@ -435,9 +431,18 @@ impl Graph {
                     }
                 }
                 Edge::Header(..) | Edge::Forward(_) => {
-                    if let Some(next) = edge.resolve(self, &environment) {
+                    if let Some(next) = edge.resolve(self, &environment.slots) {
                         queue.push_back((next, arguments, environment, path, protected));
                     }
+                }
+                Edge::Frozen(id) => {
+                    queue.push_back((
+                        environment.restore(id),
+                        arguments,
+                        environment,
+                        path,
+                        protected,
+                    ));
                 }
                 Edge::Formal(_) | Edge::Foreign(..) => {}
                 Edge::Unverified(name) => {
@@ -455,28 +460,20 @@ impl Graph {
                     return Some((path, Boundary::Blocking));
                 }
                 Edge::ResultOf(factory, site, position) => {
-                    for call in self.project(*factory, Some((site, position)), environment, path) {
-                        queue.push_back((
-                            call.target,
-                            arguments.clone(),
-                            call.captured,
-                            call.path,
-                            protected,
-                        ));
+                    for mut call in
+                        self.project(*factory, Some((site, position)), environment, path)
+                    {
+                        call.arguments.clone_from(&arguments);
+                        queue.push_back(call.scheduled(protected));
                     }
                 }
                 Edge::Local(node) => {
                     reached.insert(node);
-                    self.bind_formals(node, &arguments, &mut environment);
+                    self.bind_formals(node, &arguments, &mut environment.slots);
                     if let Some((ref mut contexts, caller)) = deadline {
                         self.deadlines.record(contexts, node, &environment, caller);
                     }
-                    path.push(
-                        self.names
-                            .get(&node)
-                            .cloned()
-                            .unwrap_or_else(|| "lambda".to_owned()),
-                    );
+                    path.push(self.witness_name(node));
                     if let Some(sink) = self.sinks.get(&node) {
                         let helper::Sink::Blocking(name) = sink else {
                             return Some((path, Boundary::Unprotected));
@@ -490,11 +487,12 @@ impl Graph {
                         }
                     }
                     for (&site, (target, _)) in self.calls.get(&node).into_iter().flatten() {
-                        if let Some(next) = target.resolve(self, &environment) {
+                        if let Some(next) = target.resolve(self, &environment.slots) {
+                            let mut caller = environment.clone();
                             queue.push_back((
                                 next,
-                                self.actuals(site, &environment),
-                                environment.clone(),
+                                caller.actuals(self, site),
+                                caller,
                                 path.clone(),
                                 self.protected_calls.contains(&site),
                             ));

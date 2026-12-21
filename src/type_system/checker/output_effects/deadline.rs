@@ -1,6 +1,7 @@
 //! A deadline constrains execution, not argument evaluation. Resolve the
 //! operation's frozen origin through factories first, then traverse the
 //! actual async body with its arguments and captured bindings.
+use super::Environment;
 use super::{
     Arguments, BTreeMap, BTreeSet, Boundary, Edge, Graph, Span, TypeChecker, TypeError,
     helper_remedy,
@@ -23,7 +24,7 @@ pub(super) struct Deadlines {
 }
 
 /// Keep a local call site for each distinct parameter substitution.
-pub(super) type Contexts = BTreeMap<(usize, Arguments), Option<Span>>;
+pub(super) type Contexts = BTreeMap<(usize, Environment), Option<Span>>;
 
 impl Deadlines {
     /// Avoid cloning environments in unconstrained parts of the graph.
@@ -31,7 +32,7 @@ impl Deadlines {
         &self,
         contexts: &mut Contexts,
         node: usize,
-        env: &Arguments,
+        env: &Environment,
         caller: Span,
     ) {
         if self.checks.contains_key(&node) {
@@ -49,7 +50,7 @@ pub(super) struct Invocation {
     /// Arguments of the eventual invocation, not of the outer factory.
     pub(super) arguments: Arguments,
     /// Defining context of a closure.
-    pub(super) captured: Arguments,
+    pub(super) captured: Environment,
     /// Names of any factories followed before reaching this body.
     pub(super) path: Vec<String>,
 }
@@ -59,7 +60,7 @@ impl Invocation {
     pub(super) fn scheduled(
         self,
         protected: bool,
-    ) -> (Edge, Arguments, Arguments, Vec<String>, bool) {
+    ) -> (Edge, Arguments, Environment, Vec<String>, bool) {
         (
             self.target,
             self.arguments,
@@ -107,7 +108,7 @@ impl Graph {
     pub(super) fn activations(
         &self,
         node: usize,
-        environment: &Arguments,
+        environment: &Environment,
         path: &[String],
     ) -> Vec<Invocation> {
         self.deadlines
@@ -125,10 +126,11 @@ impl Graph {
         let mut contexts = Contexts::new();
         for root in &self.roots {
             for (&site, (target, span)) in self.calls.get(root).into_iter().flatten() {
+                let mut captured = Environment::default();
                 let start = Invocation {
                     target: target.clone(),
-                    arguments: self.actuals(site, &Arguments::new()),
-                    captured: Arguments::new(),
+                    arguments: captured.actuals(self, site),
+                    captured,
                     path: Vec::new(),
                 };
                 let Some((mut path, boundary)) = self.witness(
@@ -170,7 +172,11 @@ impl Graph {
     /// A direct deadline has no caller substitution. Higher-order helpers
     /// also need every reachable actual binding, including recursive calls.
     fn deadline_diagnostics(&self, mut contexts: Contexts) -> Vec<TypeError> {
-        contexts.extend(self.roots.iter().map(|&id| ((id, Arguments::new()), None)));
+        contexts.extend(
+            self.roots
+                .iter()
+                .map(|&id| ((id, Environment::default()), None)),
+        );
         let mut errors = Vec::new();
         let mut reported = BTreeSet::new();
         for ((owner, environment), caller) in contexts {

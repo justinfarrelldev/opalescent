@@ -205,11 +205,42 @@ entry main = async f(): void =>
         &caller.replace("passthrough(x)", "passthrough(y)"),
     )
     .expect("uninvoked x");
+    let closure = caller
+        .replace(
+            "    if again:",
+            "    let project = f(): f(): int64 => x\n    if again:",
+        )
+        .replace("passthrough(x)", "project()");
+    let captured =
+        with_work(blocked.clone(), &closure).expect_err("captured original x is invoked");
+    assert!(
+        captured.contains("UnsupportedDeadline") && captured.contains("work -> print"),
+        "{captured}"
+    );
     let failure = with_work(blocked, caller).expect_err("original x is invoked");
     assert!(
         failure.contains("UnsupportedDeadline") && failure.contains("work -> print"),
         "{failure}"
     );
+}
+
+#[test]
+fn independent_applications_of_one_projection_do_not_share_arguments() {
+    let caller = "let safe = f(): int64 => 42
+let identity = f<T>(cb: T): T => cb
+let first = f(x: f(): int64, y: f(): int64): f(): int64 => x
+let second = f(x: f(): int64, y: f(): int64): f(): int64 => y
+let compute = async f(cb: f(): int64): int64 => cb()
+let stage = f<T>(x: T, y: T, choose: f(T, T): T): T => choose(identity(x), y)
+entry main = async f(): void =>
+    guard await timeout(compute(stage(work, stage(safe, safe, first), second)), 5) into _value else err =>
+        return void
+    return void";
+    let blocked = provider("print('wait')\n    return 42", true);
+    with_work(blocked.clone(), caller).expect("only safe executes");
+    let failure = with_work(blocked, &caller.replace("first), second", "first), first"))
+        .expect_err("select outer x");
+    assert!(failure.contains("UnsupportedDeadline"), "{failure}");
 }
 
 #[test]

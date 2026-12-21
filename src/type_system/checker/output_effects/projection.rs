@@ -1,7 +1,7 @@
 //! Resolve a value obtained by invoking one or more callable factories.
 //! This is separate from executing the factories: constructing a closure
 //! does not imply executing its body. Each application has its own actuals.
-use super::{Arguments, BTreeSet, Edge, Graph, Invocation, Output};
+use super::{Arguments, BTreeSet, Edge, Environment, Graph, Invocation, Output};
 
 /// A factory expression, the applications still needed to produce the
 /// requested callable, and the bindings captured by those applications.
@@ -10,9 +10,9 @@ struct Projection {
     /// Current unresolved callable.
     target: Edge,
     /// Pending applications in reverse evaluation order.
-    sites: Vec<(usize, Output)>,
+    sites: Vec<(usize, Output, Arguments)>,
     /// Formal bindings retained by the projected closure.
-    environment: Arguments,
+    environment: Environment,
     /// Source names on the path to this result.
     witness: Vec<String>,
 }
@@ -35,7 +35,7 @@ impl Graph {
         &self,
         factory: Edge,
         initial_site: Option<(usize, Output)>,
-        environment: Arguments,
+        mut environment: Environment,
         witness: Vec<String>,
     ) -> Vec<Invocation> {
         // A supplied site projects a callable value. With no site, follow
@@ -43,7 +43,10 @@ impl Graph {
         let observe = initial_site.is_none();
         let mut pending = vec![Projection {
             target: factory,
-            sites: initial_site.into_iter().collect(),
+            sites: initial_site
+                .into_iter()
+                .map(|(site, position)| (site, position, environment.actuals(self, site)))
+                .collect(),
             environment,
             witness,
         }];
@@ -67,7 +70,7 @@ impl Graph {
                 continue;
             }
             let site = state.sites.pop();
-            let Some(target) = state.target.resolve(self, &state.environment) else {
+            let Some(target) = state.target.resolve(self, &state.environment.slots) else {
                 continue;
             };
             match target {
@@ -83,20 +86,28 @@ impl Graph {
                     state.sites.extend(site);
                     pending.extend(options.into_iter().map(|edge| state.with_target(edge)));
                 }
-                Edge::ResultOf(inner, origin, index) => {
-                    let origin = (origin, index);
+                Edge::Frozen(id) => {
                     state.sites.extend(site);
-                    if !state.sites.contains(&origin) {
-                        state.sites.push(origin);
+                    state.target = state.environment.restore(id);
+                    pending.push(state);
+                }
+                Edge::ResultOf(inner, origin, index) => {
+                    state.sites.extend(site);
+                    if !state
+                        .sites
+                        .iter()
+                        .any(|&(id, position, _)| id == origin && index == position)
+                    {
+                        let actuals = state.environment.actuals(self, origin);
+                        state.sites.push((origin, index, actuals));
                         state.target = *inner;
                         pending.push(state);
                     }
                 }
                 Edge::Local(node) => {
-                    let Some((call, position)) = site else {
+                    let Some((_, position, captures)) = site else {
                         continue;
                     };
-                    let captures = self.actuals(call, &state.environment);
                     if observe && state.sites.is_empty() && self.deadlines.bodies.contains(&node) {
                         results.push(Invocation {
                             target,
@@ -106,12 +117,12 @@ impl Graph {
                         });
                         continue;
                     }
-                    self.bind_formals(node, &captures, &mut state.environment);
+                    self.bind_formals(node, &captures, &mut state.environment.slots);
                     if let Some(name) = self.names.get(&node) {
                         state.witness.push(name.clone());
                     }
                     for result in self.returned.get(&(node, position)).into_iter().flatten() {
-                        if let Some(value) = result.resolve(self, &state.environment) {
+                        if let Some(value) = result.resolve(self, &state.environment.slots) {
                             pending.push(state.with_target(value));
                         }
                     }

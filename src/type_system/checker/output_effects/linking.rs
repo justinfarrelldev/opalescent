@@ -32,6 +32,8 @@ impl Linker {
     /// Resolve each import in the defining module, not the caller's scope.
     fn edge(&mut self, resolver: &ModuleResolver, module: &str, edge: &Edge) -> Edge {
         match edge {
+            // A traversal-local index has no meaning in an exported graph.
+            Edge::Frozen(_) => Edge::Unverified(format!("{module}::invalid capture")),
             Edge::Local(node) => Edge::Local(self.id(module, *node)),
             Edge::Formal(slot) => Edge::Formal(self.id(module, *slot)),
             Edge::Forward(slot) => Edge::Forward(self.id(module, *slot)),
@@ -281,7 +283,6 @@ impl Graph {
                 }
             }
         }
-        graph.reserve_snapshots(linker.next);
         let mut reached = BTreeSet::new();
         let mut errors = graph.root_diagnostics(&mut reached);
         errors.extend(graph.capture_diagnostics());
