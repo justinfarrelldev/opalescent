@@ -245,9 +245,13 @@ static int opal_next_generation(uint64_t current, uint64_t *next_out) {
   return 1;
 }
 
+/* Leaf state shared between affine authorities and immutable observers. */
+static void *opal_system_observation_state(size_t size) {
+  return opal_rc_alloc_tracked(size, NULL, OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS);
+}
+
 static OpalSystemReadinessSource *opal_readiness_source_new(int kind, void *owner) {
-  OpalSystemReadinessSource *source =
-      opal_rc_alloc_tracked(sizeof(OpalSystemReadinessSource), NULL, OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS);
+  OpalSystemReadinessSource *source = opal_system_observation_state(sizeof(*source));
   if (!source) {
     return NULL;
   }
@@ -757,14 +761,20 @@ FsHandleResult system_wait_set_wait_sync(void *wait_set_ptr, void *cancellation_
 }
 
 FsHandleResult cancellation_source_new(void) {
-  OpalCancellationSource *source =
-      (OpalCancellationSource *)calloc(1, sizeof(OpalCancellationSource));
+  OpalCancellationSource *source = opal_system_observation_state(sizeof(*source));
   if (!source) {
     return opal_handle_error(OPAL_ALLOCATION_FAILURE_ERROR);
   }
   source->generation = 1;
   source->requested = 0;
   return opal_handle_success(source);
+}
+
+/* Request authority is affine. Tokens retain only observation state and
+ * release it through the iterative Perceus child stack. */
+static void opal_token_drop_children(void *payload, void ***stack, size_t *top, size_t *capacity) {
+  OpalCancellationToken *token = payload;
+  opal_rc_drop_child(token->source, stack, top, capacity);
 }
 
 void *cancellation_token(void *source_ptr) {
@@ -774,11 +784,13 @@ void *cancellation_token(void *source_ptr) {
     opal_runtime_error(OPAL_SYSTEM_WAIT_SET_ERROR);
     return NULL;
   }
-  token = (OpalCancellationToken *)calloc(1, sizeof(OpalCancellationToken));
+  token = opal_rc_alloc_tracked(sizeof(OpalCancellationToken), opal_token_drop_children,
+                                OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS);
   if (!token) {
     opal_runtime_error(OPAL_ALLOCATION_FAILURE_ERROR);
     return NULL;
   }
+  opal_rc_inc(source);
   token->source = source;
   token->generation = source->generation;
   return token;
@@ -1114,8 +1126,7 @@ void monotonic_timer_drop(void *timer_ptr) {
 }
 
 void cancellation_source_drop(void *source_ptr) {
-  OpalCancellationSource *source = (OpalCancellationSource *)source_ptr;
-  free(source);
+  opal_rc_dec(source_ptr);
 }
 
 /* Generated lexical cleanup passes the acquired handle, not a ref slot. */

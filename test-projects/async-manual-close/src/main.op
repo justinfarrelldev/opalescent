@@ -1,4 +1,4 @@
-import cancellation_source_new, cancellation_request, monotonic_timer_new, monotonic_timer_generation from standard.system
+import cancellation_source_new, cancellation_token, cancellation_request, monotonic_timer_new, monotonic_timer_generation from standard.system
 import yield_now, cancellation_source_drop as release, monotonic_timer_drop from standard.async
 
 let terminal_session_close_sync = f(mutable ref source: CancellationSource): void errors AllocationFailureError =>
@@ -17,7 +17,9 @@ let check_timer = f(): void errors AllocationFailureError =>
 entry main = async f(): void errors AllocationFailureError =>
     let source = propagate cancellation_source_new()
     defer release(source)
+    let observation = cancellation_token(ref source)
     await yield_now()
+    let _copy = observation
     propagate check_timer()
     guard terminal_session_close_sync(mutable ref source) else err =>
         cancellation_request(mutable ref source)

@@ -1,7 +1,26 @@
 /* Exercise both destruction orders across wait-entry storage growth. */
 #include <assert.h>
 
+static void tokens_outlive_request_authority(void) {
+    for (int requested = 0; requested <= 1; ++requested) {
+        void *source = cancellation_source_new().value;
+        OpalCancellationToken *first = cancellation_token(source);
+        OpalCancellationToken *last = cancellation_token(source);
+        if (requested) cancellation_request(source);
+        cancellation_source_drop(source);
+        assert(first->source->requested == requested);
+        opal_rc_dec(first);
+        void *replacement = cancellation_source_new().value;
+        cancellation_request(replacement);
+        assert(last->source != replacement && last->source->requested == requested);
+        assert(last->generation == last->source->generation);
+        cancellation_source_drop(replacement);
+        opal_rc_dec(last);
+    }
+}
+
 int main(void) {
+    tokens_outlive_request_authority();
     OpalSystemWaitSet *set = system_wait_set_new().value;
     OpalMonotonicTimer *timer = monotonic_timer_new().value;
     assert(set && timer);

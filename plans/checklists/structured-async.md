@@ -234,6 +234,7 @@
 - [x] Protect registered owners against moves, recheck close identity after acquisition, pair guard prelude closes and match explicit cleanup to the obligation (fcce4f46, 426a26a6).
 - [x] Preserve invoked dependency capture constraints and repeated acyclic mapper wrapper positions (9bac7798).
 - [x] Reject duplicate scoped close authority through structural callable aliases in guard handlers (ade48a51).
+- [x] Preserve issued cancellation observations independently of scoped request authority and release the final token share on unwind.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

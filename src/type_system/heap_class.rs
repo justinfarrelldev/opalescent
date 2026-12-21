@@ -41,6 +41,7 @@ pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
         | "FilePermissions"
         | "StringBuilder"
         | "FrameClock"
+        | "CancellationToken"
         | "SystemReadinessSource"
         | "StdoutWriter"
         | "StdoutTerminal" => Some(HeapClass::ReferenceCounted),
