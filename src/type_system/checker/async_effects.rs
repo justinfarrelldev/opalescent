@@ -401,6 +401,12 @@ impl TypeChecker {
             return Err(invalid(span, "start requires an async function"));
         }
         let ty = self.type_check_expr(operand)?;
+        if super::using_cleanup::acquisition_operation(&ty) {
+            return Err(invalid(
+                span,
+                "cannot start a resource acquisition; use `using source = propagate await open(...)` directly",
+            ));
+        }
         let (_, errors) = async_types::outcome(&ty)
             .filter(|_| !async_types::is_started(&ty))
             .ok_or_else(|| {

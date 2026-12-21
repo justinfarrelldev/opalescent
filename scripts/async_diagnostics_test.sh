@@ -27,6 +27,7 @@ reject() {
     done
     echo "async-$case: expected diagnostic"
 }
+reject using-nested build 'resource acquisition cannot move through a promise parameter' 'using source = propagate await'
 reject using-parameter build 'resource acquisition cannot move through a promise parameter' 'using source = propagate await'
 reject using-unprotected build 'resource acquisition requires a scoped close' 'using source = propagate'
 reject error-loop build 'cannot break with a tagged payload from an error identity'

@@ -1,6 +1,26 @@
 //! A registered resource needs a lexical close owner, not a transferable job.
 use super::{accepted, check};
 
+fn nested_promises_cannot_launder_acquisition_authority() {
+    let source = include_str!("../../../../test-projects/async-using-nested/src/main.op");
+    for program in [
+        source.to_owned(),
+        source
+            .replace(
+                "pending: Promise<Promise<CancellationSource errors AllocationFailureError>>",
+                "pending: f(): Promise<Promise<CancellationSource errors AllocationFailureError>>",
+            )
+            .replace("await pending", "await pending()"),
+    ] {
+        let error = check(&program).expect_err("nested acquisition escaped its registration site");
+        assert!(
+            error.contains("resource acquisition") && error.contains("using"),
+            "{error}"
+        );
+    }
+    accepted(&source.replace("CancellationSource", "int64"));
+}
+
 #[test]
 fn manual_close_requires_an_immediate_exact_registration() {
     let source = include_str!("../../../../test-projects/async-manual-close/src/main.op");
@@ -220,6 +240,7 @@ fn helper_acquisition_is_checked_only_when_scheduled() {
 
 #[test]
 fn resource_acquisitions_cannot_arrive_as_operation_parameters() {
+    nested_promises_cannot_launder_acquisition_authority();
     for body in [
         "discard_promise(pending)",
         "propagate await pending",

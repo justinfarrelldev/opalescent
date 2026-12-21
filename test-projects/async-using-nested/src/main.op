@@ -1,0 +1,16 @@
+import cancel_operation from standard.async
+
+##
+  Description: Awaiting an envelope must not launder a resource acquisition.
+##
+public consume = async f(pending: Promise<Promise<CancellationSource errors AllocationFailureError>>): void errors AllocationFailureError =>
+    let acquisition = await pending
+    let running = start independent acquisition
+    propagate await cancel_operation(running)
+    return void
+
+##
+  Description: A provider must reject the unchecked signature before linking.
+##
+entry main = f(): void =>
+    return void

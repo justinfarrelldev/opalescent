@@ -141,12 +141,14 @@ pub(super) enum Acquisition {
 /// Resource-producing promises cannot be moved to a parameter, even in
 /// a separately checked provider where the construction site isn't visible.
 /// Passing a *factory* remains valid: it can be called directly in `using`.
-pub(super) fn acquisition_parameter(ty: &CoreType) -> bool {
-    crate::type_system::async_types::outcome(ty)
-        .is_some_and(|(success, _)| contains_resource(success))
+pub(super) fn acquisition_operation(ty: &CoreType) -> bool {
+    crate::type_system::async_types::outcome(ty).is_some_and(|(success, _)| {
+        contains_resource(success) || success.iter().any(acquisition_operation)
+    })
 }
 
-/// A close obligation on any success field constrains the whole operation.
+/// Follow only constructed operations. A factory is a callable, not an
+/// outstanding acquisition, even when its result needs a registered close.
 fn contains_resource(fields: &[CoreType]) -> bool {
     fields.iter().any(|ty| {
         direct_resource_type_name(ty)
@@ -282,6 +284,12 @@ impl TypeChecker {
             let awaited = outcome.is_some();
             let fields =
                 outcome.map_or_else(|| core::slice::from_ref(result), |(success, _)| success);
+            if fields.iter().any(acquisition_operation) {
+                return Err(super::async_effects::invalid(
+                    span,
+                    "resource acquisition cannot be nested inside another operation; pass the factory and use `using source = propagate await open(...)` directly",
+                ));
+            }
             if !contains_resource(fields) {
                 continue;
             }
