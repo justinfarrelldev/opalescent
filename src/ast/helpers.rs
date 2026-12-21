@@ -11,6 +11,50 @@ use crate::ast::{
 use crate::token::Span;
 use alloc::string::String;
 
+/// A declaration's sole expression is its result when a value is declared.
+/// Reuse the block and statement identities for the return and its payload;
+/// preserve the expression identity used for effects, types and RC analysis.
+pub fn declaration_body(
+    source: &super::Stmt,
+    returns_value: bool,
+) -> alloc::borrow::Cow<'_, super::Stmt> {
+    use super::Stmt;
+    use alloc::borrow::Cow;
+    let Stmt::Block {
+        ref statements, id, ..
+    } = *source
+    else {
+        return Cow::Borrowed(source);
+    };
+    if !returns_value {
+        return Cow::Borrowed(source);
+    }
+    let mut body = statements
+        .iter()
+        .filter(|s| !matches!(**s, Stmt::Comment { .. }));
+    let (
+        Some(&Stmt::Expression {
+            ref expr,
+            span,
+            id: payload,
+        }),
+        None,
+    ) = (body.next(), body.next())
+    else {
+        return Cow::Borrowed(source);
+    };
+    Cow::Owned(Stmt::Return {
+        values: vec![super::LabeledValue {
+            label: String::new(),
+            value: expr.clone(),
+            span,
+            id: payload,
+        }],
+        span,
+        id,
+    })
+}
+
 /// Only the outer call is delayed. Its `propagate` and `await` policies
 /// apply when cleanup runs; its operands are evaluated at registration.
 #[must_use]

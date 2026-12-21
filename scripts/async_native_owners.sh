@@ -85,6 +85,7 @@ run propagate-suppression 0 '2 passed'
 run poll-retry 1 'equality failed: actual (int64) 7; expected (int64) 8'
 run start 0 '9 passed'
 run native-import-alias 0 '1 passed'
+run expression-result 0 '1 passed'
 run cancel 0 '3 passed'
 run world 0 '2 passed'
 run native-abort 1 "actual='saved 42', expected string='deliberately wrong'"

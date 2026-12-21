@@ -1,0 +1,14 @@
+import prepare, read, decorate from ../src/provider
+
+scenario expression results:
+    it should return one owned value through each suspended invocation:
+        async f(): void =>
+            let initial = decorate('42')
+            expect initial to be '[42]'
+            let pending = prepare('{initial} prepared')
+            let running = start read('{initial} running')
+            let first = await pending
+            let second = await running
+            expect first to be '[[42] prepared]'
+            expect second to be '[[42] running]'
+            return void

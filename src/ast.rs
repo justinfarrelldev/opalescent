@@ -23,6 +23,7 @@ extern crate alloc;
 use crate::token::Span;
 use alloc::string::String;
 
+pub(crate) use self::helpers::declaration_body;
 pub use self::helpers::deferred_call;
 pub use self::operators::{BinaryOp, StartPolicy, UnaryOp};
 pub use self::types::{

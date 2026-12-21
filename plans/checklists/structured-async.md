@@ -258,7 +258,8 @@
 - [x] Bound direct Unicode range scans and edits on the scheduler; retire partial copies and temporary operands before stop delivery.
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [x] Cross-link checked MinGW generations, reject a blocking replacement, exercise two admitted DLLs and verify unloading under Wine.
-- [ ] Align implicit non-void declaration results with checker, native and application return lowering across scheduled imports.
+- [ ] Prevent Windows generation startup symbol collisions, verify singleton exports and exercise aggregate-returning helpers under Wine (5d770b30, 2f8c49f9).
+- [x] Align implicit non-void declaration results with checker, native and application return lowering across scheduled imports.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

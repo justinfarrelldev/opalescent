@@ -261,7 +261,9 @@ pub fn codegen_function_declaration<'context>(
         super::suspension::mark_helper(codegen_context, function);
         super::suspension::loop_checkpoint(codegen_context, env)?;
     }
-    let body_result = codegen_statement(codegen_context, env, body);
+    let normalized =
+        crate::ast::declaration_body(body, !matches!(*returns.as_slice(), [] | [CoreType::Unit]));
+    let body_result = codegen_statement(codegen_context, env, normalized.as_ref());
     env.current_function_return_types.pop();
     body_result?;
     if let Some(block) = codegen_context.builder.get_insert_block() {

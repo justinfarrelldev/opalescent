@@ -35,6 +35,12 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn expression_body_must_prove_its_declared_result() {
+    let invalid = provider("'not an integer'", false);
+    admission(invalid).expect_err("mismatched return cannot publish a scheduler proof");
+}
+
+#[test]
 fn failed_provider_check_cannot_publish_scheduler_capability() {
     admission(provider("return 42", true)).expect("checked provider");
     let failed = provider("return missing()", false);

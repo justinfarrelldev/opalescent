@@ -672,25 +672,31 @@ impl TypeChecker {
                 ref metadata,
                 span,
                 ..
-            } => self.in_callable(
-                metadata.is_async,
-                parameters,
-                super::operation_flow::Body::Statement(body),
-                |checker| {
-                    checker.type_check_function_declaration(&FunctionCheckParams {
-                        name,
-                        generic_constraints: generic_constraints.as_deref(),
-                        parameters: parameters.as_slice(),
-                        return_types: return_types.as_deref(),
-                        return_labels: Self::metadata_return_labels(metadata),
-                        error_types,
-                        modifiers: modifiers.as_slice(),
-                        is_entry,
-                        body,
-                        span,
-                    })
-                },
-            ),
+            } => {
+                let returns_value = return_types.as_deref().is_some_and(|types| {
+                    !types.is_empty() && !matches!(types, &[Type::Basic { name: ref result_name, .. }] if matches!(result_name.as_str(), "void" | "unit"))
+                });
+                let normalized = crate::ast::declaration_body(body, returns_value);
+                self.in_callable(
+                    metadata.is_async,
+                    parameters,
+                    super::operation_flow::Body::Statement(normalized.as_ref()),
+                    |checker| {
+                        checker.type_check_function_declaration(&FunctionCheckParams {
+                            name,
+                            generic_constraints: generic_constraints.as_deref(),
+                            parameters: parameters.as_slice(),
+                            return_types: return_types.as_deref(),
+                            return_labels: Self::metadata_return_labels(metadata),
+                            error_types,
+                            modifiers: modifiers.as_slice(),
+                            is_entry,
+                            body: normalized.as_ref(),
+                            span,
+                        })
+                    },
+                )
+            }
             Decl::Let {
                 ref binding,
                 ref initializer,
@@ -703,34 +709,6 @@ impl TypeChecker {
             | Decl::Namespace { .. }
             | Decl::Comment { .. } => Ok(()),
         }
-    }
-
-    /// A declaration's expression body is wrapped in a block. Preserve the
-    /// callable producer just as for an expression-bodied lambda.
-    fn check_declaration_body(
-        &mut self,
-        body: &Stmt,
-        returns: &[CoreType],
-    ) -> Result<(), TypeError> {
-        self.type_check_stmt_with_return(body, Some(returns))?;
-        let Stmt::Block { ref statements, .. } = *body else {
-            return Ok(());
-        };
-        let mut meaningful = statements
-            .iter()
-            .filter(|stmt| !matches!(**stmt, Stmt::Comment { .. }));
-        let (Some(&Stmt::Expression { ref expr, .. }), None) =
-            (meaningful.next(), meaningful.next())
-        else {
-            return Ok(());
-        };
-        if let Some(result) = returns.first().filter(|ty| **ty != CoreType::Unit) {
-            self.check_value_escape_in(expr, result, "escape through return")?;
-            if Self::carries_callable(result) {
-                self.record_output_return(expr, 0, false);
-            }
-        }
-        Ok(())
     }
 
     /// Type check a function body within a dedicated parameter scope, enforcing return compatibility.
@@ -824,7 +802,7 @@ impl TypeChecker {
                 checker.register_parameter_ownership(param, core_type)?;
             }
 
-            checker.check_declaration_body(params.body, &return_core_types)
+            checker.type_check_stmt_with_return(params.body, Some(&return_core_types))
         });
 
         let escaping_errors = self.end_escaping_error_collection();

@@ -1,0 +1,20 @@
+import yield_now from standard.async
+
+##
+  Description: Produce a managed string in a scheduled helper.
+##
+public decorate = f(text: string): string => '[{text}]'
+
+let delayed = async f(text: string): string =>
+    await yield_now()
+    return decorate(text)
+
+##
+  Description: Forward a managed result through a suspended declaration.
+##
+public read = async f(text: string): string => await delayed(text)
+
+##
+  Description: Transfer one cold activation directly to its observer.
+##
+public prepare = f(text: string): Promise<string> => read(text)

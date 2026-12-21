@@ -1,0 +1,15 @@
+import prepare from ./provider
+import print_async, yield_now from standard.async
+import type StdoutWriteErrors from standard.errors
+
+##
+  Description: Observe one transferred result from a scheduled expression body.
+##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let label = 'value'
+    let pending = prepare('{label}42')
+    await yield_now()
+    let answer = await pending
+    await yield_now()
+    propagate await print_async(answer)
+    return void
