@@ -22,8 +22,11 @@ OpalAsyncTask *opal_async_settled_next(OpalSettled *items) {
     OpalAsyncTask *job = *slot;
     if (!job || job->owner || job->state != OPAL_COMPLETE) abort();
     *slot = NULL;
-    /* All members share a stable key at the consuming owner. */
-    job->admission = items->admission;
+    /* Rebase only when crossing into a consuming owner's admission order.
+     * Before publication, a stopped batch or mapper still drains its own
+     * children. Zero means no enclosing key: preserve each local ordinal so
+     * completed packets and forwarded cancellation notes sort together. */
+    if (items->admission) job->admission = items->admission;
     return job;
 }
 

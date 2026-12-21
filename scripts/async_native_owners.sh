@@ -87,7 +87,7 @@ done
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'
 run timeout 0 '4 passed'
-run settled 0 '14 passed'
+run settled 0 '15 passed'
 run map-concurrent 0 '8 passed'
 run defer-await 0 '4 passed'
 run defer-failure 0 '8 passed'

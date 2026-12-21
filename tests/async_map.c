@@ -36,6 +36,20 @@ static void abort_during_construction(void) {
     assert(made == 1 && released == 1 && !disposed);
     opal_async_release(task);
 }
+/* A construction failure after a completed prefix drains the unpublished
+ * collection in its own scope, not under a zero parent admission. */
+static void inspect_prefix(void *packet) {
+    assert(opal_current_task->reporting == 1);
+    dispose(packet);
+}
+static void abort_after_completion(void) {
+    made = released = disposed = 0;
+    OpalAsyncTask *task = opal_async_map_concurrent(&inputs, 4, 1, &callback, aborted_make, drop, inspect_prefix, 1, 0);
+    opal_async_run_virtual(task);
+    assert(task->test_failure == 71 && !task->result && !task->cancelled);
+    assert(made == 1 && released == 1 && disposed == 1);
+    opal_async_release(task);
+}
 static OpalAsyncTask *mapping(int32_t limit, int checked) {
     made = released = disposed = 0;
     return opal_async_map_concurrent(&inputs, 4, limit, &callback, make, drop, dispose, 1, checked);
@@ -112,6 +126,7 @@ static void hundred(void) {
 }
 int main(void) {
     abort_during_construction();
+    abort_after_completion();
     hundred();
     opal_async_drop_cold(mapping(2, 0));
     assert(!made && released == 1);

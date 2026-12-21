@@ -217,7 +217,7 @@
 - [x] Follow activated promise parameters without executing passive results in deadline analysis.
 - [x] Preserve recursive callback substitutions before rebinding factory parameters.
 - [ ] Freeze recursive closure captures and separate independent projection contexts (b9887dd4).
-- [ ] Retain unread nested failure order for interrupted batches and mappers (5d1a0c31).
+- [x] Retain unread nested failure order for interrupted batches and mappers (5d1a0c31).
 - [x] Provide a bounded, owner-local coarse locality snapshot adapter with typed consent and availability outcomes.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).
 - [x] Restore shadowed builtin bindings and retire failed import aliases on same-checker retry (936cea92).
