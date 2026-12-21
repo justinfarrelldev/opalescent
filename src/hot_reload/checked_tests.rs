@@ -5,20 +5,44 @@ use std::fs;
 
 #[test]
 fn checked_reload_rechecks_callers_before_replacing_the_active_image() {
+    if std::env::var_os("OPAL_CHECK_RELOAD_CHILD").is_some() {
+        exercise_generations();
+        return;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
+    command.args(["--exact", "hot_reload::checked_tests::checked_reload_rechecks_callers_before_replacing_the_active_image", "--nocapture"]).env("OPAL_CHECK_RELOAD_CHILD", "1");
+    let output = crate::bounded_proc::run_command(
+        &mut command,
+        crate::compiler::CompileRunPolicy::bounded_for_test_harness().link,
+        "checked generation execution",
+    )
+    .expect("generation worker");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("[9]\n[9]\n[10]\n[10]\n"),
+        "old and new provider results: {stdout}"
+    );
+}
+
+fn exercise_generations() {
     let project = tempfile::tempdir().expect("project");
     let src = project.path().join("src");
     fs::create_dir_all(&src).expect("source directory");
     let main = "import lookup as read from ./lookup
-import timeout, yield_now from standard.async
+import timeout, yield_now, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
+let requests = ['requested']
 let fetch = async f(): int64 =>
     await yield_now()
-    return read('requested')
+    let text = guard requests.at(0) into found else 'missing'
+    return read(text)
 ##
   Description: Drive a scheduled dependency with a deadline.
 ##
-entry main = async f(): void =>
-    guard await timeout(fetch(), 5000) into _reply else _error =>
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await timeout(fetch(), 5000) into reply else _error =>
         return void
+    propagate await print_async('[{reply}]')
     return void
 ";
     let provider = "##\n  Description: Read the current value.\n##\npublic lookup = f(text: string): int64 =>\n    return text.length\n";
@@ -69,6 +93,15 @@ entry main = async f(): void =>
         host.run(),
         0_i32,
         "entry ABI rejection preserved the current generation"
+    );
+    fs::write(&entry, "##\n  Description: Managed results cannot cross this entry ABI.\n##\nentry main = async f(): string[] =>\n    return ['owned']\n").expect("managed entry");
+    // SAFETY: Trusted fixture; an unsupported result must fail before invocation.
+    let managed = unsafe { host.reload(project.path()) }.expect_err("managed entry");
+    assert!(managed.to_string().contains("void"), "{managed:?}");
+    assert_eq!(
+        host.mapping(),
+        replacement,
+        "managed result rejected before swap"
     );
     drop(host);
     assert!(!replacement.exists(), "final generation retired");

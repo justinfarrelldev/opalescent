@@ -9,7 +9,15 @@ use super::{
 
 /// Check the same syntax tree used for emission, not a second read of main.op.
 pub(super) fn validate_entry(program: &Program, module: &Module<'_>) -> Result<(), CompileError> {
-    let scheduled = program.declarations.iter().any(|decl| matches!(*decl, Decl::Function { is_entry: true, ref metadata, .. } if metadata.is_async));
+    // The host receives process status only. Do not let a successful
+    // application result (possibly owning a provider pin) go unobserved.
+    let scheduled = program.declarations.iter().any(|decl| {
+        matches!(*decl,
+            Decl::Function { is_entry: true, ref metadata, ref return_types, .. }
+                if metadata.is_async && matches!(return_types.as_deref(),
+                    Some(&[crate::ast::Type::Basic { ref name, .. }]) if name == "void")
+        )
+    });
     let ctx = module.get_context();
     let argv = ctx
         .i8_type()
@@ -23,7 +31,7 @@ pub(super) fn validate_entry(program: &Program, module: &Module<'_>) -> Result<(
         .filter(|entry| scheduled && entry.get_type() == abi && entry.count_basic_blocks() != 0)
     else {
         return Err(CompileError::Codegen(CodegenError::new(
-            "checked reload requires an async entry with the generated main ABI",
+            "checked reload requires an async entry returning void with the generated main ABI",
         )));
     };
     // Only a validated wrapper receives this reserved name. Never fall back

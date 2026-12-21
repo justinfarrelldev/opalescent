@@ -327,19 +327,22 @@ pub fn codegen_top_level_value_declaration<'context>(
     cache_global.set_linkage(Linkage::Internal);
     cache_global.set_initializer(&value_type.const_zero());
 
+    let stamp = if codegen_context.repeatable_entry {
+        codegen_context.context.i64_type()
+    } else {
+        codegen_context.context.bool_type()
+    };
     let init_name = format!("{accessor_name}.initialized");
     let init_global = codegen_context
         .module
         .get_global(init_name.as_str())
         .unwrap_or_else(|| {
-            codegen_context.module.add_global(
-                codegen_context.context.bool_type(),
-                None,
-                init_name.as_str(),
-            )
+            codegen_context
+                .module
+                .add_global(stamp, None, init_name.as_str())
         });
     init_global.set_linkage(Linkage::Internal);
-    init_global.set_initializer(&codegen_context.context.bool_type().const_zero());
+    init_global.set_initializer(&stamp.const_zero());
 
     let entry_block = codegen_context
         .context
@@ -355,10 +358,25 @@ pub fn codegen_top_level_value_declaration<'context>(
         .builder
         .build_load(init_global.as_pointer_value(), "value.init.flag")?
         .into_int_value();
+    // Ordinary executables keep their single bit. A reusable image owns
+    // one root share per initialized cache *per run*, never per mapping.
+    let current = if codegen_context.repeatable_entry {
+        let module = &codegen_context.module;
+        let symbol = "opal_std_root_generation";
+        let generation = module
+            .get_global(symbol)
+            .unwrap_or_else(|| module.add_global(stamp, None, symbol));
+        codegen_context
+            .builder
+            .build_load(generation.as_pointer_value(), "root.generation")?
+            .into_int_value()
+    } else {
+        stamp.const_int(1, false)
+    };
     let is_initialized = codegen_context.builder.build_int_compare(
-        inkwell::IntPredicate::NE,
+        inkwell::IntPredicate::EQ,
         init_flag,
-        codegen_context.context.bool_type().const_zero(),
+        current,
         "value.init.ready",
     )?;
     codegen_context
@@ -384,10 +402,9 @@ pub fn codegen_top_level_value_declaration<'context>(
     codegen_context
         .builder
         .build_store(cache_global.as_pointer_value(), initialized_value)?;
-    codegen_context.builder.build_store(
-        init_global.as_pointer_value(),
-        codegen_context.context.bool_type().const_int(1, false),
-    )?;
+    codegen_context
+        .builder
+        .build_store(init_global.as_pointer_value(), current)?;
     codegen_context
         .builder
         .build_return(Some(&initialized_value))?;

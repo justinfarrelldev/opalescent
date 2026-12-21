@@ -656,6 +656,18 @@ pub struct ImportedSymbolSignatures {
     pub weak_free: bool,
     /// Named helpers invoked under a local scheduler.
     pub scheduler_helpers: BTreeSet<String>,
+    /// Compile each dependency for repeated entry and root teardown.
+    pub repeatable_entry: bool,
+}
+
+impl ImportedSymbolSignatures {
+    /// Bind whole-program facts before emitting any accessors or functions.
+    fn configure(&mut self, cg: &mut CodegenContext<'_>) {
+        cg.weak_free = self.weak_free;
+        cg.scheduler_helpers = std::mem::take(&mut self.scheduler_helpers);
+        cg.repeatable_entry = self.repeatable_entry;
+        cg.cold_requests = std::mem::take(&mut self.cold_requests);
+    }
 }
 
 /// A standalone source has no discovery graph. Do not infer the effects of
@@ -735,7 +747,7 @@ pub fn compile_checked_program_to_module<'context>(
     source_path: &Path,
     source: &str,
     program: &Program,
-    imported_signatures: ImportedSymbolSignatures,
+    mut imported_signatures: ImportedSymbolSignatures,
     module_symbol_signatures: &BTreeMap<String, CoreType>,
     adt_field_indices: &BTreeMap<String, BTreeMap<String, u32>>,
     adt_field_layouts: &BTreeMap<String, Vec<(String, CoreType)>>,
@@ -745,8 +757,7 @@ pub fn compile_checked_program_to_module<'context>(
 ) -> Result<Module<'context>, crate::codegen::error::CodegenError> {
     let mut codegen_context = CodegenContext::for_triple(context, "opalescent_module", target)
         .map_err(|error| crate::codegen::error::CodegenError::new(format!("{error:?}")))?;
-    codegen_context.weak_free = imported_signatures.weak_free;
-    codegen_context.scheduler_helpers = imported_signatures.scheduler_helpers;
+    imported_signatures.configure(&mut codegen_context);
     let mut env = CodegenEnv::new(true);
     env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;
@@ -761,7 +772,6 @@ pub fn compile_checked_program_to_module<'context>(
     let mut managed = imported_signatures.managed_nominals;
     include_managed_aliases(&mut managed, &env);
     codegen_context.set_managed_nominals(managed);
-    codegen_context.cold_requests = imported_signatures.cold_requests;
     crate::codegen::cold_templates::bind_imports(&mut codegen_context, &env, program);
 
     for declaration in &program.declarations {

@@ -969,6 +969,10 @@ fn compile_project_with_linker(
             .unwrap_or_default();
         imported_signatures.weak_free = weak_free;
         imported_signatures.scheduler_helpers = scheduled.take(module_path);
+        #[cfg(target_os = "linux")]
+        {
+            imported_signatures.repeatable_entry = matches!(image, object::Image::CheckedReload);
+        }
         imported_signatures.cold_requests = requests.clone();
         let module_symbol_signatures = discovered_interfaces
             .get(module_path)

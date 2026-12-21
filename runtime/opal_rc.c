@@ -644,6 +644,10 @@ typedef struct OpalModuleRoot {
 } OpalModuleRoot;
 static OpalModuleRoot *module_roots;
 
+/* The checked project loader serializes invocations. Retain no addresses
+ * of module globals here: accessors compare their own local stamp instead. */
+uint64_t opal_std_root_generation = 1;
+
 void opal_rc_register_module_root(void *obj) {
     if (!obj) return;
     OpalModuleRoot *root = malloc(sizeof(*root));
@@ -657,6 +661,7 @@ void opal_rc_register_module_root(void *obj) {
 }
 
 void opal_rc_release_module_roots(void) {
+    if (++opal_std_root_generation == 0) abort();
     while (module_roots) {
         OpalModuleRoot *root = module_roots;
         module_roots = root->previous;
