@@ -13,6 +13,8 @@ extern const char* opal_runtime_string_index_source_text;
 
 /* Managed results must be released with opal_string_release, not free. */
 char* opal_string_alloc(uint64_t size);
+/* Private construction only. Initialize through the terminator before publication. */
+char *opal_std_string_alloc_private(uint64_t size);
 /* Consume a previous string reference, reusing exact-sized unique storage. */
 char* opal_string_alloc_reusing(char* old_value, uint64_t size);
 int opal_string_is_reuse_eligible(const char* value);

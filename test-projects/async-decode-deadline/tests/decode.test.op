@@ -1,0 +1,24 @@
+import bytes_from_hex, bytes_decode_utf8 as decode from standard
+import timeout from standard.async
+
+let read_text = async f(): string errors HexDecodeError, InvalidUtf8Error, EmbeddedNulError, AllocationFailureError =>
+    let callback = decode
+    return propagate callback(propagate bytes_from_hex('30313233343536373839303132333435363738393031323334353637383930f09f998231'))
+
+scenario bounded decoding:
+    it should validate across boundaries and retire partial UTF-8 output:
+        async f(): void errors HexDecodeError =>
+            let injected = false
+            guard await timeout(read_text(), 5) into text else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect text to be '0123456789012345678901234567890🙂1'
+            let data = propagate bytes_from_hex('00313233343536373839303132333435363738393031323334353637383930f09f998231ff')
+            let bad = loop =>
+                guard decode(data) into invalid else err =>
+                    break value: '{err}'
+                break value: invalid
+            expect bad to be 'InvalidUtf8Error'
+            return void

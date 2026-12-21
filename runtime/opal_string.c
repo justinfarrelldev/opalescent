@@ -137,6 +137,10 @@ char* opal_string_alloc(uint64_t size) {
     return opal_string_allocate(size, 1);
 }
 
+char *opal_std_string_alloc_private(uint64_t size) {
+    return opal_string_allocate(size, 0);
+}
+
 char* opal_string_realloc(char* value, uint64_t size) {
     if (size > SIZE_MAX) return NULL;
     if (!value) return opal_string_alloc(size);

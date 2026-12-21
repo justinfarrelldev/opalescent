@@ -38,6 +38,7 @@
 #endif
 
 extern char* opal_string_alloc(uint64_t size);
+extern char* opal_std_string_alloc_private(uint64_t size);
 extern void opal_string_release(char* value);
 
 #if !defined(OPAL_RC_DEBUG_NOTES_IMPLEMENTED) && (defined(__GNUC__) || defined(__clang__))
@@ -1774,18 +1775,47 @@ static int opal_validate_utf8(const unsigned char* bytes, size_t length, size_t*
 
 /* Use the same strict validator as file reads, but reject embedded NUL
  * rather than silently shortening a length-delimited response or frame. */
-FsStringResult opal_std_bytes_decode_utf8(const OpalBytes *bytes) {
+void opal_std_bytes_decode_utf8_chunked(FsStringResult *out, const OpalBytes *bytes,
+                                        int32_t (*poll)(void)) {
+    enum { CHUNK = 32 };
     size_t length = bytes->length;
-    if (!opal_validate_utf8(bytes->data, length, NULL))
-        return (FsStringResult){NULL, "InvalidUtf8Error"};
-    if (length && memchr(bytes->data, 0, length))
-        return (FsStringResult){NULL, "EmbeddedNulError"};
-    if (length == SIZE_MAX) return (FsStringResult){NULL, "AllocationFailureError"};
-    char *text = opal_string_alloc(length + 1);
-    if (!text) return (FsStringResult){NULL, "AllocationFailureError"};
-    if (length) memcpy(text, bytes->data, length);
+    *out = (FsStringResult){NULL, NULL};
+    int embedded = 0;
+    for (size_t i = 0; i < length;) {
+        if (poll && poll()) return;
+        size_t n = length - i;
+        if (poll && n > CHUNK) {
+            n = CHUNK;
+            /* Keep a split scalar for the next chunk. More than three
+             * continuation bytes cannot belong to a valid UTF-8 scalar. */
+            while (n > CHUNK - 3 && opal_is_continuation_byte(bytes->data[i + n])) --n;
+        }
+        if (!opal_validate_utf8(bytes->data + i, n, NULL)) {
+            out->error = "InvalidUtf8Error";
+            return;
+        }
+        if (memchr(bytes->data + i, 0, n)) embedded = 1;
+        i += n;
+    }
+    if (embedded) { out->error = "EmbeddedNulError"; return; }
+    if (length == SIZE_MAX) { out->error = "AllocationFailureError"; return; }
+    char *text = opal_std_string_alloc_private(length + 1);
+    if (!text) { out->error = "AllocationFailureError"; return; }
+    for (size_t i = 0; i < length;) {
+        if (poll && poll()) { opal_string_release(text); return; }
+        size_t n = length - i;
+        if (poll && n > CHUNK) n = CHUNK;
+        memcpy(text + i, bytes->data + i, n);
+        i += n;
+    }
     text[length] = '\0';
-    return (FsStringResult){text, NULL};
+    out->value = text;
+}
+
+FsStringResult opal_std_bytes_decode_utf8(const OpalBytes *bytes) {
+    FsStringResult result;
+    opal_std_bytes_decode_utf8_chunked(&result, bytes, NULL);
+    return result;
 }
 
 FsStringResult read_text_sync(const char* path) {

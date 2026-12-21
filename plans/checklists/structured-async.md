@@ -277,6 +277,9 @@
 - [x] Exclude shadowing local lambdas from module helper instrumentation (c130f831).
 - [x] Bound both URI component encoding passes and release partial private buffers on cancellation.
 - [x] Bound first-class fallible string scans and preserve the native and application packet ABIs.
+- [x] Bound UTF-8 byte decoding and retire private output on cancellation.
+- [ ] Deliver stops after infallible void closes and retain terminal cleanup siblings until arbitration (9ab62827).
+- [ ] Preserve supervised cleanup failures across explicit cancellation (e41580f1).
 - [x] Preserve contextual signed and grouped integer literals within their packet bounds (e958b563).
 - [x] Enforce concrete integer return layouts through wrapper expressions, including unary plus around await (3a43718c).
 - [x] Share Win64 aggregate call dispatch with frame clock constructors and terminal constraints (2a22020a).
