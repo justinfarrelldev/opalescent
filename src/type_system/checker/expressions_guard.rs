@@ -441,24 +441,23 @@ impl TypeChecker {
         clause_span: Span,
         allow_terminal_only_propagate: bool,
     ) -> Result<(), TypeError> {
-        let meaningful_len = statements
-            .iter()
-            .rposition(|statement| !matches!(statement, Stmt::Comment { .. }))
-            .map_or(0, |index| index + 1);
-        let meaningful_statements = &statements[..meaningful_len];
-
-        let Some((terminal, prelude)) = meaningful_statements.split_last() else {
+        let mut items = statements.iter();
+        let Some(terminal) = items.rfind(|stmt| !matches!(stmt, Stmt::Comment { .. })) else {
             return Err(TypeError::GuardErrorClauseMissingTerminal {
                 clause_span: TypeError::span_from_span(clause_span),
             });
         };
 
-        for statement in prelude {
-            self.type_check_guard_error_clause_prelude_statement(statement, expected_return)?;
+        let terminal_only = items.len() == 0;
+        while let Some(statement) = items.next() {
+            if matches!(statement, Stmt::Let { .. }) {
+                self.check_sequence_item(statement, &mut items, expected_return)?;
+            } else {
+                self.type_check_guard_error_clause_prelude_statement(statement, expected_return)?;
+            }
         }
-
         if !allow_terminal_only_propagate
-            && prelude.is_empty()
+            && terminal_only
             && matches!(terminal, Stmt::PropagateGuardError { .. })
         {
             return Err(TypeError::GuardShorthandRequired {

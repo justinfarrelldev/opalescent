@@ -1,6 +1,7 @@
 //! Affine owner and second-class borrow validation for the checker.
 mod capture_scopes;
 mod diagnostics;
+mod moves;
 mod provenance;
 
 extern crate alloc;
@@ -26,6 +27,8 @@ struct OwnerBinding {
     source_location: Span,
     /// Source span of the consuming move, once the owner has been moved.
     moved_at: Option<Span>,
+    /// A lexical cleanup still needs this exact owner at scope exit.
+    scoped_close: bool,
 }
 
 /// Stored state for a second-class borrow binding.
@@ -253,6 +256,7 @@ impl TypeChecker {
                 type_name: core_type.to_string(),
                 source_location: span,
                 moved_at: None,
+                scoped_close: false,
             },
         );
     }
@@ -593,35 +597,6 @@ impl TypeChecker {
                 }
             }
         }
-        Ok(())
-    }
-
-    /// Consume an affine owner when it is passed to an owned parameter.
-    fn move_affine_argument(
-        &mut self,
-        argument: &Expr,
-        parameter_type: &CoreType,
-    ) -> Result<(), TypeError> {
-        let Expr::Identifier { ref name, span, .. } = *argument else {
-            return Err(Self::affine_escape_error(
-                "<expression>",
-                &parameter_type.to_string(),
-                "move through a non-binding expression",
-                argument.span(),
-            ));
-        };
-        if self.is_ref_param(name) {
-            return Err(Self::borrow_escape_error(
-                name,
-                "be moved into an owned parameter",
-                span,
-            ));
-        }
-        self.ensure_owner_not_moved(name, span)?;
-        let Some(owner) = self.ownership.owners.get_mut(name) else {
-            return Ok(());
-        };
-        owner.moved_at = Some(span);
         Ok(())
     }
 

@@ -2,7 +2,7 @@
 
 extern crate alloc;
 
-use crate::ast::{BorrowKind, Expr, LetBinding, Stmt};
+use crate::ast::{Expr, LetBinding, Stmt};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
 use crate::codegen::expressions::CodegenEnv;
@@ -174,32 +174,7 @@ fn using_cleanup_close_binding<'context>(
     else {
         return None;
     };
-    let Expr::Identifier { ref name, .. } = **callee else {
-        return None;
-    };
-    let runtime_name = env
-        .imported_functions
-        .get(name.as_str())
-        .map_or_else(|| name.as_str(), String::as_str);
-    if runtime_name != "terminal_session_close_sync" {
-        return None;
-    }
-    let Some(Expr::BorrowArgument {
-        target,
-        borrow_kind: BorrowKind::MutableRef,
-        ..
-    }) = args.first()
-    else {
-        return None;
-    };
-    let Expr::Identifier {
-        name: ref binding_name,
-        ..
-    } = **target
-    else {
-        return None;
-    };
-    Some(binding_name.clone())
+    crate::codegen::functions_call::using_cleanup_close_binding(env, callee, args)
 }
 
 fn ensure_strcmp_function<'context>(

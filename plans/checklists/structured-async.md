@@ -230,6 +230,9 @@
 - [x] Check immediate manual defer pairs against the acquired binding and registered system close, with no intervening checkpoint.
 - [x] Invalidate owned registrations on wait-set teardown, mask worker job-control signals at creation, and distinguish sanitizer failures from cancellation (cded892c).
 - [x] Keep nested closure argument positions distinct and avoid invoking unused local mapper closures in capture analysis (6dd63300).
+- [x] Retain independent readiness identities through provider and registration teardown; skip same-source retarget ownership changes (c1652860).
+- [x] Protect registered owners against moves, recheck close identity after acquisition, pair guard prelude closes and match explicit cleanup to the obligation (fcce4f46, 426a26a6).
+- [ ] Preserve invoked dependency capture constraints and repeated acyclic mapper wrapper positions (9bac7798).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

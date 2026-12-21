@@ -223,6 +223,15 @@ impl TypeChecker {
         let checked = self.type_check_let_statement(binding, Some(expr));
         self.context.operations.acquisition = previous;
         checked?;
+        // A guard nested in an argument can publish a binding before the defer.
+        if self.consumer(callee)
+            != Some((
+                alias.clone(),
+                crate::type_system::async_types::Consumer::Close(close),
+            ))
+        {
+            return Err(invalid());
+        }
         let owner = self
             .symbol_table_mut()
             .lookup_mut(&binding.name)
@@ -239,6 +248,7 @@ impl TypeChecker {
             .lookup_mut(&alias)
             .ok_or_else(invalid)?;
         marker.read_count = marker.read_count.saturating_add(1);
+        self.protect_close_owner(&binding.name);
         *remaining = lookahead;
         Ok(())
     }
@@ -530,6 +540,7 @@ impl TypeChecker {
         };
         self.clear_binding_ownership(binding.name.as_str());
         self.register_owner_binding_if_affine(binding.name.clone(), &core_type, binding.span);
+        self.protect_close_owner(&binding.name);
         self.symbol_table.register(SymbolInfo {
             name: binding.name.clone(),
             symbol_type,

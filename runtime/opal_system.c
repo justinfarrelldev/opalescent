@@ -1,4 +1,5 @@
 #include "opal_portability.h"
+#include "opal_rc.h"
 
 #if !OPAL_WINDOWS
 #include <signal.h>
@@ -95,7 +96,6 @@ struct OpalMonotonicDeadline {
 };
 
 struct OpalSystemReadinessSource {
-  size_t references;
   int kind;
   void *owner;
   uint64_t generation;
@@ -247,11 +247,10 @@ static int opal_next_generation(uint64_t current, uint64_t *next_out) {
 
 static OpalSystemReadinessSource *opal_readiness_source_new(int kind, void *owner) {
   OpalSystemReadinessSource *source =
-      (OpalSystemReadinessSource *)malloc(sizeof(OpalSystemReadinessSource));
+      opal_rc_alloc_tracked(sizeof(OpalSystemReadinessSource), NULL, OPAL_RC_DEBUG_COUNTER_OTHER_OBJECTS);
   if (!source) {
     return NULL;
   }
-  source->references = 1;
   source->kind = kind;
   source->owner = owner;
   source->generation = 0;
@@ -260,18 +259,10 @@ static OpalSystemReadinessSource *opal_readiness_source_new(int kind, void *owne
 
 /* Entries retain the readiness identity, not the underlying native owner.
  * Closing the owner invalidates readiness while outstanding entries drain. */
-static void opal_readiness_release(OpalSystemReadinessSource *source) {
-  if (!source) return;
-  if (!source->references) abort();
-  if (--source->references == 0) free(source);
-}
-
 static void opal_wait_entry_source(OpalWaitEntry *entry, OpalSystemReadinessSource *source) {
-  if (source) {
-    if (source->references == SIZE_MAX) abort();
-    ++source->references;
-  }
-  opal_readiness_release(entry->source);
+  if (entry->source == source) return;
+  opal_rc_inc(source);
+  opal_rc_dec(entry->source);
   entry->source = source;
   entry->active = source != NULL;
 }
@@ -823,6 +814,7 @@ void *monotonic_timer_readiness_source(void *timer_ptr) {
     opal_runtime_error(OPAL_MONOTONIC_TIMER_ERROR);
     return NULL;
   }
+  opal_rc_inc(timer->readiness_source);
   return timer->readiness_source;
 }
 
@@ -969,6 +961,7 @@ void *process_control_readiness_source(void *source_ptr) {
     opal_runtime_error(OPAL_PROCESS_CONTROL_ERROR);
     return NULL;
   }
+  opal_rc_inc(source->readiness_source);
   return source->readiness_source;
 }
 
@@ -1106,7 +1099,7 @@ void process_control_source_drop(void *source_ptr) {
     entry = next;
   }
   source->readiness_source->owner = NULL;
-  opal_readiness_release(source->readiness_source);
+  opal_rc_dec(source->readiness_source);
   free(source);
 }
 
@@ -1116,7 +1109,7 @@ void monotonic_timer_drop(void *timer_ptr) {
     return;
   }
   timer->readiness_source->owner = NULL;
-  opal_readiness_release(timer->readiness_source);
+  opal_rc_dec(timer->readiness_source);
   free(timer);
 }
 

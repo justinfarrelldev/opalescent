@@ -38,6 +38,10 @@ int main(void) {
     assert(system_owned_wait_registration_retarget(handles[0], source).error);
     assert(set->count == 1 && set->entries[0].active);
     __opal_using_cleanup_system_owned_wait_registration_drop(handles[0]);
+    assert(system_wait_set_register_owned(set, source).error);
+    assert(system_wait_set_register(set, source).error);
+    assert(!opal_readiness_source_is_ready(source));
+    opal_rc_dec(source);
     system_wait_set_drop(set);
     return 0;
 }

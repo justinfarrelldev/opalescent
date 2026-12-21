@@ -102,7 +102,7 @@ pub(super) fn mark_using_cleanup_transfer<'context>(
     Ok(())
 }
 
-pub(super) fn using_cleanup_close_binding<'context>(
+pub(in crate::codegen) fn using_cleanup_close_binding<'context>(
     env: &CodegenEnv<'context>,
     callee: &Expr,
     args: &[Expr],
@@ -132,7 +132,12 @@ pub(super) fn using_cleanup_close_binding<'context>(
     else {
         return None;
     };
-    Some(binding_name.clone())
+    env.using_cleanup_obligations
+        .iter()
+        .rev()
+        .find(|obligation| obligation.binding_name == *binding_name)
+        .filter(|obligation| obligation.cleanup_operation == runtime_name)
+        .map(|obligation| obligation.binding_name.clone())
 }
 
 pub(super) fn using_cleanup_close_transfer<'context>(

@@ -60,8 +60,8 @@ use self::functions_call_helpers::{
 pub(super) use self::functions_call_helpers::{emit_function_default_return, guard_payload};
 use self::string_array_calls::maybe_lower_specialized_string_array_call;
 pub(crate) use self::tail::declare_external_imported_function;
-pub(super) use self::using_cleanup::build_error_variant_match;
 pub(crate) use self::using_cleanup::emit_cleanup_aware_error_return;
+pub(super) use self::using_cleanup::{build_error_variant_match, using_cleanup_close_binding};
 use self::using_cleanup::{
     consume_using_cleanup_obligation_after_success, mark_using_cleanup_success,
     mark_using_cleanup_transfer, prepare_using_cleanup_success_flag, using_cleanup_close_transfer,

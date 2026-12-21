@@ -35,6 +35,41 @@ fn manual_close_requires_an_immediate_exact_registration() {
 }
 
 #[test]
+fn protected_handles_cannot_move_to_duplicate_cleanup_slots() {
+    let source = include_str!("../../../../test-projects/async-manual-close/src/main.op")
+        .replace("let check_timer =", "let identity = f<T>(value: T): T => value\nlet check_timer =")
+        .replace("    propagate terminal_session_close_sync(mutable ref source)", "    propagate terminal_session_close_sync(mutable ref source)\n    let other = identity(source)\n    defer release(other)");
+    for program in [
+        source.clone(),
+        source.replace(
+            "let source = propagate cancellation_source_new()\n    defer release(source)",
+            "using source = propagate cancellation_source_new()",
+        ),
+    ] {
+        let error = check(&program).expect_err("two slots own the same source");
+        assert!(error.contains("scoped close"), "{error}");
+    }
+}
+
+#[test]
+fn manual_close_resolves_after_initializer_bindings() {
+    let source = include_str!("../../../../test-projects/async-using-registration/src/main.op")
+        .replace("import yield_now", "import system_owned_wait_registration_drop as release, yield_now")
+        .replace("using registration =", "let readiness_sources = [readiness]\n    let registration =")
+        .replace("wait_set, readiness)", "wait_set, guard readiness_sources.at(0) into selected else readiness)\n    defer release(registration)");
+    accepted(&source);
+    let error =
+        check(&source.replace("into selected", "into release")).expect_err("shadowed close");
+    assert!(error.contains("registered close"), "{error}");
+}
+
+#[test]
+fn manual_close_in_guard_prelude() {
+    let source = include_str!("../../../../test-projects/async-manual-close/src/main.op");
+    accepted(&source.replace("        propagate err", "        let backup = propagate cancellation_source_new()\n        defer release(backup)\n        propagate err"));
+}
+
+#[test]
 fn synchronous_system_resources_cannot_cross_a_stop_unprotected() {
     let source = include_str!("../../../../test-projects/async-using-unprotected/src/main.op");
     let error = check(source).expect_err("unprotected source");
