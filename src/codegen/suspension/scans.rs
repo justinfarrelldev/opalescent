@@ -1,6 +1,7 @@
 //! A scalar scan borrows a live receiver and cannot suspend. The C loop
 //! stops on an inherited cancellation but never unwinds through native code.
 //! Callers must retire unregistered temporaries before `after_helper`.
+mod bytes;
 use super::{CodegenContext, CodegenError, can_unwind, declare};
 use crate::codegen::expressions::current_function;
 use crate::type_system::types::CoreType;
@@ -18,9 +19,11 @@ pub(in crate::codegen) fn standard_count(
         && !env.source_borrow_modes.contains_key(binding)
 }
 
-/// Fallible string scans use explicit packet storage on all targets.
+/// Scalar scans return primitives; fallible scans use explicit packet storage.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::codegen) enum StringScan {
+pub(in crate::codegen) enum Scan {
+    /// Borrowed buffer predicate, count or search.
+    Bytes(&'static str),
     /// Encode one component without interpreting URI delimiters.
     Uri,
     /// Validate and copy a length-delimited UTF-8 buffer.
@@ -37,8 +40,8 @@ pub(in crate::codegen) enum StringScan {
     Replace,
 }
 
-impl StringScan {
-    /// Only fallible callbacks with the exact managed string packet layout.
+impl Scan {
+    /// Select a thunk only for its exact application packet layout.
     fn matches(self, signature: &CoreType) -> bool {
         use CoreType::{Int64 as Index, String as Text};
         let CoreType::Function {
@@ -51,6 +54,9 @@ impl StringScan {
             return false;
         };
         let expected: &[CoreType] = match self {
+            Self::Bytes(name) => {
+                return error_types.is_empty() && bytes::matches(name, parameters, return_types);
+            }
             Self::Decode | Self::Hex => {
                 let (bytes, text) = if matches!(self, Self::Hex) {
                     (return_types, parameters)
@@ -98,7 +104,7 @@ impl StringScan {
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
             b"string_replace_range" => Some(Self::Replace),
-            _ => None,
+            _ => bytes::binding(function.get_name().to_str().ok()?).map(Self::Bytes),
         }
     }
 
@@ -124,8 +130,6 @@ impl StringScan {
             .i8_type()
             .ptr_type(inkwell::AddressSpace::default());
         let word = ctx.context.i64_type();
-        let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
-        let out = ctx.builder.build_alloca(packet, "scan.packet")?;
         let poll = if scheduled {
             poll_callback(ctx)
         } else {
@@ -135,6 +139,11 @@ impl StringScan {
                 .ptr_type(inkwell::AddressSpace::default())
                 .const_null()
         };
+        if let Self::Bytes(name) = self {
+            return bytes::emit(ctx, name, args, poll);
+        }
+        let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
+        let out = ctx.builder.build_alloca(packet, "scan.packet")?;
         let unary = match self {
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),
             Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
@@ -276,14 +285,17 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
     }
     let mut selected = code;
     for scan in [
-        StringScan::Uri,
-        StringScan::Decode,
-        StringScan::Hex,
-        StringScan::Extract,
-        StringScan::Insert,
-        StringScan::Delete,
-        StringScan::Replace,
-    ] {
+        Scan::Uri,
+        Scan::Decode,
+        Scan::Hex,
+        Scan::Extract,
+        Scan::Insert,
+        Scan::Delete,
+        Scan::Replace,
+    ]
+    .into_iter()
+    .chain(bytes::NAMES.map(Scan::Bytes))
+    {
         if scan.matches(signature) {
             selected = select_callback(ctx, signature, selected, Some(scan))?;
         }
@@ -296,7 +308,7 @@ fn select_callback<'ctx>(
     ctx: &CodegenContext<'ctx>,
     signature: &CoreType,
     code: PointerValue<'ctx>,
-    scan: Option<StringScan>,
+    scan: Option<Scan>,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let ordinary = callback(ctx, signature, scan, false)?.into_pointer_value();
     let checked = callback(ctx, signature, scan, true)?.into_pointer_value();
@@ -323,7 +335,7 @@ fn is_count_type(signature: &CoreType) -> bool {
 pub(in crate::codegen) fn callback<'ctx>(
     ctx: &CodegenContext<'ctx>,
     signature: &CoreType,
-    scan: Option<StringScan>,
+    scan: Option<Scan>,
     scheduled: bool,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     use crate::codegen::{functions_call::native::indirect, native_callable, types};
@@ -348,7 +360,11 @@ pub(in crate::codegen) fn callback<'ctx>(
         .get_insert_block()
         .ok_or_else(|| CodegenError::new("missing scalar callback use site"))?;
     let native = native_callable::active(ctx);
-    let kind = scan.map_or_else(|| "count".to_owned(), |operation| format!("{operation:?}"));
+    let kind = match scan {
+        Some(Scan::Bytes(name)) => name.to_owned(),
+        Some(operation) => format!("{operation:?}"),
+        None => "count".to_owned(),
+    };
     let symbol = &format!(
         "__opal.scalar.{kind}{}{}",
         if native { ".native" } else { "" },

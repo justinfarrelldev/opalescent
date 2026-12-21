@@ -182,8 +182,8 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
-    let string_scan = if super::suspension::can_unwind(current_function(codegen_context)?) {
-        super::suspension::scans::StringScan::resolve(env, function, callee)
+    let chunked_scan = if super::suspension::can_unwind(current_function(codegen_context)?) {
+        super::suspension::scans::Scan::resolve(env, function, callee)
     } else {
         None
     };
@@ -425,7 +425,7 @@ pub fn codegen_call_expression<'context>(
             }
         }
 
-        if let Some(scan) = string_scan {
+        if let Some(scan) = chunked_scan {
             return scan.emit(codegen_context, &lowered_args);
         }
         if codegen_context.native_function_outcome(function).is_none()
@@ -519,7 +519,7 @@ pub fn codegen_call_expression<'context>(
             cleanup_result?;
             if codegen_context.native_function_outcome(function).is_none()
                 && (scalar_scan
-                    || string_scan.is_some()
+                    || chunked_scan.is_some()
                     || matches!(callee, Expr::Identifier { name, .. } if env.source_borrow_modes.contains_key(name)))
             {
                 super::suspension::after_helper(codegen_context, env)?;

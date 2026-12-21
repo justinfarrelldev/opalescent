@@ -108,15 +108,22 @@ static char opal_bytes_nibble_to_hex_char(uint8_t nibble) {
 
 OpalBytes *bytes_new(void) { return opal_bytes_allocate(0); }
 
-int64_t bytes_count(OpalBytes *bytes, uint8_t value) {
+typedef int32_t (*OpalBytePoll)(void);
+
+int64_t opal_std_bytes_count_chunked(const OpalBytes *bytes, uint8_t value, OpalBytePoll poll) {
   if (!bytes || bytes->length > INT64_MAX) {
     opal_runtime_error("bytes_count requires a valid buffer with int64 length");
   }
   int64_t count = 0;
   for (size_t i = 0; i < bytes->length; ++i) {
+    if (poll && i % 32 == 0 && poll()) return 0;
     count += bytes->data[i] == value;
   }
   return count;
+}
+
+int64_t bytes_count(OpalBytes *bytes, uint8_t value) {
+  return opal_std_bytes_count_chunked(bytes, value, NULL);
 }
 
 // Managed payloads fit in 56 bits. Never narrow through bytes_length here.
@@ -126,29 +133,73 @@ int64_t opal_std_bytes_find_index_or(const OpalBytes *buffer, uint8_t value, int
   return found ? (int64_t)(found - buffer->data) : fallback;
 }
 
-int64_t opal_std_bytes_find_last_index_or(const OpalBytes *buffer, uint8_t value, int64_t fallback) {
+int64_t opal_std_bytes_find_index_or_chunked(const OpalBytes *buffer, uint8_t value,
+                                             int64_t fallback, OpalBytePoll poll) {
+  if (!poll) return opal_std_bytes_find_index_or(buffer, value, fallback);
+  for (size_t i = 0; i < buffer->length; ++i) {
+    if (i % 32 == 0 && poll()) return fallback;
+    if (buffer->data[i] == value) return (int64_t)i;
+  }
+  return fallback;
+}
+
+int64_t opal_std_bytes_find_last_index_or_chunked(const OpalBytes *buffer, uint8_t value,
+                                                  int64_t fallback, OpalBytePoll poll) {
   for (size_t i = buffer->length; i > 0; --i) {
+    if (poll && (buffer->length - i) % 32 == 0 && poll()) return fallback;
     if (buffer->data[i - 1] == value) return (int64_t)(i - 1);
   }
   return fallback;
+}
+
+int64_t opal_std_bytes_find_last_index_or(const OpalBytes *buffer, uint8_t value, int64_t fallback) {
+  return opal_std_bytes_find_last_index_or_chunked(buffer, value, fallback, NULL);
 }
 
 _Bool opal_std_bytes_contains(const OpalBytes *buffer, uint8_t value) {
   return opal_std_bytes_find_index_or(buffer, value, -1) >= 0;
 }
 
+_Bool opal_std_bytes_contains_chunked(const OpalBytes *buffer, uint8_t value, OpalBytePoll poll) {
+  return opal_std_bytes_find_index_or_chunked(buffer, value, -1, poll) >= 0;
+}
+
+static _Bool opal_bytes_match(const OpalBytes *buffer, const OpalBytes *part,
+                              size_t offset, OpalBytePoll poll) {
+  if (!part->length) return 1;
+  const uint8_t *start = buffer->data + offset;
+  for (size_t i = 0; i < part->length;) {
+    if (poll && poll()) return 0;
+    size_t length = part->length - i;
+    if (poll && length > 32) length = 32;
+    if (memcmp(start + i, part->data + i, length)) return 0;
+    i += length;
+  }
+  return 1;
+}
+
+_Bool opal_std_bytes_starts_with_chunked(const OpalBytes *buffer, const OpalBytes *part, OpalBytePoll poll) {
+  return part->length <= buffer->length && opal_bytes_match(buffer, part, 0, poll);
+}
+
+_Bool opal_std_bytes_ends_with_chunked(const OpalBytes *buffer, const OpalBytes *part, OpalBytePoll poll) {
+  return part->length <= buffer->length && opal_bytes_match(buffer, part, buffer->length - part->length, poll);
+}
+
+_Bool opal_std_bytes_equals_chunked(const OpalBytes *left, const OpalBytes *right, OpalBytePoll poll) {
+  return left->length == right->length && opal_bytes_match(left, right, 0, poll);
+}
+
 _Bool opal_std_bytes_starts_with(const OpalBytes *buffer, const OpalBytes *prefix) {
-  return !prefix->length || (prefix->length <= buffer->length &&
-      memcmp(buffer->data, prefix->data, prefix->length) == 0);
+  return opal_std_bytes_starts_with_chunked(buffer, prefix, NULL);
 }
 
 _Bool opal_std_bytes_ends_with(const OpalBytes *buffer, const OpalBytes *suffix) {
-  return !suffix->length || (suffix->length <= buffer->length &&
-      memcmp(buffer->data + (buffer->length - suffix->length), suffix->data, suffix->length) == 0);
+  return opal_std_bytes_ends_with_chunked(buffer, suffix, NULL);
 }
 
 _Bool opal_std_bytes_equals(const OpalBytes *left, const OpalBytes *right) {
-  return left->length == right->length && opal_std_bytes_starts_with(left, right);
+  return opal_std_bytes_equals_chunked(left, right, NULL);
 }
 
 typedef struct { uint8_t value; const char *error; } OpalByteResult;

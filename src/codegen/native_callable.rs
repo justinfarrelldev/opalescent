@@ -96,7 +96,7 @@ pub(super) fn named<'ctx>(
     if super::suspension::scans::standard_count(env, function, name) {
         return super::suspension::scans::callback(ctx, signature, None, false).map(Some);
     }
-    if let Some(scan) = super::suspension::scans::StringScan::binding(env, function, name) {
+    if let Some(scan) = super::suspension::scans::Scan::binding(env, function, name) {
         return super::suspension::scans::callback(ctx, signature, Some(scan), false).map(Some);
     }
     let (abi, _) = super::functions_call::native::indirect::callback_abi(

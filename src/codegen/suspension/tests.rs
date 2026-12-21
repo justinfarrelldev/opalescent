@@ -301,6 +301,30 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn byte_scan_callbacks_do_not_introduce_synchronous_polling() {
+    let source = include_str!("../../../test-projects/async-byte-scans/src/main.op");
+    for scheduled in [false, true] {
+        let context = Context::create();
+        let program = if scheduled {
+            source.to_owned()
+        } else {
+            source.replace("async f", "f")
+        };
+        let module = compile_to_module(&context, Path::new("main.op"), &program)
+            .map_err(|(errors, _)| format!("{errors:?}"))
+            .expect("compile direct and indirect byte scans");
+        module.verify().expect("byte scan signatures");
+        let ir = module.print_to_string().to_string();
+        assert_eq!(ir.contains("@opal_async_helper_poll"), scheduled);
+        assert_eq!(
+            ir.contains("@opal_std_bytes_find_index_or_chunked"),
+            scheduled
+        );
+        assert_eq!(ir.contains("@__opal.scalar.bytes_count.checked"), scheduled);
+    }
+}
+
+#[test]
 fn scheduled_scalar_scans_only_poll_on_cancellable_paths() {
     let source = "import string_length as count from standard
 ##
