@@ -35,6 +35,83 @@ entry main = async f(): void =>
 }
 
 #[test]
+fn deadline_proof_follows_named_cold_factory_and_called_formals() {
+    let safe = provider("return 42", true);
+    admission(safe.clone()).expect("all code is checked");
+    let mut unknown = safe;
+    unknown.effects = None;
+    let missing = admission(unknown).expect_err("missing proof at deadline");
+    assert!(
+        missing.contains("deadline cannot verify cancellation")
+            && missing.contains("prepare -> compute -> invoke -> ./work::work"),
+        "{missing}"
+    );
+    let blocked = admission(provider("print('blocking')\n    return 42", true))
+        .expect_err("uninterruptible native output");
+    assert!(
+        blocked.contains("deadline reaches uninterruptible native work")
+            && blocked.contains("prepare -> compute -> invoke -> work -> print")
+            && blocked.contains("print_async"),
+        "{blocked}"
+    );
+}
+
+#[test]
+fn imported_deadline_uses_local_span_and_only_follows_executed_work() {
+    let helper = "import timeout from standard.async
+public bound = async f(input: Promise<int64>): int64 =>
+    let moved = input
+    guard await timeout(moved, 4) into value else err =>
+        return 0
+    return value
+
+entry main = f(): void => return void
+";
+    let mut dependency = TypeChecker::new();
+    dependency.set_current_module_path("./helper".to_owned());
+    dependency
+        .type_check_program(&parse_pipeline(helper))
+        .expect("helper");
+    let interface = dependency.module_interface("./helper").expect("interface");
+    for (body, constrained) in [("callback()", true), ("42", false)] {
+        let mut checker = TypeChecker::new();
+        checker.register_module_interface(interface.clone());
+        let source = format!(
+            "import bound from ./helper
+let work = f(): int64 =>
+    print('blocking')
+    return 4
+let compute = async f(callback: f(): int64): int64 => {body}
+entry main = async f(): void =>
+    let task = compute(work)
+    let _result = await bound(task)
+    return void
+"
+        );
+        let result = checker.type_check_program(&parse_pipeline(&source));
+        if constrained {
+            let errors = result.expect_err("deadline through imported promise parameter");
+            let site = source.find("bound(task)").expect("caller");
+            let at_call = errors.iter().any(|error| {
+                let crate::type_system::errors::TypeError::ConstraintSolvingFailed {
+                    ref reason,
+                    span,
+                } = *error
+                else {
+                    return false;
+                };
+                reason.contains("deadline reaches uninterruptible native work")
+                    && reason.contains("compute -> work -> print")
+                    && span.offset() == site
+            });
+            assert!(at_call, "{errors:?}");
+        } else {
+            result.expect("passive callback");
+        }
+    }
+}
+
+#[test]
 fn only_reads_reach_a_lazy_initializers_blocking_helper() {
     let source = "let load = f(): int64 =>\n    print('blocking')\n    return 3\nlet cached: int64 = load()\nentry main = async f(): void =>\n    let _use = cached\n    return void\n";
     let error = super::check(source).expect_err("first read invokes the initializer");

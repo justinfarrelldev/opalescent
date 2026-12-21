@@ -103,6 +103,7 @@ impl TypeChecker {
                     "timeout requires a cold promise, not started work",
                 )
             })?;
+            self.constrain_deadline(operation, span);
             self.snapshot_producer(callee, operation);
             self.freeze_operand(operation);
             let ms = self.type_check_expr(duration)?;

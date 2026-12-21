@@ -13,6 +13,8 @@ use crate::type_system::module_resolver::{ImportedEffect, ModuleResolver};
 mod arrays;
 pub(super) mod branches;
 mod captures;
+mod deadline;
+use deadline::Invocation;
 mod helper;
 mod lazy;
 mod linking;
@@ -191,6 +193,8 @@ impl Ord for Revision {
 pub(in crate::type_system) struct Graph {
     /// Initialization effects of reading module values.
     lazy: lazy::Accessors,
+    /// Cold execution constraints are distinct from scheduler calls.
+    deadlines: deadline::Deadlines,
     /// Shared across export views but not subsequent checks.
     pub(in crate::type_system) revision: Revision,
     /// Lexical operands frozen before later writebacks, not linked identities.
@@ -376,18 +380,18 @@ impl Graph {
     /// searching, stop at the first concrete witness in breadth-first order.
     fn witness(
         &self,
-        root_site: usize,
-        from: Edge,
-        args: Arguments,
+        start: Invocation,
+        root_protected: bool,
         reached: &mut BTreeSet<usize>,
+        mut deadline: Option<(&mut deadline::Contexts, Span)>,
     ) -> Option<(Vec<String>, Boundary)> {
         let mut seen = BTreeSet::new();
         let mut queue = VecDeque::from([(
-            from,
-            args,
-            Arguments::new(),
-            Vec::new(),
-            self.protected_calls.contains(&root_site),
+            start.target,
+            start.arguments,
+            start.captured,
+            start.path,
+            root_protected,
         )]);
         while let Some((edge, arguments, mut environment, mut path, protected)) = queue.pop_front()
         {
@@ -432,15 +436,22 @@ impl Graph {
                     return Some((path, Boundary::Blocking));
                 }
                 Edge::ResultOf(factory, site, position) => {
-                    for (target, captured, witness) in
-                        self.project(*factory, (site, position), environment, path)
-                    {
-                        queue.push_back((target, arguments.clone(), captured, witness, protected));
+                    for call in self.project(*factory, Some((site, position)), environment, path) {
+                        queue.push_back((
+                            call.target,
+                            arguments.clone(),
+                            call.captured,
+                            call.path,
+                            protected,
+                        ));
                     }
                 }
                 Edge::Local(node) => {
                     reached.insert(node);
                     self.bind_formals(node, &arguments, &mut environment);
+                    if let Some((ref mut contexts, caller)) = deadline {
+                        self.deadlines.record(contexts, node, &environment, caller);
+                    }
                     path.push(
                         self.names
                             .get(&node)
@@ -469,54 +480,6 @@ impl Graph {
             }
         }
         None
-    }
-
-    /// Diagnose the scheduler-facing call, not every synchronous use.
-    fn root_diagnostics(&self, reached: &mut BTreeSet<usize>) -> Vec<TypeError> {
-        let mut errors = Vec::new();
-        for root in &self.roots {
-            let Some(edges) = self.calls.get(root) else {
-                continue;
-            };
-            for (&site, (target, span)) in edges {
-                let args = self.actuals(site, &Arguments::new());
-                let Some((mut path, boundary)) = self.witness(site, target.clone(), args, reached)
-                else {
-                    continue;
-                };
-                let Some(sink) = path.last().cloned() else {
-                    continue;
-                };
-                path.insert(
-                    0,
-                    self.names
-                        .get(root)
-                        .cloned()
-                        .unwrap_or_else(|| "async callback".to_owned()),
-                );
-                if matches!(boundary, Boundary::Unverified) {
-                    errors.push(TypeError::UnverifiedSchedulerCall {
-                        path: path.join(" -> "),
-                        help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
-                        span: TypeError::span_from_span(*span),
-                    });
-                    continue;
-                }
-                if matches!(boundary, Boundary::Unprotected) {
-                    errors.push(super::async_effects::invalid(*span, &format!(
-                        "{}; resource acquisition requires a scoped close; use `using source = propagate open(...)` inside the helper", path.join(" -> ")
-                    )));
-                    continue;
-                }
-                let remedy = helper_remedy(&sink);
-                errors.push(diagnostic(
-                    &sink,
-                    format!("{}; {remedy}", path.join(" -> ")),
-                    *span,
-                ));
-            }
-        }
-        errors
     }
 }
 

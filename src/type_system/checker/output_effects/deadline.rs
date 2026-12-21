@@ -1,0 +1,164 @@
+//! A deadline constrains execution, not argument evaluation. Resolve the
+//! operation's frozen origin through factories first, then traverse the
+//! actual async body with its arguments and captured bindings.
+use super::{
+    Arguments, BTreeMap, BTreeSet, Boundary, Edge, Graph, Span, TypeChecker, TypeError,
+    helper_remedy,
+};
+use crate::ast::Expr;
+
+/// Constraints survive export. A linked provider's async bodies are not
+/// local scheduler roots, but still terminate a cold factory projection.
+#[derive(Debug, Default, Clone)]
+pub(super) struct Deadlines {
+    /// Constraint expressions grouped by enclosing callable.
+    pub(super) checks: BTreeMap<usize, Vec<(Span, Edge)>>,
+    /// Asynchronous implementations, including those in dependencies.
+    pub(super) bodies: BTreeSet<usize>,
+    /// Provider spans are not positions in the importing module.
+    pub(super) imported: BTreeSet<usize>,
+}
+
+/// Keep a local call site for each distinct parameter substitution.
+pub(super) type Contexts = BTreeMap<(usize, Arguments), Option<Span>>;
+
+impl Deadlines {
+    /// Avoid cloning environments in unconstrained parts of the graph.
+    pub(super) fn record(
+        &self,
+        contexts: &mut Contexts,
+        node: usize,
+        env: &Arguments,
+        caller: Span,
+    ) {
+        if self.checks.contains_key(&node) {
+            contexts
+                .entry((node, env.clone()))
+                .or_insert_with(|| self.imported.contains(&node).then_some(caller));
+        }
+    }
+}
+
+/// One execution reached through either a projected value or a direct call.
+pub(super) struct Invocation {
+    /// Body, boundary or an equation that will resolve to one.
+    pub(super) target: Edge,
+    /// Arguments of the eventual invocation, not of the outer factory.
+    pub(super) arguments: Arguments,
+    /// Defining context of a closure.
+    pub(super) captured: Arguments,
+    /// Names of any factories followed before reaching this body.
+    pub(super) path: Vec<String>,
+}
+
+impl TypeChecker {
+    /// Capture before the duration expression can mutate another binding.
+    pub(in crate::type_system::checker) fn constrain_deadline(
+        &mut self,
+        operation: &Expr,
+        span: Span,
+    ) {
+        if let (Some(owner), Some(edge)) = (self.effect_owner(), self.output_argument(operation)) {
+            self.context
+                .output
+                .deadlines
+                .checks
+                .entry(owner.start.offset)
+                .or_default()
+                .push((span, edge));
+        }
+    }
+}
+
+impl Graph {
+    /// Diagnose the scheduler-facing call, not every synchronous use.
+    pub(super) fn root_diagnostics(&self, reached: &mut BTreeSet<usize>) -> Vec<TypeError> {
+        let mut errors = Vec::new();
+        let mut contexts = Contexts::new();
+        for root in &self.roots {
+            for (&site, (target, span)) in self.calls.get(root).into_iter().flatten() {
+                let start = Invocation {
+                    target: target.clone(),
+                    arguments: self.actuals(site, &Arguments::new()),
+                    captured: Arguments::new(),
+                    path: Vec::new(),
+                };
+                let Some((mut path, boundary)) = self.witness(
+                    start,
+                    self.protected_calls.contains(&site),
+                    reached,
+                    Some((&mut contexts, *span)),
+                ) else {
+                    continue;
+                };
+                let Some(sink) = path.last().cloned() else {
+                    continue;
+                };
+                path.insert(
+                    0,
+                    self.names
+                        .get(root)
+                        .cloned()
+                        .unwrap_or_else(|| "async callback".to_owned()),
+                );
+                let path = path.join(" -> ");
+                errors.push(match boundary {
+                    Boundary::Unverified => TypeError::UnverifiedSchedulerCall {
+                        path,
+                        help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
+                        span: TypeError::span_from_span(*span),
+                    },
+                    Boundary::Unprotected => super::super::async_effects::invalid(*span, &format!(
+                        "{path}; resource acquisition requires a scoped close; use `using source = propagate open(...)` inside the helper"
+                    )),
+                    Boundary::Blocking => super::diagnostic(&sink, format!("{path}; {}", helper_remedy(&sink)), *span),
+                });
+            }
+        }
+        errors.extend(self.deadline_diagnostics(contexts));
+        errors
+    }
+
+    /// A direct deadline has no caller substitution. Higher-order helpers
+    /// also need every reachable actual binding, including recursive calls.
+    fn deadline_diagnostics(&self, mut contexts: Contexts) -> Vec<TypeError> {
+        contexts.extend(self.roots.iter().map(|&id| ((id, Arguments::new()), None)));
+        let mut errors = Vec::new();
+        let mut reported = BTreeSet::new();
+        for ((owner, environment), caller) in contexts {
+            for (index, &(span, ref operation)) in self
+                .deadlines
+                .checks
+                .get(&owner)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                if reported.contains(&(owner, index)) {
+                    continue;
+                }
+                for invocation in
+                    self.project(operation.clone(), None, environment.clone(), Vec::new())
+                {
+                    let Some((path, boundary)) =
+                        self.witness(invocation, false, &mut BTreeSet::new(), None)
+                    else {
+                        continue;
+                    };
+                    let reason = match boundary {
+                        Boundary::Unverified => "deadline cannot verify cancellation; recheck this dependency with its callers or use a trusted cancellation adapter".to_owned(),
+                        Boundary::Blocking => format!("deadline reaches uninterruptible native work; {}", helper_remedy(path.last().map_or("", String::as_str))),
+                        Boundary::Unprotected => continue,
+                    };
+                    errors.push(super::super::async_effects::invalid(
+                        caller.unwrap_or(span),
+                        &format!("{reason}: {}", path.join(" -> ")),
+                    ));
+                    reported.insert((owner, index));
+                    break;
+                }
+            }
+        }
+        errors
+    }
+}

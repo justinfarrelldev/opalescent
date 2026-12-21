@@ -212,7 +212,8 @@
 - [x] 7774339d value boundaries: red guard fallbacks erased borrowing callable modes and allowed a second-class borrow into a saved value; identity casts also erased callable modes. Check fallback escapes and reject unsupported function casts. All three regressions passed among 543 type-system tests (four ignored).
 - [x] 7774339d parenthesized direct calls: red application and native codegen both rejected grouped borrowed functions as incompatible callback ABI. Preserve direct names through grouping for calls and deferred registration. Three sanitizer projects and 20 native worker audits passed, including readonly and mutable calls. Re-review pending. Original reported defects confirmed corrected, neither review is approval.
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
-- [ ] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
+- [x] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
+- [x] Diagnose unsupported cancellation at the deadline call through cold factories, moves and projected callbacks.
 - [x] Provide a bounded, owner-local coarse locality snapshot adapter with typed consent and availability outcomes.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).
 - [x] Restore shadowed builtin bindings and retire failed import aliases on same-checker retry (936cea92).

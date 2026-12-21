@@ -1,7 +1,7 @@
 //! Resolve a value obtained by invoking one or more callable factories.
 //! This is separate from executing the factories: constructing a closure
 //! does not imply executing its body. Each application has its own actuals.
-use super::{Arguments, BTreeSet, Edge, Graph, Output};
+use super::{Arguments, BTreeSet, Edge, Graph, Invocation, Output};
 
 /// A factory expression, the applications still needed to produce the
 /// requested callable, and the bindings captured by those applications.
@@ -34,13 +34,16 @@ impl Graph {
     pub(super) fn project(
         &self,
         factory: Edge,
-        initial_site: (usize, Output),
+        initial_site: Option<(usize, Output)>,
         environment: Arguments,
         witness: Vec<String>,
-    ) -> Vec<(Edge, Arguments, Vec<String>)> {
+    ) -> Vec<Invocation> {
+        // A supplied site projects a callable value. With no site, follow
+        // cold results only to their activation, never to a returned callback.
+        let observe = initial_site.is_none();
         let mut pending = vec![Projection {
             target: factory,
-            sites: vec![initial_site],
+            sites: initial_site.into_iter().collect(),
             environment,
             witness,
         }];
@@ -54,24 +57,35 @@ impl Graph {
             )) {
                 continue;
             }
-            let Some(site) = state.sites.pop() else {
-                results.push((state.target, state.environment, state.witness));
+            if state.sites.is_empty() && !observe {
+                results.push(Invocation {
+                    target: state.target,
+                    captured: state.environment,
+                    path: state.witness,
+                    arguments: Arguments::new(),
+                });
                 continue;
-            };
+            }
+            let site = state.sites.pop();
             let Some(target) = state.target.resolve(self, &state.environment) else {
                 continue;
             };
             match target {
                 // No remaining projection can prove which callable an
                 // unchecked factory returned. Keep its original boundary.
-                Edge::Unverified(_) => results.push((target, state.environment, state.witness)),
+                Edge::Unverified(_) => results.push(Invocation {
+                    target,
+                    captured: state.environment,
+                    path: state.witness,
+                    arguments: Arguments::new(),
+                }),
                 Edge::Alternatives(options) => {
-                    state.sites.push(site);
+                    state.sites.extend(site);
                     pending.extend(options.into_iter().map(|edge| state.with_target(edge)));
                 }
                 Edge::ResultOf(inner, origin, index) => {
                     let origin = (origin, index);
-                    state.sites.push(site);
+                    state.sites.extend(site);
                     if !state.sites.contains(&origin) {
                         state.sites.push(origin);
                         state.target = *inner;
@@ -79,8 +93,19 @@ impl Graph {
                     }
                 }
                 Edge::Local(node) => {
-                    let (call, position) = site;
+                    let Some((call, position)) = site else {
+                        continue;
+                    };
                     let captures = self.actuals(call, &state.environment);
+                    if observe && state.sites.is_empty() && self.deadlines.bodies.contains(&node) {
+                        results.push(Invocation {
+                            target,
+                            captured: state.environment,
+                            path: state.witness,
+                            arguments: captures,
+                        });
+                        continue;
+                    }
                     self.bind_formals(node, &captures, &mut state.environment);
                     if let Some(name) = self.names.get(&node) {
                         state.witness.push(name.clone());

@@ -170,6 +170,33 @@ impl Linker {
             target.calls.insert(self.id(module, node), outgoing);
         }
         self.link_reads(resolver, module, source, target);
+        self.link_deadlines(resolver, module, source, target);
+    }
+
+    /// Retain operation identities even when this provider isn't an entry point.
+    fn link_deadlines(
+        &mut self,
+        resolver: &ModuleResolver,
+        module: &str,
+        source: &Graph,
+        target: &mut Graph,
+    ) {
+        for &node in &source.roots {
+            target.deadlines.bodies.insert(self.id(module, node));
+        }
+        for (&owner, checks) in &source.deadlines.checks {
+            if !module.is_empty() {
+                target.deadlines.imported.insert(self.id(module, owner));
+            }
+            let linked = checks
+                .iter()
+                .map(|(span, edge)| (*span, self.edge(resolver, module, edge)))
+                .collect();
+            target
+                .deadlines
+                .checks
+                .insert(self.id(module, owner), linked);
+        }
     }
 
     /// Reserve a fresh call identity for the zero-argument initializer, not
