@@ -87,9 +87,13 @@ pub fn compile_project(
     output_dir: &Path,
     target: &TargetTriple,
 ) -> Result<PathBuf, CompileError> {
-    super::compile_project_with_linker(project_dir, output_dir, target, |objects, output| {
-        link(objects, output, target)
-    })
+    super::compile_project_with_linker(
+        project_dir,
+        output_dir,
+        target,
+        super::object::Image::Executable,
+        |objects, output| link(objects, output, target),
+    )
 }
 
 /// Keep cross-target and platform-specific driver behavior unchanged.

@@ -6,6 +6,11 @@
 pub mod abi;
 pub mod cache;
 pub mod change_detection;
+#[cfg(target_os = "linux")]
+pub mod checked;
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+mod checked_tests;
 pub mod classifier;
 pub mod dependency_graph;
 pub mod guard;

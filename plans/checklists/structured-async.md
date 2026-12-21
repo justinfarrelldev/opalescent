@@ -241,6 +241,8 @@
 - [x] Bound the second scalar-index scan and unwind temporary receivers without publishing a stopped scalar.
 - [x] Reserve the native scalar scan symbols against source collisions (7daba3ef).
 - [x] Share equivalent alternative factory projections without enumerating branch combinations (b3f587a0).
+- [x] Recheck a complete async application generation before loading it, with isolated symbols and rollback on incompatible dependency changes.
+- [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

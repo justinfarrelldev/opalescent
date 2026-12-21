@@ -5,8 +5,11 @@ extern crate alloc;
 
 /// Helper functions for compiler pipeline orchestration.
 mod compiler_helpers;
+mod object;
 /// Project check pipeline used by editor integrations.
 pub mod project_check;
+#[cfg(target_os = "linux")]
+pub(crate) mod reload;
 
 use crate::ast::{Decl, Expr, NodeId, Program};
 use crate::bounded_proc::{RunError, RunPolicy, run_command};
@@ -401,39 +404,7 @@ pub fn emit_object_file(
     path: &std::path::Path,
     target: &TargetTriple,
 ) -> Result<(), CodegenError> {
-    use inkwell::targets::{InitializationConfig, Target};
-
-    Target::initialize_all(&InitializationConfig::default());
-
-    let llvm_triple = target.to_llvm_string();
-    let triple = inkwell::targets::TargetTriple::create(&llvm_triple);
-    let target_machine = Target::from_triple(&triple)
-        .map_err(|error| CodegenError::new(format!("failed to resolve LLVM target: {error}")))?
-        .create_target_machine(
-            &triple,
-            "generic",
-            "",
-            inkwell::OptimizationLevel::Default,
-            inkwell::targets::RelocMode::Default,
-            inkwell::targets::CodeModel::Default,
-        )
-        .ok_or_else(|| {
-            CodegenError::new(String::from(
-                "failed to create LLVM target machine for object emission",
-            ))
-        })?;
-
-    crate::codegen::stack_slots::place_fixed_slots(module);
-    crate::codegen::suspension::lower(module, None)?;
-    module.verify().map_err(|error| {
-        CodegenError::new(format!(
-            "LLVM module verification failed before object emission: {error}"
-        ))
-    })?;
-
-    target_machine
-        .write_to_file(module, inkwell::targets::FileType::Object, path)
-        .map_err(|error| CodegenError::new(format!("failed to emit object file: {error}")))
+    object::emit(module, path, target, object::Image::Executable.relocation())
 }
 
 /// Compile the runtime C source file to an object file for MSVC targets.
@@ -731,9 +702,13 @@ pub fn compile_project_with_run_policy(
     target: &TargetTriple,
     run_policy: CompileRunPolicy,
 ) -> Result<PathBuf, CompileError> {
-    compile_project_with_linker(project_dir, output_dir, target, |objects, output| {
-        link_object_files_with_policy(objects, output, target, run_policy)
-    })
+    compile_project_with_linker(
+        project_dir,
+        output_dir,
+        target,
+        object::Image::Executable,
+        |objects, output| link_object_files_with_policy(objects, output, target, run_policy),
+    )
 }
 
 /// Discover, check and emit all modules before requesting a runtime.
@@ -749,6 +724,7 @@ fn compile_project_with_linker(
     project_dir: &Path,
     output_dir: &Path,
     target: &TargetTriple,
+    image: object::Image,
     link: impl FnOnce(&[PathBuf], &Path) -> Result<PathBuf, CompileError>,
 ) -> Result<PathBuf, CompileError> {
     std::fs::create_dir_all(output_dir).map_err(CompileError::Io)?;
@@ -1023,7 +999,14 @@ fn compile_project_with_linker(
 
         let object_ext = object_file_extension(target);
         let object_path = output_dir.join(format!("module_{index}{object_ext}"));
-        emit_object_file(&llvm_module, &object_path, target).map_err(CompileError::Codegen)?;
+        #[cfg(target_os = "linux")]
+        if matches!(image, object::Image::CheckedReload)
+            && is_main_module_path(project_dir, module_path)
+        {
+            reload::validate_entry(program, &llvm_module)?;
+        }
+        object::emit(&llvm_module, &object_path, target, image.relocation())
+            .map_err(CompileError::Codegen)?;
         object_paths.push(object_path);
     }
     object_paths.reverse();
