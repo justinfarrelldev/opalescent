@@ -181,8 +181,18 @@ impl Linker {
         source: &Graph,
         target: &mut Graph,
     ) {
-        for &node in &source.roots {
+        for &node in &source.deadlines.bodies {
             target.deadlines.bodies.insert(self.id(module, node));
+        }
+        for (&node, operands) in &source.deadlines.activations {
+            let edges = operands
+                .iter()
+                .map(|edge| self.edge(resolver, module, edge))
+                .collect();
+            target
+                .deadlines
+                .activations
+                .insert(self.id(module, node), edges);
         }
         for (&owner, checks) in &source.deadlines.checks {
             if !module.is_empty() {

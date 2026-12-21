@@ -294,7 +294,10 @@ impl TypeChecker {
                     params,
                     super::operation_flow::Body::Lambda(body),
                     |checker| {
-                        checker.context.output.parameters(span, params);
+                        checker
+                            .context
+                            .output
+                            .parameters(span, params, metadata.is_async);
                         checker.check_lambda_captures_no_ref_params(
                             params.as_slice(),
                             body,

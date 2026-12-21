@@ -114,6 +114,56 @@ entry main = async f(): void =>
     }
 }
 
+fn with_work(view: ModuleInterface, body: &str) -> Result<(), String> {
+    let mut checker = TypeChecker::new();
+    checker.register_module_interface(view);
+    let source = format!("import work from ./work\nimport timeout from standard.async\n{body}\n");
+    checker
+        .type_check_program(&parse_pipeline(&source))
+        .map_err(|errors| format!("{errors:?}"))
+}
+
+#[test]
+fn async_return_of_a_passive_callback_never_demands_its_effects() {
+    let mut view = provider("return 42", true);
+    view.effects = None;
+    with_work(
+        view,
+        "let echo = async f(cb: f(): int64): f(): int64 => cb
+entry main = async f(): void =>
+    guard await timeout(echo(work), 4) into _callback else err =>
+        return void
+    return void",
+    )
+    .expect("the returned callback is never invoked");
+}
+
+#[test]
+fn deadline_follows_activation_of_a_promise_parameter() {
+    for observation in [
+        "return await input",
+        "let task = start input\n    return await task",
+    ] {
+        let caller = format!(
+            "let compute = async f(cb: f(): int64): int64 => cb()
+let relay = async f(input: Promise<int64>): int64 =>
+    {observation}
+entry main = async f(): void =>
+    let pending = compute(work)
+    guard await timeout(relay(pending), 5) into _value else err =>
+        return void
+    return void"
+        );
+        let failure = with_work(provider("print('wait')\n    return 42", true), &caller)
+            .expect_err("blocking");
+        assert!(
+            failure.contains("UnsupportedDeadline")
+                && failure.contains("relay -> compute -> work -> print"),
+            "{failure}"
+        );
+    }
+}
+
 #[test]
 fn only_reads_reach_a_lazy_initializers_blocking_helper() {
     let source = "let load = f(): int64 =>\n    print('blocking')\n    return 3\nlet cached: int64 = load()\nentry main = async f(): void =>\n    let _use = cached\n    return void\n";

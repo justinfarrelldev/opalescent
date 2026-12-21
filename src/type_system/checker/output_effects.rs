@@ -291,18 +291,31 @@ impl Graph {
     pub(super) fn new(program: &Program) -> Self {
         let mut graph = Self::default();
         for decl in &program.declarations {
-            let (name, binding, body, params) = match decl {
+            let (name, binding, body, params, metadata) = match decl {
                 Decl::Function {
                     name,
                     span,
                     parameters,
+                    metadata,
                     ..
-                } => (name, span, span, parameters),
+                } => (name, span, span, parameters, metadata),
                 Decl::Let {
                     binding,
-                    initializer: Expr::Lambda { span, params, .. },
+                    initializer:
+                        Expr::Lambda {
+                            span,
+                            params,
+                            metadata,
+                            ..
+                        },
                     ..
-                } => (&binding.name, &binding.span, span, params),
+                } => (
+                    &binding.name,
+                    &binding.span,
+                    span,
+                    params,
+                    metadata.as_ref(),
+                ),
                 Decl::Let { binding, .. } => {
                     graph.declare_accessor(binding);
                     if binding.type_annotation.is_some() {
@@ -314,7 +327,7 @@ impl Graph {
                 _ => continue,
             };
             graph.captures.module_bodies.insert(body.start.offset);
-            graph.parameters(*body, params);
+            graph.parameters(*body, params, metadata.is_async);
             graph.names.insert(body.start.offset, name.clone());
             graph
                 .bindings
@@ -325,7 +338,15 @@ impl Graph {
 
     /// Inline lambdas and local bindings also have their own parameter
     /// identities. Never attribute a nested invocation to the outer body.
-    pub(super) fn parameters(&mut self, body: Span, params: &[crate::ast::Parameter]) {
+    pub(super) fn parameters(
+        &mut self,
+        body: Span,
+        params: &[crate::ast::Parameter],
+        is_async: bool,
+    ) {
+        if is_async {
+            self.deadlines.bodies.insert(body.start.offset);
+        }
         for (index, param) in params.iter().enumerate() {
             if param.borrow_kind == crate::ast::BorrowKind::MutableRef {
                 self.writable
@@ -386,13 +407,7 @@ impl Graph {
         mut deadline: Option<(&mut deadline::Contexts, Span)>,
     ) -> Option<(Vec<String>, Boundary)> {
         let mut seen = BTreeSet::new();
-        let mut queue = VecDeque::from([(
-            start.target,
-            start.arguments,
-            start.captured,
-            start.path,
-            root_protected,
-        )]);
+        let mut queue = VecDeque::from([start.scheduled(root_protected)]);
         while let Some((edge, arguments, mut environment, mut path, protected)) = queue.pop_front()
         {
             if !seen.insert((
@@ -464,6 +479,11 @@ impl Graph {
                         };
                         path.push(name.clone());
                         return Some((path, Boundary::Blocking));
+                    }
+                    if deadline.is_none() {
+                        for call in self.activations(node, &environment, &path) {
+                            queue.push_back(call.scheduled(false));
+                        }
                     }
                     for (&site, (target, _)) in self.calls.get(&node).into_iter().flatten() {
                         if let Some(next) = target.resolve(self, &environment) {

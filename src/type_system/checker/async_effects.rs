@@ -430,6 +430,7 @@ impl TypeChecker {
                 StartPolicy::Independent => {}
             }
         }
+        self.activate_operation(operand);
         async_types::started(ty, policy)
             .ok_or_else(|| invalid(span, "invalid cold promise signature"))
     }
@@ -451,6 +452,9 @@ impl TypeChecker {
         let ty = self.type_check_expr(operand)?;
         let (results, errors) = async_types::outcome(&ty)
             .ok_or_else(|| invalid(operand.span(), "await requires a promise"))?;
+        if !async_types::is_started(&ty) {
+            self.activate_operation(operand);
+        }
         Ok(FallibleCallShape {
             success_types: results.to_vec(),
             return_labels: {

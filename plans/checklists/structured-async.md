@@ -214,6 +214,8 @@
 - [ ] Inherited cancellation, deadline decisions and hover, capabilities through imports/reloads, generated safe points, Perceus unwind and race tests. Red `tests/async_hover.rs` returned only `timeout`, VS Code `asyncHover.test.ts` both missing inline contracts.
 - [x] Weather request mocks, offline enforcement, permission, local civil time and locality adapters.
 - [x] Diagnose unsupported cancellation at the deadline call through cold factories, moves and projected callbacks.
+- [x] Follow activated promise parameters without executing passive results in deadline analysis.
+- [ ] Preserve recursive callback substitutions before rebinding factory parameters.
 - [x] Provide a bounded, owner-local coarse locality snapshot adapter with typed consent and availability outcomes.
 - [x] Reject non-ASCII coordinate spellings before disclosing or displaying a locality (f974b6d6).
 - [x] Restore shadowed builtin bindings and retire failed import aliases on same-checker retry (936cea92).

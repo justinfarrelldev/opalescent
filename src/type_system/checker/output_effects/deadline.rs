@@ -16,6 +16,8 @@ pub(super) struct Deadlines {
     pub(super) checks: BTreeMap<usize, Vec<(Span, Edge)>>,
     /// Asynchronous implementations, including those in dependencies.
     pub(super) bodies: BTreeSet<usize>,
+    /// `await` and `start` run the operand, not its eventual result.
+    pub(super) activations: BTreeMap<usize, BTreeSet<Edge>>,
     /// Provider spans are not positions in the importing module.
     pub(super) imported: BTreeSet<usize>,
 }
@@ -52,7 +54,36 @@ pub(super) struct Invocation {
     pub(super) path: Vec<String>,
 }
 
+impl Invocation {
+    /// Carry the acquisition policy of this specific call into the worklist.
+    pub(super) fn scheduled(
+        self,
+        protected: bool,
+    ) -> (Edge, Arguments, Arguments, Vec<String>, bool) {
+        (
+            self.target,
+            self.arguments,
+            self.captured,
+            self.path,
+            protected,
+        )
+    }
+}
+
 impl TypeChecker {
+    /// Construction and activation need not share a caller or even a module.
+    pub(in crate::type_system::checker) fn activate_operation(&mut self, operand: &Expr) {
+        if let (Some(owner), Some(edge)) = (self.effect_owner(), self.output_argument(operand)) {
+            self.context
+                .output
+                .deadlines
+                .activations
+                .entry(owner.start.offset)
+                .or_default()
+                .insert(edge);
+        }
+    }
+
     /// Capture before the duration expression can mutate another binding.
     pub(in crate::type_system::checker) fn constrain_deadline(
         &mut self,
@@ -72,6 +103,22 @@ impl TypeChecker {
 }
 
 impl Graph {
+    /// Resolve each activated operation under this call's parameter bindings.
+    pub(super) fn activations(
+        &self,
+        node: usize,
+        environment: &Arguments,
+        path: &[String],
+    ) -> Vec<Invocation> {
+        self.deadlines
+            .activations
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .flat_map(|edge| self.project(edge.clone(), None, environment.clone(), path.to_vec()))
+            .collect()
+    }
+
     /// Diagnose the scheduler-facing call, not every synchronous use.
     pub(super) fn root_diagnostics(&self, reached: &mut BTreeSet<usize>) -> Vec<TypeError> {
         let mut errors = Vec::new();
