@@ -247,6 +247,7 @@
 - [x] Preserve managed module roots through repeated execution after rollback, check managed entry results and observe changed provider behavior (4cf6d54c).
 - [x] Accept all semantic unit entries in the checked project loader (793f79a1).
 - [x] Bound indirect standard scalar counts through application and native callback ABIs, retiring temporary arguments before stop delivery.
+- [ ] Resolve array scalar callbacks by local binding identity through alias collisions (ff155a91, b468cfe7).
 - [ ] Verify checked reload admission and rollback on remaining supported hosts beyond Linux.
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
@@ -279,8 +280,8 @@
 
 Row numbers refer to the original acceptance table; check off only with direct evidence. Some rows exercise multiple phases.
 
-- [ ] 818–821 Cold argument/body timing, two overlapping reads, missing policy and uncovered leaves.
-- [ ] 822–824 Supervision versus independence, interrupted wait vs no stale wait, three exact source sites.
+- [x] 818–821 Cold argument/body timing, two overlapping reads, missing policy and uncovered leaves.
+- [x] 822–824 Supervision versus independence, interrupted wait vs no stale wait, three exact source sites.
 - [x] Explicit cancellation fallback: `async-cancel-report` returned success silently despite two unread descendant errors. Report both in order after root drain, preserving exit success. Supervision watchdog, four sanitizer projects and nine injected cancellation edges passed after shared report formatting. Outgoing identity attachment and cross-subtree ordering still require separate coverage.
 - [x] Ordinary failure publication: red recovered propagation had zero attachments, a separate cancellation report and `IndexOutOfBoundsError`; native nested errors and expired child each showed zero instead of one. Stage owned identities per joining task, attach only to the checked error field before publication, and transfer cancellation reports on observation. Reuse the same finish path for timeout; bounded metadata retires omitted shares. All nine gates passed including 13 balanced workers and recovered nested source assertions (`aggregate57.log`).
 - [ ] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.

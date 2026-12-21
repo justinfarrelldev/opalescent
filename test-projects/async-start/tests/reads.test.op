@@ -1,0 +1,86 @@
+import argument, read, supervise from ./reads
+import sleep_ms from standard.async
+
+double Events replaces record from ./events
+    as used by ./reads
+
+scenario read lifetimes:
+    it should evaluate an argument once before starting the body:
+        async f(): void errors InvalidDurationError, ParseError =>
+            let log = new Events
+            stub log('argument') returns 1
+            stub log('started cold') returns 2
+            stub log('finished cold') returns 3
+            stub log('released cold') returns 4
+            let pending = read('cold', 1, argument())
+            expect log to have been called once
+            expect log to have been called with ('argument')
+            let running = start independent pending
+            let output = propagate await running
+            expect output to be 42
+            expect log to have been called exactly 4 times
+            verify log
+            return void
+
+    it should retain the already completed fast read until its turn:
+        async f(): void errors InvalidDurationError, ParseError =>
+            let log = new Events
+            stub log('started slow') returns 1
+            stub log('started fast') returns 2
+            stub log('finished fast') returns 3
+            stub log('released fast') returns 4
+            stub log('finished slow') returns 5
+            stub log('released slow') returns 6
+            let slow = start independent read('slow', 500, '11')
+            let fast = start independent read('fast', 100, '22')
+            propagate await sleep_ms(50)
+            expect log to have been called exactly 2 times
+            expect log to have been called with ('started slow')
+            expect log to have been called with ('started fast')
+            propagate await sleep_ms(100)
+            expect log to have been called exactly 4 times
+            expect log to have been called with ('released fast')
+            let first = propagate await slow
+            let second = propagate await fast
+            expect first to be 11
+            expect second to be 22
+            expect log to have been called exactly 6 times
+            verify log
+            return void
+
+    it should interrupt and join the first read before delivering supervised failure:
+        async f(): void =>
+            let log = new Events
+            stub log('started slow') returns 1
+            stub log('started fast') returns 2
+            stub log('finished fast') returns 3
+            stub log('released fast') returns 4
+            stub log('released slow') returns 5
+            guard await supervise() into _result else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                expect log to have been called exactly 5 times
+                verify log
+                return void
+            expect false to be true
+            return void
+
+    it should leave the slow read running after an independent failure:
+        async f(): void errors InvalidDurationError, ParseError =>
+            let log = new Events
+            stub log('started slow') returns 1
+            stub log('started fast') returns 2
+            stub log('finished fast') returns 3
+            stub log('released fast') returns 4
+            stub log('finished slow') returns 5
+            stub log('released slow') returns 6
+            let slow = start independent read('slow', 500, '11')
+            let fast = start independent read('fast', 100, 'bad')
+            let first = propagate await slow
+            expect first to be 11
+            expect log to have been called exactly 6 times
+            verify log
+            guard await fast into _result else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void

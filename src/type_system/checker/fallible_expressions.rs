@@ -197,6 +197,17 @@ impl TypeChecker {
         error_types: &[CoreType],
         span: Span,
     ) -> Result<(), TypeError> {
+        self.ensure_escaping_errors_allowed(call.span(), error_types, span)
+    }
+
+    /// Check the site that assumes responsibility for the errors. For a
+    /// supervised start this is the entire admission, not the cold operand.
+    pub(super) fn ensure_escaping_errors_allowed(
+        &mut self,
+        site: Span,
+        error_types: &[CoreType],
+        span: Span,
+    ) -> Result<(), TypeError> {
         if self.native_current_callback_infers_errors() {
             self.record_escaping_error_types(error_types);
             return Ok(());
@@ -221,7 +232,7 @@ impl TypeChecker {
                 &current_fn_error_types,
                 error_types,
                 span,
-                call.span(),
+                site,
             ));
         }
 

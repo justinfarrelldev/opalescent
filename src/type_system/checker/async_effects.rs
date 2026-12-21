@@ -425,7 +425,7 @@ impl TypeChecker {
                     ));
                 }
                 StartPolicy::Propagate => {
-                    self.ensure_propagate_error_types_allowed(operand, errors, span)?;
+                    self.ensure_escaping_errors_allowed(span, errors, span)?;
                 }
                 StartPolicy::Independent => {}
             }

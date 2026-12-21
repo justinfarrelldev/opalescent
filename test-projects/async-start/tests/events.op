@@ -1,0 +1,4 @@
+##
+  Description: Record construction, completion and cleanup independently of results.
+##
+public let record = f(event: string): int64 => 0

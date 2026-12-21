@@ -1,0 +1,30 @@
+import record from ./events
+import sleep_ms from standard.async
+import string_to_int64 from standard
+
+##
+  Description: Evaluate this argument before a cold read starts.
+##
+public let argument = f(): string =>
+    let _mark = record('argument')
+    return '4{2}'
+
+##
+  Description: Observe read admission separately from completion and final release.
+##
+public let read = async f(name: string, delay: int32, digits: string): int64 errors InvalidDurationError, ParseError =>
+    let _start = record('started {name}')
+    defer record('released {name}')
+    propagate await sleep_ms(delay)
+    let _finish = record('finished {name}')
+    return propagate string_to_int64(digits)
+
+##
+  Description: A supervised error must interrupt the wait for the slower read.
+##
+public let supervise = async f(): int64 errors InvalidDurationError, ParseError =>
+    let slow = start independent read('slow', 500, '1')
+    let fast = start propagate read('fast', 100, 'bad')
+    let first = propagate await slow
+    let second = await fast
+    return first + second
