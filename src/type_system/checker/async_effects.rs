@@ -73,7 +73,7 @@ impl TypeChecker {
         let raw_callback = matches!(*parameter, CoreType::Function { .. })
             && !async_types::is_async_callable(parameter);
         if raw_callback || (!cold && self.check_async_capture_shape(parameter, span).is_err()) {
-            self.record_capture_constraint(callee, index, span);
+            self.record_capture_constraint(callee, index, span, parameter);
         }
         Ok(())
     }

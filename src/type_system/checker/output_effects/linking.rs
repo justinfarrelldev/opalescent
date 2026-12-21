@@ -110,14 +110,17 @@ impl Linker {
                 .sources
                 .insert(self.id(module, body), sources);
         }
-        for (&(site, index), (callee, span)) in &source.captures.checks {
+        for (&(site, index), check) in &source.captures.checks {
             let linked = self.id(module, site);
             if !module.is_empty() {
                 target.captures.imported.insert(linked);
             }
             target.captures.checks.insert(
                 (linked, index),
-                (self.edge(resolver, module, callee), *span),
+                super::captures::Constraint {
+                    callee: self.edge(resolver, module, &check.callee),
+                    ..check.clone()
+                },
             );
         }
         for (&node, name) in &source.names {

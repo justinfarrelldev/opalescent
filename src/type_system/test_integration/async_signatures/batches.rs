@@ -617,6 +617,17 @@ fn generic_mapper_checks_new_aggregate_capture() {
 
 #[test]
 fn generic_mapper_checks_concrete_capture() {
+    let product = GENERIC_MAPPER.replace("items: T[]", "item: Pair<string, T>")
+        .replace("map_concurrent(items,", "map_concurrent([item.second],")
+        .replace("    prepare([identity], apply)", "    let tags = ['go']\n    let callbacks = [identity]\n    let pairs = tags.zip(callbacks)\n    for item in pairs:\n        prepare(item, apply)");
+    let sibling = product
+        .replace("mapper: async f(T)", "mapper: async f(string)")
+        .replace("item.second", "item.first")
+        .replace("callback: f(string): string", "text: string")
+        .replace("return callback('value')", "return text");
+    accepted(&sibling);
+    let error = check(&product).expect_err("a selected raw callback still requires a provider");
+    assert!(error.contains("synchronous callback provider"), "{error}");
     let source = GENERIC_MAPPER;
     let err = check(source).unwrap_err();
     assert!(err.contains("synchronous callback provider"), "{err}");

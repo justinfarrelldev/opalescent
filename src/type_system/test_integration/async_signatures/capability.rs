@@ -11,6 +11,14 @@ pub(super) fn scheduler_tracks_zipped_callbacks() {
     super::accepted(&helper.replace("tags.zip(choices)", "tags.zip(safe)"));
     let blocked = super::check(&helper).expect_err("Pair parameter invokes the blocking field");
     assert!(blocked.contains("invoke -> display -> print"), "{blocked}");
+    let forwarded = helper.replace("##\n  Description:", "let forward = f(cb: f(string): void): void =>\n    let tags = ['tag']\n    let choices = [cb]\n    let both = tags.zip(choices)\n    for pair in both:\n        invoke(pair)\n    return void\n\n##\n  Description:")
+        .replace("    let choices = [display]\n    let safe = [ignore]\n    let tags = ['tag']\n    let both = tags.zip(choices)\n    for pair in both:\n        invoke(pair)", "    forward(display)");
+    super::accepted(&forwarded.replace("forward(display)", "forward(ignore)"));
+    let via_formal = super::check(&forwarded).expect_err("selected field reads a captured formal");
+    assert!(
+        via_formal.contains("forward -> invoke -> display -> print"),
+        "{via_formal}"
+    );
     for program in [
         source.to_owned(),
         source

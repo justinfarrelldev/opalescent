@@ -115,8 +115,9 @@ impl Graph {
                 }
                 Edge::Pair(fields) => {
                     if let Some((_, Output::Field(index), _)) = site {
-                        state.target = fields[index].clone();
-                        pending.push(state);
+                        if let Some(value) = fields[index].resolve(self, &state.environment.slots) {
+                            pending.push(state.with_target(value));
+                        }
                     }
                 }
                 Edge::Alternatives(options) => {

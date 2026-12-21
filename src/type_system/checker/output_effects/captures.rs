@@ -2,6 +2,19 @@
 //! transform arguments from different calls of the same mapper owner.
 use super::{BTreeMap, BTreeSet, Edge, Expr, Graph, Span, TypeChecker, TypeError};
 use crate::ast::AstNode;
+use crate::type_system::{async_types, types::CoreType};
+
+/// A concrete argument can have multiple independent raw callback fields.
+/// Arrays pass through their element's paths; only Pair selects an ordinal.
+#[derive(Clone, Debug)]
+pub(super) struct Constraint {
+    /// Called helper before substituting actual arguments.
+    pub(super) callee: Edge,
+    /// Source argument for diagnostics in the defining module.
+    pub(super) span: Span,
+    /// Field ordinals, outermost first, for each provider in this argument.
+    pub(super) paths: Vec<Vec<usize>>,
+}
 use crate::type_system::checker::async_effects::invalid;
 
 /// Capture constraints travel with dependency summaries. Blame a triggering
@@ -18,7 +31,7 @@ pub(super) struct Captures {
     /// Mapper inputs by the body that executes the mapping operation.
     pub(super) sources: BTreeMap<usize, Vec<Edge>>,
     /// Each concrete argument whose type contains a raw callback provider.
-    pub(super) checks: BTreeMap<(usize, usize), (Edge, Span)>,
+    pub(super) checks: BTreeMap<(usize, usize), Constraint>,
 }
 
 impl TypeChecker {
@@ -55,19 +68,52 @@ impl TypeChecker {
         }
     }
 
+    /// Leave opaque aggregates intact, but distinguish callback-bearing
+    /// product fields from their non-retained siblings, including nested zips.
+    fn provider_paths(&self, ty: &CoreType, span: Span) -> Vec<Vec<usize>> {
+        let mut paths = Vec::new();
+        let mut pending = vec![(ty, Vec::new())];
+        while let Some((value, path)) = pending.pop() {
+            match *value {
+                CoreType::Array(ref element) => pending.push((element, path)),
+                CoreType::Generic {
+                    ref name,
+                    ref type_args,
+                } if name == "Pair" => {
+                    for (index, field) in type_args.iter().enumerate() {
+                        let mut selected = path.clone();
+                        selected.push(index);
+                        pending.push((field, selected));
+                    }
+                }
+                CoreType::Function { .. } if !async_types::is_async_callable(value) => {
+                    paths.push(path);
+                }
+                _ if self.check_async_capture_shape(value, span).is_err() => paths.push(path),
+                _ => {}
+            }
+        }
+        paths
+    }
+
     /// Delay the check until forward declarations and imports are linked.
     pub(in crate::type_system::checker) fn record_capture_constraint(
         &mut self,
         callee: &Expr,
         position: usize,
         span: Span,
+        ty: &CoreType,
     ) {
         if let Some(edge) = self.output_argument(callee) {
-            self.context
-                .output
-                .captures
-                .checks
-                .insert((callee.node_id().0, position), (edge, span));
+            let paths = self.provider_paths(ty, span);
+            self.context.output.captures.checks.insert(
+                (callee.node_id().0, position),
+                Constraint {
+                    callee: edge,
+                    span,
+                    paths,
+                },
+            );
         }
     }
 }
@@ -82,8 +128,8 @@ enum Origin {
     Pair(usize, usize),
     /// Summary-only marker for a factory call on a nested capture path.
     Factory(usize),
-    /// Concrete argument identified by call site and position.
-    Provider(usize, usize),
+    /// Call site, argument, provider path and number of fields consumed.
+    Provider(usize, usize, usize, usize),
 }
 
 /// Actuals are frozen leaves, not expressions that a recursive call could
@@ -308,8 +354,10 @@ impl Origins {
                     .and_then(|args| args.get(&index))
                     .map(|edge| self.demand(bindings, edge))
                     .unwrap_or_default();
-                if graph.captures.checks.contains_key(&(site, index)) {
-                    actual.insert(Origin::Provider(site, index));
+                if let Some(check) = graph.captures.checks.get(&(site, index)) {
+                    actual.extend(
+                        (0..check.paths.len()).map(|path| Origin::Provider(site, index, path, 0)),
+                    );
                 }
                 next.insert(slot, actual);
             }
@@ -333,7 +381,17 @@ impl Origins {
                 // The receiver can have crossed a factory call since zip.
                 // Resolve the selected field against its original slots.
                 for value in self.demand(bindings, receiver) {
-                    if let Origin::Pair(id, context) = value {
+                    if let Origin::Provider(site, arg, path, depth) = value {
+                        let fields = &graph.captures.checks[&(site, arg)].paths[path];
+                        if fields.get(depth) == Some(index) {
+                            result.insert(Origin::Provider(
+                                site,
+                                arg,
+                                path,
+                                depth.saturating_add(1),
+                            ));
+                        }
+                    } else if let Origin::Pair(id, context) = value {
                         let field = self.pairs[id][*index].clone();
                         let captured = Bindings {
                             slots: self.captures[context].clone(),
@@ -416,16 +474,16 @@ impl Origins {
             .collect::<BTreeSet<_>>();
         loop {
             self.changed = false;
-            for (&(site, _), (callee, _)) in &graph.captures.checks {
+            for (&(site, _), check) in &graph.captures.checks {
                 // Only ownerless initializers need a synthetic invocation.
                 if !owned_sites.contains(&site) {
-                    self.execute(graph, &Bindings::default(), callee, site);
+                    self.execute(graph, &Bindings::default(), &check.callee, site);
                 }
             }
             for (body, bindings) in self.invocations.clone() {
                 for edge in graph.captures.sources.get(&body).into_iter().flatten() {
                     for value in self.demand(&bindings, edge) {
-                        if let Origin::Provider(site, index) = value {
+                        if let Origin::Provider(site, index, ..) = value {
                             // The call that executes a returned closure, not the
                             // earlier factory call, triggers the retention.
                             let caller = if graph.captures.imported.contains(&site) {
@@ -466,7 +524,7 @@ impl Graph {
                 let span = if self.captures.imported.contains(&site) {
                     self.captures.local_calls[&caller?]
                 } else {
-                    self.captures.checks[&(site, index)].1
+                    self.captures.checks[&(site, index)].span
                 };
                 Some(invalid(span, TypeChecker::RAW_CALLBACK_CAPTURE))
             })
