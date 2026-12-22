@@ -32,6 +32,10 @@ static int32_t leave_child(void *frame) {
         root->child->resume = leave_alarm;
         return action;
     }
+    if (getenv("OPAL_TEST_LEAK_SHIELD")) {
+        assert(root->shield_depth && root->first_child == root->child);
+        return OPAL_ASYNC_DONE;
+    }
     assert(root->first_child != root->child);
     if (getenv("OPAL_TEST_LEAK_CHILD")) return OPAL_ASYNC_DONE;
     if (getenv("OPAL_TEST_LEAK_QUEUE")) {

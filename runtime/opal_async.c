@@ -600,13 +600,19 @@ static void opal_batch_completed(OpalAsyncTask *);
 static int32_t opal_map_step(void *);
 static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
-/* Clear both edges before making the continuation runnable. It may consume
- * and free the child as its very first operation. */
-static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+/* A broken terminal action may violate several invariants. Report live
+ * owners before aborting for an unbalanced shield or a malformed result. */
+static void opal_async_check_drained(OpalAsyncTask *task) {
     if (task->registration.generation) opal_registration_leak(task);
     const OpalAsyncTask *live = task->first_child ? task->first_child : task->child;
     if (live) opal_async_leak("child", task, live->creation_site);
-    if (task->last_child) abort();
+    if (task->last_child || task->shield_depth) abort();
+}
+
+/* Clear both edges before making the continuation runnable. It may consume
+ * and free the child as its very first operation. */
+static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    opal_async_check_drained(task);
     task->state = OPAL_COMPLETE;
     opal_scope_decide(task);
     if (task->owner && task->owner->resume == opal_map_step) {
@@ -859,7 +865,8 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         opal_current_task = task;
         int64_t start = queue->slow_ms ? opal_turn_now() : 0;
         int32_t action = opal_async_dispatch(task);
-        if (task->shield_depth && action != OPAL_ASYNC_WAIT) abort();
+        if (task->shield_depth && action != OPAL_ASYNC_WAIT &&
+            action != OPAL_ASYNC_DONE && action != OPAL_ASYNC_CANCELLED) abort();
         if (queue->slow_ms) opal_record_turn(queue, start);
         opal_current_task = saved;
         switch (action) {
@@ -878,7 +885,10 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
                 opal_timer_park(queue, task);
                 break;
             case OPAL_ASYNC_CANCELLED:
-                if (task->result || task->test_failure) abort();
+                if (task->result || task->test_failure) {
+                    opal_async_check_drained(task);
+                    abort();
+                }
                 task->cancelled = 1;
                 opal_async_complete(queue, task);
                 break;

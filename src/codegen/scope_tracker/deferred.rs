@@ -345,7 +345,15 @@ impl<'ctx> CodegenEnv<'ctx> {
         if matches!(**callee, Expr::Parenthesized { .. }) {
             **callee = callee.direct_callee().clone();
         }
+        let label = match **callee {
+            Expr::Identifier { ref name, .. } => name.clone(),
+            Expr::Member { ref member, .. } => member.clone(),
+            _ => "operation".to_owned(),
+        };
         let signature = self.defer_callee(cg, callee, generic_args, args)?;
+        if let Expr::Identifier { ref name, .. } = **callee {
+            self.deferred_labels.insert(name.clone(), label);
+        }
         let mut cleanup_inputs = Vec::new();
         for (index, arg) in args.iter_mut().enumerate() {
             if matches!(*arg, Expr::BorrowArgument { .. }) {

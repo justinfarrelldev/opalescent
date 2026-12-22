@@ -26,8 +26,8 @@ exec "$OPAL_REAL_CC" "${args[@]}"
 WRAPPER
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
-for kind in child registration queue retry alarm; do
-    unset OPAL_TEST_LEAK_QUEUE OPAL_TEST_LEAK_RETRY OPAL_TEST_LEAK_ALARM
+for kind in child registration queue retry alarm shield; do
+    unset OPAL_TEST_LEAK_QUEUE OPAL_TEST_LEAK_RETRY OPAL_TEST_LEAK_ALARM OPAL_TEST_LEAK_SHIELD
     expected=$kind
     if [[ $kind == child ]]; then
         export OPAL_TEST_LEAK_CHILD=1
@@ -48,6 +48,11 @@ for kind in child registration queue retry alarm; do
             export OPAL_TEST_LEAK_ALARM=1
             expected=registration
             site='repeat.test.op:12 — await timeout'
+        elif [[ $kind == shield ]]; then
+            project=$root/test-projects/async-unhandled-cleanup
+            export OPAL_TEST_LEAK_SHIELD=1
+            expected=child
+            site='cleanup.test.op:13 — await close'
         fi
     fi
     status=0

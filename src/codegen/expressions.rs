@@ -88,6 +88,8 @@ pub struct LoopContext<'context> {
 pub struct CodegenEnv<'context> {
     pub variables: BTreeMap<String, VariableBinding<'context>>,
     pub imported_functions: BTreeMap<String, String>,
+    /// Source-safe labels for hidden callee slots in suspended cleanup.
+    pub deferred_labels: BTreeMap<String, String>,
     pub value_accessors: BTreeMap<String, ValueAccessorBinding>,
     /// Type signatures for imported symbols keyed by import-visible symbol name.
     pub imported_signatures: BTreeMap<String, CoreType>,
@@ -143,6 +145,7 @@ impl<'context> CodegenEnv<'context> {
         Self {
             variables: BTreeMap::new(),
             imported_functions: BTreeMap::new(),
+            deferred_labels: BTreeMap::new(),
             value_accessors: BTreeMap::new(),
             imported_signatures: BTreeMap::new(),
             source_borrow_modes: BTreeMap::new(),

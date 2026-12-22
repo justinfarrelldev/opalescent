@@ -147,7 +147,9 @@ pub(super) fn site<'ctx>(
             _ => expr,
         };
         let operation = match *target {
-            Expr::Identifier { ref name, .. } => name.clone(),
+            Expr::Identifier { ref name, .. } => {
+                env.deferred_labels.get(name).unwrap_or(name).clone()
+            }
             Expr::Member {
                 ref object,
                 ref member,
