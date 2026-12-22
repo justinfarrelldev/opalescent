@@ -11,10 +11,47 @@ typedef struct {
     OpalAsyncTask *jobs[];
 } OpalSettled;
 
+enum { OPAL_BATCH_SETTLE, OPAL_BATCH_ALL, OPAL_BATCH_RACE, OPAL_BATCH_FIRST_SUCCESS };
+
 typedef struct {
     OpalSettled *items;
     size_t scheduled_joins;
+    size_t winner; /* One-based admission; zero until decided. */
+    size_t success_bytes, error_offset;
+    int mode, fallible;
+    max_align_t packet[];
 } OpalBatch;
+
+static char *opal_batch_error(const OpalBatch *batch, const OpalAsyncTask *job) {
+    char *error = NULL;
+    if (job->batch_fallible) {
+        if (!job->result) abort();
+        memcpy(&error, (const unsigned char *)job->result + batch->error_offset, sizeof(error));
+    }
+    return error;
+}
+
+/* Completion order chooses the winner, independently of the input-order
+ * join cursor. Publish the choice before disarming timers: cancellation
+ * can complete a parked loser and reenter this callback synchronously. */
+static void opal_batch_completed(OpalAsyncTask *job) {
+    OpalAsyncTask *owner = job->owner;
+    OpalBatch *batch = opal_async_frame(owner);
+    if (job->test_failure) {
+        opal_async_request_stop(owner);
+        return;
+    }
+    if (batch->mode == OPAL_BATCH_SETTLE || batch->winner || owner->stop_requested) return;
+    if (job->cancelled) abort();
+    int failed = opal_batch_error(batch, job) != NULL;
+    if ((batch->mode == OPAL_BATCH_ALL && !failed) ||
+        (batch->mode == OPAL_BATCH_FIRST_SUCCESS && failed)) return;
+    batch->winner = (size_t)job->admission;
+    for (size_t i = 0; i < batch->items->count; ++i) {
+        OpalAsyncTask *peer = batch->items->jobs[i];
+        if (peer != job && peer->state != OPAL_COMPLETE) opal_async_request_stop(peer);
+    }
+}
 
 OpalAsyncTask *opal_async_settled_next(OpalSettled *items) {
     if (items->cursor == items->count) return NULL;
@@ -78,6 +115,36 @@ static void opal_batch_drop(void *data) {
     batch->items = NULL;
 }
 
+/* Every member is detached here. Move just the initialized winner lane,
+ * preserving its provider pins, and run each loser's original visitor. */
+static int32_t opal_batch_finish(OpalBatch *batch) {
+    OpalSettled *items = batch->items;
+    char *error = NULL;
+    if (!batch->winner && batch->mode == OPAL_BATCH_FIRST_SUCCESS) batch->winner = 1;
+    for (size_t i = 0; i < items->count; ++i) {
+        OpalAsyncTask *job = items->jobs[i];
+        if (i + 1 != batch->winner) {
+            opal_async_dispose(job);
+            continue;
+        }
+        error = opal_batch_error(batch, job);
+        void *packet = job->result ? opal_async_take(job) : NULL;
+        if (!error && batch->success_bytes) memcpy(batch->packet, packet, batch->success_bytes);
+        opal_async_release(job);
+    }
+    free(items);
+    batch->items = NULL;
+    if (error) {
+        if (!batch->fallible) abort();
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+        error = opal_async_finish_error(error);
+#endif
+        memcpy((unsigned char *)batch->packet + batch->error_offset, &error, sizeof(error));
+    }
+    if (batch->fallible || batch->success_bytes) opal_async_publish(batch, batch->packet);
+    return OPAL_ASYNC_DONE;
+}
+
 static int32_t opal_batch_step(void *data) {
     OpalBatch *batch = data;
     OpalSettled *items = batch->items;
@@ -88,7 +155,7 @@ static int32_t opal_batch_step(void *data) {
     } else {
         OpalAsyncTask *job = items->jobs[batch->scheduled_joins - 1];
         if (job->owner || job->state != OPAL_COMPLETE) abort();
-        if ((job->cancelled || job->test_failure) && !owner->stop_requested) abort();
+        if ((job->cancelled || job->test_failure) && !owner->stop_requested && !batch->winner) abort();
     }
     if (batch->scheduled_joins < items->count) {
         opal_async_wait(data, items->jobs[batch->scheduled_joins++]);
@@ -99,6 +166,7 @@ static int32_t opal_batch_step(void *data) {
         batch->items = NULL;
         return owner->test_failure ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;
     }
+    if (batch->mode != OPAL_BATCH_SETTLE) return opal_batch_finish(batch);
     items->admission = owner->admission;
     opal_async_publish(data, &batch->items);
     return OPAL_ASYNC_DONE;
@@ -116,6 +184,22 @@ OpalAsyncTask *opal_async_all_settled(uint64_t count) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalBatch), opal_batch_step);
     OpalBatch *batch = opal_async_frame(task);
     batch->items = opal_settled_new(count);
+    opal_async_set_cold_drop(task, opal_batch_drop);
+    return task;
+}
+
+OpalAsyncTask *opal_std_async_choose(uint64_t count, int32_t mode, uint64_t bytes,
+                                     uint64_t offset, int32_t fallible) {
+    if (mode < OPAL_BATCH_ALL || mode > OPAL_BATCH_FIRST_SUCCESS ||
+        (!count && mode != OPAL_BATCH_ALL) || (mode == OPAL_BATCH_ALL && bytes) || bytes > offset ||
+        offset > SIZE_MAX - sizeof(OpalBatch) - sizeof(char *)) abort();
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalBatch) + (size_t)offset + sizeof(char *), opal_batch_step);
+    OpalBatch *batch = opal_async_frame(task);
+    batch->items = opal_settled_new(count);
+    batch->mode = mode;
+    batch->success_bytes = (size_t)bytes;
+    batch->error_offset = (size_t)offset;
+    batch->fallible = fallible;
     opal_async_set_cold_drop(task, opal_batch_drop);
     return task;
 }

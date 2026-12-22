@@ -596,6 +596,7 @@ static void opal_deadline_decide(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_deadline_fire(OpalAsyncTask *);
 static int32_t opal_deadline_step(void *);
 static int32_t opal_batch_step(void *);
+static void opal_batch_completed(OpalAsyncTask *);
 static int32_t opal_map_step(void *);
 static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
@@ -614,8 +615,8 @@ static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     }
     /* An assertion is not a domain outcome. Interrupt the group even when
      * it is parked on an earlier member; disposal still follows input order. */
-    if (task->test_failure && task->owner && task->owner->resume == opal_batch_step)
-        opal_async_request_stop(task->owner);
+    if (task->owner && task->owner->resume == opal_batch_step)
+        opal_batch_completed(task);
     OpalAsyncTask *parent = task->waiter;
     if (!parent) return;
     if (parent->child != task || parent->state != OPAL_WAITING) abort();

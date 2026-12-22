@@ -95,7 +95,52 @@ static void abort_behind_timer(void) {
     assert(!disposed); /* Stop the first member before its timer fires. */
     opal_async_release(job);
 }
+static void decide_batch(int mode, int first, int second, int winner, unsigned losers) {
+    disposed = failures = 0;
+    OpalAsyncTask *group = opal_std_async_choose(2, mode, 0, offsetof(OpalAsyncVoidResult, error), 1);
+    opal_async_batch_push(group, opal_async_sleep_ms(first), dispose, 1);
+    opal_async_batch_push(group, opal_async_sleep_ms(second), dispose, 1);
+    opal_async_run_virtual(group);
+    OpalBatch *state = opal_async_frame(group);
+    assert(!state->items && state->winner == (size_t)winner);
+    assert(!group->first_child && !group->cancelled && !group->test_failure);
+    const OpalAsyncVoidResult *result = opal_async_take(group);
+    if ((winner == 1 ? first : second) < 0) {
+        assert(result->error && !strcmp(result->error, "InvalidDurationError"));
+    } else assert(!result->error);
+    /* Equal timers can both commit before either continuation executes.
+     * The second success must still retire through its original visitor. */
+    assert(disposed == losers && failures == (first == second && first >= 0 ? 0 : losers));
+    opal_async_release(group);
+}
+
+static void decisions(void) {
+    /* A later completion interrupts a parked first member. Equal-time
+     * timers enter the owner decision in stable admission order. */
+    decide_batch(OPAL_BATCH_RACE, 60000, 1, 2, 0);
+    /* With one promotion per turn, the second equal-time timer can still
+     * be parked when cancelled; it then has no success share to retire. */
+    decide_batch(OPAL_BATCH_RACE, 5, 5, 1, opal_async_setting("OPAL_ASYNC_TIMER_BATCH", OPAL_TIMER_BATCH, 4096) == 1 ? 0 : 1);
+    decide_batch(OPAL_BATCH_RACE, 60000, -1, 2, 0);
+    decide_batch(OPAL_BATCH_FIRST_SUCCESS, -1, 1, 2, 1);
+    decide_batch(OPAL_BATCH_FIRST_SUCCESS, -1, -1, 1, 1);
+    decide_batch(OPAL_BATCH_ALL, 60000, -1, 2, 0);
+    OpalAsyncTask *group = opal_std_async_choose(2, OPAL_BATCH_RACE, 1, offsetof(OpalAsyncVoidResult, error), 1);
+    opal_async_batch_push(group, opal_async_new(1, short_success), dispose, 0);
+    opal_async_batch_push(group, opal_async_sleep_ms(-1), dispose, 1);
+    opal_async_run_virtual(group);
+    const unsigned char *bytes = opal_async_take(group);
+    assert(*bytes == 7 && !((const OpalAsyncVoidResult *)bytes)->error);
+    opal_async_release(group);
+    group = opal_std_async_choose(0, OPAL_BATCH_ALL, 0, 0, 0);
+    opal_async_run_virtual(group);
+    assert(!group->result && !group->cancelled);
+    opal_async_release(group);
+    disposed = failures = 0;
+}
+
 int main(void) {
+    decisions();
     take_mixed();
     abort_behind_timer();
     OpalAsyncTask *cold = opal_async_all_settled(3);

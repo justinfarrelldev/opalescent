@@ -309,6 +309,8 @@
 - [x] Validate acquisition admission after generic callback substitution (bbb57f2d).
 - [ ] Preserve native operation origins through named cold moves (a489052e).
 - [ ] Merge break obligations separately from loop backedges (a489052e).
+- [x] Decide batch winners on completion independently of the join cursor and disarm parked losers.
+- [ ] Report shielded cleanup leaks before enforcing the terminal shield invariant (7cb389d8).
 - [ ] Implement all, race and first_success including empty inputs, loser joins and suppression (a489052e).
 - [ ] Preserve callback effects through weak upgrades (a8e5eb8e).
 - [ ] Bound ASCII transforms, trimming, splitting and prefix/suffix extraction (a8e5eb8e).
