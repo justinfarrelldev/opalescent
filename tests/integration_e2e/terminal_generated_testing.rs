@@ -2,6 +2,7 @@
 
 use super::fs_helpers::unique_probe_target_dir;
 use super::*;
+use opalescent::compiler::integration::scripted;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -238,7 +239,7 @@ fn generated_terminal_rendering_fixture_uses_high_level_session_operations() {
         let source_str = fs::read_to_string(source_path).map_err(|error| {
             format!("terminal-session-rendering source should be readable: {error}")
         })?;
-        let binary_path = compile_program_for_tests(
+        let binary_path = scripted::compile_program(
             source_path,
             source_str.as_str(),
             &temp_dir,
@@ -338,7 +339,26 @@ fn generated_terminal_session_open_without_fake_backend_uses_production_path() {
         )
         .map_err(|error| format!("terminal-session-rendering source should compile: {error}"))?;
 
+        let binary = fs::read(&binary_path).map_err(|error| error.to_string())?;
+        for switch in [
+            "OPAL_TERMINAL_FAKE_",
+            "OPAL_TEST_",
+            "OPAL_ASYNC_SEED",
+            "OPAL_ASYNC_READY_BUDGET",
+            "OPAL_ASYNC_TIMER_BATCH",
+            "OPAL_ASYNC_LONG_TURN_MS",
+        ] {
+            if binary
+                .windows(switch.len())
+                .any(|bytes| bytes == switch.as_bytes())
+            {
+                return Err(format!("ordinary executable embeds test switch {switch}"));
+            }
+        }
         let child = Command::new(&binary_path)
+            .env("OPAL_TERMINAL_FAKE_BACKEND", "1")
+            .env("OPAL_TERMINAL_FAKE_EVENTS", "text:unexpected")
+            .env("OPAL_TERMINAL_FAKE_PAUSE_EVENTS", "text:unexpected")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -385,7 +405,7 @@ fn generated_terminal_invalid_cursor_reports_named_error() {
 
     let execution_result: Result<(), String> = (|| {
         let source = "import terminal_session_options_default, terminal_session_open_sync from 'standard.terminal'\nimport terminal_session_move_cursor_sync from 'standard.terminal'\nimport type TerminalSessionOpenError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError from 'standard.terminal'\n\n##\n  Description: Generated terminal fixture verifies invalid cursor error naming.\n##\nentry main = f(args: string[]): void errors TerminalSessionOpenError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError, InvalidCursorPositionError =>\n    let options = terminal_session_options_default()\n    let mutable session = propagate terminal_session_open_sync(options)\n    propagate terminal_session_move_cursor_sync(mutable ref session, 0 as int32, 1 as int32)\n    print('UNEXPECTED_CURSOR_SUCCESS')\n    return void\n";
-        let binary_path = compile_program_for_tests(
+        let binary_path = scripted::compile_program(
             Path::new("test-projects/terminal-session-invalid-cursor/src/main.op"),
             source,
             &temp_dir,
@@ -446,7 +466,7 @@ fn generated_terminal_fixture_uses_injected_fake_backend() {
         let source_str = fs::read_to_string(source_path).map_err(|error| {
             format!("terminal-generated-fake-backend source should be readable: {error}")
         })?;
-        let binary_path = compile_program_for_tests(
+        let binary_path = scripted::compile_program(
             source_path,
             source_str.as_str(),
             &temp_dir,
@@ -509,7 +529,7 @@ fn generated_terminal_from_standard_reexports_size_and_capabilities() {
 
     let execution_result: Result<(), String> = (|| {
         let source = "import terminal_session_options_default, terminal_session_open_sync, terminal_session_size_sync, terminal_session_capabilities, terminal_capabilities_feature, terminal_capabilities_trusted_paste_framing, terminal_capabilities_color, terminal_session_write_sync, terminal_session_flush_sync, terminal_session_close_sync, trusted_terminal_output_from_application_text from standard\nimport type TerminalOrdinaryFeature, TerminalSessionOpenError, TerminalSessionReadError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError from standard\n\n##\n  Description: Generated terminal fixture verifies standard re-exports plus size/capability lowerings.\n##\nentry main = f(args: string[]): void errors TerminalSessionOpenError, TerminalSessionReadError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError, AllocationFailureError =>\n    let options = terminal_session_options_default()\n    let mutable session = propagate terminal_session_open_sync(options)\n    let _size = propagate terminal_session_size_sync(ref session)\n    let caps = terminal_session_capabilities(ref session)\n    let _feature = terminal_capabilities_feature(caps, new TerminalOrdinaryFeature.AlternateScreen)\n    let _paste = terminal_capabilities_trusted_paste_framing(caps)\n    let _color = terminal_capabilities_color(caps)\n    let marker = propagate trusted_terminal_output_from_application_text('STANDARD_SIZE_CAPS_OK\\n')\n    propagate terminal_session_write_sync(ref session, marker)\n    propagate terminal_session_flush_sync(ref session)\n    let _close = propagate terminal_session_close_sync(mutable ref session)\n    return void\n";
-        let binary_path = compile_program_for_tests(
+        let binary_path = scripted::compile_program(
             Path::new("test-projects/terminal-from-standard-size-caps/src/main.op"),
             source,
             &temp_dir,
@@ -562,7 +582,7 @@ fn generated_terminal_typed_fake_events_expose_variants_and_payloads() {
 
     let execution_result: Result<(), String> = (|| {
         let source = "import terminal_session_options_default, terminal_session_open_sync, terminal_session_read_event_sync, terminal_session_write_sync, terminal_session_flush_sync, terminal_session_close_sync, trusted_terminal_output_from_application_text, cancellation_source_new, cancellation_token from standard\nimport type TerminalWait, TerminalInputEvent, TerminalLogicalKey, TerminalNamedKey, TerminalSessionOpenError, TerminalSessionReadError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError from standard\n\n##\n  Description: Generated terminal fixture verifies typed input event tags, refinements, and payload access.\n##\nentry main = f(args: string[]): void errors TerminalSessionOpenError, TerminalSessionReadError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError, AllocationFailureError =>\n    let source = propagate cancellation_source_new()\n    let token = cancellation_token(ref source)\n    let options = terminal_session_options_default()\n    let mutable session = propagate terminal_session_open_sync(options)\n    let mutable reads: int64 = 0\n    while reads < 4:\n        let event = propagate terminal_session_read_event_sync(mutable ref session, new TerminalWait.Poll, token)\n        reads = reads + 1\n        if event is TerminalInputEvent.TextInput:\n            let echo = propagate trusted_terminal_output_from_application_text(event.text)\n            propagate terminal_session_write_sync(ref session, echo)\n            let marker = propagate trusted_terminal_output_from_application_text('|TEXT\\n')\n            propagate terminal_session_write_sync(ref session, marker)\n        if event is TerminalInputEvent.Key:\n            let logical = event.key\n            if logical is TerminalLogicalKey.Named into named:\n                if named.key is TerminalNamedKey.Escape:\n                    let marker = propagate trusted_terminal_output_from_application_text('ESC\\n')\n                    propagate terminal_session_write_sync(ref session, marker)\n        if event is TerminalInputEvent.Resize into resized:\n            let _size = resized.size\n            let marker = propagate trusted_terminal_output_from_application_text('RESIZE\\n')\n            propagate terminal_session_write_sync(ref session, marker)\n        if event is TerminalInputEvent.EndOfInput:\n            let marker = propagate trusted_terminal_output_from_application_text('EOF\\n')\n            propagate terminal_session_write_sync(ref session, marker)\n    propagate terminal_session_flush_sync(ref session)\n    let _close = propagate terminal_session_close_sync(mutable ref session)\n    print('DONE')\n    return void\n";
-        let binary_path = compile_program_for_tests(
+        let binary_path = scripted::compile_program(
             Path::new("test-projects/terminal-typed-fake-events/src/main.op"),
             source,
             &temp_dir,
@@ -620,7 +640,7 @@ fn generated_terminal_using_cleanup_scaffold_links() {
 
     let execution_result: Result<(), String> = (|| {
         let source = "import terminal_session_options_default, terminal_session_open_sync, terminal_session_write_sync, trusted_terminal_output_from_application_text from standard\nimport type TerminalSessionOpenError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError from standard\n\n##\n  Description: Generated terminal fixture verifies lexical using cleanup links terminal close scaffold.\n##\nentry main = f(args: string[]): void errors TerminalSessionOpenError, TerminalSessionWriteError, TerminalSessionStateError, TerminalSessionRestoreError, AllocationFailureError =>\n    let options = terminal_session_options_default()\n    using session = propagate terminal_session_open_sync(options):\n        let marker = propagate trusted_terminal_output_from_application_text('USING_CLEANUP_OK\\n')\n        propagate terminal_session_write_sync(ref session, marker)\n    return void\n";
-        let binary_path = compile_program_for_tests(
+        let binary_path = scripted::compile_program(
             Path::new("test-projects/terminal-using-cleanup-link/src/main.op"),
             source,
             &temp_dir,

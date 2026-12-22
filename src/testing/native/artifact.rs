@@ -142,6 +142,7 @@ pub(super) fn build_test_linker_command(
 ) -> std::process::Command {
     let mut linker =
         crate::compiler::build_linker_command(target, inputs, runtime, output, include);
+    linker.arg("-DOPAL_VIRTUAL_TEST_REPLAY");
     if cfg!(target_os = "linux") {
         linker.arg("-lutil");
     }

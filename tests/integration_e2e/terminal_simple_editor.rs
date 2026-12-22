@@ -241,8 +241,12 @@ fn terminal_simple_editor_uses_shared_adt_manifests_and_runs() {
         fs::write(&invalid_path, "alpha\nbeta\n")
             .map_err(|error| format!("invalid-command input file should be writable: {error}"))?;
 
-        let binary_path = compile_project_for_tests(&project_dir, &temp_dir, &TargetTriple::host())
-            .map_err(|error| format!("terminal-simple-editor should compile: {error}"))?;
+        let binary_path = opalescent::compiler::integration::scripted::compile_project(
+            &project_dir,
+            &temp_dir,
+            &TargetTriple::host(),
+        )
+        .map_err(|error| format!("terminal-simple-editor should compile: {error}"))?;
 
         assert_editor_save_quit(&binary_path, &input_path)?;
         assert_editor_command_statuses(&binary_path, &invalid_path, &temp_dir)?;

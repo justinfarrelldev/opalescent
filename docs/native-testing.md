@@ -196,6 +196,8 @@ OPAL_ASYNC_SEED=19 OPAL_ASYNC_READY_BUDGET=8 OPAL_ASYNC_TIMER_BATCH=4 \
 | `OPAL_ASYNC_SEED` | 0 | Unsigned 64-bit seed. Nonzero varies the polling boundary within the ready budget in virtual time only; FIFO order is preserved. |
 | `OPAL_ASYNC_LONG_TURN_MS` | 100 in debug builds, 0 otherwise | Measured turn threshold in milliseconds (1–2147483647); 0 disables measurement. |
 
+These overrides are compiled only into test harnesses and apply only to virtual
+roots. Ordinary applications use the defaults regardless of the environment.
 Use decimal integers. Invalid or out-of-range values fall back to defaults,
 including zero for either budget. A seed cannot replay external I/O timing.
 The `async scheduler warning` attachment reports the longest measured turn and

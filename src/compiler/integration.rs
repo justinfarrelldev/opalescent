@@ -96,6 +96,73 @@ pub fn compile_project(
     )
 }
 
+/// Scripted terminal fixtures alone link a distinct, test-only runtime.
+/// The normal compiler and native test application never select this profile.
+pub mod scripted {
+    use super::{CompileError, CompileRunPolicy, Path, PathBuf, TargetTriple};
+    use crate::compiler::{self, RuntimeTempFile};
+
+    /// Build a single scripted terminal fixture.
+    ///
+    /// # Errors
+    /// Returns any compile or link failure.
+    pub fn compile_program(
+        source_path: &Path,
+        source: &str,
+        output: &Path,
+        target: &TargetTriple,
+    ) -> Result<PathBuf, CompileError> {
+        compiler::compile_program_with_linker(
+            source_path,
+            source,
+            output,
+            target,
+            |objects, binary| link(objects, binary, target),
+        )
+    }
+
+    /// Build a scripted terminal project.
+    ///
+    /// # Errors
+    /// Returns any compile or link failure.
+    pub fn compile_project(
+        project: &Path,
+        output: &Path,
+        target: &TargetTriple,
+    ) -> Result<PathBuf, CompileError> {
+        compiler::compile_project_with_linker(
+            project,
+            output,
+            target,
+            compiler::object::Image::Executable,
+            |objects, binary| link(objects, binary, target),
+        )
+    }
+
+    /// Only the temporary integration translation unit defines the fixture macro.
+    fn link(
+        objects: &[PathBuf],
+        output: &Path,
+        target: &TargetTriple,
+    ) -> Result<PathBuf, CompileError> {
+        let runtime = RuntimeTempFile::create()?;
+        let dir = runtime.include_dir();
+        std::fs::rename(runtime.path(), dir.join("fixture_runtime.h")).map_err(CompileError::Io)?;
+        std::fs::write(
+            runtime.path(),
+            b"#define OPAL_SCRIPTED_TERMINAL_FIXTURE\n#include \"fixture_runtime.h\"\n",
+        )
+        .map_err(CompileError::Io)?;
+        compiler::link_materialized_runtime(
+            objects,
+            output,
+            target,
+            CompileRunPolicy::bounded_for_test_harness(),
+            &runtime,
+        )
+    }
+}
+
 /// Keep cross-target and platform-specific driver behavior unchanged.
 fn link(
     objects: &[PathBuf],

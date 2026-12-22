@@ -495,8 +495,23 @@ pub fn link_object_files_with_policy(
         return Err(missing_xwin_env_error());
     }
 
-    let runtime_temp_file = RuntimeTempFile::create()?;
+    link_materialized_runtime(
+        object_paths,
+        output_path,
+        target,
+        policy,
+        &RuntimeTempFile::create()?,
+    )
+}
 
+/// Link a runtime whose private directory stays alive through the final command.
+fn link_materialized_runtime(
+    object_paths: &[PathBuf],
+    output_path: &Path,
+    target: &TargetTriple,
+    policy: CompileRunPolicy,
+    runtime_temp_file: &RuntimeTempFile,
+) -> Result<PathBuf, CompileError> {
     // For MSVC targets, compile the runtime .c to .obj first
     let runtime_path = if target.is_windows_msvc() {
         compile_runtime_c_to_obj_with_policy(

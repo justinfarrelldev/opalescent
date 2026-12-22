@@ -122,8 +122,10 @@ static const char *OPAL_TERMINAL_SESSION_CLOSED_ERROR =
 
 typedef struct OpalTerminalSession {
   int closed;
+#ifdef OPAL_SCRIPTED_TERMINAL_FIXTURE
   int fake_backend;
   int read_count;
+#endif
   uint64_t next_event_id;
 #if !OPAL_WINDOWS
   int raw_mode_active;
@@ -1161,10 +1163,12 @@ static void *opal_terminal_simple_event(int64_t tag) {
   return opal_terminal_tagged(tag);
 }
 
+#ifdef OPAL_SCRIPTED_TERMINAL_FIXTURE
 static int opal_terminal_fake_backend_enabled(void) {
   const char *enabled = getenv("OPAL_TERMINAL_FAKE_BACKEND");
   return enabled != NULL && strcmp(enabled, "1") == 0;
 }
+#endif
 
 static char *opal_terminal_duplicate_cstr(const char *text) {
   const char *safe_text = text ? text : "";
@@ -1205,6 +1209,9 @@ static char *opal_terminal_fake_event_at(const char *events, size_t ordinal) {
 }
 
 static int opal_terminal_enable_raw_mode(OpalTerminalSession *session) {
+#ifdef OPAL_SCRIPTED_TERMINAL_FIXTURE
+  if (session->fake_backend) return 1;
+#endif
 #if !OPAL_WINDOWS
   struct termios raw;
   if (session == NULL || !isatty(STDIN_FILENO)) {
@@ -1533,13 +1540,15 @@ FsHandleResult terminal_session_open_sync(void *options) {
   if (session == NULL) {
     return stdout_handle_error("TerminalSessionOpenError: AllocationFailure");
   }
+#ifdef OPAL_SCRIPTED_TERMINAL_FIXTURE
   session->fake_backend = opal_terminal_fake_backend_enabled();
+#endif
   session->next_event_id = 1u;
   if (OPAL_TERMINAL_STATE != OPAL_TERMINAL_FREE || !opal_terminal_transition(OPAL_TERMINAL_OPENING)) {
     free(session);
     return stdout_handle_error(OPAL_TERMINAL_OPEN_FAILURE_ERROR);
   }
-  if (!session->fake_backend && !opal_terminal_enable_raw_mode(session)) {
+  if (!opal_terminal_enable_raw_mode(session)) {
     /* Failure does not resurrect a lease from before Opening. */
     opal_terminal_transition(OPAL_TERMINAL_FREE);
     free(session);
@@ -1626,13 +1635,16 @@ FsHandleResult terminal_session_read_event_sync(void *opaque_session, void *wait
   if (session == NULL || session->closed) {
     return stdout_handle_error(OPAL_TERMINAL_SESSION_CLOSED_ERROR);
   }
+#ifdef OPAL_SCRIPTED_TERMINAL_FIXTURE
   if (session->fake_backend) {
     const char *events = getenv("OPAL_TERMINAL_FAKE_EVENTS");
     char *event_copy = opal_terminal_fake_event_at(events, session->read_count);
     session->read_count += 1;
     event = opal_terminal_event_from_fake_spec(session, event_copy);
     free(event_copy);
-  } else {
+  } else
+#endif
+  {
     int wait_tag = (int)opal_terminal_tag_of(wait);
     if (wait_tag == 1 && !opal_terminal_wait_has_input(1)) {
       event = opal_terminal_simple_event(11);
@@ -1770,7 +1782,10 @@ FsHandleResult terminal_session_pause_sync(void *opaque_session) {
     return stdout_handle_error(OPAL_TERMINAL_BUSY_RESTORE_ERROR);
   events = (OpalTerminalEventCollection *)calloc(1u, sizeof(OpalTerminalEventCollection));
   if (events == NULL) return stdout_handle_error("AllocationFailureError");
-  plan = getenv("OPAL_TERMINAL_FAKE_PAUSE_EVENTS");
+  plan = NULL;
+#ifdef OPAL_SCRIPTED_TERMINAL_FIXTURE
+  if (session->fake_backend) plan = getenv("OPAL_TERMINAL_FAKE_PAUSE_EVENTS");
+#endif
   if (plan == NULL || plan[0] == '\0') plan = "unknown:UnrecognizedSequence|reset:PauseBoundary";
   while ((event_copy = opal_terminal_fake_event_at(plan, (size_t)count)) != NULL) {
     free(event_copy);

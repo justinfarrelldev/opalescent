@@ -342,7 +342,7 @@ fn terminal_session_all_fixtures_compile_and_run_with_fake_backend() {
             let source_path = Path::new(fixture.source_path);
             let source = fs::read_to_string(source_path)
                 .map_err(|error| format!("{} source read failed: {error}", fixture.name))?;
-            let binary_path = compile_program_for_tests(
+            let binary_path = opalescent::compiler::integration::scripted::compile_program(
                 source_path,
                 source.as_str(),
                 &temp_dir,

@@ -6,6 +6,10 @@ Plans live in the `plans` folder on the top-level of the project. Follow plans e
 
 Always use test-driven development with red-green-refactor. Never, ever skip any phases of red-green-refactor. When implementing new language features, make new test-projects to ensure the features work (with minimal scopes for each).
 
+## Test isolation
+
+Never ship test-only flags, environment switches, fake backends or fault injection that users can activate during the normal Opalescent lifecycle. This includes debug builds, builds with all features enabled, generated programs and reloads. Disabling a switch by default or clearing it in a launcher is not isolation. Keep controls in dedicated test harnesses or separately linked test artifacts only. Verify that ordinary builds cannot activate them and that the isolated tests still exercise the intended behavior.
+
 ## Language Goals
 
 Read the full STDLIB.md file, README.md, language-spec and OPALESCENT_CRASH_COURSE.md files in their entirety before starting work.

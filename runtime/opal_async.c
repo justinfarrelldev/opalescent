@@ -908,6 +908,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
     queue->timer_capacity = 0;
 }
 
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
 /* Ignore malformed or out-of-bounds ambient settings. In particular a
  * negative or overflowing value must not disable the fairness bound. */
 static uint64_t opal_async_setting(const char *name, uint64_t fallback, uint64_t maximum) {
@@ -922,6 +923,7 @@ static uint64_t opal_async_setting(const char *name, uint64_t fallback, uint64_t
     }
     return value;
 }
+#endif
 
 /* Only a root without an enclosing error needs the diagnostic fallback.
  * Emit after draining: stderr may block, and must never stall a sibling. */
@@ -937,13 +939,18 @@ static void opal_async_report_notes(const char *heading, const OpalAsyncSuppress
 static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     OpalAsyncQueue queue = {0};
     queue.virtual_time = virtual_time;
-    queue.ready_budget = (unsigned)opal_async_setting("OPAL_ASYNC_READY_BUDGET", OPAL_READY_BUDGET, 4096);
-    queue.timer_batch = (unsigned)opal_async_setting("OPAL_ASYNC_TIMER_BATCH", OPAL_TIMER_BATCH, 4096);
-    if (virtual_time) queue.replay_seed = opal_async_setting("OPAL_ASYNC_SEED", 0, UINT64_MAX);
+    queue.ready_budget = OPAL_READY_BUDGET;
+    queue.timer_batch = OPAL_TIMER_BATCH;
 #ifdef OPAL_ASYNC_DEBUG
-    queue.slow_ms = (int64_t)opal_async_setting("OPAL_ASYNC_LONG_TURN_MS", 100, INT32_MAX);
-#else
-    queue.slow_ms = (int64_t)opal_async_setting("OPAL_ASYNC_LONG_TURN_MS", 0, INT32_MAX);
+    queue.slow_ms = 100;
+#endif
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (virtual_time) {
+        queue.ready_budget = (unsigned)opal_async_setting("OPAL_ASYNC_READY_BUDGET", OPAL_READY_BUDGET, 4096);
+        queue.timer_batch = (unsigned)opal_async_setting("OPAL_ASYNC_TIMER_BATCH", OPAL_TIMER_BATCH, 4096);
+        queue.replay_seed = opal_async_setting("OPAL_ASYNC_SEED", 0, UINT64_MAX);
+        queue.slow_ms = (int64_t)opal_async_setting("OPAL_ASYNC_LONG_TURN_MS", (uint64_t)queue.slow_ms, INT32_MAX);
+    }
 #endif
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);

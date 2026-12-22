@@ -15,6 +15,6 @@ for case in "$@"; do
     if [[ $case == ranges ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -fno-builtin-memset -Wl,--gc-sections,--wrap=memset); fi
     if [[ $case == civil ]]; then extra+=(runtime/opal_runtime.c -Wl,--wrap=time); fi
     if [[ $case == module || $case == cleanup ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
-    cc -std=gnu11 -pthread -fsanitize=address,undefined -no-pie "tests/async_$case.c" "${extra[@]}" -o "$tmp/test" -ldl -lm
+    cc -std=gnu11 -pthread -DOPAL_VIRTUAL_TEST_REPLAY -fsanitize=address,undefined -no-pie "tests/async_$case.c" "${extra[@]}" -o "$tmp/test" -ldl -lm
     timeout 15 "$tmp/test" "$tmp/poll.so" "$tmp/drop.so"
 done
