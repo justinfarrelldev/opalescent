@@ -19,6 +19,8 @@ use inkwell::values::IntValue;
 pub struct NativePollingContext<'context> {
     /// Reevaluate only the original observation expression.
     pub head: BasicBlock<'context>,
+    /// Retry delays belong to the assertion, not to the preceding observation.
+    pub assertion: crate::token::Span,
     /// Once-evaluated monotonic deadline.
     pub deadline: IntValue<'context>,
     /// Existing lexical scope depth holding expected configuration.
@@ -59,6 +61,7 @@ pub fn lower<'context>(
     codegen.builder.position_at_end(head);
     env.enter_repeated_operand_scope(jump, head);
     env.native_polling.push(NativePollingContext {
+        assertion: expectation.span,
         head,
         deadline,
         root_depth: env.scope_stack.len(),
@@ -88,7 +91,7 @@ pub(crate) fn retry_mismatch<'context>(
         .get_parent()
         .ok_or_else(|| CodegenError::new("polling retry destination has no function"))?;
     let retry = if super::suspension::needs_frame(function) {
-        super::suspension::polling::retry(codegen, env, context.deadline)?
+        super::suspension::polling::retry(codegen, env, context.deadline, context.assertion)?
     } else {
         let output = entry_slot(codegen, llvm.i32_type().into(), "expect.poll.retry.output")?;
         let helper = c_function(

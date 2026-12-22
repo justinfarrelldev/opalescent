@@ -18,7 +18,7 @@ for arg in "$@"; do
     if [[ $arg == */opal_runtime.c ]]; then
         printf '#include "%s"\n#include "%s"\n' "$arg" "$OPAL_LEAK_SOURCE" >"$OPAL_LEAK_TMP/runtime.c"
         arg=$OPAL_LEAK_TMP/runtime.c
-        args+=(-Wl,--wrap=opal_async_run_virtual)
+        args+=(-Wl,--wrap=opal_async_run_virtual,--wrap=opal_async_poll_delay)
     fi
     args+=("$arg")
 done
@@ -26,7 +26,8 @@ exec "$OPAL_REAL_CC" "${args[@]}"
 WRAPPER
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
-for kind in child registration queue; do
+for kind in child registration queue retry alarm; do
+    unset OPAL_TEST_LEAK_QUEUE OPAL_TEST_LEAK_RETRY OPAL_TEST_LEAK_ALARM
     expected=$kind
     if [[ $kind == child ]]; then
         export OPAL_TEST_LEAK_CHILD=1
@@ -37,6 +38,16 @@ for kind in child registration queue; do
         if [[ $kind == queue ]]; then
             export OPAL_TEST_LEAK_QUEUE=1
             expected=registration
+        elif [[ $kind == retry ]]; then
+            project=$root/test-projects/async-poll-retry
+            export OPAL_TEST_LEAK_RETRY=1
+            expected=registration
+            site='poll.test.op:10 — expect eventually'
+        elif [[ $kind == alarm ]]; then
+            project=$root/test-projects/async-repeat-deadline
+            export OPAL_TEST_LEAK_ALARM=1
+            expected=registration
+            site='repeat.test.op:12 — await timeout'
         fi
     fi
     status=0

@@ -137,11 +137,6 @@ pub(super) fn site<'ctx>(
     expr: &Expr,
     action: &str,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
-    let file = std::path::Path::new(&env.current_source_path)
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("<source>");
-    let line = expr.span().start.line;
     let description = if action.is_empty() {
         let function = current_function(cg)?;
         let name = function.get_name().to_string_lossy();
@@ -165,6 +160,21 @@ pub(super) fn site<'ctx>(
         };
         format!("{action} {operation}")
     };
+    location(cg, env, expr.span(), &description)
+}
+
+/// Use the same location format for source operations and implicit waits.
+pub(super) fn location<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    span: crate::token::Span,
+    description: &str,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let file = std::path::Path::new(&env.current_source_path)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("<source>");
+    let line = span.start.line;
     let text = format!("{file}:{line} — {description}");
     Ok(cg
         .builder

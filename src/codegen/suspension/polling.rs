@@ -29,6 +29,7 @@ pub(in crate::codegen) fn retry<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     deadline: IntValue<'ctx>,
+    assertion: crate::token::Span,
 ) -> Result<IntValue<'ctx>, CodegenError> {
     let ctx = cg.context;
     let b = &cg.builder;
@@ -46,6 +47,9 @@ pub(in crate::codegen) fn retry<'ctx>(
     let action = ctx.void_type().fn_type(&[ptr.into()], false);
     let wait = declare(&cg.module, cold::WAIT, action);
     let resume = ctx.append_basic_block(current_function(cg)?, "expect.resume");
+    let label = super::supervision::location(cg, env, assertion, "expect eventually")?;
+    let mark = declare(&cg.module, "opal_async_wait_site", action);
+    b.build_call(mark, &[label.into()], "")?;
     b.build_call(wait, &[task.into()], "")?;
     b.build_unconditional_branch(resume)?;
     b.position_at_end(resume);

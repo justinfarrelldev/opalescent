@@ -74,6 +74,9 @@ static int32_t opal_deadline_step(void *frame) {
             return opal_deadline_failure(wrapper, wrapper->duration ? "InvalidDurationError" : "TimeoutError");
         }
         wrapper->alarm = opal_async_sleep_ms(wrapper->duration);
+        /* Private alarms bypass scope attachment but cannot outlive the
+         * wrapper. Borrow its pinned admission label through disarm. */
+        wrapper->alarm->creation_site = owner->creation_site;
         OpalAsyncTimer *timer = opal_async_frame(wrapper->alarm);
         timer->deadline_owner = owner;
         wrapper->alarm->state = OPAL_RUNNING;
