@@ -19,7 +19,7 @@ typedef struct {
     size_t winner; /* One-based admission; zero until decided. */
     size_t failures; /* First-success decides exhaustion at completion, not join. */
     size_t success_bytes, error_offset;
-    int mode, fallible;
+    int mode, fallible, nested;
     max_align_t packet[];
 } OpalBatch;
 
@@ -76,6 +76,14 @@ void opal_async_settled_dispose(OpalAsyncTask *job) {
     if (job) opal_async_dispose(job);
 }
 
+/* Only typed success edges may interpret a pointer as a collection. */
+static void opal_settled_rebase(const void *packet, size_t bytes, uint64_t admission) {
+    OpalSettled *inner;
+    if (bytes != sizeof(inner)) abort();
+    memcpy(&inner, packet, sizeof(inner));
+    inner->admission = admission;
+}
+
 /* Normalize to a zeroed guard packet supplied by the caller. A member with
  * no error effects has no sentinel; never read past that shorter packet.
  * Copy only initialized fields and move provider pins before frame release. */
@@ -92,14 +100,7 @@ void opal_async_settled_take(OpalAsyncTask *job, void *out, uint64_t bytes, uint
     else if (bytes) {
         if (!packet) abort();
         memcpy(out, packet, (size_t)bytes);
-        if (nested) {
-            /* Only the typed success edge can identify a nested collection.
-             * Its child-local ordinal has no meaning at the outer owner. */
-            OpalSettled *inner;
-            if (bytes != sizeof(inner)) abort();
-            memcpy(&inner, packet, sizeof(inner));
-            inner->admission = job->admission;
-        }
+        if (nested) opal_settled_rebase(packet, (size_t)bytes, job->admission);
     }
     opal_async_release(job);
 }
@@ -133,7 +134,12 @@ static int32_t opal_batch_finish(OpalBatch *batch) {
         }
         error = opal_batch_error(batch, job);
         void *packet = job->result ? opal_async_take(job) : NULL;
-        if (!error && batch->success_bytes) memcpy(batch->packet, packet, batch->success_bytes);
+        if (!error && batch->success_bytes) {
+            if (!packet) abort();
+            memcpy(batch->packet, packet, batch->success_bytes);
+            if (batch->nested)
+                opal_settled_rebase(packet, batch->success_bytes, opal_async_owner(batch)->admission);
+        }
         opal_async_release(job);
     }
     free(items);
@@ -198,7 +204,7 @@ OpalAsyncTask *opal_async_all_settled(uint64_t count) {
 }
 
 OpalAsyncTask *opal_std_async_choose(uint64_t count, int32_t mode, uint64_t bytes,
-                                     uint64_t offset, int32_t fallible) {
+                                     uint64_t offset, int32_t fallible, int32_t nested) {
     if (mode < OPAL_BATCH_ALL || mode > OPAL_BATCH_FIRST_SUCCESS ||
         (!count && mode != OPAL_BATCH_ALL) || (mode == OPAL_BATCH_ALL && bytes) || bytes > offset ||
         offset > SIZE_MAX - sizeof(OpalBatch) - sizeof(char *)) abort();
@@ -209,6 +215,7 @@ OpalAsyncTask *opal_std_async_choose(uint64_t count, int32_t mode, uint64_t byte
     batch->success_bytes = (size_t)bytes;
     batch->error_offset = (size_t)offset;
     batch->fallible = fallible;
+    batch->nested = nested;
     opal_async_set_cold_drop(task, opal_batch_drop);
     return task;
 }

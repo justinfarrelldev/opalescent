@@ -1,4 +1,4 @@
-import all_settled, sleep_ms, yield_now, timeout from standard.async
+import all_settled, sleep_ms, yield_now, timeout, race, first_success from standard.async
 import string_to_int64, error_suppressed_length, error_suppressed_at from standard
 
 let parse = async f(text: string): int64 errors ParseError =>
@@ -38,9 +38,13 @@ let groups = async f(): void errors ParseError, InvalidDurationError =>
     let first = await all_settled([parse('alpha')])
     let pending = start all_settled([parse('beta')])
     let third = await all_settled([parse('charlie')])
+    let fourth = await race([first_success([all_settled([parse('delta')])])])
     propagate await sleep_ms(1)
     let _n = propagate string_to_int64('primary')
     for item in first:
+        guard item into _value else err =>
+            continue
+    for item in fourth:
         guard item into _value else err =>
             continue
     for item in third:
@@ -56,7 +60,9 @@ scenario checked outcomes:
     it should preserve admission order across detached and still owned batches:
         async f(): void errors IndexOutOfBoundsError =>
             guard await groups() else err =>
-                expect error_suppressed_length(err) to be 3
+                expect error_suppressed_length(err) to be 4
+                let nested = propagate error_suppressed_at(err, 3)
+                expect '{nested}' to be 'invalid digit \'d\' in input'
                 let first = propagate error_suppressed_at(err, 0)
                 let middle = propagate error_suppressed_at(err, 1)
                 let last = propagate error_suppressed_at(err, 2)

@@ -314,7 +314,7 @@
 - [x] Neutralize test macros supplied to ordinary runtime compilation and verify conflicting real input (adb89e7e).
 - [x] Preserve already-decided choice failures through explicit cancellation (afa3597a).
 - [ ] Report successful-choice loser failures separately from later application errors (afa3597a).
-- [ ] Rebase winning settlement collections to the choice admission ordinal (afa3597a).
+- [x] Rebase winning settlement collections to the choice admission ordinal (afa3597a).
 - [x] Report shielded cleanup leaks before enforcing the terminal shield invariant (7cb389d8).
 - [ ] Implement all, race and first_success including empty inputs, loser joins and suppression (a489052e).
 - [ ] Preserve callback effects through weak upgrades (a8e5eb8e).

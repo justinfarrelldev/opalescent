@@ -87,6 +87,7 @@ fn make_batch<'ctx>(
         } else {
             super::supervision::error_offset(cg, success, errors)?
         };
+        let nested = matches!(*success, [ref field] if async_types::settlement(field) == Some(async_types::Settlement::Collection));
         let make = declare(
             &cg.module,
             "opal_std_async_choose",
@@ -96,6 +97,7 @@ fn make_batch<'ctx>(
                     flag.into(),
                     size.into(),
                     size.into(),
+                    flag.into(),
                     flag.into(),
                 ],
                 false,
@@ -117,6 +119,7 @@ fn make_batch<'ctx>(
                 size.const_int(bytes, false).into(),
                 size.const_int(offset, false).into(),
                 flag.const_int(u64::from(!errors.is_empty()), false).into(),
+                flag.const_int(u64::from(nested), false).into(),
             ],
             "choice",
         )?
