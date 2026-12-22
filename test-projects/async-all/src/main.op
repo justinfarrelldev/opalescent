@@ -1,0 +1,20 @@
+import all, yield_now, discard_promise from standard.async
+import string_to_int64 from standard
+
+let value = async f(text: string): string =>
+    return 'value {text}'
+
+let parsed = async f(text: string): string errors ParseError =>
+    let number = propagate string_to_int64(text)
+    return 'parsed {number}'
+
+##
+  Description: Transfer mixed-layout members into a single managed array.
+##
+entry main = async f(): void errors ParseError =>
+    discard_promise(all([value('cold {1}')]))
+    await all([])
+    await all([yield_now(), yield_now()])
+    let values = propagate await all([parsed('1'), value('two')])
+    let _count = values.length
+    return void

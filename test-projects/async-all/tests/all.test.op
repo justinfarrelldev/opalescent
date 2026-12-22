@@ -1,0 +1,39 @@
+import all, sleep_ms, yield_now from standard.async
+import string_to_int64 from standard
+
+let value = async f(name: string): string =>
+    return 'value {name}'
+
+let later = async f(name: string): string errors InvalidDurationError =>
+    propagate await sleep_ms(10)
+    return 'later {name}'
+
+let number = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+scenario ordered successes:
+    it should transfer managed results in input order:
+        async f(): void errors InvalidDurationError =>
+            let values = propagate await all([later('one'), value('two')])
+            expect values to be ['later one', 'value two']
+            return void
+
+    it should collect primitive results without an error sentinel per element:
+        async f(): void errors ParseError =>
+            let values = propagate await all([number('4'), number('8')])
+            expect values to be [4, 8]
+            return void
+
+    it should leave no obligations for empty and void groups:
+        async f(): void errors InvalidDurationError =>
+            await all([])
+            propagate await all([sleep_ms(2), yield_now()])
+            return void
+
+    it should dispose completed values on a later failure:
+        async f(): void =>
+            guard await all([number('4'), number('bad')]) else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void

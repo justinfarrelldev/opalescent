@@ -1346,7 +1346,7 @@ fn declare_or_get_opal_array_data<'context>(
     module.add_function("opal_array_data", function_type, None)
 }
 
-fn array_drop_children_fn_ptr<'context>(
+pub(super) fn array_drop_children_fn_ptr<'context>(
     codegen_context: &CodegenContext<'context>,
     element_core_type: &CoreType,
 ) -> Result<PointerValue<'context>, CodegenError> {

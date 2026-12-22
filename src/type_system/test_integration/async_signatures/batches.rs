@@ -721,6 +721,17 @@ fn settlement_transfers_one_obligation_per_iteration() {
 
 #[test]
 fn batch_literals_move_cold_members_only_once() {
+    let all = include_str!("../../../../test-projects/async-all/src/main.op");
+    accepted(all);
+    for invalid in [
+        "all([value('one'), yield_now()])",
+        "all([all_settled([yield_now()])])",
+    ] {
+        let source = all
+            .replace("import all,", "import all_settled, all,")
+            .replace("all([])", invalid);
+        assert!(check(&source).unwrap_err().contains("batch members"));
+    }
     let choice = include_str!("../../../../test-projects/async-choice/src/main.op");
     accepted(choice);
     for name in ["race", "first_success"] {

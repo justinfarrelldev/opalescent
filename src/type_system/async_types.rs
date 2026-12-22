@@ -103,6 +103,7 @@ pub const MANUAL_CLOSES: &[&str] = &[
 pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
     "discard_promise",
+    "all",
     "all_settled",
     "race",
     "first_success",
@@ -197,6 +198,8 @@ pub fn specialize_print(actual: &CoreType, expected: &CoreType) -> bool {
 /// Owner decision rules for a homogeneous batch.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum BatchMode {
+    /// Collect ordered successes or fail on the first observed error.
+    All,
     /// Keep every packet for checked iteration.
     Settle,
     /// First completion, even failure.
@@ -252,6 +255,7 @@ impl Consumer {
             "$discard_promise" => Some(Self::Discard),
             "$cancel_operation" => Some(Self::Cancel),
             "$timeout" => Some(Self::Timeout),
+            "$all" => Some(Self::Batch(BatchMode::All)),
             "$all_settled" => Some(Self::Batch(BatchMode::Settle)),
             "$race" => Some(Self::Batch(BatchMode::Race)),
             "$first_success" => Some(Self::Batch(BatchMode::FirstSuccess)),
@@ -276,6 +280,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
             "discard_promise"
                 | "cancel_operation"
                 | "timeout"
+                | "all"
                 | "all_settled"
                 | "race"
                 | "first_success"
@@ -347,7 +352,8 @@ pub fn mapped(callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType>
 }
 
 /// A homogeneous batch has one ordered success shape, but each member may
-/// carry a different error set. Only the element guard observes that union.
+/// carry a different error set. Settlement defers the union to element guards;
+/// deciding combinators expose it directly on the resulting operation.
 pub fn batch(members: &[CoreType], mode: BatchMode) -> Option<CoreType> {
     let mut success = None;
     let mut errors = Vec::new();
@@ -357,6 +363,14 @@ pub fn batch(members: &[CoreType], mode: BatchMode) -> Option<CoreType> {
             return None;
         }
         errors.extend_from_slice(leaves);
+    }
+    if mode == BatchMode::All {
+        let value = match success.and_then(<[CoreType]>::first) {
+            None | Some(CoreType::Unit) => CoreType::Unit,
+            Some(field) if contains_operation(field) => return None,
+            Some(field) => CoreType::Array(Box::new(field.clone())),
+        };
+        return Some(promise(value, errors, false));
     }
     if mode != BatchMode::Settle {
         let value = success?.first()?.clone();

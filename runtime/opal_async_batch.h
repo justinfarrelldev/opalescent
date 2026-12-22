@@ -18,7 +18,9 @@ typedef struct {
     size_t scheduled_joins;
     size_t winner; /* One-based admission; zero until decided. */
     size_t failures; /* First-success decides exhaustion at completion, not join. */
-    size_t success_bytes, error_offset;
+    size_t success_bytes, error_offset, member_error_offset;
+    size_t stride, alignment;
+    void (*drop_elements)(void *, void ***, size_t *, size_t *);
     int mode, fallible, nested, aborted;
     max_align_t packet[];
 } OpalBatch;
@@ -27,7 +29,7 @@ static char *opal_batch_error(const OpalBatch *batch, const OpalAsyncTask *job) 
     char *error = NULL;
     if (job->batch_fallible) {
         if (!job->result) abort();
-        memcpy(&error, (const unsigned char *)job->result + batch->error_offset, sizeof(error));
+        memcpy(&error, (const unsigned char *)job->result + batch->member_error_offset, sizeof(error));
     }
     return error;
 }
@@ -123,12 +125,56 @@ static void opal_batch_drop(void *data) {
     batch->items = NULL;
 }
 
+#ifdef OPAL_RC_H
+/* Configure the target's element ABI while the batch is cold. The array
+ * itself is not allocated until every input has completed successfully. */
+void opal_std_async_all_layout(OpalAsyncTask *task, uint64_t stride, uint64_t alignment,
+                               uint64_t offset, void (*drop)(void *, void ***, size_t *, size_t *)) {
+    OpalBatch *batch = opal_async_frame(task);
+    if (task->state != OPAL_COLD || batch->mode != OPAL_BATCH_ALL ||
+        batch->success_bytes != sizeof(void *) || !stride || stride > SIZE_MAX ||
+        !alignment || alignment > SIZE_MAX || offset > SIZE_MAX - sizeof(char *)) abort();
+    batch->stride = (size_t)stride;
+    batch->alignment = (size_t)alignment;
+    batch->member_error_offset = (size_t)offset;
+    batch->drop_elements = drop;
+    if (drop) opal_async_pin_callable(task, (const void *)drop);
+}
+
+/* All jobs have joined. Move each success (and its provider pins) exactly
+ * once. No suspension or user code runs while the array is unpublished. */
+static int32_t opal_all_collect(OpalBatch *batch) {
+    OpalSettled *items = batch->items;
+    if (!batch->stride) abort();
+    void *array = opal_std_array_reserve_private(batch->stride, batch->alignment, 0,
+                                                items->count, batch->drop_elements);
+    if (!array) abort();
+    if (batch->drop_elements) opal_rc_mark_visitor(array);
+    unsigned char *data = opal_array_data(array, batch->alignment);
+    for (size_t i = 0; i < items->count; ++i) {
+        OpalAsyncTask *job = items->jobs[i];
+        void *packet = opal_async_take(job);
+        memcpy(data + i * batch->stride, packet, batch->stride);
+        opal_array_set_len(array, i + 1);
+        opal_async_release(job);
+    }
+    free(items);
+    batch->items = NULL;
+    memcpy(batch->packet, &array, sizeof(array));
+    opal_async_publish(batch, batch->packet);
+    return OPAL_ASYNC_DONE;
+}
+#endif
+
 /* Every member is detached here. Move just the initialized winner lane,
  * preserving its provider pins, and run each loser's original visitor. */
 static int32_t opal_batch_finish(OpalBatch *batch) {
     OpalSettled *items = batch->items;
     char *error = NULL;
     if (!batch->winner && batch->mode != OPAL_BATCH_ALL) abort();
+#ifdef OPAL_RC_H
+    if (!batch->winner && batch->success_bytes) return opal_all_collect(batch);
+#endif
     for (size_t i = 0; i < items->count; ++i) {
         OpalAsyncTask *job = items->jobs[i];
         if (i + 1 != batch->winner) {
@@ -210,14 +256,14 @@ OpalAsyncTask *opal_async_all_settled(uint64_t count) {
 OpalAsyncTask *opal_std_async_choose(uint64_t count, int32_t mode, uint64_t bytes,
                                      uint64_t offset, int32_t fallible, int32_t nested) {
     if (mode < OPAL_BATCH_ALL || mode > OPAL_BATCH_FIRST_SUCCESS ||
-        (!count && mode != OPAL_BATCH_ALL) || (mode == OPAL_BATCH_ALL && bytes) || bytes > offset ||
+        (!count && mode != OPAL_BATCH_ALL) || bytes > offset ||
         offset > SIZE_MAX - sizeof(OpalBatch) - sizeof(char *)) abort();
     OpalAsyncTask *task = opal_async_new(sizeof(OpalBatch) + (size_t)offset + sizeof(char *), opal_batch_step);
     OpalBatch *batch = opal_async_frame(task);
     batch->items = opal_settled_new(count);
     batch->mode = mode;
     batch->success_bytes = (size_t)bytes;
-    batch->error_offset = (size_t)offset;
+    batch->error_offset = batch->member_error_offset = (size_t)offset;
     batch->fallible = fallible;
     batch->nested = nested;
     opal_async_set_cold_drop(task, opal_batch_drop);

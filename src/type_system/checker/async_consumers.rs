@@ -68,7 +68,12 @@ impl TypeChecker {
             if generics.is_some() {
                 return Err(invalid(span, &format!("{name} infers its member type")));
             }
-            if elements.is_empty() && mode != async_types::BatchMode::Settle {
+            if elements.is_empty()
+                && matches!(
+                    mode,
+                    async_types::BatchMode::Race | async_types::BatchMode::FirstSuccess
+                )
+            {
                 return Err(invalid(
                     span,
                     "race and first_success require a nonempty batch",

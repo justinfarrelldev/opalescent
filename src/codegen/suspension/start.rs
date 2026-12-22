@@ -110,6 +110,7 @@ fn make_batch<'ctx>(
                 flag.const_int(
                     match mode {
                         async_types::BatchMode::Settle => 0,
+                        async_types::BatchMode::All => 1,
                         async_types::BatchMode::Race => 2,
                         async_types::BatchMode::FirstSuccess => 3,
                     },
@@ -127,6 +128,53 @@ fn make_batch<'ctx>(
     call.try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing batch handle"))
+}
+
+/// The result packet contains a single array pointer, but each member
+/// has the element ABI and potentially a different trailing error offset.
+fn configure_all<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    group: BasicValueEnum<'ctx>,
+    ty: &CoreType,
+) -> Result<(), CodegenError> {
+    use crate::codegen::expressions_array::{array_drop_children_fn_ptr, array_element_layout};
+    let (fields, errors) =
+        async_types::outcome(ty).ok_or_else(|| CodegenError::new("missing all outcome"))?;
+    let [CoreType::Array(ref element)] = *fields else {
+        return Ok(());
+    };
+    let (size, align) = array_element_layout(cg, element)?;
+    let drop = array_drop_children_fn_ptr(cg, element)?;
+    let offset = if errors.is_empty() {
+        0
+    } else {
+        super::supervision::error_offset(cg, core::slice::from_ref(element.as_ref()), errors)?
+    };
+    let ctx = cg.context;
+    let word = ctx.i64_type();
+    let signature = ctx.void_type().fn_type(
+        &[
+            group.get_type().into(),
+            size.get_type().into(),
+            align.get_type().into(),
+            word.into(),
+            drop.get_type().into(),
+        ],
+        false,
+    );
+    let configure = declare(&cg.module, "opal_std_async_all_layout", signature);
+    cg.builder.build_call(
+        configure,
+        &[
+            group.into(),
+            size.into(),
+            align.into(),
+            word.const_int(offset, false).into(),
+            drop.into(),
+        ],
+        "",
+    )?;
+    Ok(())
 }
 
 /// A single provisional cold owner protects every completed member while
@@ -152,6 +200,9 @@ pub(in crate::codegen) fn batch<'ctx>(
         CodegenError::new(format!("batch length exceeds runtime capacity: {error}"))
     })?;
     let group = make_batch(cg, mode, &ty, length)?;
+    if mode == async_types::BatchMode::All {
+        configure_all(cg, group, &ty)?;
+    }
     env.enter_operand_scope();
     crate::codegen::binding_store::hold_managed_initializer(cg, env, &ty, group, false)?;
     for (item, member) in elements.iter().zip(&members) {
