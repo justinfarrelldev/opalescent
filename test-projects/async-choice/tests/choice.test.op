@@ -1,4 +1,4 @@
-import race, first_success, sleep_ms, yield_now, cancel_operation from standard.async
+import race, first_success, sleep_ms, yield_now, cancel_operation, all_settled from standard.async
 import string_to_int64, error_suppressed_length, error_suppressed_at from standard
 
 let value = async f(text: string): string =>
@@ -14,7 +14,37 @@ let later_failure = async f(): void errors InvalidDurationError, ParseError =>
     let _other = propagate string_to_int64('later')
     return void
 
+let cancel_success = async f(): void errors InvalidDurationError, ParseError =>
+    let running = start independent first_success([sleep_ms(-1), sleep_ms(0)])
+    await yield_now()
+    await yield_now()
+    propagate await cancel_operation(running)
+    let _other = propagate string_to_int64('later')
+    return void
+
 scenario decisions:
+    it should observe unread failure from a winning collection during cancellation:
+        async f(): void =>
+            let running = start race([all_settled([sleep_ms(-1)])])
+            await yield_now()
+            await yield_now()
+            await yield_now()
+            await yield_now()
+            guard await cancel_operation(running) else err =>
+                expect '{err}' to be 'InvalidDurationError'
+                return void
+            expect false to be true
+            return void
+
+    it should report losers separately after cancelling a decided success:
+        async f(): void =>
+            guard await cancel_success() else err =>
+                expect '{err}' to be 'invalid digit \'l\' in input'
+                expect error_suppressed_length(err) to be 0
+                return void
+            expect false to be true
+            return void
+
     it should not attach earlier loser errors to an unrelated failure:
         async f(): void =>
             guard await later_failure() else err =>

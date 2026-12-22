@@ -95,7 +95,7 @@ OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and aw
 run immediate-ref 0 '3 passed'
 run timeout 0 '4 passed'
 run settled 0 '15 passed'
-run choice 0 '8 passed'
+run choice 0 '10 passed'
 run map-concurrent 0 '8 passed'
 run defer-await 0 '4 passed'
 run defer-failure 0 '18 passed'
@@ -121,8 +121,8 @@ awk '/actual=.original./{order=order "a"} /actual=.secondary 42./{order=order "b
     /invalid digit .c. in input/{order=order "c"} /invalid digit .l. in input/{order=order "l"}
     END{exit order != "abcl"}' "$tmp/log"
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
-awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 10}' "$tmp/log"
-awk '/4 passed, 0 flaky, 11 failed/{ok=1} END{exit !ok}' "$tmp/log"
+awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 11}' "$tmp/log"
+awk '/4 passed, 0 flaky, 12 failed/{ok=1} END{exit !ok}' "$tmp/log"
 awk '/nominal variant failed: actual \(string\) "Failed"; expected \(string\) CleanupError.Reading/{n++} END{exit n != 1}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '4 passed'

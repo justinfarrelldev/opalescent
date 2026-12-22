@@ -19,7 +19,7 @@ typedef struct {
     size_t winner; /* One-based admission; zero until decided. */
     size_t failures; /* First-success decides exhaustion at completion, not join. */
     size_t success_bytes, error_offset;
-    int mode, fallible, nested;
+    int mode, fallible, nested, aborted;
     max_align_t packet[];
 } OpalBatch;
 
@@ -39,6 +39,9 @@ static void opal_batch_completed(OpalAsyncTask *job) {
     OpalAsyncTask *owner = job->owner;
     OpalBatch *batch = opal_async_frame(owner);
     if (job->test_failure) {
+        /* Do not move the assertion until input-order disposal chooses
+         * the first one. Block all application publication immediately. */
+        batch->aborted = 1;
         opal_async_request_stop(owner);
         return;
     }
@@ -174,10 +177,9 @@ static int32_t opal_batch_step(void *data) {
         return OPAL_ASYNC_WAIT;
     }
     if (owner->stop_requested) {
-        /* A direct cancel observes an already-decided error. An inherited
-         * stop or test abort instead drains every packet into its report. */
-        if (batch->winner && !owner->test_failure && !opal_async_cleanup_stop() &&
-            opal_batch_error(batch, items->jobs[batch->winner - 1]))
+        /* A direct cancel observes every decided packet, including checked
+         * collections. Inherited stop and assertion abort displace it. */
+        if (batch->winner && !batch->aborted && !opal_async_cleanup_stop())
             return opal_batch_finish(batch);
         opal_async_settled_drop(items);
         batch->items = NULL;

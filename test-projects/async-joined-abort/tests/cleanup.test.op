@@ -1,4 +1,4 @@
-import sleep_ms, timeout, yield_now from standard.async
+import sleep_ms, timeout, yield_now, race, cancel_operation from standard.async
 import string_to_int64 from standard
 import type CleanupError from ../src/cleanup.types
 
@@ -90,6 +90,14 @@ let wrapped_failure = async f(text: string): int64 errors CleanupError =>
     return value
 
 scenario assertion while joining:
+    it should not publish a race error alongside an asserting loser cleanup:
+        async f(): void errors InvalidDurationError =>
+            let pending = start independent race([child(), sleep_ms(-1)])
+            await yield_now()
+            await yield_now()
+            propagate await cancel_operation(pending)
+            return void
+
     it should publish a constructed variant as an error identity:
         async f(): void =>
             guard await explicit_failure(false) else err =>
