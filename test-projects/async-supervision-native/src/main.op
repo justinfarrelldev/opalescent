@@ -1,0 +1,12 @@
+import sleep_ms from standard.async
+
+##
+  Description: Native failure sites follow moved cold operations.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = sleep_ms(-1)
+    let moved = pending
+    let running = start propagate moved
+    propagate await sleep_ms(60000)
+    await running
+    return void

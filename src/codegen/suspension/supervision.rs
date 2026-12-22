@@ -130,6 +130,38 @@ pub(super) fn joined_abort<'ctx>(
     Ok(())
 }
 
+/// A fallible cold operation can be moved before admission. Record its
+/// constructor while the source expression and provider image are available.
+pub(in crate::codegen) fn constructed<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    expr: &Expr,
+    result: BasicValueEnum<'ctx>,
+) -> Result<(), CodegenError> {
+    use crate::type_system::async_types;
+    if !result.is_pointer_value() {
+        return Ok(());
+    }
+    let ty = crate::codegen::statements::inference::infer_core_type_from_expr(cg, env, expr);
+    if async_types::outcome(&ty).is_none_or(|(_, errors)| errors.is_empty())
+        || async_types::is_started(&ty)
+    {
+        return Ok(());
+    }
+    let label = site(cg, env, expr, "construct")?;
+    let ptr = label.get_type();
+    let marker = declare(
+        &cg.module,
+        "opal_std_async_constructed",
+        cg.context
+            .void_type()
+            .fn_type(&[ptr.into(), ptr.into()], false),
+    );
+    cg.builder
+        .build_call(marker, &[result.into(), label.into()], "")?;
+    Ok(())
+}
+
 /// Record a source location without copying argument literals into reports.
 pub(super) fn site<'ctx>(
     cg: &CodegenContext<'ctx>,

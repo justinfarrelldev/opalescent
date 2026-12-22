@@ -305,6 +305,17 @@ void opal_async_pin_callable(OpalAsyncTask *task, const void *address) {
     opal_async_adopt_provider(task, opal_pin_address((uintptr_t)address));
 }
 
+/* Record construction separately from ownership admission and the live
+ * wait. Forwarding factories preserve the innermost label; an actual
+ * failing application body can still replace it with its precise origin. */
+void opal_std_async_constructed(OpalAsyncTask *task, const char *site) {
+    if (!task || task->state != OPAL_COLD) abort();
+    if (!task->origin) {
+        opal_async_pin_callable(task, site);
+        task->origin = site;
+    }
+}
+
 /* Managed text already has a retained share. Static text has no RC header;
  * preserve its image independently of the callee and any cleanup function. */
 void opal_async_pin_string(OpalAsyncTask *task, const char *text) {

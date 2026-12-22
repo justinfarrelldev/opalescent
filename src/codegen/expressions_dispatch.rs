@@ -201,14 +201,23 @@ pub fn codegen_expression<'context>(
             ref generic_args,
             ref args,
             ..
-        } => codegen_call_expression(
-            codegen_context,
-            env,
-            callee.as_ref(),
-            generic_args.as_deref(),
-            args.as_slice(),
-            expected_type,
-        ),
+        } => {
+            let result = codegen_call_expression(
+                codegen_context,
+                env,
+                callee.as_ref(),
+                generic_args.as_deref(),
+                args.as_slice(),
+                expected_type,
+            )?;
+            crate::codegen::suspension::supervision::constructed(
+                codegen_context,
+                env,
+                expr,
+                result,
+            )?;
+            Ok(result)
+        }
         Expr::Constructor { .. } => {
             codegen_constructor_expression(codegen_context, env, expr, expected_type, None)
         }

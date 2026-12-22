@@ -307,7 +307,7 @@
 - [x] Align implicit non-void declaration results with checker, native and application return lowering across scheduled imports.
 - [x] Dispose losing supervised observations with the original start-site packet visitor (bbb57f2d).
 - [x] Validate acquisition admission after generic callback substitution (bbb57f2d).
-- [ ] Preserve native operation origins through named cold moves (a489052e).
+- [x] Preserve native operation origins through named cold moves (a489052e).
 - [ ] Merge break obligations separately from loop backedges (a489052e).
 - [x] Decide batch winners on completion independently of the join cursor and disarm parked losers.
 - [x] Isolate test-only controls from normal compiler and runtime paths, including scripted terminal input.
@@ -317,7 +317,7 @@
 - [x] Rebase winning settlement collections to the choice admission ordinal (afa3597a).
 - [x] Report shielded cleanup leaks before enforcing the terminal shield invariant (7cb389d8).
 - [ ] Implement all, race and first_success including empty inputs, loser joins and suppression (a489052e).
-- [x] Preserve callback effects through weak upgrades (a8e5eb8e).
+- [ ] Preserve callback effects through weak upgrades (a8e5eb8e).
 - [ ] Bound ASCII transforms, trimming, splitting and prefix/suffix extraction (a8e5eb8e).
 - [x] Attribute retry timers and deadline alarm registration leaks to their source sites (d875332a).
 - [x] Check specialization of generic acquisition consumers passed as concrete callback arguments (8cfb44e4).
