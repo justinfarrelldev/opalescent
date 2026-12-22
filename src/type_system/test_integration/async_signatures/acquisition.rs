@@ -241,6 +241,10 @@ fn helper_acquisition_is_checked_only_when_scheduled() {
 #[test]
 fn resource_acquisitions_cannot_arrive_as_operation_parameters() {
     let generic = include_str!("../../../../test-projects/async-using-generic/src/main.op");
+    let higher = generic.replace("let run =", "let relay = async f(consume: async f(f(): Promise<CancellationSource errors AllocationFailureError>): void errors AllocationFailureError, open: f(): Promise<CancellationSource errors AllocationFailureError>): void errors AllocationFailureError =>\n    propagate await consume(open)\n    return void\n\nlet run =").replace("await take(open)", "await relay(take, open)");
+    accepted(&higher.replace("CancellationSource", "int64"));
+    let hidden = check(&higher).expect_err("concrete signature cannot erase a generic acquisition");
+    assert!(hidden.contains("resource acquisition"), "{hidden}");
     for program in [
         generic.to_owned(),
         generic.replace("take(open)", "take<CancellationSource>(open)"),

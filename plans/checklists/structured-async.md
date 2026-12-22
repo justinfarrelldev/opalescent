@@ -313,7 +313,7 @@
 - [ ] Preserve callback effects through weak upgrades (a8e5eb8e).
 - [ ] Bound ASCII transforms, trimming, splitting and prefix/suffix extraction (a8e5eb8e).
 - [x] Attribute retry timers and deadline alarm registration leaks to their source sites (d875332a).
-- [ ] Check specialization of generic acquisition consumers passed as concrete callback arguments (8cfb44e4).
+- [x] Check specialization of generic acquisition consumers passed as concrete callback arguments (8cfb44e4).
 - [ ] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work

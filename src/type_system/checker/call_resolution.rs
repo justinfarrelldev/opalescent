@@ -297,10 +297,17 @@ impl TypeChecker {
     fn validate_acquisition_arguments(
         parameters: &[CoreType],
         instantiated: &[CoreType],
+        supplied: &[(usize, CoreType)],
         inference: &Substitution,
         span: Span,
     ) -> Result<(), TypeError> {
-        for (declared, concrete) in parameters.iter().zip(instantiated) {
+        // Specialization can flow either way: a concrete helper may
+        // instantiate a generic consumer passed to it. Keep the original
+        // callable shape until later arguments have fixed all variables.
+        let consumers = supplied
+            .iter()
+            .map(|&(index, ref original)| (original, &instantiated[index]));
+        for (declared, concrete) in parameters.iter().zip(instantiated).chain(consumers) {
             if Self::core_type_contains_variable(declared)
                 && super::using_cleanup::hides_acquisition(declared, &inference.apply(concrete))
             {
@@ -464,6 +471,7 @@ impl TypeChecker {
                     if self.module_resolver.standard_export(&self.current_module_path, name)
                         .and_then(crate::standard_helpers::lookup).is_some());
                 let mut inputs = super::output_effects::CallInputs::default();
+                let mut generic_arguments = Vec::new();
                 for (index, arg_expr) in args.iter().enumerate() {
                     self.snapshot_input(&mut inputs, index, arg_expr);
                     let param_type = instantiated_parameters[index].clone();
@@ -555,6 +563,10 @@ impl TypeChecker {
                     )?;
                     local_inference = local_inference.compose(&argument_substitution);
 
+                    generic_arguments.extend(
+                        Self::core_type_contains_variable(&reconciled_type)
+                            .then(|| (index, reconciled_type.clone())),
+                    );
                     self.add_constraint(TypeConstraint::equality(
                         param_type,
                         reconciled_type,
@@ -620,6 +632,7 @@ impl TypeChecker {
                 Self::validate_acquisition_arguments(
                     &parameters,
                     &instantiated_parameters,
+                    &generic_arguments,
                     &local_inference,
                     span,
                 )?;
