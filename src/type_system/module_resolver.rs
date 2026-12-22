@@ -823,6 +823,20 @@ impl ModuleResolver {
         self.modules.get(module)?.checked_effects()
     }
 
+    /// Resolve an intrinsic only while its imported declaration is visible.
+    pub(super) fn visible_builtin_export(
+        &self,
+        module: &str,
+        local: &str,
+        binding: Span,
+    ) -> Option<&str> {
+        let origin = self.import_name_bindings.get(module)?.get(local)?;
+        if origin.binding != binding {
+            return None;
+        }
+        self.builtin_export(module, local)
+    }
+
     /// The result type determines close authority for any installed adapter,
     /// independently of the modules containing blocking or intrinsic exports.
     pub(super) fn builtin_export(&self, module: &str, local: &str) -> Option<&str> {

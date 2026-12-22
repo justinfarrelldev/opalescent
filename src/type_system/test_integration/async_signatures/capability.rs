@@ -51,6 +51,11 @@ pub(super) fn scheduler_tracks_zipped_callbacks() {
     super::accepted(&weak_sync.replace("pair.second", "pair.first"));
     let blocking = super::check(weak_sync).expect_err("upgraded alias reaches blocking callback");
     assert!(blocking.contains("display -> print"), "{blocking}");
+    let shadowed = weak_sync.replace("##\n  Description:", "let choose_second = f(_left: f(string): void, right: f(string): void): f(string): void =>\n    return right\n\n##\n  Description:")
+        .replace("let render = pair.second", "let observe = choose_second\n        let render = observe(pair.first, pair.second)");
+    super::accepted(&shadowed.replace("safe.zip(unsafe)", "unsafe.zip(safe)"));
+    let shadow = super::check(&shadowed).expect_err("local factory replaces the observer import");
+    assert!(shadow.contains("display -> print"), "{shadow}");
     let weak = format!("import weak_ref from standard\n{async_pair}")
         .replace("for pair in choices:", "let observer = weak_ref(choices)\n    guard observer into live else _expired =>\n        return void\n    for pair in live:")
         .replace("            return void\n    return void", "            return void\n    let _keep_alive = choices.length\n    return void");
