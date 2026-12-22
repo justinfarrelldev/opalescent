@@ -1,4 +1,8 @@
 import race, first_success, sleep_ms, yield_now from standard.async
+import string_to_int64 from standard
+
+let parse = async f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
 
 let ready = async f(name: string): string =>
     return 'ready {name}'
@@ -10,9 +14,11 @@ let slow = async f(): string errors InvalidDurationError =>
 ##
   Description: A short success packet wins and the queued member drains.
 ##
-entry main = async f(): void errors InvalidDurationError =>
+entry main = async f(): void errors InvalidDurationError, ParseError =>
     let pending = ready('one')
     let selected = race([pending, slow()])
     let _winner = propagate await selected
     await first_success([yield_now(), yield_now()])
+    let _first = propagate await first_success([parse('alpha'), parse('1')])
+    let _second = propagate await first_success([parse('beta'), parse('2')])
     return void

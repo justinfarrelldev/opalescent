@@ -9,7 +9,21 @@ let delayed = async f(ms: int32, text: string): string errors InvalidDurationErr
     let _number = propagate string_to_int64(text)
     return 'ready {text}'
 
+let later_failure = async f(): void errors InvalidDurationError, ParseError =>
+    let _value = propagate await first_success([delayed(1, 'bad'), delayed(2, '2')])
+    let _other = propagate string_to_int64('later')
+    return void
+
 scenario decisions:
+    it should not attach earlier loser errors to an unrelated failure:
+        async f(): void =>
+            guard await later_failure() else err =>
+                expect '{err}' to be 'invalid digit \'l\' in input'
+                expect error_suppressed_length(err) to be 0
+                return void
+            expect false to be true
+            return void
+
     it should cancel queued members before a decision without inventing a failure:
         async f(): void errors InvalidDurationError =>
             let running = start independent race([sleep_ms(-1), sleep_ms(60000)])

@@ -109,6 +109,7 @@ struct OpalAsyncQueue {
     OpalAsyncTask *head;
     OpalAsyncTask *tail;
     OpalAsyncRegistry registrations;
+    OpalAsyncSuppressed *choice_diagnostics;
     OpalAsyncTask **timers;
     size_t timer_count, timer_capacity;
     uint64_t next_order;
@@ -311,14 +312,21 @@ void opal_async_pin_string(OpalAsyncTask *task, const char *text) {
     opal_async_adopt_provider(task, opal_pin_string_image(text));
 }
 
-static void opal_async_drop_notes(OpalAsyncTask *task) {
-    OpalAsyncSuppressed *notes = task->suppressed;
+/* A transferred prefix belongs to the destination even when the report
+ * overflowed. Release only the still-owned suffix of the source. */
+static void opal_notes_retire(OpalAsyncSuppressed *notes, size_t moved) {
     if (!notes) return;
-    task->suppressed = NULL;
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
-    for (size_t i = 0; i < notes->count; ++i) opal_string_release(notes->names[i]);
+    for (size_t i = moved; i < notes->count; ++i) opal_string_release(notes->names[i]);
+#else
+    (void)moved;
 #endif
     free(notes);
+}
+
+static void opal_async_drop_notes(OpalAsyncTask *task) {
+    opal_notes_retire(task->suppressed, 0);
+    task->suppressed = NULL;
 }
 
 static void opal_async_free_frame(OpalAsyncTask *task) {
@@ -767,6 +775,27 @@ static void opal_timer_wake(OpalAsyncQueue *q) {
 }
 
 #include "opal_async_deadline.h"
+/* A successful choice has no error packet to receive its loser failures.
+ * Transfer the bounded identities to the queue, never to a later caller
+ * error. Avoid writing to potentially blocking stderr while tasks run. */
+static void opal_choice_diagnostics(OpalAsyncTask *task) {
+    OpalAsyncSuppressed *notes = task->suppressed;
+    if (!notes) return;
+    OpalAsyncSuppressed *out = opal_running_queue->choice_diagnostics;
+    if (!out) {
+        opal_running_queue->choice_diagnostics = notes;
+        task->suppressed = NULL;
+        return;
+    }
+    size_t room = sizeof(out->names) / sizeof(out->names[0]) - out->count;
+    size_t moved = notes->count < room ? notes->count : room;
+    memcpy(out->names + out->count, notes->names, moved * sizeof(out->names[0]));
+    out->count += moved;
+    out->omitted += notes->omitted + notes->count - moved;
+    opal_notes_retire(notes, moved);
+    task->suppressed = NULL;
+}
+
 #include "opal_async_batch.h"
 #include "opal_async_map.h"
 
@@ -845,6 +874,8 @@ static int32_t opal_async_dispatch(OpalAsyncTask *task) {
     return task->resume(task->frame);
 }
 
+static void opal_async_report_notes(const char *, const OpalAsyncSuppressed *);
+
 static void opal_async_drain(OpalAsyncQueue *queue) {
     OpalAsyncQueue *previous = opal_running_queue;
     opal_running_queue = queue;
@@ -916,6 +947,12 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
     free(queue->timers);
     queue->timers = NULL;
     queue->timer_capacity = 0;
+    OpalAsyncSuppressed *notes = queue->choice_diagnostics;
+    if (notes) {
+        opal_async_report_notes("Opalescent: async choice diagnostics\n", notes);
+        opal_notes_retire(notes, 0);
+        queue->choice_diagnostics = NULL;
+    }
 }
 
 #ifdef OPAL_VIRTUAL_TEST_REPLAY

@@ -57,3 +57,12 @@ awk '
     END {exit !(NR==3 && header && first && second)}
 ' report || { head -20 report; exit 1; }
 echo 'cancellation: reported unread failures once, without failing the caller'
+
+run_report choice 0
+awk '
+    NR==1 && /^Opalescent: async choice diagnostics$/ {header=1}
+    NR==2 && /Suppressed: invalid digit .a./ {first=1}
+    NR==3 && /Suppressed: invalid digit .b./ {second=1}
+    END {exit !(NR==3 && header && first && second)}
+' report || { head -20 report; exit 1; }
+echo 'choice: successful groups reported loser failures once after drain'

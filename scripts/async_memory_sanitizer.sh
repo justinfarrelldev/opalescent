@@ -78,7 +78,7 @@ for project in "$@"; do
         expression-result|generic-import) edges=3 ;;
         map-concurrent) export OPAL_TEST_MAPPER=1; edges=6 ;;
         settled) edges=4 ;;
-        choice) export OPAL_TEST_AFTER_WAIT=1; edges=2 ;;
+        choice) export OPAL_TEST_AFTER_WAIT=1; edges=4 ;;
         batch-cold|using|manual-close) edges=2 ;;
         using-registration) export CHECK_REGISTRATION=1; edges=4 ;;
         using-late) export ACQUISITION_AUDIT="$root/tests/async_acquisition.c"; edges=0 ;;

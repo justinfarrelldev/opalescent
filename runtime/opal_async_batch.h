@@ -150,6 +150,8 @@ static int32_t opal_batch_finish(OpalBatch *batch) {
         error = opal_async_finish_error(error);
 #endif
         memcpy((unsigned char *)batch->packet + batch->error_offset, &error, sizeof(error));
+    } else {
+        opal_choice_diagnostics(opal_async_owner(batch));
     }
     if (batch->fallible || batch->success_bytes) opal_async_publish(batch, batch->packet);
     return OPAL_ASYNC_DONE;
