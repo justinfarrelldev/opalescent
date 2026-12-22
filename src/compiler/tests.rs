@@ -385,6 +385,8 @@ fn emit_object_file_windows_msvc_produces_coff() {
 
 #[cfg(target_os = "linux")]
 fn check_ordinary_runtime_rejects_fixture_defines() {
+    // Timeout tests temporarily substitute a no-op compiler on PATH.
+    let _guard = lock_env();
     let runtime = super::RuntimeTempFile::create().expect("materialize normal runtime");
     let flags = [
         "OPAL_SCRIPTED_TERMINAL_FIXTURE",
@@ -403,6 +405,10 @@ fn check_ordinary_runtime_rejects_fixture_defines() {
         String::from_utf8_lossy(&output.stderr)
     );
     let macros = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        macros.contains("#define OPAL_ASYNC_BATCH_H"),
+        "missing runtime preprocessor output"
+    );
     for flag in flags {
         assert!(!macros.contains(flag), "ordinary runtime accepted {flag}");
     }
