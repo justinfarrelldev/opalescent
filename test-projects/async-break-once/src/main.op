@@ -1,0 +1,11 @@
+import yield_now from standard.async
+
+##
+  Description: A guaranteed loop exit transfers the consumed handle state.
+##
+entry main = async f(): void =>
+    let running = start yield_now()
+    loop =>
+        await running
+        break
+    return void

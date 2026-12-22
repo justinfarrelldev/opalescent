@@ -13,6 +13,7 @@ use crate::type_system::async_types::{self, Settlement};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
+    rc::Rc,
     vec::Vec,
 };
 
@@ -125,6 +126,15 @@ struct Obligation {
 /// Live and consumed bindings, including shadowed outer owners.
 type Slots = BTreeMap<usize, Obligation>;
 
+/// Branch clones share the innermost loop's destinations. The first
+/// reachable exit establishes the live set required of every later break.
+struct LoopEdges {
+    /// A continue or falling through repeats from this state.
+    header: Slots,
+    /// Include the zero-iteration edge for conditional loops.
+    exit: core::cell::OnceCell<Slots>,
+}
+
 /// Only the current path is mutable. A diverged branch contributes no normal
 /// continuation; explicit transfers must first validate their destination.
 #[derive(Clone)]
@@ -135,8 +145,8 @@ struct Flow<'body> {
     slots: Slots,
     /// False after a jump, return, or propagating exit.
     reachable: bool,
-    /// Header states for innermost break/continue validation.
-    loops: Vec<Slots>,
+    /// Distinct break and continue targets for each enclosing loop.
+    loops: Vec<Rc<LoopEdges>>,
     /// Loop depths and collection descriptions for unread tails. Nested
     /// ordinary loops can still break without abandoning the outer batch.
     batches: Vec<(usize, String)>,
@@ -336,18 +346,55 @@ impl Flow<'_> {
         ))
     }
 
-    /// A repeated iteration cannot consume an outer single-use binding.
-    fn loop_body(&self, body: &Stmt, batch: Option<(&str, Span, &Expr)>) -> Result<(), TypeError> {
+    /// Only a real backedge must restore the header. A guaranteed loop
+    /// with no break cannot reach the statement following it.
+    fn loop_body(
+        &mut self,
+        body: &Stmt,
+        batch: Option<(&str, Span, &Expr)>,
+        conditional_header: Option<Slots>,
+    ) -> Result<(), TypeError> {
+        let exit = core::cell::OnceCell::new();
+        if conditional_header.is_some() {
+            exit.get_or_init(|| self.slots.clone());
+        }
+        let edges = Rc::new(LoopEdges {
+            header: conditional_header.unwrap_or_else(|| self.slots.clone()),
+            exit,
+        });
         let mut repeated = self.clone();
-        repeated.loops.push(self.slots.clone());
+        repeated.loops.push(Rc::clone(&edges));
         if let Some((name, span, iterable)) = batch {
             repeated.enter_batch(name, span, iterable);
         }
         repeated.statement(body)?;
         if repeated.reachable {
-            repeated.compatible(&self.slots, body.span(), "loop backedge")?;
+            repeated.compatible(&edges.header, body.span(), "loop backedge")?;
+        }
+        if let Some(slots) = edges.exit.get() {
+            self.slots.clone_from(slots);
+        } else {
+            self.reachable = false;
         }
         Ok(())
+    }
+
+    /// A break cannot abandon live iteration locals. Only outer owners
+    /// survive to the continuation, with their first-use sites preserved.
+    fn loop_jump(&self, stmt: &Stmt, span: Span) -> Result<(), TypeError> {
+        self.check_batch_exit(stmt)?;
+        let Some(edges) = self.loops.last() else {
+            return Ok(());
+        };
+        if matches!(stmt, Stmt::Continue { .. }) {
+            return self.compatible(&edges.header, span, "loop backedge");
+        }
+        let exit = edges.exit.get_or_init(|| {
+            let mut slots = self.slots.clone();
+            slots.retain(|id, _| edges.header.contains_key(id));
+            slots
+        });
+        self.compatible(exit, span, "loop exit")
     }
 
     /// Install the operation fields only on the successful continuation.
@@ -460,8 +507,14 @@ impl Flow<'_> {
             } => {
                 let header = self.slots.clone();
                 self.expression(condition, false)?;
-                self.compatible(&header, condition.span(), "condition backedge")?;
-                self.loop_body(body, None)?;
+                let unconditional = matches!(
+                    condition.direct_callee(),
+                    Expr::Literal {
+                        value: crate::ast::LiteralValue::Boolean(true),
+                        ..
+                    }
+                );
+                self.loop_body(body, None, (!unconditional).then_some(header))?;
             }
             Stmt::For {
                 iterable,
@@ -472,9 +525,13 @@ impl Flow<'_> {
             } => {
                 let checked = self.is_checked(iterable, Settlement::Collection);
                 self.expression(iterable, checked)?;
-                self.loop_body(body, checked.then_some((variable, *span, iterable)))?;
+                self.loop_body(
+                    body,
+                    checked.then_some((variable, *span, iterable)),
+                    Some(self.slots.clone()),
+                )?;
             }
-            Stmt::Loop { body, .. } => self.loop_body(body, None)?,
+            Stmt::Loop { body, .. } => self.loop_body(body, None, None)?,
             Stmt::Return { values, span, .. } => {
                 self.check_batch_exit(stmt)?;
                 for value in values {
@@ -489,10 +546,7 @@ impl Flow<'_> {
                 for value in values {
                     self.expression(&value.value, false)?;
                 }
-                self.check_batch_exit(stmt)?;
-                if let Some(header) = self.loops.last() {
-                    self.compatible(header, *span, "loop exit or backedge")?;
-                }
+                self.loop_jump(stmt, *span)?;
                 self.reachable = false;
             }
             Stmt::PropagateGuardError { .. } => self.reachable = false,
@@ -665,7 +719,7 @@ impl Flow<'_> {
                 span,
                 ..
             } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
-            Expr::Loop { body, .. } => self.loop_body(body, None)?,
+            Expr::Loop { body, .. } => self.loop_body(body, None, None)?,
             Expr::Array { elements, .. } => {
                 let batch = self.facts.batch_literals.contains(&expr.node_id().0);
                 for item in elements {

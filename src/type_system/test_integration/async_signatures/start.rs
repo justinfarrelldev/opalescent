@@ -1,8 +1,48 @@
 //! Starting a child and observing it are separate error-checking boundaries.
 use super::{accepted, check};
 
+fn check_loop_transfers() {
+    let once = include_str!("../../../../test-projects/async-break-once/src/main.op");
+    accepted(once);
+    accepted(&once.replace("loop =>", "while true:"));
+    accepted(
+        &once
+            .replace("loop =>", "let _result = loop =>")
+            .replace("        break", "        break result: 3"),
+    );
+    accepted(&once.replace(
+        "        await running",
+        "        loop =>\n            await running\n            break",
+    ));
+    accepted(&once.replace(
+        "        await running",
+        "        if true:\n            await running\n            break\n        await running",
+    ));
+    for invalid in [
+        once.replace("break", "continue"),
+        once.replace("    return void", "    await running\n    return void"),
+        once.replace(
+            "        await running",
+            "        if true:\n            break\n        await running",
+        ),
+        once.replace(
+            "        await running",
+            "        let other = yield_now()\n        await running",
+        ),
+        once.replace("loop =>", "for _item in [1, 2]:"),
+        once.replace("loop =>", "while false:"),
+    ] {
+        let error = check(&invalid).expect_err("inconsistent loop transfer");
+        assert!(
+            error.contains("running") || error.contains("other"),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn start_requires_both_fixes_at_admission_for_direct_and_named_work() {
+    check_loop_transfers();
     let named = include_str!("../../../../test-projects/async-start-policy/src/main.op");
     let direct = named
         .replace("    let pending = sleep_ms(1)\n", "")

@@ -307,8 +307,8 @@
 - [x] Align implicit non-void declaration results with checker, native and application return lowering across scheduled imports.
 - [x] Dispose losing supervised observations with the original start-site packet visitor (bbb57f2d).
 - [x] Validate acquisition admission after generic callback substitution (bbb57f2d).
-- [x] Preserve native operation origins through named cold moves (a489052e).
-- [ ] Merge break obligations separately from loop backedges (a489052e).
+- [ ] Preserve native operation origins through named cold moves (a489052e).
+- [x] Merge break obligations separately from loop backedges (a489052e).
 - [x] Decide batch winners on completion independently of the join cursor and disarm parked losers.
 - [x] Isolate test-only controls from normal compiler and runtime paths, including scripted terminal input.
 - [x] Neutralize test macros supplied to ordinary runtime compilation and verify conflicting real input (adb89e7e).
