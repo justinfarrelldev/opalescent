@@ -145,14 +145,7 @@ pub mod scripted {
         output: &Path,
         target: &TargetTriple,
     ) -> Result<PathBuf, CompileError> {
-        let runtime = RuntimeTempFile::create()?;
-        let dir = runtime.include_dir();
-        std::fs::rename(runtime.path(), dir.join("fixture_runtime.h")).map_err(CompileError::Io)?;
-        std::fs::write(
-            runtime.path(),
-            b"#define OPAL_SCRIPTED_TERMINAL_FIXTURE\n#include \"fixture_runtime.h\"\n",
-        )
-        .map_err(CompileError::Io)?;
+        let runtime = RuntimeTempFile::scripted()?;
         compiler::link_materialized_runtime(
             objects,
             output,

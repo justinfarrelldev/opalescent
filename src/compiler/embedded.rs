@@ -15,9 +15,29 @@ macro_rules! header {
     };
 }
 
-/// Include long-turn diagnostics by default only in debug compiler builds.
-fn write(source_file: &Path, dir: &Path) -> std::io::Result<()> {
+/// Runtime instrumentation is selected by the artifact builder, never by
+/// ambient compiler flags (including cross-target CFLAGS).
+#[derive(Clone, Copy)]
+enum Profile {
+    /// Applications and reload images.
+    Ordinary,
+    /// Native test worker only, not the application under test.
+    Worker,
+    /// Scripted terminal integration fixtures only.
+    #[cfg(feature = "integration")]
+    Scripted,
+}
+
+/// Clear external definitions before the first runtime header is processed.
+fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()> {
     let mut source = std::fs::File::create(source_file)?;
+    source.write_all(b"#undef OPAL_SCRIPTED_TERMINAL_FIXTURE\n#undef OPAL_VIRTUAL_TEST_REPLAY\n#undef OPAL_ENABLE_INTERNAL_TESTING\n")?;
+    match profile {
+        Profile::Ordinary => (),
+        Profile::Worker => source.write_all(b"#define OPAL_VIRTUAL_TEST_REPLAY\n")?,
+        #[cfg(feature = "integration")]
+        Profile::Scripted => source.write_all(b"#define OPAL_SCRIPTED_TERMINAL_FIXTURE\n")?,
+    }
     if cfg!(debug_assertions) {
         source.write_all(b"#define OPAL_ASYNC_DEBUG\n")?;
     }
@@ -58,6 +78,22 @@ pub struct RuntimeTempFile {
 impl RuntimeTempFile {
     /// Create a uniquely named temporary directory with runtime source and headers.
     pub(crate) fn create() -> Result<Self, CompileError> {
+        Self::materialize(Profile::Ordinary)
+    }
+
+    /// Build the worker runtime for native test cases.
+    pub(crate) fn worker() -> Result<Self, CompileError> {
+        Self::materialize(Profile::Worker)
+    }
+
+    /// Build a scripted terminal integration fixture.
+    #[cfg(feature = "integration")]
+    pub(super) fn scripted() -> Result<Self, CompileError> {
+        Self::materialize(Profile::Scripted)
+    }
+
+    /// Keep each runtime profile in a private directory.
+    fn materialize(profile: Profile) -> Result<Self, CompileError> {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| CompileError::Io(std::io::Error::other(error)))?
@@ -72,7 +108,7 @@ impl RuntimeTempFile {
         // Write the C runtime source file
         let source_file = dir.join("opal_runtime.c");
         let runtime = Self { dir, source_file };
-        write(runtime.path(), runtime.include_dir()).map_err(CompileError::Io)?;
+        write(runtime.path(), runtime.include_dir(), profile).map_err(CompileError::Io)?;
         Ok(runtime)
     }
 

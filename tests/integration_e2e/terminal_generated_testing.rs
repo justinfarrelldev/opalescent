@@ -25,7 +25,8 @@ fn run_terminal_real_utf8_probe(label: &str, input_bytes: &[u8]) -> Result<Strin
             compile_program_for_tests(source_path, source, &temp_dir, &TargetTriple::host())
                 .map_err(|error| format!("{label} fixture should compile: {error}"))?;
         let mut child = Command::new(&binary_path)
-            .env_remove("OPAL_TERMINAL_FAKE_BACKEND")
+            .env("OPAL_TERMINAL_FAKE_BACKEND", "1")
+            .env("OPAL_TERMINAL_FAKE_EVENTS", "text:wrong")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

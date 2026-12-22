@@ -383,8 +383,35 @@ fn emit_object_file_windows_msvc_produces_coff() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn check_ordinary_runtime_rejects_fixture_defines() {
+    let runtime = super::RuntimeTempFile::create().expect("materialize normal runtime");
+    let flags = [
+        "OPAL_SCRIPTED_TERMINAL_FIXTURE",
+        "OPAL_VIRTUAL_TEST_REPLAY",
+        "OPAL_ENABLE_INTERNAL_TESTING",
+    ];
+    let output = std::process::Command::new("cc")
+        .args(["-E", "-dM", "-Iruntime"])
+        .args(flags.map(|flag| format!("-D{flag}")))
+        .arg(runtime.path())
+        .output()
+        .expect("preprocess with external compiler definitions");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let macros = String::from_utf8_lossy(&output.stdout);
+    for flag in flags {
+        assert!(!macros.contains(flag), "ordinary runtime accepted {flag}");
+    }
+}
+
 #[test]
 fn runtime_source_includes_runtime_and_rc_symbols_exactly_once() {
+    #[cfg(target_os = "linux")]
+    check_ordinary_runtime_rejects_fixture_defines();
     let runtime_source_banner_count = RUNTIME_SOURCE
         .matches("opal_runtime.c - Aggregator for the Opalescent C runtime")
         .count();

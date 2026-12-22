@@ -79,7 +79,7 @@ pub fn build_native_artifact(
     machine
         .write_to_file(&codegen.module, FileType::Object, &object)
         .map_err(|error| NativeArtifactError::Compilation(error.to_string()))?;
-    let runtime = crate::compiler::RuntimeTempFile::create()
+    let runtime = crate::compiler::RuntimeTempFile::worker()
         .map_err(|error| NativeArtifactError::Compilation(error.to_string()))?;
     let mut inputs = vec![object];
     for &(name, contents) in TEST_SOURCES {
@@ -142,7 +142,6 @@ pub(super) fn build_test_linker_command(
 ) -> std::process::Command {
     let mut linker =
         crate::compiler::build_linker_command(target, inputs, runtime, output, include);
-    linker.arg("-DOPAL_VIRTUAL_TEST_REPLAY");
     if cfg!(target_os = "linux") {
         linker.arg("-lutil");
     }

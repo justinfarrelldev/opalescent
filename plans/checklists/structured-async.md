@@ -311,7 +311,7 @@
 - [ ] Merge break obligations separately from loop backedges (a489052e).
 - [x] Decide batch winners on completion independently of the join cursor and disarm parked losers.
 - [x] Isolate test-only controls from normal compiler and runtime paths, including scripted terminal input.
-- [ ] Neutralize test macros supplied to ordinary runtime compilation and verify conflicting real input (adb89e7e).
+- [x] Neutralize test macros supplied to ordinary runtime compilation and verify conflicting real input (adb89e7e).
 - [ ] Preserve already-decided choice failures through explicit cancellation (afa3597a).
 - [ ] Report successful-choice loser failures separately from later application errors (afa3597a).
 - [ ] Rebase winning settlement collections to the choice admission ordinal (afa3597a).
