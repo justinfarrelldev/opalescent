@@ -84,7 +84,9 @@ impl TypeChecker {
             CoreType::Generic {
                 ref name,
                 ref type_args,
-            } if name == "Pair" => type_args.iter().any(Self::carries_callable),
+            } if matches!(name.as_str(), "Pair" | "Weak") => {
+                type_args.iter().any(Self::carries_callable)
+            }
             _ => async_types::linear(ty),
         }
     }

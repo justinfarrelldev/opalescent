@@ -55,6 +55,17 @@ impl TypeChecker {
             }
             _ => {}
         }
+        // A successful weak upgrade recovers the same referent. Preserve
+        // its field paths without treating construction as an invocation.
+        if let Some(name) = Self::output_name(callee) {
+            if self
+                .module_resolver
+                .builtin_export(&self.current_module_path, &name)
+                == Some("weak_ref")
+            {
+                return self.output_argument(args.first()?);
+            }
+        }
         let (existing, added) = if let Some((object, method)) = self.intrinsic_member(callee) {
             match method {
                 "at" | "pop" | "filter" | "remove_at" => (Some(object), None),

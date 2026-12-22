@@ -47,6 +47,7 @@ reject native-workspace test 'temporary_directory_create' 'finish -> cleanup -> 
 reject native-poll-helper test 'poll -> expect eventually' 'make the polling helper async'
 reject blocking-generic-assign build 'display -> print' 'print_async'
 reject blocking-zip build 'display -> print' 'print_async'
+reject blocking-weak build 'display -> print' 'print_async'
 reject blocking-for build 'display -> print' 'print_async'
 reject blocking-at build 'main -> display -> print' 'print_async'
 reject blocking-grouped build 'main -> display -> print' 'print_async'

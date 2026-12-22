@@ -1,0 +1,24 @@
+import weak_ref as observe from standard
+
+let display = f(text: string): void =>
+    print(text)
+    return void
+
+let ignore = f(_text: string): void =>
+    return void
+
+##
+  Description: Upgrading a weak observer preserves the selected callback.
+##
+entry main = async f(): void =>
+    let unsafe = [display]
+    let safe = [ignore]
+    let choices = safe.zip(unsafe)
+    let observer = observe(choices)
+    guard observer into live else _expired =>
+        return void
+    for pair in live:
+        let render = pair.second
+        render('blocked')
+    let _keep_alive = choices.length
+    return void

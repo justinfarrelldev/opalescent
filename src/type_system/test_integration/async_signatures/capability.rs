@@ -47,6 +47,19 @@ pub(super) fn scheduler_tracks_zipped_callbacks() {
     let errors = super::check(async_pair).expect_err("deadline on zipped writer");
     assert!(errors.contains("deliver -> print_text_async"), "{errors}");
     super::accepted(&async_pair.replace("pair.first", "pair.second"));
+    let weak_sync = include_str!("../../../../test-projects/async-blocking-weak/src/main.op");
+    super::accepted(&weak_sync.replace("pair.second", "pair.first"));
+    let blocking = super::check(weak_sync).expect_err("upgraded alias reaches blocking callback");
+    assert!(blocking.contains("display -> print"), "{blocking}");
+    let weak = format!("import weak_ref from standard\n{async_pair}")
+        .replace("for pair in choices:", "let observer = weak_ref(choices)\n    guard observer into live else _expired =>\n        return void\n    for pair in live:")
+        .replace("            return void\n    return void", "            return void\n    let _keep_alive = choices.length\n    return void");
+    super::accepted(&weak.replace("pair.first", "pair.second"));
+    let deadline = super::check(&weak).expect_err("upgraded writer cannot run under timeout");
+    assert!(
+        deadline.contains("deliver -> print_text_async"),
+        "{deadline}"
+    );
 }
 
 fn provider(body: &str, valid: bool) -> ModuleInterface {
