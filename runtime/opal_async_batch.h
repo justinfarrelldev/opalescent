@@ -17,6 +17,7 @@ typedef struct {
     OpalSettled *items;
     size_t scheduled_joins;
     size_t winner; /* One-based admission; zero until decided. */
+    size_t failures; /* First-success decides exhaustion at completion, not join. */
     size_t success_bytes, error_offset;
     int mode, fallible;
     max_align_t packet[];
@@ -44,8 +45,11 @@ static void opal_batch_completed(OpalAsyncTask *job) {
     if (batch->mode == OPAL_BATCH_SETTLE || batch->winner || owner->stop_requested) return;
     if (job->cancelled) abort();
     int failed = opal_batch_error(batch, job) != NULL;
-    if ((batch->mode == OPAL_BATCH_ALL && !failed) ||
-        (batch->mode == OPAL_BATCH_FIRST_SUCCESS && failed)) return;
+    if (batch->mode == OPAL_BATCH_ALL && !failed) return;
+    if (batch->mode == OPAL_BATCH_FIRST_SUCCESS && failed) {
+        if (++batch->failures == batch->items->count) batch->winner = 1;
+        return;
+    }
     batch->winner = (size_t)job->admission;
     for (size_t i = 0; i < batch->items->count; ++i) {
         OpalAsyncTask *peer = batch->items->jobs[i];
@@ -120,7 +124,7 @@ static void opal_batch_drop(void *data) {
 static int32_t opal_batch_finish(OpalBatch *batch) {
     OpalSettled *items = batch->items;
     char *error = NULL;
-    if (!batch->winner && batch->mode == OPAL_BATCH_FIRST_SUCCESS) batch->winner = 1;
+    if (!batch->winner && batch->mode != OPAL_BATCH_ALL) abort();
     for (size_t i = 0; i < items->count; ++i) {
         OpalAsyncTask *job = items->jobs[i];
         if (i + 1 != batch->winner) {
@@ -162,6 +166,11 @@ static int32_t opal_batch_step(void *data) {
         return OPAL_ASYNC_WAIT;
     }
     if (owner->stop_requested) {
+        /* A direct cancel observes an already-decided error. An inherited
+         * stop or test abort instead drains every packet into its report. */
+        if (batch->winner && !owner->test_failure && !opal_async_cleanup_stop() &&
+            opal_batch_error(batch, items->jobs[batch->winner - 1]))
+            return opal_batch_finish(batch);
         opal_async_settled_drop(items);
         batch->items = NULL;
         return owner->test_failure ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;

@@ -1,4 +1,4 @@
-import race, first_success, sleep_ms from standard.async
+import race, first_success, sleep_ms, yield_now, cancel_operation from standard.async
 import string_to_int64, error_suppressed_length, error_suppressed_at from standard
 
 let value = async f(text: string): string =>
@@ -10,6 +10,36 @@ let delayed = async f(ms: int32, text: string): string errors InvalidDurationErr
     return 'ready {text}'
 
 scenario decisions:
+    it should cancel queued members before a decision without inventing a failure:
+        async f(): void errors InvalidDurationError =>
+            let running = start independent race([sleep_ms(-1), sleep_ms(60000)])
+            await yield_now()
+            propagate await cancel_operation(running)
+            return void
+
+    it should retain the winning failure when explicitly cancelled during the join:
+        async f(): void =>
+            let running = start independent race([sleep_ms(-1), sleep_ms(60000)])
+            await yield_now()
+            await yield_now()
+            guard await cancel_operation(running) else err =>
+                expect '{err}' to be 'InvalidDurationError'
+                return void
+            expect false to be true
+            return void
+
+    it should keep the first input failure after the last failure decides the group:
+        async f(): void =>
+            let running = start independent first_success([sleep_ms(-1), sleep_ms(-2)])
+            await yield_now()
+            await yield_now()
+            guard await cancel_operation(running) else err =>
+                expect '{err}' to be 'InvalidDurationError'
+                expect error_suppressed_length(err) to be 1
+                return void
+            expect false to be true
+            return void
+
     it should select a short success without reading a trailing error:
         async f(): void errors InvalidDurationError, ParseError =>
             let winner = propagate await race([delayed(60000, '0'), value('x')])
