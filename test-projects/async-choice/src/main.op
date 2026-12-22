@@ -1,0 +1,18 @@
+import race, first_success, sleep_ms, yield_now from standard.async
+
+let ready = async f(name: string): string =>
+    return 'ready {name}'
+
+let slow = async f(): string errors InvalidDurationError =>
+    propagate await sleep_ms(60000)
+    return 'late'
+
+##
+  Description: A short success packet wins and the queued member drains.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = ready('one')
+    let selected = race([pending, slow()])
+    let _winner = propagate await selected
+    await first_success([yield_now(), yield_now()])
+    return void

@@ -1,0 +1,42 @@
+import race, first_success, sleep_ms from standard.async
+import string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let value = async f(text: string): string =>
+    return 'ready {text}'
+
+let delayed = async f(ms: int32, text: string): string errors InvalidDurationError, ParseError =>
+    propagate await sleep_ms(ms)
+    let _number = propagate string_to_int64(text)
+    return 'ready {text}'
+
+scenario decisions:
+    it should select a short success without reading a trailing error:
+        async f(): void errors InvalidDurationError, ParseError =>
+            let winner = propagate await race([delayed(60000, '0'), value('x')])
+            expect winner to be 'ready x'
+            return void
+
+    it should cancel the first timer as soon as the second fails:
+        async f(): void =>
+            guard await race([delayed(60000, '0'), delayed(1, 'bad')]) else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should ignore earlier errors until a success arrives:
+        async f(): void errors InvalidDurationError, ParseError =>
+            let winner = propagate await first_success([delayed(2, '4'), delayed(1, 'bad')])
+            expect winner to be 'ready 4'
+            return void
+
+    it should order all failures by input rather than completion:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await first_success([delayed(3, 'alpha'), delayed(1, 'beta')]) else err =>
+                expect '{err}' to be 'invalid digit \'a\' in input'
+                expect error_suppressed_length(err) to be 1
+                let other = propagate error_suppressed_at(err, 0)
+                expect '{other}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void

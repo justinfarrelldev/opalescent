@@ -42,7 +42,7 @@ impl TypeChecker {
     pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {
         use crate::type_system::async_types::Consumer;
         match self.consumer(callee) {
-            Some((_, Consumer::Batch | Consumer::Timeout)) => {
+            Some((_, Consumer::Batch(_) | Consumer::Timeout)) => {
                 return self.output_argument(args.first()?);
             }
             Some((_, Consumer::Map)) => {

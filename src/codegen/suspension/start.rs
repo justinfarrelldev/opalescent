@@ -50,12 +50,89 @@ pub(super) fn visitor<'ctx>(
     Ok(drop.as_global_value().as_pointer_value())
 }
 
+/// Choice wrappers normalize short infallible successes to the union ABI.
+/// The physical sentinel always comes from the target, not the host.
+fn make_batch<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    mode: async_types::BatchMode,
+    ty: &CoreType,
+    length: u64,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let ctx = cg.context;
+    let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
+    let size = ctx.i64_type();
+    let flag = ctx.i32_type();
+    let count = size.const_int(length, false);
+    let call = if mode == async_types::BatchMode::Settle {
+        let make = declare(
+            &cg.module,
+            "opal_async_all_settled",
+            ptr.fn_type(&[size.into()], false),
+        );
+        cg.builder.build_call(make, &[count.into()], "batch")?
+    } else {
+        let (success, errors) =
+            async_types::outcome(ty).ok_or_else(|| CodegenError::new("missing batch layout"))?;
+        let machine = cg
+            .target_machine
+            .as_ref()
+            .ok_or_else(|| CodegenError::new("missing batch target"))?;
+        let bytes = functions_call::build_function_type(cg, &[], success, &[])?
+            .get_return_type()
+            .map_or(0, |layout| {
+                machine.get_target_data().get_store_size(&layout)
+            });
+        let offset = if errors.is_empty() {
+            bytes
+        } else {
+            super::supervision::error_offset(cg, success, errors)?
+        };
+        let make = declare(
+            &cg.module,
+            "opal_std_async_choose",
+            ptr.fn_type(
+                &[
+                    size.into(),
+                    flag.into(),
+                    size.into(),
+                    size.into(),
+                    flag.into(),
+                ],
+                false,
+            ),
+        );
+        cg.builder.build_call(
+            make,
+            &[
+                count.into(),
+                flag.const_int(
+                    match mode {
+                        async_types::BatchMode::Settle => 0,
+                        async_types::BatchMode::Race => 2,
+                        async_types::BatchMode::FirstSuccess => 3,
+                    },
+                    false,
+                )
+                .into(),
+                size.const_int(bytes, false).into(),
+                size.const_int(offset, false).into(),
+                flag.const_int(u64::from(!errors.is_empty()), false).into(),
+            ],
+            "choice",
+        )?
+    };
+    call.try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing batch handle"))
+}
+
 /// A single provisional cold owner protects every completed member while
 /// later arguments evaluate. A push cannot suspend or fail recoverably.
 pub(in crate::codegen) fn batch<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     args: &[Expr],
+    mode: async_types::BatchMode,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let [Expr::Array { ref elements, .. }] = *args else {
         return Err(CodegenError::new("expected batch literal"));
@@ -64,25 +141,14 @@ pub(in crate::codegen) fn batch<'ctx>(
         .iter()
         .map(|item| inference::infer_core_type_from_expr(cg, env, item))
         .collect::<Vec<_>>();
-    let ty = async_types::batch(&members)
+    let ty = async_types::batch(&members, mode)
         .ok_or_else(|| CodegenError::new("invalid cold member signature"))?;
     let ctx = cg.context;
     let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
-    let make = declare(
-        &cg.module,
-        "opal_async_all_settled",
-        ptr.fn_type(&[ctx.i64_type().into()], false),
-    );
     let length = u64::try_from(elements.len()).map_err(|error| {
         CodegenError::new(format!("batch length exceeds runtime capacity: {error}"))
     })?;
-    let count = ctx.i64_type().const_int(length, false);
-    let group = cg
-        .builder
-        .build_call(make, &[count.into()], "batch")?
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new("missing batch handle"))?;
+    let group = make_batch(cg, mode, &ty, length)?;
     env.enter_operand_scope();
     crate::codegen::binding_store::hold_managed_initializer(cg, env, &ty, group, false)?;
     for (item, member) in elements.iter().zip(&members) {

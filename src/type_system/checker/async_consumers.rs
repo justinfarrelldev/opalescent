@@ -58,15 +58,21 @@ impl TypeChecker {
         if kind == Consumer::Map {
             return self.check_mapper(&name, generics, args, span).map(Some);
         }
-        if kind == Consumer::Batch {
+        if let Consumer::Batch(mode) = kind {
             let [ref literal] = *args else {
                 return Err(invalid(span, "expected one batch literal"));
             };
             let Expr::Array { ref elements, .. } = *literal else {
-                return Err(invalid(span, "all_settled requires a batch literal"));
+                return Err(invalid(span, &format!("{name} requires a batch literal")));
             };
             if generics.is_some() {
-                return Err(invalid(span, "all_settled infers its member type"));
+                return Err(invalid(span, &format!("{name} infers its member type")));
+            }
+            if elements.is_empty() && mode != async_types::BatchMode::Settle {
+                return Err(invalid(
+                    span,
+                    "race and first_success require a nonempty batch",
+                ));
             }
             if let Some(binding) = self.symbol_table_mut().lookup_mut(&name) {
                 binding.read_count = binding.read_count.saturating_add(1);
@@ -79,7 +85,7 @@ impl TypeChecker {
                     Ok::<_, TypeError>(member)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let operation = async_types::batch(&members).ok_or_else(|| {
+            let operation = async_types::batch(&members, mode).ok_or_else(|| {
                 invalid(
                     span,
                     "batch members must be cold promises with the same success type (one success value or void)",

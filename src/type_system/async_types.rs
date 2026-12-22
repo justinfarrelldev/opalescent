@@ -104,6 +104,8 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
     "discard_promise",
     "all_settled",
+    "race",
+    "first_success",
     "map_concurrent",
     "cancel_operation",
     "timeout",
@@ -192,6 +194,17 @@ pub fn specialize_print(actual: &CoreType, expected: &CoreType) -> bool {
     specialized == *expected
 }
 
+/// Owner decision rules for a homogeneous batch.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum BatchMode {
+    /// Keep every packet for checked iteration.
+    Settle,
+    /// First completion, even failure.
+    Race,
+    /// Ignore failures unless every member fails.
+    FirstSuccess,
+}
+
 /// Context-sensitive consumers cannot be passed as reusable functions.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Consumer {
@@ -200,7 +213,7 @@ pub enum Consumer {
     /// A bounded cold mapper with an optional admission error.
     Map,
     /// Transfer the members of a consuming batch literal.
-    Batch,
+    Batch(BatchMode),
     /// Release an unstarted frame synchronously.
     Discard,
     /// Request stop and join at the enclosing await.
@@ -239,7 +252,9 @@ impl Consumer {
             "$discard_promise" => Some(Self::Discard),
             "$cancel_operation" => Some(Self::Cancel),
             "$timeout" => Some(Self::Timeout),
-            "$all_settled" => Some(Self::Batch),
+            "$all_settled" => Some(Self::Batch(BatchMode::Settle)),
+            "$race" => Some(Self::Batch(BatchMode::Race)),
+            "$first_success" => Some(Self::Batch(BatchMode::FirstSuccess)),
             "$map_concurrent" => Some(Self::Map),
             _ => {
                 let operation = name.strip_prefix('$')?;
@@ -258,7 +273,13 @@ pub fn scheduler_signature(name: &str) -> CoreType {
     if MANUAL_CLOSES.contains(&name)
         || matches!(
             name,
-            "discard_promise" | "cancel_operation" | "timeout" | "all_settled" | "map_concurrent"
+            "discard_promise"
+                | "cancel_operation"
+                | "timeout"
+                | "all_settled"
+                | "race"
+                | "first_success"
+                | "map_concurrent"
         )
     {
         return nominal(&format!("${name}"));
@@ -313,7 +334,7 @@ pub fn mapped(callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType>
     }
     let mut jobs = return_types.clone();
     construct(&mut jobs);
-    let group = batch(&jobs)?;
+    let group = batch(&jobs, BatchMode::Settle)?;
     if limits::constant_limit(limit).is_some() {
         return Some(group);
     }
@@ -327,7 +348,7 @@ pub fn mapped(callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType>
 
 /// A homogeneous batch has one ordered success shape, but each member may
 /// carry a different error set. Only the element guard observes that union.
-pub fn batch(members: &[CoreType]) -> Option<CoreType> {
+pub fn batch(members: &[CoreType], mode: BatchMode) -> Option<CoreType> {
     let mut success = None;
     let mut errors = Vec::new();
     for member in members {
@@ -336,6 +357,10 @@ pub fn batch(members: &[CoreType]) -> Option<CoreType> {
             return None;
         }
         errors.extend_from_slice(leaves);
+    }
+    if mode != BatchMode::Settle {
+        let value = success?.first()?.clone();
+        return Some(promise(value, errors, false));
     }
     let collection = CoreType::Generic {
         name: "$settled_collection".to_owned(),

@@ -721,6 +721,23 @@ fn settlement_transfers_one_obligation_per_iteration() {
 
 #[test]
 fn batch_literals_move_cold_members_only_once() {
+    let choice = include_str!("../../../../test-projects/async-choice/src/main.op");
+    accepted(choice);
+    for name in ["race", "first_success"] {
+        let empty = choice.replace(
+            "first_success([yield_now(), yield_now()])",
+            &format!("{name}([])"),
+        );
+        assert!(check(&empty).unwrap_err().contains("nonempty"));
+        let unchecked = choice
+            .replace("race([pending", &format!("{name}([pending"))
+            .replace("propagate await selected", "await selected");
+        assert!(
+            check(&unchecked)
+                .unwrap_err()
+                .contains("InvalidDurationError")
+        );
+    }
     accepted(include_str!(
         "../../../../test-projects/async-batch-cold/src/main.op"
     ));
