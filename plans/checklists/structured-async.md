@@ -306,7 +306,7 @@
 - [x] Preserve explicit block returns in lifted callbacks and reconcile awaited integer return widths with both ABIs (72fdb92f).
 - [x] Align implicit non-void declaration results with checker, native and application return lowering across scheduled imports.
 - [x] Dispose losing supervised observations with the original start-site packet visitor (bbb57f2d).
-- [ ] Validate acquisition admission after generic callback substitution (bbb57f2d).
+- [x] Validate acquisition admission after generic callback substitution (bbb57f2d).
 - [ ] Preserve native operation origins through named cold moves (a489052e).
 - [ ] Merge break obligations separately from loop backedges (a489052e).
 - [ ] Implement all, race and first_success including empty inputs, loser joins and suppression (a489052e).

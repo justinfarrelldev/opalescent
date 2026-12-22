@@ -292,6 +292,27 @@ impl TypeChecker {
         Ok(())
     }
 
+    /// A callback can introduce T solely through an operation result.
+    /// Recheck it after inference, including explicit T.
+    fn validate_acquisition_arguments(
+        parameters: &[CoreType],
+        instantiated: &[CoreType],
+        inference: &Substitution,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        for (declared, concrete) in parameters.iter().zip(instantiated) {
+            if Self::core_type_contains_variable(declared)
+                && super::using_cleanup::hides_acquisition(declared, &inference.apply(concrete))
+            {
+                return Err(super::async_effects::invalid(
+                    span,
+                    "a generic callback cannot hide a resource acquisition; use a concrete factory and `using source = propagate await open(...)` directly",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Only by-value arguments can be converted to the constrained target.
     fn constrained_argument(
         &self,
@@ -596,6 +617,12 @@ impl TypeChecker {
                 if resolved_return_types.iter().any(|ty| matches!(*ty, CoreType::Array(ref item) if crate::type_system::async_types::contains_operation(item))) {
                     return Err(super::async_effects::invalid(span, "a copyable array cannot contain a single-use promise"));
                 }
+                Self::validate_acquisition_arguments(
+                    &parameters,
+                    &instantiated_parameters,
+                    &local_inference,
+                    span,
+                )?;
                 self.validate_weak_construction(callee, &resolved_return_types, span)?;
                 crate::type_system::async_types::construct(&mut resolved_return_types);
                 self.check_acquisition_site(callee, &resolved_return_types, span)?;

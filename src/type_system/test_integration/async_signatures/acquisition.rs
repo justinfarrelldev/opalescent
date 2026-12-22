@@ -240,6 +240,24 @@ fn helper_acquisition_is_checked_only_when_scheduled() {
 
 #[test]
 fn resource_acquisitions_cannot_arrive_as_operation_parameters() {
+    let generic = include_str!("../../../../test-projects/async-using-generic/src/main.op");
+    for program in [
+        generic.to_owned(),
+        generic.replace("take(open)", "take<CancellationSource>(open)"),
+        generic
+            .replace("take(open)", "take_callback(open)")
+            .replace(
+                "    propagate await take_callback",
+                "    let take_callback = take\n    propagate await take_callback",
+            ),
+    ] {
+        accepted(&program.replace("CancellationSource", "int64"));
+        let error = check(&program).expect_err("generic acquisition reached an unchecked start");
+        assert!(
+            error.contains("resource acquisition") && error.contains("using"),
+            "{error}"
+        );
+    }
     nested_promises_cannot_launder_acquisition_authority();
     for body in [
         "discard_promise(pending)",

@@ -1,0 +1,14 @@
+let take = async f<T>(open: f(): Promise<T errors AllocationFailureError>): void errors AllocationFailureError =>
+    let job = start independent open()
+    let _resource = propagate await job
+    return void
+
+let run = async f(open: f(): Promise<CancellationSource errors AllocationFailureError>): void errors AllocationFailureError =>
+    propagate await take(open)
+    return void
+
+##
+  Description: A generic consumer cannot own an unregistered acquisition.
+##
+entry main = f(): void =>
+    return void

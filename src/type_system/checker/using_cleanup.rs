@@ -147,6 +147,50 @@ pub(super) fn acquisition_operation(ty: &CoreType) -> bool {
     })
 }
 
+/// Compare each specialized operation with the authority visible at its
+/// declaration. A generic input unrelated to a concrete resource result
+/// does not prevent the body from registering its known close action.
+pub(super) fn hides_acquisition(declared: &CoreType, actual: &CoreType) -> bool {
+    use crate::type_system::async_types;
+    match (declared, actual) {
+        (
+            &CoreType::Function {
+                parameters: ref inputs,
+                return_types: ref results,
+                ..
+            },
+            &CoreType::Function {
+                ref parameters,
+                ref return_types,
+                ..
+            },
+        ) => {
+            let mut before = results.clone();
+            let mut after = return_types.clone();
+            async_types::construct(&mut before);
+            async_types::construct(&mut after);
+            inputs
+                .iter()
+                .zip(parameters)
+                .chain(before.iter().zip(&after))
+                .any(|(left, right)| hides_acquisition(left, right))
+        }
+        _ if acquisition_operation(actual) => !acquisition_operation(declared),
+        (&CoreType::Array(ref left), &CoreType::Array(ref right)) => hides_acquisition(left, right),
+        (
+            &CoreType::Generic {
+                type_args: ref left,
+                ..
+            },
+            &CoreType::Generic {
+                type_args: ref right,
+                ..
+            },
+        ) => left.iter().zip(right).any(|(a, b)| hides_acquisition(a, b)),
+        _ => false,
+    }
+}
+
 /// Follow only constructed operations. A factory is a callable, not an
 /// outstanding acquisition, even when its result needs a registered close.
 fn contains_resource(fields: &[CoreType]) -> bool {
