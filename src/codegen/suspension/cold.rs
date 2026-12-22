@@ -180,10 +180,14 @@ pub(super) fn observe<'ctx>(
     } else {
         !errors.is_empty()
     };
-    let result = if cancellation.is_some() {
-        // Arbitrate before the synchronous visitor combines unread failures.
-        // An interrupted observer must instead drain the original typed frame.
+    // A losing supervised failure still owns a fallible packet, even
+    // though the handle exposes only its success type. Arbitrate *before*
+    // extraction so the start-site visitor can inspect the real sentinel.
+    let started = async_types::is_started(&ty);
+    if cancellation.is_some() || (started && !env.cleanup.shielded()) {
         super::completed::observe_stop(cg, env, task, None)?;
+    }
+    let result = if cancellation.is_some() {
         cancel_result(cg, task, success, errors, fallible)?
     } else if let Some(output) = output {
         let take = declare(
@@ -206,7 +210,7 @@ pub(super) fn observe<'ctx>(
     } else {
         cg.context.struct_type(&[], false).const_zero().into()
     };
-    if cancellation.is_none() && !env.cleanup.shielded() {
+    if !started && cancellation.is_none() && !env.cleanup.shielded() {
         super::completed::observe_stop(cg, env, task, Some((result, success, fallible)))?;
     }
     let release = declare(&cg.module, "opal_async_release", action);

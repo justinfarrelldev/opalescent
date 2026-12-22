@@ -158,7 +158,48 @@ let leaving_block = async f(): void errors InvalidDurationError, ParseError =>
     expect false to be true
     return void
 
+let delayed_value = async f(): string errors ParseError =>
+    defer propagate await close('loser')
+    return 'staged {42}'
+
+let competing_value = async f(): void errors ParseError =>
+    let first = start propagate delayed_value()
+    let second = start propagate child('winner')
+    let _value = await first
+    await second
+    return void
+
+let competing = async f(): void errors ParseError =>
+    let first = start propagate work('zero')
+    let second = start propagate child('winner')
+    await first
+    await second
+    return void
+
 scenario checked cleanup:
+    it should not read the managed success field of a losing failure:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await competing_value() else err =>
+                expect '{err}' to be 'invalid digit \'w\' in input'
+                expect error_suppressed_length(err) to be 1
+                let lost = propagate error_suppressed_at(err, 0)
+                expect '{lost}' to be 'invalid digit \'l\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should dispose a losing supervised packet before observing void:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await competing() else err =>
+                expect '{err}' to be 'invalid digit \'w\' in input'
+                expect error_suppressed_length(err) to be 1
+                let lost = propagate error_suppressed_at(err, 0)
+                expect '{lost}' to be 'invalid digit \'z\' in input'
+                expect error_suppressed_length(lost) to be 2
+                return void
+            expect false to be true
+            return void
+
     it should join unread children before committing inner block suppressions:
         async f(): void errors IndexOutOfBoundsError =>
             guard await nested_crowded() else err =>
