@@ -1,5 +1,5 @@
-import all, sleep_ms, yield_now from standard.async
-import string_to_int64 from standard
+import all, sleep_ms, yield_now, cancel_operation from standard.async
+import string_to_int64, error_suppressed_length from standard
 
 let value = async f(name: string): string =>
     return 'value {name}'
@@ -11,7 +11,52 @@ let later = async f(name: string): string errors InvalidDurationError =>
 let number = async f(text: string): int64 errors ParseError =>
     return propagate string_to_int64(text)
 
+let empty_pair = async f(): Pair<void, void> errors IndexOutOfBoundsError =>
+    let units = [void]
+    let pairs = units.zip(units)
+    return propagate pairs.at(0)
+
+let identity = async f(pair: Pair<void, void>): Pair<void, void> =>
+    return pair
+
+let worker = async f(): void errors InvalidDurationError =>
+    let pending = start independent number('alpha')
+    propagate await sleep_ms(60000)
+    guard await pending into _n else _err =>
+        return void
+    return void
+
+let cancel_child = async f(): string errors InvalidDurationError =>
+    let running = start independent worker()
+    await yield_now()
+    await yield_now()
+    propagate await cancel_operation(running)
+    return 'ready {1}'
+
+let later_failure = async f(): void errors InvalidDurationError, ParseError =>
+    let _array = propagate await all([cancel_child(), value('two')])
+    let _number = propagate string_to_int64('later')
+    return void
+
 scenario ordered successes:
+    it should retain the logical length of zero sized results:
+        async f(): void errors IndexOutOfBoundsError =>
+            let pairs = propagate await all([empty_pair(), empty_pair()])
+            expect pairs.length to be 2
+            let pair = propagate pairs.at(1)
+            let copied = await all([identity(pair), identity(pair)])
+            expect copied.length to be 2
+            return void
+
+    it should separate successful member cancellation notes from later errors:
+        async f(): void =>
+            guard await later_failure() else err =>
+                expect '{err}' to be 'invalid digit \'l\' in input'
+                expect error_suppressed_length(err) to be 0
+                return void
+            expect false to be true
+            return void
+
     it should transfer managed results in input order:
         async f(): void errors InvalidDurationError =>
             let values = propagate await all([later('one'), value('two')])

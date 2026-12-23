@@ -132,7 +132,7 @@ void opal_std_async_all_layout(OpalAsyncTask *task, uint64_t stride, uint64_t al
                                uint64_t offset, void (*drop)(void *, void ***, size_t *, size_t *)) {
     OpalBatch *batch = opal_async_frame(task);
     if (task->state != OPAL_COLD || batch->mode != OPAL_BATCH_ALL ||
-        batch->success_bytes != sizeof(void *) || !stride || stride > SIZE_MAX ||
+        batch->success_bytes != sizeof(void *) || stride > SIZE_MAX ||
         !alignment || alignment > SIZE_MAX || offset > SIZE_MAX - sizeof(char *)) abort();
     batch->stride = (size_t)stride;
     batch->alignment = (size_t)alignment;
@@ -145,7 +145,9 @@ void opal_std_async_all_layout(OpalAsyncTask *task, uint64_t stride, uint64_t al
  * once. No suspension or user code runs while the array is unpublished. */
 static int32_t opal_all_collect(OpalBatch *batch) {
     OpalSettled *items = batch->items;
-    if (!batch->stride) abort();
+    /* A pair of unit values has zero stride but still carries one logical
+     * element per operation. Only alignment distinguishes missing layout. */
+    if (!batch->alignment) abort();
     void *array = opal_std_array_reserve_private(batch->stride, batch->alignment, 0,
                                                 items->count, batch->drop_elements);
     if (!array) abort();
@@ -154,12 +156,13 @@ static int32_t opal_all_collect(OpalBatch *batch) {
     for (size_t i = 0; i < items->count; ++i) {
         OpalAsyncTask *job = items->jobs[i];
         void *packet = opal_async_take(job);
-        memcpy(data + i * batch->stride, packet, batch->stride);
+        if (batch->stride) memcpy(data + i * batch->stride, packet, batch->stride);
         opal_array_set_len(array, i + 1);
         opal_async_release(job);
     }
     free(items);
     batch->items = NULL;
+    opal_choice_diagnostics(opal_async_owner(batch));
     memcpy(batch->packet, &array, sizeof(array));
     opal_async_publish(batch, batch->packet);
     return OPAL_ASYNC_DONE;
