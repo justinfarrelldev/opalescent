@@ -3,7 +3,12 @@
 #include "../runtime/opal_string.c"
 #include <assert.h>
 
-static size_t largest_fill;
+static size_t largest_fill, largest_zeroed_table;
+void *__real_calloc(size_t, size_t);
+void *__wrap_calloc(size_t count, size_t bytes) {
+    if (count > largest_zeroed_table) largest_zeroed_table = count;
+    return __real_calloc(count, bytes);
+}
 void *__real_memset(void *, int, size_t);
 void *__wrap_memset(void *dst, int c, size_t n) {
     if (n > largest_fill) largest_fill = n;
@@ -197,7 +202,37 @@ static void check_split(const char *text, const char *separator, int lines) {
     }
 }
 
+static void check_registry_growth(void) {
+    char lines[4097];
+    memset(lines, '\n', sizeof lines - 1);
+    lines[sizeof lines - 1] = 0;
+    largest_zeroed_table = polls = stop = 0;
+    OpalSplitResult result = scheduled_split(lines, NULL, 1);
+    assert(!result.error && opal_array_len(result.value) == 4096);
+    assert(registered_string_count == 4096 && largest_zeroed_table <= 32);
+    char **fields = opal_array_data(result.value, _Alignof(char *));
+    /* Keep alternating aliases alive while the array drops its shares. */
+    char *held[2048];
+    for (size_t i = 0; i < 2048; ++i) held[i] = opal_string_retain(fields[2 * i]);
+    opal_rc_dec(result.value);
+    assert(registered_string_count == 2048);
+    for (size_t i = 0; i < 2048; ++i) {
+        char *text = held[(i * 1031) % 2048];
+        assert(opal_string_capacity(text) == 1 && !*text);
+        assert(!opal_string_capacity(text + 1));
+        assert(opal_string_alloc_reusing(text, 1) == text);
+        assert(opal_string_capacity(text) == 1);
+        opal_string_release(text);
+    }
+    assert(!registered_string_count && largest_zeroed_table <= 32);
+    stop = polls - 1;
+    polls = 0;
+    result = scheduled_split(lines, NULL, 1);
+    assert(!result.error && !result.value && !registered_string_count);
+}
+
 int main(void) {
+    check_registry_growth();
     check_array_search();
     const char *splits[] = {"", "\r\n", "\n\r\r\n", "  \t ", "a　猫  b\r\n\nlast", "A\xe2\x80",
         "::::::", "::a::b::", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "::0123456789012345678901234567890123456789::"};

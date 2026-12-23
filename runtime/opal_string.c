@@ -25,53 +25,53 @@ void opal_array_bounds_error(uint64_t index, uint64_t length);
 typedef struct OpalManagedStringEntry {
     char* value;
     size_t size;
-    struct OpalManagedStringEntry* next;
+    struct OpalManagedStringEntry *child[4];
     void *metadata;
     void (*drop_metadata)(void*, void***, size_t*, size_t*);
 } OpalManagedStringEntry;
 
-/* Never probe the memory preceding a foreign string or a literal. Hashing
- * addresses lets the same C ABI accept both without scanning the live heap. */
-#define OPAL_STRING_INITIAL_BUCKETS 64u
-static OpalManagedStringEntry* initial_buckets[OPAL_STRING_INITIAL_BUCKETS];
-static OpalManagedStringEntry** string_buckets = initial_buckets;
-static size_t bucket_count = OPAL_STRING_INITIAL_BUCKETS;
+/* A digital search tree never moves the live heap during allocation or
+ * rollback. The reversible address mix retains every bit, even for foreign
+ * unaligned pointers. Eight root bits and two per descent bound any path
+ * to 29 nodes on 64-bit targets. Never dereference an unknown pointer. */
+static OpalManagedStringEntry *string_roots[256];
 static size_t registered_string_count;
 
-static size_t string_bucket(const char* value, size_t count) {
-    uint64_t key = (uintptr_t)value >> 3;
+static OpalManagedStringEntry **opal_string_find_slot(const char *value) {
+    uint64_t key = (uintptr_t)value;
     key ^= key >> 16;
     key *= UINT64_C(0x9e3779b97f4a7c15);
-    return (key ^ (key >> 32)) & (count - 1);
-}
-
-static int resize_string_table(size_t count) {
-    OpalManagedStringEntry** buckets = count == OPAL_STRING_INITIAL_BUCKETS
-        ? initial_buckets : calloc(count, sizeof(*buckets));
-    if (!buckets) return 0;
-    for (size_t i = 0; i < bucket_count; ++i) {
-        OpalManagedStringEntry* node = string_buckets[i];
-        string_buckets[i] = NULL;
-        while (node) {
-            OpalManagedStringEntry* next = node->next;
-            size_t index = string_bucket(node->value, count);
-            node->next = buckets[index];
-            buckets[index] = node;
-            node = next;
-        }
-    }
-    if (string_buckets != initial_buckets) free(string_buckets);
-    string_buckets = buckets;
-    bucket_count = count;
-    return 1;
-}
-
-static OpalManagedStringEntry** opal_string_find_slot(const char* value) {
-    OpalManagedStringEntry** slot = &string_buckets[string_bucket(value, bucket_count)];
+    key ^= key >> 32;
+    OpalManagedStringEntry **slot = &string_roots[key & 255];
+    key >>= 8;
     while (*slot && (*slot)->value != value) {
-        slot = &(*slot)->next;
+        slot = &(*slot)->child[key & 3];
+        key >>= 2;
     }
     return slot;
+}
+
+static void opal_string_insert(OpalManagedStringEntry *entry) {
+    for (unsigned i = 0; i < 4; ++i) entry->child[i] = NULL;
+    *opal_string_find_slot(entry->value) = entry;
+}
+
+/* Every descendant shares the removed node's path. Detach a leaf before
+ * adopting the old children, including when that leaf is a direct child. */
+static void opal_string_unlink(OpalManagedStringEntry **slot) {
+    OpalManagedStringEntry *entry = *slot;
+    OpalManagedStringEntry **leaf = slot;
+    for (;;) {
+        unsigned i = 0;
+        while (i < 4 && !(*leaf)->child[i]) ++i;
+        if (i == 4) break;
+        leaf = &(*leaf)->child[i];
+    }
+    OpalManagedStringEntry *replacement = *leaf;
+    *leaf = NULL;
+    if (leaf == slot) return;
+    for (unsigned i = 0; i < 4; ++i) replacement->child[i] = entry->child[i];
+    *slot = replacement;
 }
 
 void opal_string_set_metadata(char *value, void *metadata,
@@ -92,14 +92,10 @@ static void opal_string_drop_payload(void* value, void*** stack, size_t* top, si
     OpalManagedStringEntry** slot = opal_string_find_slot(value);
     OpalManagedStringEntry* entry = *slot;
     if (entry) {
-        *slot = entry->next;
+        opal_string_unlink(slot);
         if (entry->drop_metadata) entry->drop_metadata(entry->metadata, stack, top, cap);
         free(entry);
         --registered_string_count;
-        if (bucket_count > OPAL_STRING_INITIAL_BUCKETS && registered_string_count < bucket_count / 4) {
-            /* Shrinking is optional under pressure; final teardown cannot fail. */
-            resize_string_table(registered_string_count ? bucket_count / 2 : OPAL_STRING_INITIAL_BUCKETS);
-        }
     }
 }
 
@@ -115,20 +111,12 @@ static char *opal_string_allocate(uint64_t size, int clear_payload) {
         free(entry);
         return NULL;
     }
-    if (registered_string_count == bucket_count &&
-        (bucket_count > SIZE_MAX / 2 || !resize_string_table(bucket_count * 2))) {
-        free(entry);
-        opal_rc_dec(value);
-        return NULL;
-    }
     opal_rc_set_leaf(value, 1);
     entry->metadata = NULL;
     entry->drop_metadata = NULL;
     entry->value = value;
     entry->size = (size_t)size;
-    size_t index = string_bucket(value, bucket_count);
-    entry->next = string_buckets[index];
-    string_buckets[index] = entry;
+    opal_string_insert(entry);
     ++registered_string_count;
     return value;
 }
@@ -206,11 +194,10 @@ char* opal_string_alloc_reusing(char* old_value, uint64_t size) {
     if (entry && !entry->metadata && size <= SIZE_MAX && opal_rc_can_reuse(old_value, (size_t)size)) {
         /* The string's current drop callback would unlink/free the registry
          * entry. Keep that entry for the new string as well as its payload. */
-        *slot = entry->next;
+        opal_string_unlink(slot);
         opal_rc_reuse(old_value, opal_string_drop_payload, (size_t)size);
         opal_rc_set_leaf(old_value, 1);
-        entry->next = *slot;
-        *slot = entry;
+        opal_string_insert(entry);
         return old_value;
     }
     if (entry) opal_rc_dec(old_value);

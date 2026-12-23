@@ -21,15 +21,26 @@ static void balanced(void) {
     assert(opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS) == 0);
 }
 
-static void check_split(int whitespace) {
+void opal_std_string_split_chunked(OpalSplitResult *, const char *, const char *, int32_t (*)(void));
+void opal_std_string_split_whitespace_chunked(OpalSplitResult *, const char *, int32_t (*)(void));
+void opal_std_string_split_lines_chunked(OpalSplitResult *, const char *, int32_t (*)(void));
+
+static void check_split(void) {
+    // Fail the array reservation, then each successive field allocation.
     for (size_t i = 0; i <= 4; ++i) {
-        if (!i) opal_test_fail_next_allocation_for_test();
-        fail_field = i;
-        OpalSplitResult result = whitespace ? opal_std_string_split_whitespace(" a  b c d ")
-                                            : opal_std_string_split(",a,b,", ",");
-        assert(!result.value && result.error && !strcmp(result.error, "AllocationFailureError"));
-        assert(!fail_field);
-        balanced();
+        for (int mode = 0; mode < 5; ++mode) {
+            OpalSplitResult result;
+            if (!i) opal_test_fail_next_allocation_for_test();
+            fail_field = i;
+            if (!mode) opal_std_string_split_chunked(&result, ",a,b,", ",", NULL);
+            else if (mode == 1) opal_std_string_split_lines_chunked(&result, "a\nb\nc\nd", NULL);
+            else if (mode == 2) opal_std_string_split_whitespace_chunked(&result, " a  b c d ", NULL);
+            else if (mode == 3) result = opal_std_string_split_whitespace(" a  b c d ");
+            else result = opal_std_string_split(",a,b,", ",");
+            assert(!result.value && result.error && !strcmp(result.error, "AllocationFailureError"));
+            assert(!fail_field);
+            balanced();
+        }
     }
 }
 
@@ -78,8 +89,7 @@ int main(void) {
     CHECK_ERROR(opal_std_file_size_sync("denied"), "PermissionDeniedError");
     CHECK_ERROR(opal_std_file_size_sync("unavailable"), "MetadataUnavailableError");
     opal_rc_debug_reset_counters_for_test();
-    check_split(0);
-    check_split(1);
+    check_split();
     char wide[81];
     memset(wide, ',', 80);
     wide[80] = 0;
