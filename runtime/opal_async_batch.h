@@ -174,10 +174,17 @@ static int32_t opal_all_collect(OpalBatch *batch) {
 static int32_t opal_batch_finish(OpalBatch *batch) {
     OpalSettled *items = batch->items;
     char *error = NULL;
-    if (!batch->winner && batch->mode != OPAL_BATCH_ALL) abort();
+    if (!batch->winner) {
+        if (batch->mode != OPAL_BATCH_ALL) {
+            /* Known empty choices are rejected at checking time. A dynamic
+             * empty input decides only at activation, never construction. */
+            if (items->count) abort();
+            error = "EmptyBatchError";
+        }
 #ifdef OPAL_RC_H
-    if (!batch->winner && batch->success_bytes) return opal_all_collect(batch);
+        else if (batch->success_bytes) return opal_all_collect(batch);
 #endif
+    }
     for (size_t i = 0; i < items->count; ++i) {
         OpalAsyncTask *job = items->jobs[i];
         if (i + 1 != batch->winner) {
@@ -259,7 +266,7 @@ OpalAsyncTask *opal_async_all_settled(uint64_t count) {
 OpalAsyncTask *opal_std_async_choose(uint64_t count, int32_t mode, uint64_t bytes,
                                      uint64_t offset, int32_t fallible, int32_t nested) {
     if (mode < OPAL_BATCH_ALL || mode > OPAL_BATCH_FIRST_SUCCESS ||
-        (!count && mode != OPAL_BATCH_ALL) || bytes > offset ||
+        (!count && mode != OPAL_BATCH_ALL && !fallible) || bytes > offset ||
         offset > SIZE_MAX - sizeof(OpalBatch) - sizeof(char *)) abort();
     OpalAsyncTask *task = opal_async_new(sizeof(OpalBatch) + (size_t)offset + sizeof(char *), opal_batch_step);
     OpalBatch *batch = opal_async_frame(task);

@@ -114,7 +114,23 @@ static void decide_batch(int mode, int first, int second, int winner, unsigned l
     opal_async_release(group);
 }
 
+static void unknown_empty(int mode) {
+    /* A runtime-sized choice has a checked error lane even when all of its
+     * possible members are infallible. Exercise nontrivial packet padding. */
+    struct Result { uint64_t values[3]; const char *error; };
+    OpalAsyncTask *group = opal_std_async_choose(0, mode, 24, offsetof(struct Result, error), 1, 0);
+    assert(!group->result && group->state == OPAL_COLD);
+    opal_async_run_virtual(group);
+    const struct Result *result = opal_async_take(group);
+    assert(result && result->error && !strcmp(result->error, "EmptyBatchError"));
+    assert(!group->first_child && !group->cancelled && !group->test_failure);
+    assert(!((OpalBatch *)opal_async_frame(group))->items);
+    opal_async_release(group);
+}
+
 static void decisions(void) {
+    unknown_empty(OPAL_BATCH_RACE);
+    unknown_empty(OPAL_BATCH_FIRST_SUCCESS);
     /* A later completion interrupts a parked first member. Equal-time
      * timers enter the owner decision in stable admission order. */
     decide_batch(OPAL_BATCH_RACE, 60000, 1, 2, 0);
