@@ -1,0 +1,24 @@
+import string_to_ascii_uppercase, string_to_ascii_lowercase, string_trim_whitespace from standard
+import string_trim_leading_whitespace, string_trim_trailing_whitespace from standard
+import timeout from standard.async
+
+let normalize = async f(text: string): string errors AllocationFailureError =>
+    let upper = string_to_ascii_uppercase
+    let trim = string_trim_whitespace
+    let start = propagate upper(text)
+    let left = propagate string_trim_leading_whitespace(start)
+    let right = propagate string_trim_trailing_whitespace(left)
+    let middle = propagate trim(right)
+    return propagate string_to_ascii_lowercase(middle)
+
+scenario bounded normalization:
+    it should stop before publishing partial case conversion:
+        async f(): void =>
+            let injected = false
+            guard await timeout(normalize('　ABC0123456789012345678901234567890123456789猫　'), 5) into result else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect result to be 'abc0123456789012345678901234567890123456789猫'
+            return void

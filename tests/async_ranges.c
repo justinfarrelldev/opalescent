@@ -111,6 +111,23 @@ static void check_array_search(void) {
     opal_rc_dec(array);
 }
 
+static void check_unary(const char *text, FsStringResult (*ordinary)(const char *),
+                        void (*scheduled)(FsStringResult *, const char *, OpalSearchPoll)) {
+    FsStringResult expected = ordinary(text), actual;
+    polls = stop = 0;
+    scheduled(&actual, text, poll_range);
+    assert(!expected.error && !actual.error && actual.value && !strcmp(expected.value, actual.value));
+    opal_string_release(expected.value);
+    opal_string_release(actual.value);
+    unsigned count = polls;
+    if (strlen(text) > 32) assert(count >= 2);
+    for (stop = 1; stop <= count; ++stop) {
+        polls = 0;
+        scheduled(&actual, text, poll_range);
+        assert(polls == stop && !actual.value && !actual.error && !registered_string_count);
+    }
+}
+
 static void check_transform(FsStringResult expected, const char *text, const char *pattern,
                             void (*transform)(FsStringResult *, const char *, const char *, OpalSearchPoll)) {
     FsStringResult actual;
@@ -132,6 +149,15 @@ static void check_transform(FsStringResult expected, const char *text, const cha
 
 int main(void) {
     check_array_search();
+    const char *unary[] = {"", "　", " a \t b　", "ßＡZé", " A\xe2\x80", "abc\x80 " ,
+        "                                 A猫bC　1234567890123456789012345678901234567890   "};
+    for (size_t i = 0; i < sizeof unary / sizeof *unary; ++i) {
+        check_unary(unary[i], opal_std_string_to_ascii_lowercase, opal_std_string_to_ascii_lowercase_chunked);
+        check_unary(unary[i], opal_std_string_to_ascii_uppercase, opal_std_string_to_ascii_uppercase_chunked);
+        check_unary(unary[i], opal_std_string_trim_leading_whitespace, opal_std_string_trim_leading_whitespace_chunked);
+        check_unary(unary[i], opal_std_string_trim_trailing_whitespace, opal_std_string_trim_trailing_whitespace_chunked);
+        check_unary(unary[i], string_trim_whitespace, opal_std_string_trim_whitespace_chunked);
+    }
     /* A truncated scalar must not consume the terminator as part of a
      * whitespace character and continue beyond the input object. */
     const char *invalid[] = {"\xE2\x80", "\xC2", "\xF0\x90", "\xF0\x90\x80", "\xE2@\x80", "\xC0\xA0"};

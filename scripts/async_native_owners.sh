@@ -67,7 +67,7 @@ for fixture in native-cold-stop native-helper-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done
 # Select the expected primary independently of the observed runtime outcome.
-for fixture in index-deadline scan-deadline range-deadline uri-deadline decode-deadline byte-scans repeat-deadline replace-deadline strip-deadline search-deadline lazy-deadline array-prefix array-copy array-edit scan-callback scan-fallible helper-cleanup; do
+for fixture in index-deadline scan-deadline range-deadline uri-deadline decode-deadline byte-scans repeat-deadline replace-deadline strip-deadline trim-deadline search-deadline lazy-deadline array-prefix array-copy array-edit scan-callback scan-fallible helper-cleanup; do
     run "$fixture" 0 '1 passed'
     project="$root/test-projects/async-$fixture"
     injected="$tmp/$fixture-injected"
@@ -83,6 +83,12 @@ for fixture in index-deadline scan-deadline range-deadline uri-deadline decode-d
     if [[ $fixture == index-deadline ]]; then export OPAL_EXPECT_INDEX_STOP=1; fi
     if [[ $fixture == replace-deadline ]]; then export OPAL_EXPECT_REPLACE_STOP=1; fi
     if [[ $fixture == byte-scans ]]; then export OPAL_EXPECT_BYTE_STOP=1; fi
+    if [[ $fixture == strip-deadline ]]; then
+        OPAL_EXPECT_SUFFIX_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-suffix" 0 '1 passed' "$injected"
+    fi
+    if [[ $fixture == trim-deadline ]]; then
+        OPAL_EXPECT_TRIM_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-both" 0 '1 passed' "$injected"
+    fi
     if [[ $fixture == decode-deadline ]]; then
         OPAL_EXPECT_HEX_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-hex" 0 '1 passed' "$injected"
         OPAL_EXPECT_ENCODE_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-encode" 0 '1 passed' "$injected"

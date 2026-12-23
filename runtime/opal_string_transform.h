@@ -45,6 +45,59 @@ static void opal_text_slice(FsStringResult *out, const char *text, size_t length
     out->value = storage;
 }
 
+typedef enum { OPAL_TRIM_LEFT, OPAL_TRIM_RIGHT, OPAL_TRIM_BOTH } OpalTrimMode;
+
+static void opal_trim_edges(FsStringResult *out, const char *text, OpalTrimMode mode, OpalSearchPoll poll) {
+    *out = (FsStringResult){NULL, NULL};
+    const char *first = NULL, *last = text, *cursor = text;
+    unsigned budget = 0;
+    while (*cursor) {
+        /* Reserve a complete scalar before decoding, including malformed
+         * input whose validator may read beyond its first byte. */
+        if (budget < 4) {
+            if (poll && poll()) return;
+            budget = OPAL_SCALAR_SCAN_BYTES;
+        }
+        uint32_t scalar;
+        size_t width;
+        int valid = opal_utf8_decode_scalar((const unsigned char *)cursor, &scalar, &width);
+        if (!valid && mode == OPAL_TRIM_BOTH) {
+            /* The legacy two-sided trim returns the entire malformed tail. */
+            first = cursor;
+            budget -= 4;
+            while (*cursor) {
+                if (opal_search_stopped(poll, &budget)) return;
+                ++cursor;
+            }
+            last = cursor;
+            break;
+        }
+        if (!valid) width = 1;
+        if (!valid || !opal_is_unicode_white_space(scalar)) {
+            if (!first) first = cursor;
+            last = cursor + width;
+        }
+        cursor += width;
+        budget -= valid ? (unsigned)width : 4;
+    }
+    if (mode == OPAL_TRIM_RIGHT) first = text;
+    if (mode == OPAL_TRIM_LEFT) last = cursor;
+    if (!first) first = last;
+    opal_text_slice(out, first, (size_t)(last - first), poll);
+}
+
+void opal_std_string_trim_leading_whitespace_chunked(FsStringResult *out, const char *text, OpalSearchPoll poll) {
+    opal_trim_edges(out, text, OPAL_TRIM_LEFT, poll);
+}
+
+void opal_std_string_trim_trailing_whitespace_chunked(FsStringResult *out, const char *text, OpalSearchPoll poll) {
+    opal_trim_edges(out, text, OPAL_TRIM_RIGHT, poll);
+}
+
+void opal_std_string_trim_whitespace_chunked(FsStringResult *out, const char *text, OpalSearchPoll poll) {
+    opal_trim_edges(out, text, OPAL_TRIM_BOTH, poll);
+}
+
 static void opal_strip_edge(FsStringResult *out, const char *text, const char *pattern,
                             int suffix, OpalSearchPoll poll) {
     *out = (FsStringResult){NULL, opal_pattern_error(text, pattern)};
@@ -138,6 +191,29 @@ static void opal_build_text(FsStringResult *out, const void *input, OpalSearchPo
     }
     storage[writing.used] = '\0';
     out->value = storage;
+}
+
+typedef struct { const char *text; int uppercase; } OpalCaseInput;
+
+static int opal_case_pass(OpalTextPass *pass, const void *input) {
+    const OpalCaseInput *value = input;
+    for (const char *p = value->text; *p; ++p) {
+        char byte = *p;
+        if (value->uppercase && byte >= 'a' && byte <= 'z') byte -= 'a' - 'A';
+        if (!value->uppercase && byte >= 'A' && byte <= 'Z') byte += 'a' - 'A';
+        if (!opal_text_put(pass, byte)) return 0;
+    }
+    return 1;
+}
+
+void opal_std_string_to_ascii_lowercase_chunked(FsStringResult *out, const char *text, OpalSearchPoll poll) {
+    OpalCaseInput input = {text, 0};
+    opal_build_text(out, &input, poll, opal_case_pass);
+}
+
+void opal_std_string_to_ascii_uppercase_chunked(FsStringResult *out, const char *text, OpalSearchPoll poll) {
+    OpalCaseInput input = {text, 1};
+    opal_build_text(out, &input, poll, opal_case_pass);
 }
 
 void opal_std_string_replace_all_chunked(FsStringResult *out, const char *text,

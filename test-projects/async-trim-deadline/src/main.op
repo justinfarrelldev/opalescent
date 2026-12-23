@@ -1,0 +1,19 @@
+import string_to_ascii_uppercase, string_to_ascii_lowercase, string_trim_whitespace from standard
+import string_trim_leading_whitespace, string_trim_trailing_whitespace from standard
+import timeout from standard.async
+
+let normalize = async f(text: string): string errors AllocationFailureError =>
+    let upper = string_to_ascii_uppercase
+    let trim = string_trim_whitespace
+    let start = propagate upper(text)
+    let left = propagate string_trim_leading_whitespace(start)
+    let right = propagate string_trim_trailing_whitespace(left)
+    let middle = propagate trim(right)
+    return propagate string_to_ascii_lowercase(middle)
+
+##
+  Description: Bounded normalization through direct and first class calls.
+##
+entry main = async f(): void errors AllocationFailureError, TimeoutError, InvalidDurationError =>
+    let _text = propagate await timeout(normalize('　ABC0123456789012345678901234567890123456789猫　'), 10)
+    return void
