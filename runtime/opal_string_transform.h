@@ -45,6 +45,20 @@ static void opal_text_slice(FsStringResult *out, const char *text, size_t length
     out->value = storage;
 }
 
+/* Reserve a complete scalar before decoding. Invalid sequences consume one
+ * byte but the validator may already have examined up to four. */
+static int opal_field_scalar(const char *text, OpalSearchPoll poll, unsigned *budget,
+                             uint32_t *scalar, size_t *width) {
+    if (*budget < 4) {
+        if (poll && poll()) return -1;
+        *budget = OPAL_SCALAR_SCAN_BYTES;
+    }
+    int valid = opal_utf8_decode_scalar((const unsigned char *)text, scalar, width);
+    if (!valid) *width = 1;
+    *budget -= valid ? (unsigned)*width : 4;
+    return valid;
+}
+
 typedef enum { OPAL_TRIM_LEFT, OPAL_TRIM_RIGHT, OPAL_TRIM_BOTH } OpalTrimMode;
 
 static void opal_trim_edges(FsStringResult *out, const char *text, OpalTrimMode mode, OpalSearchPoll poll) {
@@ -52,19 +66,13 @@ static void opal_trim_edges(FsStringResult *out, const char *text, OpalTrimMode 
     const char *first = NULL, *last = text, *cursor = text;
     unsigned budget = 0;
     while (*cursor) {
-        /* Reserve a complete scalar before decoding, including malformed
-         * input whose validator may read beyond its first byte. */
-        if (budget < 4) {
-            if (poll && poll()) return;
-            budget = OPAL_SCALAR_SCAN_BYTES;
-        }
         uint32_t scalar;
         size_t width;
-        int valid = opal_utf8_decode_scalar((const unsigned char *)cursor, &scalar, &width);
+        int valid = opal_field_scalar(cursor, poll, &budget, &scalar, &width);
+        if (valid < 0) return;
         if (!valid && mode == OPAL_TRIM_BOTH) {
             /* The legacy two-sided trim returns the entire malformed tail. */
             first = cursor;
-            budget -= 4;
             while (*cursor) {
                 if (opal_search_stopped(poll, &budget)) return;
                 ++cursor;
@@ -72,13 +80,11 @@ static void opal_trim_edges(FsStringResult *out, const char *text, OpalTrimMode 
             last = cursor;
             break;
         }
-        if (!valid) width = 1;
         if (!valid || !opal_is_unicode_white_space(scalar)) {
             if (!first) first = cursor;
             last = cursor + width;
         }
         cursor += width;
-        budget -= valid ? (unsigned)width : 4;
     }
     if (mode == OPAL_TRIM_RIGHT) first = text;
     if (mode == OPAL_TRIM_LEFT) last = cursor;

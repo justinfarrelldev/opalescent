@@ -147,8 +147,46 @@ static void check_transform(FsStringResult expected, const char *text, const cha
     }
 }
 
+static OpalSplitResult scheduled_split(const char *text, const char *separator, int lines) {
+    OpalSplitResult result;
+    if (lines) opal_std_string_split_lines_chunked(&result, text, poll_range);
+    else if (separator) opal_std_string_split_chunked(&result, text, separator, poll_range);
+    else opal_std_string_split_whitespace_chunked(&result, text, poll_range);
+    return result;
+}
+
+static void check_split(const char *text, const char *separator, int lines) {
+    OpalSplitResult expected = lines ? opal_string_split_lines_managed(text) : opal_split_fields(text, separator);
+    polls = stop = 0;
+    OpalSplitResult actual = scheduled_split(text, separator, lines);
+    if (expected.error) assert(actual.error && !strcmp(expected.error, actual.error) && !actual.value);
+    else {
+        assert(!actual.error && actual.value && opal_array_len(actual.value) == opal_array_len(expected.value));
+        char **a = opal_array_data(actual.value, _Alignof(char *));
+        char **b = opal_array_data(expected.value, _Alignof(char *));
+        for (size_t i = 0; i < opal_array_len(actual.value); ++i) assert(!strcmp(a[i], b[i]));
+        opal_rc_dec(actual.value);
+        opal_rc_dec(expected.value);
+    }
+    unsigned count = polls;
+    for (stop = 1; stop <= count; ++stop) {
+        polls = 0;
+        actual = scheduled_split(text, separator, lines);
+        assert(polls == stop && !actual.value && !actual.error && !registered_string_count);
+    }
+}
+
 int main(void) {
     check_array_search();
+    const char *splits[] = {"", "\r\n", "\n\r\r\n", "  \t ", "a　猫  b\r\n\nlast", "A\xe2\x80",
+        "::::::", "::a::b::", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "::0123456789012345678901234567890123456789::"};
+    for (size_t i = 0; i < sizeof splits / sizeof *splits; ++i) {
+        check_split(splits[i], NULL, 1);
+        check_split(splits[i], NULL, 0);
+        check_split(splits[i], "::", 0);
+        check_split(splits[i], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", 0);
+        check_split(splits[i], "", 0);
+    }
     const char *unary[] = {"", "　", " a \t b　", "ßＡZé", " A\xe2\x80", "abc\x80 " ,
         "                                 A猫bC　1234567890123456789012345678901234567890   "};
     for (size_t i = 0; i < sizeof unary / sizeof *unary; ++i) {

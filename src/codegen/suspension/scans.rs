@@ -69,6 +69,12 @@ pub(in crate::codegen) enum Scan {
     Hex,
     /// Join a borrowed string array without publishing partial output.
     Join,
+    /// Return a managed array with a checked allocation error packet.
+    Split,
+    /// Recognize CRLF as one delimiter and omit a final empty line.
+    SplitLines,
+    /// Collapse whitespace runs and omit empty fields.
+    SplitWords,
     /// Convert case or trim Unicode whitespace into an owned copy.
     UnaryText(&'static str),
     /// Strip one literal prefix or suffix into an owned copy.
@@ -125,6 +131,16 @@ impl Scan {
                     && *text == [Text]
                     && !error_types.is_empty();
             }
+            Self::Split | Self::SplitLines | Self::SplitWords => {
+                let inputs = if matches!(self, Self::Split) {
+                    &[Text, Text][..]
+                } else {
+                    &[Text][..]
+                };
+                return parameters == inputs
+                    && *return_types == [CoreType::Array(Box::new(Text))]
+                    && !error_types.is_empty();
+            }
             Self::Uri | Self::UnaryText(_) => &[Text],
             Self::Join => &[CoreType::Array(Box::new(Text)), Text],
             Self::Strip(_) => &[Text, Text],
@@ -164,6 +180,9 @@ impl Scan {
             return None;
         }
         match function.get_name().to_bytes() {
+            b"opal_std_string_split" => Some(Self::Split),
+            b"opal_string_split_lines_managed" => Some(Self::SplitLines),
+            b"opal_std_string_split_whitespace" => Some(Self::SplitWords),
             b"opal_std_uri_encode_component" => Some(Self::Uri),
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
             b"bytes_from_hex" => Some(Self::Hex),
@@ -200,6 +219,9 @@ impl Scan {
     const fn packet_adapter(self, arity: usize) -> Option<&'static str> {
         match self {
             Self::Join if arity == 3 => Some("opal_std_string_join_slice_chunked"),
+            Self::Split => Some("opal_std_string_split_chunked"),
+            Self::SplitLines => Some("opal_std_string_split_lines_chunked"),
+            Self::SplitWords => Some("opal_std_string_split_whitespace_chunked"),
             Self::Join => Some("opal_std_string_join_chunked"),
             Self::Strip(symbol) | Self::UnaryText(symbol) => Some(symbol),
             Self::ReplaceAll => Some("opal_std_string_replace_all_chunked"),
@@ -413,6 +435,9 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Repeat,
         Scan::ReplaceAll,
         Scan::Join,
+        Scan::Split,
+        Scan::SplitLines,
+        Scan::SplitWords,
         Scan::FindLast,
         Scan::Extract,
         Scan::Insert,

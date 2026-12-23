@@ -1,0 +1,17 @@
+import string_split, string_split_lines, string_split_whitespace from standard
+import timeout from standard.async
+
+let fields = async f(text: string): int64 errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError =>
+    let split = string_split
+    let lines = string_split_lines
+    let items = propagate split(text, '::')
+    let rows = propagate lines(text)
+    let words = propagate string_split_whitespace(text)
+    return items.length + rows.length + words.length
+
+##
+  Description: Interrupted split arrays own only complete strings.
+##
+entry main = async f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError, TimeoutError, InvalidDurationError =>
+    let _count = propagate await timeout(fields('a::0123456789012345678901234567890123456789::猫\r\nb c'), 10)
+    return void

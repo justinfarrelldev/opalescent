@@ -1297,6 +1297,7 @@ FsStringResult string_take_suffix(const char* value, int64_t count) {
 #include "opal_string_ranges.h"
 #include "opal_string_search.h"
 #include "opal_string_transform.h"
+#include "opal_string_split.h"
 
 static const char* opal_string_scalar_boundary(const char* value, int64_t scalar_index) {
     if (scalar_index == 0) {

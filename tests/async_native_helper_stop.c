@@ -9,6 +9,7 @@ static unsigned stop_at(void) {
      * validation and two copying chunks. Interrupt each private buffer. */
     if (getenv("OPAL_EXPECT_BYTE_STOP")) return 8; /* second count chunk after hex */
     if (getenv("OPAL_EXPECT_REPLACE_STOP")) return 5; /* second construction chunk */
+    if (getenv("OPAL_EXPECT_SPLIT_STOP")) return 7; /* second field, second copy chunk */
     if (getenv("OPAL_EXPECT_SUFFIX_STOP")) return 8; /* final indirect copy chunk */
     if (getenv("OPAL_EXPECT_TRIM_STOP")) return 16; /* indirect two-sided trim copy */
     if (getenv("OPAL_EXPECT_HEX_STOP")) return 5;
