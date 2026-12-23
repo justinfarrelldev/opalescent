@@ -23,8 +23,25 @@ mod testing_workspace;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{string::String, vec::Vec};
 
+/// Only compiler-embedded sources enter this snapshot. Each resolver gets
+/// independent import bindings and detaches a module before any mutation.
+pub(super) fn builtins() -> &'static ModuleResolver {
+    static STANDARD: std::sync::OnceLock<ModuleResolver> = std::sync::OnceLock::new();
+    STANDARD.get_or_init(|| {
+        let mut resolver = ModuleResolver {
+            modules: BTreeMap::new(),
+            builtins: BTreeSet::new(),
+            dependency_graph: BTreeMap::new(),
+            import_name_bindings: BTreeMap::new(),
+        };
+        register_standard_modules(&mut resolver);
+        resolver.builtins.extend(resolver.modules.keys().cloned());
+        resolver
+    })
+}
+
 /// Register built-in module interfaces used by imports.
-pub(super) fn register_standard_modules(resolver: &mut ModuleResolver) {
+fn register_standard_modules(resolver: &mut ModuleResolver) {
     register_math_module(resolver);
     register_numeric_module(resolver);
     register_async_module(resolver);

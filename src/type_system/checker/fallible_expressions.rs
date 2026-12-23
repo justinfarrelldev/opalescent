@@ -522,7 +522,7 @@ impl TypeChecker {
             "standard.terminal.chords",
             "standard.testing.terminal",
         ] {
-            let Some(interface) = self.module_resolver.module_interface(module_path) else {
+            let Some(interface) = self.module_resolver.shared_interface(module_path) else {
                 continue;
             };
             let Some(declaration) = interface.type_declaration(type_name) else {

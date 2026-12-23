@@ -262,6 +262,30 @@ mod tests {
     #[test]
     fn loads_selected_terminal_declarations_from_authoritative_file() {
         let resolver = ModuleResolver::new();
+        let mut other = ModuleResolver::new();
+        assert!(
+            core::ptr::eq(
+                &resolver.modules[TERMINAL_TYPES_MODULE_PATH].exports["TerminalSession"],
+                &other.modules[TERMINAL_TYPES_MODULE_PATH].exports["TerminalSession"],
+            ),
+            "fresh checkers must share the immutable standard declarations"
+        );
+        other.begin_body_check(TERMINAL_TYPES_MODULE_PATH);
+        other.register_adt_fields_for_module(
+            TERMINAL_TYPES_MODULE_PATH,
+            "OnlyHere".to_owned(),
+            BTreeMap::new(),
+        );
+        assert!(
+            other.modules[TERMINAL_TYPES_MODULE_PATH]
+                .adt_fields
+                .contains_key("OnlyHere")
+        );
+        assert!(
+            !resolver.modules[TERMINAL_TYPES_MODULE_PATH]
+                .adt_fields
+                .contains_key("OnlyHere")
+        );
         let interface = resolver
             .module_interface(TERMINAL_TYPES_MODULE_PATH)
             .expect("selected terminal proposal interface should be registered");

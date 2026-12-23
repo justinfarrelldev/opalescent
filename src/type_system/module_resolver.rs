@@ -101,7 +101,7 @@ pub(super) fn terminal_proposal_variant_id(type_name: &str, variant_name: &str) 
 
 /// Resolve a terminal proposal type declaration by name from the selected terminal modules.
 fn terminal_proposal_type_declaration(type_name: &str) -> Option<ModuleTypeDeclaration> {
-    let resolver = ModuleResolver::new();
+    let resolver = standard_modules::builtins();
     [
         terminal_proposal_modules::TERMINAL_TYPES_MODULE_PATH,
         terminal_proposal_modules::TERMINAL_CHORDS_MODULE_PATH,
@@ -110,7 +110,8 @@ fn terminal_proposal_type_declaration(type_name: &str) -> Option<ModuleTypeDecla
     .iter()
     .find_map(|module_path| {
         resolver
-            .module_interface(module_path)
+            .modules
+            .get(*module_path)
             .and_then(|interface| interface.type_declaration(type_name).cloned())
     })
 }
@@ -543,7 +544,7 @@ struct ImportOrigin {
 #[derive(Debug, Clone)]
 pub struct ModuleResolver {
     /// Known interfaces keyed by module path.
-    modules: BTreeMap<String, ModuleInterface>,
+    modules: BTreeMap<String, alloc::sync::Arc<ModuleInterface>>,
     /// Only interfaces installed by the compiler have intrinsic contracts.
     builtins: BTreeSet<String>,
     /// Directed import graph: module -> imported modules.
@@ -556,20 +557,16 @@ impl ModuleResolver {
     /// Construct resolver with preloaded standard interfaces.
     #[must_use]
     pub fn new() -> Self {
-        let mut resolver = Self {
-            modules: BTreeMap::new(),
-            builtins: BTreeSet::new(),
-            dependency_graph: BTreeMap::new(),
-            import_name_bindings: BTreeMap::new(),
-        };
-        resolver.register_standard_modules();
-        resolver.builtins.extend(resolver.modules.keys().cloned());
-        resolver
+        standard_modules::builtins().clone()
     }
 
-    /// Register built-in module interfaces used by import resolution.
-    fn register_standard_modules(&mut self) {
-        standard_modules::register_standard_modules(self);
+    /// Detach only the interface receiving this revision's writes.
+    fn writable(&mut self, module: &str) -> &mut ModuleInterface {
+        let entry = self
+            .modules
+            .entry(module.to_owned())
+            .or_insert_with(|| alloc::sync::Arc::new(ModuleInterface::new(module.to_owned())));
+        alloc::sync::Arc::make_mut(entry)
     }
 
     /// Import aliases and outgoing edges belong to the importing revision.
@@ -584,6 +581,7 @@ impl ModuleResolver {
         let Some(interface) = self.modules.get_mut(module) else {
             return;
         };
+        let interface = alloc::sync::Arc::make_mut(interface);
         interface.effects = None;
         interface.checked_exports = None;
         interface.callable_values.clear();
@@ -597,7 +595,7 @@ impl ModuleResolver {
     /// Freeze the checked export surface alongside its completed equations.
     pub(super) fn finish_body_check(&mut self, module: &str, graph: &Graph) {
         if let Some(interface) = self.modules.get_mut(module) {
-            interface.snapshot_exports(graph, false);
+            alloc::sync::Arc::make_mut(interface).snapshot_exports(graph, false);
         }
     }
 
@@ -614,8 +612,10 @@ impl ModuleResolver {
             interface.checked_exports = None;
         }
         self.builtins.remove(&interface.module_path);
-        self.modules
-            .insert(interface.module_path.clone(), interface);
+        self.modules.insert(
+            interface.module_path.clone(),
+            alloc::sync::Arc::new(interface),
+        );
     }
 
     /// Register ADT field metadata for one owner in a specific module.
@@ -625,16 +625,19 @@ impl ModuleResolver {
         owner: String,
         fields: BTreeMap<String, CoreType>,
     ) {
-        let interface = self
-            .modules
-            .entry(module_path.to_owned())
-            .or_insert_with(|| ModuleInterface::new(module_path.to_owned()));
-        interface.adt_fields.insert(owner, fields);
+        self.writable(module_path).adt_fields.insert(owner, fields);
+    }
+
+    /// Read a stable interface while registering imports in the local revision.
+    pub(super) fn shared_interface(&self, path: &str) -> Option<alloc::sync::Arc<ModuleInterface>> {
+        self.modules.get(path).map(alloc::sync::Arc::clone)
     }
 
     /// Get a cloned interface for inspection and tests.
     pub fn module_interface(&self, module_path: &str) -> Option<ModuleInterface> {
-        self.modules.get(module_path).cloned()
+        self.modules
+            .get(module_path)
+            .map(|entry| entry.as_ref().clone())
     }
 
     /// Return the test-only module that declares `type_name`, if any.
@@ -699,11 +702,7 @@ impl ModuleResolver {
         module_path: &str,
         symbol: SymbolInfo,
     ) -> Result<(), TypeError> {
-        let interface = self
-            .modules
-            .entry(module_path.to_owned())
-            .or_insert_with(|| ModuleInterface::new(module_path.to_owned()));
-        interface.register_symbol(symbol)
+        self.writable(module_path).register_symbol(symbol)
     }
 
     /// Generate and register a module interface from provided symbols.

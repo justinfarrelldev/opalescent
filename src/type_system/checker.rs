@@ -296,10 +296,8 @@ impl TypeChecker {
     }
     /// Import field metadata without replacing the compiler-installed interface.
     fn initialize_standard_types(&mut self) {
-        if let Some(interface) = self.module_resolver.module_interface("standard") {
-            for (owner, fields) in interface.adt_fields {
-                self.register_adt_fields(owner, fields);
-            }
+        if let Some(interface) = self.module_resolver.shared_interface("standard") {
+            self.adt_fields.extend(interface.adt_fields.clone());
         }
         self.register_terminal_public_api_prerequisite_types();
         self.register_core_prerequisite_affine_resources();

@@ -398,7 +398,7 @@ impl TypeChecker {
         source: &str,
         import_span: Span,
     ) -> Result<(), TypeError> {
-        if let Some(interface) = self.module_resolver.module_interface(source) {
+        if let Some(interface) = self.module_resolver.shared_interface(source) {
             let is_error_inspector_exception =
                 matches!(interface.availability, ModuleAvailability::FuturePublicApi)
                     && Self::items_are_implemented_error_inspector_imports(items, source);
@@ -537,7 +537,7 @@ impl TypeChecker {
                         resolved_import_name.as_str(),
                         item_span,
                     )?;
-                    if let Some(interface) = self.module_resolver.module_interface(source) {
+                    if let Some(interface) = self.module_resolver.shared_interface(source) {
                         if let Some(labels) = interface.function_return_labels(name) {
                             self.register_function_return_labels_for_symbol(
                                 resolved_import_name.clone(),
@@ -564,7 +564,7 @@ impl TypeChecker {
                             source,
                             import_span,
                         )?;
-                        if let Some(interface) = self.module_resolver.module_interface(source) {
+                        if let Some(interface) = self.module_resolver.shared_interface(source) {
                             if let Some(labels) =
                                 interface.function_return_labels(symbol.name.as_str())
                             {
@@ -637,7 +637,7 @@ impl TypeChecker {
             is_pure: false,
         });
 
-        let interface = self.module_resolver.module_interface(source);
+        let interface = self.module_resolver.shared_interface(source);
         for mut symbol in self.module_resolver.resolve_all_exports(source, span)? {
             let original_name = symbol.name.clone();
             symbol.name = alloc::format!("{alias_name}.{}", symbol.name);
@@ -679,7 +679,7 @@ impl TypeChecker {
         local_name: &str,
         span: Span,
     ) -> Result<(), TypeError> {
-        let Some(interface) = self.module_resolver.module_interface(source) else {
+        let Some(interface) = self.module_resolver.shared_interface(source) else {
             return Ok(());
         };
         let Some(declaration) = interface.error_set_declaration(imported_name) else {
@@ -718,7 +718,7 @@ impl TypeChecker {
             return;
         }
 
-        let Some(interface) = self.module_resolver.module_interface(source) else {
+        let Some(interface) = self.module_resolver.shared_interface(source) else {
             return;
         };
 

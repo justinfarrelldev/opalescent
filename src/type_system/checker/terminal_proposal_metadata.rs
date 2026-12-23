@@ -109,7 +109,7 @@ impl TypeChecker {
         imported_name: &str,
         local_name: &str,
     ) {
-        let Some(interface) = self.module_resolver.module_interface(source) else {
+        let Some(interface) = self.module_resolver.shared_interface(source) else {
             return;
         };
         let Some(declaration) = interface.type_declaration(imported_name) else {
@@ -161,7 +161,7 @@ impl TypeChecker {
             "standard.terminal.chords",
             "standard.testing.terminal",
         ] {
-            let Some(interface) = self.module_resolver.module_interface(module_path) else {
+            let Some(interface) = self.module_resolver.shared_interface(module_path) else {
                 continue;
             };
             let Some(declaration) = interface.type_declaration(name.as_str()) else {
