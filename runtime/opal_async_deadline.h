@@ -117,7 +117,12 @@ static int32_t opal_deadline_step(void *frame) {
      * infallible child the zeroed trailing error field is already success.
      * A fallible child has exactly the wrapper's ABI, including void. */
     size_t bytes = wrapper->fallible ? wrapper->error_offset + sizeof(char *) : wrapper->success_bytes;
-    if (bytes) memcpy(wrapper->packet, opal_async_take(job), bytes);
+    const char *error = NULL;
+    if (wrapper->fallible) {
+        if (!job->result) abort();
+        memcpy(&error, (const unsigned char *)job->result + wrapper->error_offset, sizeof(error));
+    }
+    if (bytes) memcpy(wrapper->packet, opal_async_take_forwarded(job, error != NULL), bytes);
     else if (job->result) abort();
     opal_async_release(job);
     opal_async_publish(frame, wrapper->packet);

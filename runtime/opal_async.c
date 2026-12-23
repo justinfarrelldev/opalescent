@@ -591,6 +591,14 @@ void *opal_async_take(OpalAsyncTask *task) {
     return value;
 }
 
+/* A wrapper forwarding a checked failure must forward the source as well.
+ * Take transfers the image pins before the joined child is released. */
+static void *opal_async_take_forwarded(OpalAsyncTask *job, int failed) {
+    void *packet = opal_async_take(job);
+    if (failed && job->origin) opal_current_task->origin = job->origin;
+    return packet;
+}
+
 static void opal_async_schedule(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (task->registration.generation) abort();
     if (task->state != OPAL_COLD && task->state != OPAL_RUNNING && task->state != OPAL_WAITING) abort();

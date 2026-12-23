@@ -182,7 +182,7 @@ static int32_t opal_batch_finish(OpalBatch *batch) {
             continue;
         }
         error = opal_batch_error(batch, job);
-        void *packet = job->result ? opal_async_take(job) : NULL;
+        void *packet = job->result ? opal_async_take_forwarded(job, error != NULL) : NULL;
         if (!error && batch->success_bytes) {
             if (!packet) abort();
             memcpy(batch->packet, packet, batch->success_bytes);

@@ -1,0 +1,14 @@
+import sleep_ms, timeout, race from standard.async
+
+##
+  Description: Forward the failing operation site through two wrappers.
+##
+entry main = async f(): void errors InvalidDurationError, TimeoutError =>
+    let pending = sleep_ms(-1)
+    let timed = timeout(pending, 60000)
+    let group = race([timed, sleep_ms(60000)])
+    let moved = group
+    let running = start propagate moved
+    propagate await sleep_ms(60000)
+    await running
+    return void

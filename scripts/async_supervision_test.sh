@@ -36,6 +36,16 @@ awk '
 ' report || { head -20 report; exit 1; }
 echo 'supervision: native failure retained its constructor site through moves'
 
+run_report supervision-forward 1
+awk '
+    NR==1 && /InvalidDurationError/ {primary=1}
+    NR==2 && /Origin: main.op:7 .*sleep_ms/ {origin=1}
+    NR==3 && /Supervised by: main.op:11 .*start propagate moved/ {site=1}
+    NR==4 && /Interrupted wait: main.op:12 .*await sleep_ms/ {wait=1}
+    END {exit !(NR==4 && primary && origin && site && wait)}
+' report || { head -20 report; exit 1; }
+echo 'supervision: deadline and race forwarded the original failing operation'
+
 run_report supervision-order 1
 # An earlier timer has already been consumed. Its location must not appear.
 awk '

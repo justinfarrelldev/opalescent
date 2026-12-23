@@ -27,7 +27,10 @@ static OpalAsyncTask *bounded(OpalAsyncTask *child, int32_t duration) {
 static OpalAsyncTask *make(int32_t duration) {
     OpalAsyncTask *child = opal_async_new(sizeof(OpalAsyncVoidResult), work);
     opal_async_set_cold_drop(child, drop);
-    return bounded(child, duration);
+    opal_std_async_constructed(child, "inner work");
+    OpalAsyncTask *wrapper = bounded(child, duration);
+    opal_std_async_constructed(wrapper, "deadline");
+    return wrapper;
 }
 static void check(OpalAsyncQueue *queue, OpalAsyncTask *wrapper, const char *expected, const char *note) {
     opal_async_schedule(queue, wrapper);
@@ -35,6 +38,10 @@ static void check(OpalAsyncQueue *queue, OpalAsyncTask *wrapper, const char *exp
     assert(!queue->timer_count && !queue->registrations.live);
     const char *actual = ((OpalAsyncVoidResult *)opal_async_take(wrapper))->error;
     assert(expected ? actual && !strcmp(expected, actual) : !actual);
+    if (wrapper->origin) {
+        const char *site = expected && !strcmp(expected, "OriginalError") ? "inner work" : "deadline";
+        assert(!strcmp(wrapper->origin, site));
+    }
     if (note) {
         assert(wrapper->suppressed && wrapper->suppressed->count == 1);
         assert(!strcmp(wrapper->suppressed->names[0], note));
