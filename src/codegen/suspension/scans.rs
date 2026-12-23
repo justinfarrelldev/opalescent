@@ -21,7 +21,15 @@ pub(in crate::codegen) fn standard_count(
 
 /// Standard text transformations sharing a string result packet. Keep
 /// direct symbol lookup and indirect thunk selection on the same list.
-const TEXT_ADAPTERS: [(&str, Scan); 7] = [
+const TEXT_ADAPTERS: [(&str, Scan); 9] = [
+    (
+        "string_take_prefix",
+        Scan::Take("opal_std_string_take_prefix_chunked"),
+    ),
+    (
+        "string_take_suffix",
+        Scan::Take("opal_std_string_take_suffix_chunked"),
+    ),
     (
         "opal_std_string_to_ascii_lowercase",
         Scan::UnaryText("opal_std_string_to_ascii_lowercase_chunked"),
@@ -77,6 +85,8 @@ pub(in crate::codegen) enum Scan {
     SplitWords,
     /// Convert case or trim Unicode whitespace into an owned copy.
     UnaryText(&'static str),
+    /// Extract a prefix or suffix by scalar count.
+    Take(&'static str),
     /// Strip one literal prefix or suffix into an owned copy.
     Strip(&'static str),
     /// Replace every disjoint literal match in a private result.
@@ -145,7 +155,7 @@ impl Scan {
             Self::Join => &[CoreType::Array(Box::new(Text)), Text],
             Self::Strip(_) => &[Text, Text],
             Self::ReplaceAll => &[Text, Text, Text],
-            Self::Repeat => &[Text, Index],
+            Self::Repeat | Self::Take(_) => &[Text, Index],
             Self::Extract | Self::Delete => &[Text, Index, Index],
             Self::Insert => &[Text, Index, Text],
             Self::Replace => &[Text, Index, Index, Text],
@@ -223,7 +233,7 @@ impl Scan {
             Self::SplitLines => Some("opal_std_string_split_lines_chunked"),
             Self::SplitWords => Some("opal_std_string_split_whitespace_chunked"),
             Self::Join => Some("opal_std_string_join_chunked"),
-            Self::Strip(symbol) | Self::UnaryText(symbol) => Some(symbol),
+            Self::Strip(symbol) | Self::UnaryText(symbol) | Self::Take(symbol) => Some(symbol),
             Self::ReplaceAll => Some("opal_std_string_replace_all_chunked"),
             Self::Repeat => Some("opal_std_string_repeat_chunked"),
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),

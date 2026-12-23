@@ -1,0 +1,14 @@
+import string_take_prefix, string_take_suffix from standard
+import timeout from standard.async
+
+let select = async f(text: string): string errors AllocationFailureError, StringNegativeCountError, StringRangeOutOfBoundsError =>
+    let take = string_take_suffix
+    let prefix = propagate string_take_prefix(text, 42)
+    return propagate take(prefix, 40)
+
+##
+  Description: Extract scalar boundaries without losing partial copy ownership.
+##
+entry main = async f(): void errors AllocationFailureError, StringNegativeCountError, StringRangeOutOfBoundsError, TimeoutError, InvalidDurationError =>
+    let _result = propagate await timeout(select('a猫0123456789012345678901234567890123456789é'), 10)
+    return void

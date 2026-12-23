@@ -1,0 +1,19 @@
+import string_take_prefix, string_take_suffix from standard
+import timeout from standard.async
+
+let select = async f(text: string): string errors AllocationFailureError, StringNegativeCountError, StringRangeOutOfBoundsError =>
+    let take = string_take_suffix
+    let prefix = propagate string_take_prefix(text, 42)
+    return propagate take(prefix, 40)
+
+scenario bounded edge extraction:
+    it should release a private suffix while preserving scalar positions:
+        async f(): void =>
+            let injected = false
+            guard await timeout(select('a猫0123456789012345678901234567890123456789é'), 10) into result else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect result to be '0123456789012345678901234567890123456789'
+            return void

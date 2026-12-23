@@ -59,6 +59,58 @@ static int opal_field_scalar(const char *text, OpalSearchPoll poll, unsigned *bu
     return valid;
 }
 
+/* Preserve string_length's byte-start count, including unvalidated argv.
+ * Prefix extraction stops at the first malformed scalar; suffix extraction
+ * instead locates the requested start and preserves all remaining bytes. */
+static void opal_take_edge(FsStringResult *out, const char *text, int64_t count, int suffix, OpalSearchPoll poll) {
+    *out = (FsStringResult){NULL, NULL};
+    if (count < 0) {
+        out->error = "StringNegativeCountError";
+        return;
+    }
+    const char *end = text;
+    int64_t length = 0;
+    unsigned budget = 0;
+    while (*end) {
+        if (opal_search_stopped(poll, &budget)) return;
+        if (opal_utf8_is_scalar_start((unsigned char)*end)) ++length;
+        ++end;
+    }
+    if (count > length) {
+        out->error = "StringRangeOutOfBoundsError";
+        return;
+    }
+    const char *cursor = text;
+    if (suffix && count) {
+        int64_t skip = length - count;
+        while (cursor < end) {
+            if (opal_search_stopped(poll, &budget)) return;
+            if (opal_utf8_is_scalar_start((unsigned char)*cursor) && skip-- == 0) break;
+            ++cursor;
+        }
+        text = cursor;
+    } else {
+        for (int64_t i = 0; i < count; ++i) {
+            uint32_t scalar;
+            size_t width;
+            int valid = opal_field_scalar(cursor, poll, &budget, &scalar, &width);
+            if (valid < 0) return;
+            if (!valid) break;
+            cursor += width;
+        }
+        end = cursor;
+    }
+    opal_text_slice(out, text, (size_t)(end - text), poll);
+}
+
+void opal_std_string_take_prefix_chunked(FsStringResult *out, const char *text, int64_t count, OpalSearchPoll poll) {
+    opal_take_edge(out, text, count, 0, poll);
+}
+
+void opal_std_string_take_suffix_chunked(FsStringResult *out, const char *text, int64_t count, OpalSearchPoll poll) {
+    opal_take_edge(out, text, count, 1, poll);
+}
+
 typedef enum { OPAL_TRIM_LEFT, OPAL_TRIM_RIGHT, OPAL_TRIM_BOTH } OpalTrimMode;
 
 static void opal_trim_edges(FsStringResult *out, const char *text, OpalTrimMode mode, OpalSearchPoll poll) {

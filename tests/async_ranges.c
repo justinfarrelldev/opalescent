@@ -147,6 +147,27 @@ static void check_transform(FsStringResult expected, const char *text, const cha
     }
 }
 
+static void check_take(const char *text, int64_t count, int suffix) {
+    FsStringResult expected = suffix ? string_take_suffix(text, count) : string_take_prefix(text, count);
+    FsStringResult actual;
+    void (*take)(FsStringResult *, const char *, int64_t, OpalSearchPoll) = suffix
+        ? opal_std_string_take_suffix_chunked : opal_std_string_take_prefix_chunked;
+    polls = stop = 0;
+    take(&actual, text, count, poll_range);
+    if (expected.error) assert(actual.error && !strcmp(expected.error, actual.error) && !actual.value);
+    else {
+        assert(actual.value && !actual.error && !strcmp(expected.value, actual.value));
+        opal_string_release(expected.value);
+        opal_string_release(actual.value);
+    }
+    unsigned total = polls;
+    for (stop = 1; stop <= total; ++stop) {
+        polls = 0;
+        take(&actual, text, count, poll_range);
+        assert(polls == stop && !actual.value && !actual.error && !registered_string_count);
+    }
+}
+
 static OpalSplitResult scheduled_split(const char *text, const char *separator, int lines) {
     OpalSplitResult result;
     if (lines) opal_std_string_split_lines_chunked(&result, text, poll_range);
@@ -190,6 +211,10 @@ int main(void) {
     const char *unary[] = {"", "　", " a \t b　", "ßＡZé", " A\xe2\x80", "abc\x80 " ,
         "                                 A猫bC　1234567890123456789012345678901234567890   "};
     for (size_t i = 0; i < sizeof unary / sizeof *unary; ++i) {
+        for (int64_t count = -1; count <= string_length(unary[i]) + 1; ++count) {
+            check_take(unary[i], count, 0);
+            check_take(unary[i], count, 1);
+        }
         check_unary(unary[i], opal_std_string_to_ascii_lowercase, opal_std_string_to_ascii_lowercase_chunked);
         check_unary(unary[i], opal_std_string_to_ascii_uppercase, opal_std_string_to_ascii_uppercase_chunked);
         check_unary(unary[i], opal_std_string_trim_leading_whitespace, opal_std_string_trim_leading_whitespace_chunked);
