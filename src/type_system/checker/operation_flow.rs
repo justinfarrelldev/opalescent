@@ -222,6 +222,14 @@ pub(super) enum Body<'ast> {
     Lambda(&'ast LambdaBody),
 }
 
+/// Grouping never changes an expression's ownership or literal identity.
+fn ungroup(mut expr: &Expr) -> &Expr {
+    while let Expr::Parenthesized { expr: inner, .. } = expr {
+        expr = inner;
+    }
+    expr
+}
+
 impl Flow<'_> {
     /// Merge obligations by identity and live state, not first-use location.
     fn compatible(&self, expected: &Slots, span: Span, edge: &str) -> Result<(), TypeError> {
@@ -293,10 +301,8 @@ impl Flow<'_> {
     }
 
     /// Collection moves and synchronous guard transfers are distinct operations.
-    fn is_checked(&self, mut expr: &Expr, kind: Settlement) -> bool {
-        while let Expr::Parenthesized { expr: inner, .. } = expr {
-            expr = inner;
-        }
+    fn is_checked(&self, expr: &Expr, kind: Settlement) -> bool {
+        let expr = ungroup(expr);
         self.facts
             .producers
             .get(&expr.node_id().0)
@@ -440,11 +446,8 @@ impl Flow<'_> {
 
     /// Parentheses preserve an alias's identity. A call or start, on the
     /// other hand, creates a new obligation even if it consumes its input.
-    fn moved_from(&self, mut source: &Expr) -> Option<&Obligation> {
-        while let Expr::Parenthesized { expr, .. } = source {
-            source = expr;
-        }
-        let Expr::Identifier { span, .. } = source else {
+    fn moved_from(&self, source: &Expr) -> Option<&Obligation> {
+        let Expr::Identifier { span, .. } = ungroup(source) else {
             return None;
         };
         self.slots.get(self.facts.uses.get(&span.start.offset)?)
@@ -508,7 +511,7 @@ impl Flow<'_> {
                 let header = self.slots.clone();
                 self.expression(condition, false)?;
                 let unconditional = matches!(
-                    condition.direct_callee(),
+                    ungroup(condition),
                     Expr::Literal {
                         value: crate::ast::LiteralValue::Boolean(true),
                         ..
@@ -706,10 +709,16 @@ impl Flow<'_> {
                 ..
             } => {
                 self.expression(left, false)?;
-                let before = self.slots.clone();
-                self.expression(right, false)?;
                 if matches!(operator, BinaryOp::And | BinaryOp::Or) {
-                    self.compatible(&before, right.span(), "short circuit")?;
+                    // The skipped edge survives even if evaluating the RHS
+                    // never reaches the join. Both paths share loop exits.
+                    let mut evaluated = self.clone();
+                    evaluated.expression(right, false)?;
+                    if evaluated.reachable {
+                        evaluated.compatible(&self.slots, right.span(), "short circuit")?;
+                    }
+                } else {
+                    self.expression(right, false)?;
                 }
             }
             Expr::If {

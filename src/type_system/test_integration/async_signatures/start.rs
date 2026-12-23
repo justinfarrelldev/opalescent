@@ -4,7 +4,11 @@ use super::{accepted, check};
 fn check_loop_transfers() {
     let once = include_str!("../../../../test-projects/async-break-once/src/main.op");
     accepted(once);
+    let divergent = once.replace("loop =>\n        await running\n        break", "let _result = true or loop =>\n        await yield_now()\n        continue\n        break result: false");
+    let live = check(&divergent).expect_err("short circuit can skip a diverging expression");
+    assert!(live.contains("running"), "{live}");
     accepted(&once.replace("loop =>", "while true:"));
+    accepted(&once.replace("loop =>", "while ((true)):"));
     accepted(
         &once
             .replace("loop =>", "let _result = loop =>")
