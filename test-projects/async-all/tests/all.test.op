@@ -1,4 +1,4 @@
-import all, sleep_ms, yield_now, cancel_operation from standard.async
+import all, race, first_success, sleep_ms, yield_now, cancel_operation, timeout from standard.async
 import string_to_int64, error_suppressed_length from standard
 
 let value = async f(name: string): string =>
@@ -40,11 +40,13 @@ let later_failure = async f(): void errors InvalidDurationError, ParseError =>
 
 scenario ordered successes:
     it should retain the logical length of zero sized results:
-        async f(): void errors IndexOutOfBoundsError =>
+        async f(): void errors IndexOutOfBoundsError, InvalidDurationError, TimeoutError =>
             let pairs = propagate await all([empty_pair(), empty_pair()])
             expect pairs.length to be 2
             let pair = propagate pairs.at(1)
-            let copied = await all([identity(pair), identity(pair)])
+            let raced = await race([identity(pair), identity(pair)])
+            let first = propagate await timeout(first_success([identity(pair), identity(pair)]), 10)
+            let copied = await all([identity(raced), identity(first)])
             expect copied.length to be 2
             return void
 

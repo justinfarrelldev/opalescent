@@ -174,6 +174,7 @@ static int32_t opal_all_collect(OpalBatch *batch) {
 static int32_t opal_batch_finish(OpalBatch *batch) {
     OpalSettled *items = batch->items;
     char *error = NULL;
+    int publish = batch->fallible;
     if (!batch->winner) {
         if (batch->mode != OPAL_BATCH_ALL) {
             /* Known empty choices are rejected at checking time. A dynamic
@@ -193,6 +194,9 @@ static int32_t opal_batch_finish(OpalBatch *batch) {
         }
         error = opal_batch_error(batch, job);
         void *packet = job->result ? opal_async_take_forwarded(job, error != NULL) : NULL;
+        /* A zero-sized aggregate still has a packet that its observer must
+         * take. Only an infallible void winner has no packet at all. */
+        if (packet) publish = 1;
         if (!error && batch->success_bytes) {
             if (!packet) abort();
             memcpy(batch->packet, packet, batch->success_bytes);
@@ -212,7 +216,7 @@ static int32_t opal_batch_finish(OpalBatch *batch) {
     } else {
         opal_choice_diagnostics(opal_async_owner(batch));
     }
-    if (batch->fallible || batch->success_bytes) opal_async_publish(batch, batch->packet);
+    if (publish) opal_async_publish(batch, batch->packet);
     return OPAL_ASYNC_DONE;
 }
 

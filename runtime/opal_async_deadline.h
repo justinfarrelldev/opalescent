@@ -122,8 +122,13 @@ static int32_t opal_deadline_step(void *frame) {
         if (!job->result) abort();
         memcpy(&error, (const unsigned char *)job->result + wrapper->error_offset, sizeof(error));
     }
-    if (bytes) memcpy(wrapper->packet, opal_async_take_forwarded(job, error != NULL), bytes);
-    else if (job->result) abort();
+    /* A zero-sized aggregate still transfers its provider pins. Unlike
+     * infallible void, its producer has published an address to take. */
+    void *packet = job->result ? opal_async_take_forwarded(job, error != NULL) : NULL;
+    if (bytes) {
+        if (!packet) abort();
+        memcpy(wrapper->packet, packet, bytes);
+    }
     opal_async_release(job);
     opal_async_publish(frame, wrapper->packet);
     return OPAL_ASYNC_DONE;
