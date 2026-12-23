@@ -111,6 +111,25 @@ static void check_array_search(void) {
     opal_rc_dec(array);
 }
 
+static void check_transform(FsStringResult expected, const char *text, const char *pattern,
+                            void (*transform)(FsStringResult *, const char *, const char *, OpalSearchPoll)) {
+    FsStringResult actual;
+    polls = stop = 0;
+    transform(&actual, text, pattern, poll_range);
+    if (expected.error) assert(actual.error && !strcmp(expected.error, actual.error) && !actual.value);
+    else {
+        assert(!actual.error && actual.value && !strcmp(expected.value, actual.value));
+        opal_string_release(expected.value);
+        opal_string_release(actual.value);
+    }
+    unsigned count = polls;
+    for (stop = 1; stop <= count; ++stop) {
+        polls = 0;
+        transform(&actual, text, pattern, poll_range);
+        assert(polls == stop && !actual.value && !actual.error && !registered_string_count);
+    }
+}
+
 int main(void) {
     check_array_search();
     /* A truncated scalar must not consume the terminator as part of a
@@ -127,6 +146,8 @@ int main(void) {
         for (size_t j = 0; j < sizeof patterns / sizeof *patterns; ++j) {
             check_search(patterns[i], patterns[j]);
             check_replace(patterns[i], patterns[j]);
+            check_transform(opal_std_string_strip_prefix(patterns[i], patterns[j]), patterns[i], patterns[j], opal_std_string_strip_prefix_chunked);
+            check_transform(opal_std_string_strip_suffix(patterns[i], patterns[j]), patterns[i], patterns[j], opal_std_string_strip_suffix_chunked);
         }
     }
     const char *inputs[] = {"", "a", "é東京🙂", "\x80" "A", "\x80\x80", "0123456789012345678901234567890🙂xy"};

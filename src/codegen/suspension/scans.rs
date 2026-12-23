@@ -36,6 +36,8 @@ pub(in crate::codegen) enum Scan {
     Hex,
     /// Join a borrowed string array without publishing partial output.
     Join,
+    /// Strip one literal prefix or suffix into an owned copy.
+    Strip(&'static str),
     /// Replace every disjoint literal match in a private result.
     ReplaceAll,
     /// Repeat the source into an unpublished destination.
@@ -90,6 +92,7 @@ impl Scan {
             }
             Self::Uri => &[Text],
             Self::Join => &[CoreType::Array(Box::new(Text)), Text],
+            Self::Strip(_) => &[Text, Text],
             Self::ReplaceAll => &[Text, Text, Text],
             Self::Repeat => &[Text, Index],
             Self::Extract | Self::Delete => &[Text, Index, Index],
@@ -131,6 +134,12 @@ impl Scan {
             b"bytes_from_hex" => Some(Self::Hex),
             b"bytes_to_hex" => Some(Self::EncodeHex),
             b"opal_std_string_repeat" => Some(Self::Repeat),
+            b"opal_std_string_strip_prefix" => {
+                Some(Self::Strip("opal_std_string_strip_prefix_chunked"))
+            }
+            b"opal_std_string_strip_suffix" => {
+                Some(Self::Strip("opal_std_string_strip_suffix_chunked"))
+            }
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_join" => Some(Self::Join),
             b"string_extract_range" => Some(Self::Extract),
@@ -149,6 +158,22 @@ impl Scan {
         args: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         self.emit_packet(ctx, args, true)
+    }
+
+    /// Packet adapters accept the original operands between output and poll.
+    /// Direct join calls have already unpacked their array argument.
+    const fn packet_adapter(self, arity: usize) -> Option<&'static str> {
+        match self {
+            Self::Join if arity == 3 => Some("opal_std_string_join_slice_chunked"),
+            Self::Join => Some("opal_std_string_join_chunked"),
+            Self::Strip(symbol) => Some(symbol),
+            Self::ReplaceAll => Some("opal_std_string_replace_all_chunked"),
+            Self::Repeat => Some("opal_std_string_repeat_chunked"),
+            Self::Uri => Some("opal_std_uri_encode_component_chunked"),
+            Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
+            Self::Hex => Some("opal_std_bytes_from_hex_chunked"),
+            _ => None,
+        }
     }
 
     /// Both indirect ABIs use the same initialized C packet. A null callback
@@ -209,17 +234,7 @@ impl Scan {
         }
         let packet = ctx.context.struct_type(&[raw.into(), raw.into()], false);
         let out = ctx.builder.build_alloca(packet, "scan.packet")?;
-        let adapter = match self {
-            Self::Join if args.len() == 3 => Some("opal_std_string_join_slice_chunked"),
-            Self::Join => Some("opal_std_string_join_chunked"),
-            Self::ReplaceAll => Some("opal_std_string_replace_all_chunked"),
-            Self::Repeat => Some("opal_std_string_repeat_chunked"),
-            Self::Uri => Some("opal_std_uri_encode_component_chunked"),
-            Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
-            Self::Hex => Some("opal_std_bytes_from_hex_chunked"),
-            _ => None,
-        };
-        if let Some(symbol) = adapter {
+        if let Some(symbol) = self.packet_adapter(args.len()) {
             let mut values = vec![out.into()];
             values.extend_from_slice(args);
             values.push(poll.into());
@@ -361,6 +376,8 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Hex,
         Scan::EncodeHex,
         Scan::Repeat,
+        Scan::Strip("opal_std_string_strip_prefix_chunked"),
+        Scan::Strip("opal_std_string_strip_suffix_chunked"),
         Scan::ReplaceAll,
         Scan::Join,
         Scan::FindLast,

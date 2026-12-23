@@ -1,0 +1,14 @@
+import string_strip_prefix, string_strip_suffix from standard
+import timeout from standard.async
+
+let build = async f(): string errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError =>
+    let strip = string_strip_suffix
+    let first = propagate string_strip_prefix('p0123456789012345678901234567890123456789z', 'p')
+    return propagate strip(first, 'z')
+
+##
+  Description: Strip edges through both scheduled call paths.
+##
+entry main = async f(): void errors AllocationFailureError, StringEmptyInputError, StringEmptySearchTextError, TimeoutError, InvalidDurationError =>
+    let _value = propagate await timeout(build(), 10)
+    return void

@@ -26,6 +26,65 @@ static int opal_text_append(OpalTextPass *pass, const char *text) {
     return 1;
 }
 
+/* Allocate only after the boundaries are known. Copies may split a scalar
+ * between polls because the private bytes remain invisible until complete. */
+static void opal_text_slice(FsStringResult *out, const char *text, size_t length, OpalSearchPoll poll) {
+    char *storage = opal_std_string_alloc_private(length + 1);
+    if (!storage) {
+        out->error = "AllocationFailureError";
+        return;
+    }
+    OpalTextPass pass = {.poll = poll, .storage = storage};
+    for (size_t i = 0; i < length; ++i) {
+        if (!opal_text_put(&pass, text[i])) {
+            opal_string_release(storage);
+            return;
+        }
+    }
+    storage[length] = '\0';
+    out->value = storage;
+}
+
+static void opal_strip_edge(FsStringResult *out, const char *text, const char *pattern,
+                            int suffix, OpalSearchPoll poll) {
+    *out = (FsStringResult){NULL, opal_pattern_error(text, pattern)};
+    if (out->error) return;
+    unsigned budget = 0;
+    size_t length = 0, width = 0;
+    while (text[length]) {
+        if (opal_search_stopped(poll, &budget)) return;
+        ++length;
+    }
+    while (width < length && pattern[width]) {
+        if (opal_search_stopped(poll, &budget)) return;
+        ++width;
+    }
+    if (!pattern[width]) {
+        const char *edge = suffix ? text + (length - width) : text;
+        size_t matched = 0;
+        while (matched < width) {
+            if (opal_search_stopped(poll, &budget)) return;
+            if (edge[matched] != pattern[matched]) break;
+            ++matched;
+        }
+        if (matched == width) {
+            if (!suffix) text += width;
+            length -= width;
+        }
+    }
+    opal_text_slice(out, text, length, poll);
+}
+
+void opal_std_string_strip_prefix_chunked(FsStringResult *out, const char *text,
+                                          const char *prefix, OpalSearchPoll poll) {
+    opal_strip_edge(out, text, prefix, 0, poll);
+}
+
+void opal_std_string_strip_suffix_chunked(FsStringResult *out, const char *text,
+                                          const char *suffix, OpalSearchPoll poll) {
+    opal_strip_edge(out, text, suffix, 1, poll);
+}
+
 typedef struct { const char *text, *needle, *replacement; } OpalReplaceInputs;
 typedef struct { const char *const *values; size_t count; const char *separator; } OpalJoinInputs;
 
