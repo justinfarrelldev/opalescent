@@ -2,6 +2,11 @@
  * and range checks, but never pass an input-sized token to strtof/strtod. */
 #ifndef OPAL_PARSE_FLOAT_H
 #define OPAL_PARSE_FLOAT_H
+#if OPAL_WINDOWS
+#include <locale.h>
+#else
+#include <langinfo.h>
+#endif
 
 /* Every binary32/64 value and every midpoint is a multiple of 2^-1075.
  * Even the largest finite value has at most 309 integer decimal places.
@@ -128,6 +133,21 @@ static int64_t opal_float_exponent(OpalFloatInput *in, int hex, char *invalid) {
     return negative ? -magnitude : magnitude;
 }
 
+/* Use the calling thread's active numeric locale, like strtod. A partial
+ * multibyte radix is not a point: leave its first byte for error reporting.
+ * Keep any poll budget spent on a mismatch and never undo a stop. */
+static int opal_float_point(OpalFloatInput *in, char c, const char *radix) {
+    if (!c || c != *radix) return 0;
+    const char *start = in->next;
+    while (*++radix) {
+        if (opal_float_advance(in) != *radix) {
+            in->next = start;
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int opal_float_compact(char *out, const char *text, int32_t (*poll)(void)) {
     OpalFloatInput in = {text, poll, 32, 0};
     char c = opal_float_space(&in);
@@ -151,8 +171,13 @@ static int opal_float_compact(char *out, const char *text, int32_t (*poll)(void)
     }
     int64_t scale = 0;
     unsigned kept = 0;
-    while (opal_float_digit(c, hex) || (c == '.' && !point)) {
-        if (c == '.') point = 1;
+#if OPAL_WINDOWS
+    const char *radix = localeconv()->decimal_point;
+#else
+    const char *radix = nl_langinfo(RADIXCHAR);
+#endif
+    while (opal_float_digit(c, hex) || (!point && opal_float_point(&in, c, radix))) {
+        if (c == *radix) point = 1;
         else {
             seen = 1;
             if (point) --scale;
@@ -167,7 +192,7 @@ static int opal_float_compact(char *out, const char *text, int32_t (*poll)(void)
         c = opal_float_advance(&in);
     }
     if (!seen) {
-        if (point) *out++ = '.';
+        if (point) *out++ = *radix;
         else if (c) *out++ = c;
         *out = 0;
         return !in.stopped;

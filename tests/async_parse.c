@@ -1,6 +1,7 @@
 /* Compare scheduled numeric packets against the ordinary runtime, including
  * every possible interrupted prefix. No error may be minted on interruption. */
 #include <assert.h>
+#include <locale.h>
 #include "../runtime/opal_parse.c"
 
 static unsigned polls, stop_at, errors;
@@ -48,7 +49,27 @@ static void check(const char *input, unsigned minimum) {
     CHECK(string_to_uint64, ParseResultU64);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        assert(setlocale(LC_NUMERIC, argv[1]));
+        const char *radix = localeconv()->decimal_point;
+        char number[160];
+        snprintf(number, sizeof(number), "%064d%s25", 1, radix);
+        check_float(number, 2);
+        snprintf(number, sizeof(number), "%031d%s25", 1, radix);
+        check_float(number, 1);
+        if (radix[1]) {
+            number[32] = 0;
+            check_float(number, 1);
+        }
+        snprintf(number, sizeof(number), "0x1%s8p+2", radix);
+        check_float(number, 0);
+        check_float("1.25", 0);
+        check_float("1,25", 0);
+        check_float(radix, 0);
+        puts(argv[1]);
+        return 0;
+    }
     const char *cases[] = {NULL, "", "\n\t ", "+", "- ", "-0", "-000000000000001", "1 2", "0X", "+ a", "42\n!", "-128", "127", "255", "256", "65536", "-2147483648", "4294967296", "-9223372036854775808", "9223372036854775808", "18446744073709551615", "18446744073709551616?", "1000000000000000000000"};
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) check(cases[i], 0);
     char text[2048];

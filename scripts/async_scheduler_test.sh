@@ -17,4 +17,12 @@ for case in "$@"; do
     if [[ $case == module || $case == cleanup ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
     cc -std=gnu11 -pthread -DOPAL_VIRTUAL_TEST_REPLAY -fsanitize=address,undefined -no-pie "tests/async_$case.c" "${extra[@]}" -o "$tmp/test" -ldl -lm
     timeout 15 "$tmp/test" "$tmp/poll.so" "$tmp/drop.so"
+    if [[ $case == parse && -f /usr/share/i18n/charmaps/UTF-8.gz ]] && command -v localedef >/dev/null; then
+        # Private locales exercise both comma and multibyte radix strings.
+        for language in de_DE ps_AF; do
+            [[ -f /usr/share/i18n/locales/$language ]] || continue
+            localedef --no-archive -i "$language" -f UTF-8 "$tmp/$language.UTF-8"
+            LOCPATH="$tmp" timeout 15 "$tmp/test" "$language.UTF-8"
+        done
+    fi
 done
