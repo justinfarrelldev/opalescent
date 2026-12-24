@@ -173,6 +173,13 @@ impl TypeChecker {
             .return_contexts
             .last()
             .map(|entry| entry.1.clone());
+        if !matches!(
+            *last_stmt,
+            Stmt::Expression { .. } | Stmt::If { .. } | Stmt::Block { .. }
+        ) {
+            self.type_check_statements(statements, results.as_deref())?;
+            return Ok(CoreType::Unit);
+        }
         self.type_check_statements(executable.as_slice(), results.as_deref())?;
         self.infer_stmt_value_type(last_stmt)
     }

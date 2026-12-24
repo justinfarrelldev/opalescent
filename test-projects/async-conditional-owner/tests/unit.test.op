@@ -1,0 +1,33 @@
+import cancellation_source_new from standard.system
+import cancellation_source_drop as release from standard.async
+
+let early = async f(leave: boolean): string errors AllocationFailureError =>
+    let _ignored = if leave:
+        using _resource = propagate cancellation_source_new():
+            return 'early {1}'
+    else:
+        void
+    return 'late {2}'
+
+let paired = async f(leave: boolean): void errors AllocationFailureError =>
+    let _ignored = if leave:
+        let local = propagate cancellation_source_new()
+        defer release(local)
+    else:
+        return void
+    return void
+
+scenario unit conditional exits:
+    it should return from a using arm and continue from the other arm:
+        async f(): void errors AllocationFailureError =>
+            let first = propagate await early(true)
+            let second = propagate await early(false)
+            expect first to be 'early 1'
+            expect second to be 'late 2'
+            return void
+
+    it should register a manual close even when defer ends the arm:
+        async f(): void errors AllocationFailureError =>
+            propagate await paired(true)
+            propagate await paired(false)
+            return void

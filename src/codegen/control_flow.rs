@@ -225,65 +225,58 @@ pub fn codegen_if_expression<'context>(
             .builder
             .build_conditional_branch(condition_int, then_block, else_block)?;
 
-    codegen_context.builder.position_at_end(then_block);
-    let _then_scope_depth = env.enter_scope();
-    let then_value = statement_to_value(codegen_context, env, then_branch)?;
-    let then_end = codegen_context
-        .builder
-        .get_insert_block()
-        .ok_or_else(|| CodegenError::new(String::from("if expression then block missing")))?;
-    if then_end.get_terminator().is_none() {
+    let unit = codegen_context
+        .context
+        .struct_type(&[], false)
+        .const_zero()
+        .as_basic_value_enum();
+    let builder = &codegen_context.builder;
+    let mut lower = |block, arm: Option<&Stmt>| {
+        builder.position_at_end(block);
+        let _scope = env.enter_scope();
+        let value = match arm {
+            Some(stmt) => statement_to_value(codegen_context, env, stmt)?,
+            None => unit,
+        };
+        let tail = builder
+            .get_insert_block()
+            .ok_or_else(|| CodegenError::new("missing conditional block"))?;
+        if tail.get_terminator().is_some()
+            || arm.is_some_and(crate::type_system::checker::TypeChecker::branch_exits)
+        {
+            if tail.get_terminator().is_none() {
+                builder.build_unreachable()?;
+            }
+            unwind_scope_without_cleanup(env);
+            return Ok(None);
+        }
         cleanup_scopes_to_depth_with_malloc_string_release(
             codegen_context,
             env,
             env.current_scope_depth().saturating_sub(1),
             &[],
         )?;
-        let _jump_merge = codegen_context
-            .builder
-            .build_unconditional_branch(merge_block)?;
-    } else {
-        unwind_scope_without_cleanup(env);
-    }
-
-    codegen_context.builder.position_at_end(else_block);
-    let _else_scope_depth = env.enter_scope();
-    let else_value = if let Some(stmt) = else_branch {
-        statement_to_value(codegen_context, env, stmt)?
-    } else {
-        codegen_context
-            .context
-            .struct_type(&[], false)
-            .const_zero()
-            .as_basic_value_enum()
+        // A close or defer can split the arm. Use the actual predecessor,
+        // not the block that supplied its value before cleanup.
+        let exit = builder
+            .get_insert_block()
+            .ok_or_else(|| CodegenError::new("missing conditional exit"))?;
+        builder.build_unconditional_branch(merge_block)?;
+        Ok::<_, CodegenError>(Some((value, exit)))
     };
-    let else_end = codegen_context
-        .builder
-        .get_insert_block()
-        .ok_or_else(|| CodegenError::new(String::from("if expression else block missing")))?;
-    if else_end.get_terminator().is_none() {
-        cleanup_scopes_to_depth_with_malloc_string_release(
-            codegen_context,
-            env,
-            env.current_scope_depth().saturating_sub(1),
-            &[],
-        )?;
-        let _jump_merge = codegen_context
-            .builder
-            .build_unconditional_branch(merge_block)?;
-    } else {
-        unwind_scope_without_cleanup(env);
-    }
-
-    codegen_context.builder.position_at_end(merge_block);
-    if then_value.get_type() == else_value.get_type() {
-        let phi = codegen_context
-            .builder
-            .build_phi(then_value.get_type(), env.next_name("ifexpr.phi").as_str())?;
-        phi.add_incoming(&[(&then_value, then_end), (&else_value, else_end)]);
-        Ok(phi.as_basic_value())
-    } else {
-        Ok(then_value)
+    let incoming = (
+        lower(then_block, Some(then_branch))?,
+        lower(else_block, else_branch)?,
+    );
+    builder.position_at_end(merge_block);
+    match incoming {
+        (Some((first, left)), Some((second, right))) if first.get_type() == second.get_type() => {
+            let phi = builder.build_phi(first.get_type(), &env.next_name("ifexpr.phi"))?;
+            phi.add_incoming(&[(&first, left), (&second, right)]);
+            Ok(phi.as_basic_value())
+        }
+        (Some((value, _)), None) | (None, Some((value, _))) => Ok(value),
+        _ => Ok(unit),
     }
 }
 
@@ -812,28 +805,15 @@ fn statement_to_value<'context>(
     env: &mut CodegenEnv<'context>,
     stmt: &Stmt,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    match *stmt {
-        Stmt::Expression { ref expr, .. } => codegen_expression(codegen_context, env, expr, None),
-        Stmt::Return { ref values, .. } => {
-            if values.len() == 1 {
-                codegen_expression(codegen_context, env, &values[0].value, None)
-            } else {
-                Ok(codegen_context
-                    .context
-                    .struct_type(&[], false)
-                    .const_zero()
-                    .as_basic_value_enum())
-            }
-        }
-        _ => {
-            codegen_statement(codegen_context, env, stmt)?;
-            Ok(codegen_context
-                .context
-                .struct_type(&[], false)
-                .const_zero()
-                .as_basic_value_enum())
-        }
+    if let Stmt::Expression { ref expr, .. } = *stmt {
+        return codegen_expression(codegen_context, env, expr, None);
     }
+    codegen_statement(codegen_context, env, stmt)?;
+    Ok(codegen_context
+        .context
+        .struct_type(&[], false)
+        .const_zero()
+        .as_basic_value_enum())
 }
 
 #[doc = "Emit loop body with explicit break/continue targets."]
