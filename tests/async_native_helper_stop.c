@@ -7,7 +7,10 @@ static unsigned helper_stops;
 static unsigned stop_at(void) {
     /* Three hex sizing chunks, three pair chunks, then two UTF-8
      * validation and two copying chunks. Interrupt each private buffer. */
-    if (getenv("OPAL_EXPECT_BYTE_STOP")) return 8; /* second count chunk after hex */
+    /* After six hex polls: concatenation (7–10), slice (11–12),
+     * equality (13–14), and the original count (15–16). */
+    const char *byte_stop = getenv("OPAL_EXPECT_BYTE_STOP");
+    if (byte_stop) return (unsigned)strtoul(byte_stop, NULL, 10);
     if (getenv("OPAL_EXPECT_REPLACE_STOP")) return 5; /* second construction chunk */
     if (getenv("OPAL_EXPECT_SPLIT_STOP")) return 7; /* second field, second copy chunk */
     if (getenv("OPAL_EXPECT_TAKE_STOP")) return 9; /* second suffix copy chunk */
@@ -41,6 +44,8 @@ int32_t __wrap_opal_async_take_helper_stop(void) {
 }
 __attribute__((destructor)) static void check_unwind(void) {
     assert(helper_stops == 1);
+    const char *byte_stop = getenv("OPAL_EXPECT_BYTE_STOP");
+    if (byte_stop) assert(helper_checks == 8 || helper_checks == 12 || helper_checks == 16);
     if (getenv("OPAL_EXPECT_LAZY_RETRY")) {
         assert(helper_checks > stop_at()); /* A fresh initializer actually ran. */
     } else {

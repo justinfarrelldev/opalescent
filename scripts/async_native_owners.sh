@@ -83,7 +83,12 @@ for fixture in index-deadline scan-deadline range-deadline uri-deadline decode-d
     if [[ $fixture == helper-cleanup ]]; then export OPAL_EXPECT_NESTED_CLEANUP=1; fi
     if [[ $fixture == index-deadline ]]; then export OPAL_EXPECT_INDEX_STOP=1; fi
     if [[ $fixture == replace-deadline ]]; then export OPAL_EXPECT_REPLACE_STOP=1; fi
-    if [[ $fixture == byte-scans ]]; then export OPAL_EXPECT_BYTE_STOP=1; fi
+    if [[ $fixture == byte-scans ]]; then
+        for checkpoint in 8 12 16; do
+            OPAL_EXPECT_BYTE_STOP=$checkpoint OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-$checkpoint" 0 '1 passed' "$injected"
+        done
+        continue
+    fi
     if [[ $fixture == split-deadline ]]; then
         OPAL_EXPECT_SPLIT_STOP=1 OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-copy" 0 '1 passed' "$injected"
     fi
@@ -102,7 +107,7 @@ for fixture in index-deadline scan-deadline range-deadline uri-deadline decode-d
         export OPAL_EXPECT_DECODE_STOP=1
     fi
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture-injected" 0 '1 passed' "$injected"
-    unset OPAL_EXPECT_REPLACE_STOP OPAL_EXPECT_NESTED_CLEANUP OPAL_EXPECT_INDEX_STOP OPAL_EXPECT_LAZY_RETRY OPAL_EXPECT_DECODE_STOP OPAL_EXPECT_BYTE_STOP
+    unset OPAL_EXPECT_REPLACE_STOP OPAL_EXPECT_NESTED_CLEANUP OPAL_EXPECT_INDEX_STOP OPAL_EXPECT_LAZY_RETRY OPAL_EXPECT_DECODE_STOP
 done
 OPAL_ASYNC_LONG_TURN_MS=1 run long-turn 0 'without suspension; split work and await yield_now()'
 run immediate-ref 0 '3 passed'
