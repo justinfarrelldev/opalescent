@@ -81,7 +81,7 @@ size_t opal_string_capacity(const char *value);
 void opal_string_release(char *value);
 
 /* Compiler layout table: pairs of target words (byte offset, kind). */
-enum { OPAL_FIELD_TEXT, OPAL_FIELD_REPLY };
+enum { OPAL_FIELD_TEXT, OPAL_FIELD_REPLY, OPAL_FIELD_FLAT_RC };
 
 static void *opal_channel_leaf_at(void *value, size_t offset) {
     void *pointer;
@@ -97,7 +97,7 @@ static size_t opal_channel_reply_charge(OpalChannelOwner *answer) {
 static void opal_channel_drop_leaf(void *value, size_t offset, size_t kind) {
     void *pointer = opal_channel_leaf_at(value, offset);
     if (kind == OPAL_FIELD_TEXT) opal_string_release(pointer);
-    else if (kind == OPAL_FIELD_REPLY) opal_rc_dec(pointer);
+    else if (kind == OPAL_FIELD_REPLY || kind == OPAL_FIELD_FLAT_RC) opal_rc_dec(pointer);
     else abort();
 }
 
@@ -122,9 +122,15 @@ void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size
     size_t charge = oversized ? 0 : size + count * sizeof(OpalChannelLeaf);
     for (size_t i = 0; i < count; ++i) {
         size_t offset = offsets[2*i], kind = offsets[2*i + 1];
-        if (offset > size - sizeof(void *) || kind > OPAL_FIELD_REPLY) abort();
+        if (offset > size - sizeof(void *)) abort();
         void *pointer = opal_channel_leaf_at(value, offset);
-        size_t bytes = kind == OPAL_FIELD_REPLY ? opal_channel_reply_charge(pointer) : opal_string_capacity(pointer);
+        size_t bytes;
+        switch (kind) {
+            case OPAL_FIELD_TEXT: bytes = opal_string_capacity(pointer); break;
+            case OPAL_FIELD_REPLY: bytes = opal_channel_reply_charge(pointer); break;
+            case OPAL_FIELD_FLAT_RC: bytes = opal_std_rc_allocation_size(pointer); break;
+            default: abort();
+        }
         if (bytes > limit - charge) oversized = 1;
         else charge += bytes;
     }

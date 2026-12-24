@@ -437,6 +437,12 @@ void opal_runtime_reset_heap_accounting(void) {
     opal_runtime_peak_bytes = opal_runtime_live_bytes;
 }
 
+size_t opal_std_rc_allocation_size(const void *payload) {
+    if (!payload) return 0;
+    /* Allocation checked this sum before accepting the payload. */
+    return header_tracked_bytes(obj_to_header_const(payload)) + offsetof(OpalRcTrackedAllocation, header);
+}
+
 size_t opal_runtime_live_heap_bytes(void) {
     return opal_runtime_live_bytes;
 }

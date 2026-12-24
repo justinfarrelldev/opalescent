@@ -60,7 +60,9 @@ fn deliver<'ctx>(
     }
     let request =
         !reply && matches!(*payload, CoreType::Generic { ref name, .. } if name == "ReplySender");
-    if matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair") {
+    if matches!(*payload, CoreType::Array(_))
+        || matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair")
+    {
         return product::emit(cg, owner, value, payload);
     }
     if !request && *payload != CoreType::String {

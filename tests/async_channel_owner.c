@@ -134,7 +134,44 @@ static void product_rollback(void) {
     }
 }
 
+/* A one-element logical prefix can retain a much larger backing store.
+ * Every rollback retires its own share, including leaf-table failure. */
+static void array_capacity(void) {
+    OpalChannelPair pair;
+    opal_std_channel_create(&pair, 1, 0);
+    assert(!pair.error);
+    OpalChannel *channel = pair.sender->endpoint->channel;
+    size_t baseline = opal_runtime_live_heap_bytes();
+    const size_t layout[] = {0, OPAL_FIELD_FLAT_RC};
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        void *array = opal_array_alloc(8, 8, 1, 1024, NULL);
+        assert(array);
+        size_t retained = opal_runtime_live_heap_bytes() - baseline;
+        assert(retained >= 8192);
+        channel->byte_limit = attempt == 1 ? 1024 : 16384;
+        if (attempt == 2) product_failure = sizeof(OpalChannelLeaf);
+        OpalAsyncTask *task = opal_std_channel_product(pair.sender, &array, sizeof(array), layout, 1);
+        assert(!product_failure);
+        if (!attempt) opal_async_drop_cold(task);
+        else {
+            opal_async_run(task);
+            OpalAsyncVoidResult *result = opal_async_take(task);
+            if (attempt == 3) {
+                assert(!result->error && channel->bytes >= retained + sizeof(array) + sizeof(OpalChannelLeaf));
+                opal_std_channel_finish(pair.receiver);
+            } else {
+                assert(result->error && !strcmp(result->error, attempt == 1 ? "ChannelMessageTooLargeError" : "AllocationFailureError"));
+            }
+            opal_async_release(task);
+        }
+        assert(opal_runtime_live_heap_bytes() == baseline);
+    }
+    opal_rc_dec(pair.sender);
+    opal_rc_dec(pair.receiver);
+}
+
 int main(void) {
+    array_capacity();
     product_rollback();
     construct_send();
     typed_reply();

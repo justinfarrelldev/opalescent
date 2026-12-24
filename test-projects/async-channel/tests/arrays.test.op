@@ -1,0 +1,36 @@
+import channel, yield_now, discard_promise, reply_channel, send_reply, receive_reply from standard.async
+
+scenario array messages:
+    it should retain the sent allocation when a later write needs a copy:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<int64[]>(1)
+            let mutable numbers: int64[] = [7, 8]
+            let packet = sender.send(numbers)
+            numbers.push(9)
+            propagate await packet
+            sender.close()
+            for await item in receiver:
+                await yield_now()
+                expect item to be [7, 8]
+                expect numbers to be [7, 8, 9]
+                return void
+            expect false to be true
+            return void
+
+    it should retire a discarded cold array and an unread queued array:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<int64[]>(1)
+            discard_promise(sender.send([1, 2]))
+            propagate await sender.send([3, 4])
+            receiver.close()
+            return void
+
+    it should transfer an array response through a parked receive:
+        async f(): void errors ChannelErrors, ReplyMissingError, ReceiverClosedError =>
+            let sender, receiver = propagate reply_channel<int64[]>()
+            let read = start independent receive_reply(receiver)
+            await yield_now()
+            propagate send_reply(sender, [5, 6])
+            let item = propagate await read
+            expect item to be [5, 6]
+            return void

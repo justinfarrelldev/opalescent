@@ -10,6 +10,8 @@ enum Leaf {
     Text,
     /// The only response capability for an outstanding request.
     Reply,
+    /// One RC allocation with no indirectly retained element storage.
+    FlatRc,
 }
 
 impl Leaf {
@@ -18,6 +20,7 @@ impl Leaf {
         match self {
             Self::Text => 0,
             Self::Reply => 1,
+            Self::FlatRc => 2,
         }
     }
 }
@@ -34,6 +37,13 @@ fn fields(
     if *ty == CoreType::String {
         offsets.push((base, Leaf::Text));
         return Ok(());
+    }
+    if let CoreType::Array(ref item) = *ty {
+        let element = core_type_to_llvm(cg.context, item);
+        if element.is_int_type() || element.is_float_type() || **item == CoreType::Unit {
+            offsets.push((base, Leaf::FlatRc));
+            return Ok(());
+        }
     }
     let layout = core_type_to_llvm(cg.context, ty);
     if layout.is_int_type() || layout.is_float_type() || *ty == CoreType::Unit {

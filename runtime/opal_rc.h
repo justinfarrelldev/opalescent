@@ -240,6 +240,9 @@ void opal_runtime_reset_heap_accounting(void);
  */
 size_t opal_runtime_live_heap_bytes(void);
 
+/** Full retained allocation including private metadata; RC payloads only. */
+size_t opal_std_rc_allocation_size(const void *payload);
+
 /**
  * opal_runtime_peak_heap_bytes — peak live Opalescent RC/array heap bytes.
  */
