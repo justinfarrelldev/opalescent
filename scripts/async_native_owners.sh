@@ -158,7 +158,11 @@ awk '/actual=.original./{order=order "a"} /actual=.secondary 42./{order=order "b
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
 awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 11}' "$tmp/log"
 awk '/actual=.joined 2., expected string=.deliberate failure./{n++} END{exit n != 1}' "$tmp/log"
-awk '/4 passed, 0 flaky, 13 failed/{ok=1} END{exit !ok}' "$tmp/log"
+awk '/actual=.group member., expected string=.deliberate failure./{member++}
+     /actual=.group owner., expected string=.deliberate failure./{owner++}
+     /uninterrupted member/{late++}
+     /4 passed, 0 flaky, 15 failed/{ok=1}
+     END{exit !ok || member != 1 || owner != 1 || late}' "$tmp/log"
 awk '/nominal variant failed: actual \(string\) "Failed"; expected \(string\) CleanupError.Reading/{n++} END{exit n != 1}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '4 passed'

@@ -119,20 +119,28 @@ pub(in crate::codegen) fn close<'ctx>(
     cg: &CodegenContext<'ctx>,
     handle: PointerValue<'ctx>,
     primary: Option<PointerValue<'ctx>>,
+    aborting: bool,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
     let b = &cg.builder;
-    let error = if let Some(slot) = primary {
-        b.build_load(slot, "group.body.error")?.into_pointer_value()
+    // A native assertion is not a language error. Its identity is still
+    // held in the generated abort continuation, not the parent's packet.
+    let word = cg.context.i32_type();
+    let exceptional = if aborting {
+        word.const_int(1, false)
+    } else if let Some(slot) = primary {
+        let error = b.build_load(slot, "group.body.error")?.into_pointer_value();
+        let failed = b.build_is_not_null(error, "group.failed")?;
+        b.build_int_z_extend(failed, word, "group.exceptional")?
     } else {
-        raw.const_null()
+        word.const_zero()
     };
     let begin = declare(
         &cg.module,
         "opal_std_group_begin_close",
         cg.context
             .void_type()
-            .fn_type(&[raw.into(), raw.into()], false),
+            .fn_type(&[raw.into(), word.into()], false),
     );
     let wait = declare(
         &cg.module,
@@ -145,7 +153,7 @@ pub(in crate::codegen) fn close<'ctx>(
         raw.fn_type(&[raw.into()], false),
     );
     shield(cg, true)?;
-    b.build_call(begin, &[handle.into(), error.into()], "")?;
+    b.build_call(begin, &[handle.into(), exceptional.into()], "")?;
     b.build_call(wait, &[handle.into()], "")?;
     let joined = cg
         .context

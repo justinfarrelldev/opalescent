@@ -16,7 +16,12 @@ impl<'ctx> CodegenEnv<'ctx> {
         primary: Option<PointerValue<'ctx>>,
     ) -> Result<(), CodegenError> {
         let error = if obligation.cleanup_operation == "task_group_close" {
-            Some(suspension::group::close(cg, handle, primary)?)
+            Some(suspension::group::close(
+                cg,
+                handle,
+                primary,
+                self.cleanup.aborting(),
+            )?)
         } else {
             super::emit_resource_close(
                 cg,

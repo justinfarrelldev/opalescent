@@ -1,0 +1,25 @@
+import task_group, yield_now, sleep_ms from standard.async
+
+let member = async f(): void =>
+    await yield_now()
+    expect 'group member' to be 'deliberate failure'
+    return void
+
+let slow = async f(): void errors InvalidDurationError =>
+    propagate await sleep_ms(60000)
+    expect 'uninterrupted member' to be 'cancelled'
+    return void
+
+scenario task group assertions:
+    it should displace normal return with a joined member assertion:
+        async f(): void errors TaskGroupClosedError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(member())
+            return void
+
+    it should stop children before closing an aborted group:
+        async f(): void errors TaskGroupClosedError, InvalidDurationError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(slow())
+            expect 'group owner' to be 'deliberate failure'
+            return void

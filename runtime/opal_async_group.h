@@ -286,10 +286,10 @@ OpalAsyncTask *opal_std_group_close(OpalAsyncTask *owner, int32_t exceptional) {
     return owner;
 }
 
-void opal_std_group_begin_close(OpalAsyncTask *owner, const char *body_error) {
+void opal_std_group_begin_close(OpalAsyncTask *owner, int32_t exceptional) {
     OpalAsyncTask *parent = opal_current_task;
     if (!parent || !parent->shield_depth) abort();
-    opal_std_group_close(owner, body_error || parent->stop_requested || parent->test_failure);
+    opal_std_group_close(owner, exceptional || parent->stop_requested || parent->test_failure);
 }
 
 const char *opal_std_group_end_close(OpalAsyncTask *owner) {

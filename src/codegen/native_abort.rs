@@ -30,6 +30,11 @@ struct Action<'ctx> {
 }
 
 impl CleanupContext<'_> {
+    /// An active assertion requires exceptional rather than normal group close.
+    pub(super) const fn aborting(self) -> bool {
+        self.aborting
+    }
+
     /// Pending cancellation cannot interrupt a protected action.
     pub(super) const fn shielded(self) -> bool {
         self.shielded
