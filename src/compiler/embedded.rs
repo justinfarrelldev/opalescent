@@ -55,6 +55,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_unicode_letters.h"),
         header!("opal_locality.h"),
         header!("opal_locality_host.h"),
+        header!("opal_parse_float.h"),
         header!("opal_string_ranges.h"),
         header!("opal_string_search.h"),
         header!("opal_string_transform.h"),

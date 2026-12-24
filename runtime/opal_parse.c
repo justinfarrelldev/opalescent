@@ -270,6 +270,8 @@ ParseResultF64 string_to_float64(const char* s) {
     return result;
 }
 
+#include "opal_parse_float.h"
+
 #define OPAL_INTEGER_RANGE_ERROR "IntegerRangeError"
 
 #define OPAL_DEFINE_SIGNED_TO_SIGNED(NAME, SRC_TYPE, DST_TYPE, RESULT_TYPE, MIN_VALUE, MAX_VALUE) \

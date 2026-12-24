@@ -18,7 +18,7 @@ static int32_t poll_parse(void) { return ++polls == stop_at; }
     errors = polls = stop_at = 0; \
     type expected = name(input), actual; \
     opal_std_##name##_chunked(&actual, input, poll_parse); \
-    assert(actual.value == expected.value); \
+    assert(!memcmp(&actual.value, &expected.value, sizeof(actual.value))); \
     assert((!actual.error && !expected.error) || \
            (actual.error && expected.error && !strcmp(actual.error, expected.error))); \
     unsigned count = polls; \
@@ -31,7 +31,13 @@ static int32_t poll_parse(void) { return ++polls == stop_at; }
     } \
 } while (0)
 
+static void check_float(const char *input, unsigned minimum) {
+    CHECK(string_to_float32, ParseResultF32);
+    CHECK(string_to_float64, ParseResultF64);
+}
+
 static void check(const char *input, unsigned minimum) {
+    check_float(input, minimum);
     CHECK(string_to_int8, ParseResultI8);
     CHECK(string_to_int16, ParseResultI16);
     CHECK(string_to_int32, ParseResultI32);
@@ -55,5 +61,38 @@ int main(void) {
     check(text, 48);
     text[1539] = 0;
     check(text, 48);
+    const char *floats[] = {"+.", "0x.", "-.2e", "-00.e+12", "  +infinity!", "-nan(0x42)",
+                            "nan(unclosed", "nan(payload)", "0x1.8p+2", "0xAp", "1e+", "1e+2?", "123..",
+                            "0x1p-1074", "4.9406564584124654e-324", "0x1.fffffep+127"};
+    for (size_t i = 0; i < sizeof(floats) / sizeof(*floats); ++i) check_float(floats[i], 0);
+    /* Exact halfway at 1.0, followed by a distant nonzero sticky digit. */
+    const char *midpoint = "1.00000000000000011102230246251565404236316680908203125";
+    strcpy(text, midpoint);
+    memset(text + strlen(midpoint), '0', 1800);
+    strcpy(text + strlen(midpoint) + 1800, "1");
+    check_float(text, 56);
+    text[strlen(midpoint) + 1800] = 0;
+    check_float(text, 56);
+    memset(text, '9', 1800);
+    strcpy(text + 1800, "e-1800");
+    check_float(text, 56);
+    strcpy(text, "0x0.");
+    memset(text + 4, '0', 1800);
+    strcpy(text + 1804, "fp7200");
+    check_float(text, 56);
+    strcpy(text, "1e-");
+    memset(text + 3, '0', 1800);
+    strcpy(text + 1803, "20");
+    check_float(text, 56);
+    memset(text + 3, '9', 1800);
+    check_float(text, 56);
+    text[2] = '+';
+    check_float(text, 56);
+    text[0] = '0';
+    check_float(text, 56);
+    strcpy(text, "nan(");
+    memset(text + 4, '0', 1800);
+    strcpy(text + 1804, "17)");
+    check_float(text, 56);
     return 0;
 }
