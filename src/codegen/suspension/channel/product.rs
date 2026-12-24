@@ -1,0 +1,101 @@
+//! Inline products use target-derived offsets, never a host Rust layout.
+//! Only statically sized scalar and string leaves use this adapter.
+use super::{BasicValueEnum, CodegenContext, CodegenError, CoreType, declare};
+use crate::codegen::types::core_type_to_llvm;
+use inkwell::{AddressSpace, targets::TargetData, types::BasicType};
+
+/// Walk semantic and physical fields together. The runtime copies these
+/// offsets before publishing the packet; it never borrows a frame address.
+fn fields(
+    cg: &CodegenContext<'_>,
+    target: &TargetData,
+    ty: &CoreType,
+    base: u64,
+    offsets: &mut Vec<u64>,
+) -> Result<(), CodegenError> {
+    if *ty == CoreType::String {
+        offsets.push(base);
+        return Ok(());
+    }
+    let layout = core_type_to_llvm(cg.context, ty);
+    if layout.is_int_type() || layout.is_float_type() || *ty == CoreType::Unit {
+        return Ok(());
+    }
+    if let CoreType::Generic {
+        ref name,
+        ref type_args,
+    } = *ty
+    {
+        if name == "Pair" && type_args.len() == 2 {
+            for (index, field) in (0_u32..2).zip(type_args) {
+                let offset = target
+                    .offset_of_element(&layout.into_struct_type(), index)
+                    .and_then(|offset| base.checked_add(offset))
+                    .ok_or_else(|| CodegenError::new("invalid message field layout"))?;
+                fields(cg, target, field, offset, offsets)?;
+            }
+            return Ok(());
+        }
+    }
+    Err(CodegenError::new(format!(
+        "unsupported channel product field {ty:?}"
+    )))
+}
+
+/// The lexical producer borrows the endpoint for a cold send. The reply
+/// producer consumes it and returns the checked error pointer synchronously.
+pub(super) fn emit<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    owner: BasicValueEnum<'ctx>,
+    value: BasicValueEnum<'ctx>,
+    payload: &CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let target = cg
+        .target_machine
+        .as_ref()
+        .ok_or_else(|| CodegenError::new("missing channel target"))?
+        .get_target_data();
+    let mut offsets = Vec::new();
+    fields(cg, &target, payload, 0, &mut offsets)?;
+    let layout = core_type_to_llvm(cg.context, payload);
+    if layout != value.get_type() {
+        return Err(CodegenError::new("inconsistent product message layout"));
+    }
+    let b = &cg.builder;
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    let slot = b.build_alloca(layout, "product.message")?;
+    b.build_store(slot, value)?;
+    let source = b.build_pointer_cast(slot, raw, "product.source")?;
+    let size = layout
+        .size_of()
+        .ok_or_else(|| CodegenError::new("unsized product message"))?;
+    let word = size.get_type();
+    let entries = offsets
+        .into_iter()
+        .map(|offset| word.const_int(offset, false))
+        .collect::<Vec<_>>();
+    let table = word.const_array(&entries);
+    let storage = b.build_alloca(table.get_type(), "product.fields")?;
+    b.build_store(storage, table)?;
+    let pointer = b.build_pointer_cast(storage, raw, "product.offsets")?;
+    let count = word.const_int(u64::from(table.get_type().len()), false);
+    let signature = raw.fn_type(
+        &[raw.into(), raw.into(), word.into(), raw.into(), word.into()],
+        false,
+    );
+    let send = declare(&cg.module, "opal_std_channel_product", signature);
+    b.build_call(
+        send,
+        &[
+            owner.into(),
+            source.into(),
+            size.into(),
+            pointer.into(),
+            count.into(),
+        ],
+        "product.outcome",
+    )?
+    .try_as_basic_value()
+    .basic()
+    .ok_or_else(|| CodegenError::new("missing product delivery result"))
+}

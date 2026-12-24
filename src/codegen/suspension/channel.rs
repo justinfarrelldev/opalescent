@@ -4,6 +4,7 @@ use crate::type_system::async_types::{Consumer, channels::PAYLOAD};
 use crate::type_system::types::CoreType;
 use inkwell::values::BasicValueEnum;
 pub(in crate::codegen) mod iteration;
+mod product;
 pub(in crate::codegen) mod reply;
 
 /// A sender method borrows the lexical owner. Only `clone_sender` adds a
@@ -59,6 +60,9 @@ fn deliver<'ctx>(
     }
     let request =
         !reply && matches!(*payload, CoreType::Generic { ref name, .. } if name == "ReplySender");
+    if matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair") {
+        return product::emit(cg, owner, value, payload);
+    }
     if !request && *payload != CoreType::String {
         return offer_scalar(cg, owner, value, payload, reply);
     }

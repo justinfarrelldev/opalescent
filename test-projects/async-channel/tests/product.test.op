@@ -1,0 +1,60 @@
+import channel, reply_channel, send_reply, receive_reply, yield_now, discard_promise from standard.async
+
+let words = f(label: string): Pair<int8, Pair<string, string>> =>
+    let text = 'name {label}'
+    let fields: Pair<string, string> = new Pair:
+        first: text
+        second: text
+    return new Pair:
+        first: -1 as int8
+        second: fields
+
+scenario product messages:
+    it should distinguish an inline scalar pair from end of input:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<Pair<boolean, int32>>(1)
+            let flags: Pair<boolean, int32> = new Pair:
+                first: false
+                second: 42 as int32
+            propagate await sender.send(flags)
+            sender.close()
+            let mutable count = 0
+            for await item in receiver:
+                expect item.first to be false
+                expect item.second to be 42
+                count = count + 1
+            expect count to be 1
+            return void
+
+    it should preserve borrowed and repeated managed fields across a pull:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<Pair<int8, Pair<string, string>>>(1)
+            let value = words('Ada')
+            propagate await sender.send(value)
+            sender.close()
+            let mutable count = 0
+            for await item in receiver:
+                await yield_now()
+                expect item.first to be -1 as int8
+                expect item.second.first to be 'name Ada'
+                expect item.second.second to be value.second.first
+                count = count + 1
+            expect count to be 1
+            return void
+
+    it should retire a cold product and an unread product separately:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<Pair<int8, Pair<string, string>>>(1)
+            discard_promise(sender.send(words('cold')))
+            propagate await sender.send(words('unread'))
+            receiver.close()
+            return void
+
+    it should transfer an owned product through a one-shot response:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<Pair<int8, Pair<string, string>>>()
+            propagate send_reply(sender, words('Grace'))
+            let item = propagate await receive_reply(receiver)
+            await yield_now()
+            expect item.second.second to be 'name Grace'
+            return void
