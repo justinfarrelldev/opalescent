@@ -201,12 +201,12 @@ impl Facts {
         };
         match body {
             Body::Statement(stmt) => flow.statement(stmt),
-            Body::Lambda(LambdaBody::Block(stmts)) => flow.block(stmts),
-            Body::Lambda(LambdaBody::Expression(expr)) => flow.return_value(expr),
+            Body::Lambda(LambdaBody::Block(stmts), span) => flow.block(stmts, span),
+            Body::Lambda(LambdaBody::Expression(expr), _) => flow.return_value(expr),
         }?;
         if flow.reachable {
             if let Some(slot) = flow.slots.values().find(|s| s.consumed.is_none()) {
-                return Err(unobserved(slot, slot.created));
+                return Err(unobserved(slot, body.exit()));
             }
         }
         Ok(())
@@ -219,7 +219,31 @@ pub(super) enum Body<'ast> {
     /// Top-level declaration body.
     Statement(&'ast Stmt),
     /// Nested lambda or expression-bodied function.
-    Lambda(&'ast LambdaBody),
+    Lambda(&'ast LambdaBody, Span),
+}
+
+/// The first source position after the final executable statement, not
+/// the next declaration following the dedent or an unrelated comment.
+fn implicit_exit(statements: &[Stmt], span: Span) -> Span {
+    let end = statements
+        .iter()
+        .rfind(|stmt| !matches!(stmt, Stmt::Comment { .. }))
+        .map_or(span.end, |stmt| stmt.span().end);
+    Span::single(end)
+}
+
+impl Body<'_> {
+    /// Parameter obligations live until the entire callable exits.
+    fn exit(self) -> Span {
+        match self {
+            Self::Statement(Stmt::Block {
+                statements, span, ..
+            }) => implicit_exit(statements, *span),
+            Self::Statement(stmt) => Span::single(stmt.span().end),
+            Self::Lambda(LambdaBody::Block(stmts), span) => implicit_exit(stmts, span),
+            Self::Lambda(LambdaBody::Expression(expr), _) => Span::single(expr.span().end),
+        }
+    }
 }
 
 /// Grouping never changes an expression's ownership or literal identity.
@@ -236,11 +260,19 @@ impl Flow<'_> {
         for (id, slot) in &self.slots {
             let live = slot.consumed.is_none();
             if live != expected.get(id).is_some_and(|s| s.consumed.is_none()) {
+                let conflict = slot
+                    .consumed
+                    .or_else(|| expected.get(id).and_then(|other| other.consumed));
+                let transfer = conflict.map_or_else(String::new, |site| {
+                    format!(", first consumed at line {}", site.start.line)
+                });
                 return Err(invalid(
                     span,
                     &format!(
-                        "inconsistent obligation for '{}' at {edge}; created at line {}",
-                        slot.name, slot.created.start.line
+                        "inconsistent obligation for '{}' at {edge}; created at line {}{}{transfer}",
+                        slot.name,
+                        slot.created.start.line,
+                        first_move(slot)
                     ),
                 ));
             }
@@ -281,7 +313,7 @@ impl Flow<'_> {
     }
 
     /// Require observation before leaving each binding's lexical scope.
-    fn block(&mut self, statements: &[Stmt]) -> Result<(), TypeError> {
+    fn block(&mut self, statements: &[Stmt], span: Span) -> Result<(), TypeError> {
         let outer = self.slots.keys().copied().collect::<BTreeSet<_>>();
         for stmt in statements {
             if !self.reachable {
@@ -292,7 +324,7 @@ impl Flow<'_> {
         if self.reachable {
             for (id, slot) in &self.slots {
                 if !outer.contains(id) && slot.consumed.is_none() {
-                    return Err(unobserved(slot, slot.created));
+                    return Err(unobserved(slot, implicit_exit(statements, span)));
                 }
             }
         }
@@ -497,7 +529,9 @@ impl Flow<'_> {
                 self.expression(initializer, false)?;
                 self.receive(bindings);
             }
-            Stmt::Block { statements, .. } => self.block(statements)?,
+            Stmt::Block {
+                statements, span, ..
+            } => self.block(statements, *span)?,
             Stmt::If {
                 condition,
                 then_branch,
@@ -631,8 +665,11 @@ impl Flow<'_> {
                 return Err(invalid(
                     span,
                     &format!(
-                        "'{}' already consumed at line {}; created at line {}",
-                        slot.name, first.start.line, slot.created.start.line
+                        "'{}' already consumed at line {}; created at line {}{}",
+                        slot.name,
+                        first.start.line,
+                        slot.created.start.line,
+                        first_move(slot)
                     ),
                 ));
             }
@@ -775,11 +812,16 @@ impl Flow<'_> {
     }
 }
 
-/// Point at both the invalid exit and the outstanding producer.
-fn unobserved(slot: &Obligation, span: Span) -> TypeError {
-    let moved = slot.moved.map_or_else(String::new, |site| {
+/// A binding may have received its obligation through several moves.
+fn first_move(slot: &Obligation) -> String {
+    slot.moved.map_or_else(String::new, |site| {
         format!(", first moved at line {}", site.start.line)
-    });
+    })
+}
+
+/// Report creation and any transfer separately from the failing exit.
+fn unobserved(slot: &Obligation, span: Span) -> TypeError {
+    let moved = first_move(slot);
     invalid(
         span,
         &format!(

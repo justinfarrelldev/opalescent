@@ -1,0 +1,11 @@
+import yield_now from standard.async
+
+##
+  Description: Identify the last statement of an unobserved lexical scope.
+##
+entry main = async f(): void =>
+    if true:
+        let work = yield_now()
+        let moved = work
+        await yield_now()
+    return void
