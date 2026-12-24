@@ -17,7 +17,10 @@ typedef struct OpalChannelPacket {
     max_align_t payload[];
 } OpalChannelPacket;
 
+typedef struct OpalChannelWait OpalChannelWait;
 typedef struct {
+    OpalChannelWait *first, *last, *reader;
+    int pumping;
     OpalChannelPacket *head, *tail;
     size_t count, capacity, bytes, byte_limit;
     size_t endpoints, senders;
@@ -26,7 +29,7 @@ typedef struct {
 
 typedef struct {
     OpalChannel *channel;
-    size_t shares;
+    size_t shares, blocked;
     int sender, closed;
 } OpalChannelEndpoint;
 
@@ -95,6 +98,9 @@ void opal_std_channel_retain(OpalChannelEndpoint *endpoint) {
     ++endpoint->shares;
 }
 
+static void opal_channel_progress(OpalChannel *);
+static void opal_channel_closed(OpalChannelEndpoint *);
+
 /* A pending or rejected send still owns its original packet. Only a
  * successful commit clears the source, before any receiver can run. */
 static inline OpalChannelStatus opal_channel_push(OpalChannelEndpoint *sender, OpalChannelPacket **source) {
@@ -111,6 +117,7 @@ static inline OpalChannelStatus opal_channel_push(OpalChannelEndpoint *sender, O
     channel->tail = packet;
     ++channel->count;
     channel->bytes += packet->charge;
+    opal_channel_progress(channel);
     return OPAL_CHANNEL_OK;
 }
 
@@ -126,6 +133,7 @@ static inline OpalChannelStatus opal_channel_pop(OpalChannelEndpoint *receiver, 
     --channel->count;
     channel->bytes -= packet->charge;
     *out = packet;
+    opal_channel_progress(channel);
     return OPAL_CHANNEL_OK;
 }
 
@@ -135,6 +143,7 @@ void opal_std_channel_close(OpalChannelEndpoint *endpoint) {
     OpalChannel *channel = endpoint->channel;
     if (endpoint->sender) {
         --channel->senders;
+        opal_channel_closed(endpoint);
         return;
     }
     /* Detach the whole queue before a payload destructor can close a
@@ -143,6 +152,7 @@ void opal_std_channel_close(OpalChannelEndpoint *endpoint) {
     OpalChannelPacket *packet = channel->head;
     channel->head = channel->tail = NULL;
     channel->count = channel->bytes = 0;
+    opal_channel_closed(endpoint);
     while (packet) {
         OpalChannelPacket *next = packet->next;
         opal_std_channel_dispose(packet);

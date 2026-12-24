@@ -17,7 +17,7 @@ typedef struct { void *value; const char *error; } OpalAsyncVoidResult;
 enum { OPAL_READY_BUDGET = 32, OPAL_TIMER_BATCH = 32 };
 
 typedef int32_t (*OpalAsyncResume)(void *frame);
-enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT };
+enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT, OPAL_ASYNC_CHANNEL_WAIT };
 typedef enum { OPAL_COLD, OPAL_READY, OPAL_RUNNING, OPAL_WAITING, OPAL_COMPLETE } OpalAsyncState;
 typedef struct OpalAsyncTask OpalAsyncTask;
 typedef struct OpalAsyncQueue OpalAsyncQueue;
@@ -836,6 +836,7 @@ static void opal_choice_diagnostics(OpalAsyncTask *task) {
 #include "opal_async_batch.h"
 #include "opal_async_map.h"
 #include "opal_async_channel.h"
+#include "opal_async_channel_wait.h"
 
 static void opal_timer_poll(OpalAsyncQueue *q) {
     if (!q->timer_count) return;
@@ -942,6 +943,9 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
             case OPAL_ASYNC_YIELD: opal_async_schedule(queue, task); break;
             case OPAL_ASYNC_WAIT:
                 opal_scope_park(queue, task);
+                break;
+            case OPAL_ASYNC_CHANNEL_WAIT:
+                opal_channel_park(queue, task);
                 break;
             case OPAL_ASYNC_MAP_WAIT:
                 if (task->resume != opal_map_step || !task->first_child || task->child) abort();

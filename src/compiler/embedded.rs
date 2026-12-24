@@ -52,6 +52,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_async_batch.h"),
         header!("opal_async_map.h"),
         header!("opal_async_channel.h"),
+        header!("opal_async_channel_wait.h"),
         header!("opal_module_pin.h"),
         header!("opal_unicode_letters.h"),
         header!("opal_locality.h"),

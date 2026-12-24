@@ -1,0 +1,156 @@
+/* One local wait per suspended send or pull. Intrusive links belong to the
+ * owning executor only. No external provider can refer to a frame address. */
+#ifndef OPAL_ASYNC_CHANNEL_WAIT_H
+#define OPAL_ASYNC_CHANNEL_WAIT_H
+struct OpalChannelWait {
+    OpalChannelEndpoint *endpoint;
+    OpalChannelPacket *packet;
+    OpalChannelWait *previous, *next;
+    OpalAsyncQueue *queue;
+    OpalAsyncTicket ticket;
+    OpalChannelStatus status;
+    OpalAsyncVoidResult result;
+};
+
+/* Detach before scheduling. A cancellation that arrives after a commit
+ * finds no pending ticket and cannot release the channel's share. */
+static void opal_channel_wake(OpalChannelWait *wait, OpalChannelStatus status) {
+    OpalChannel *channel = wait->endpoint->channel;
+    OpalAsyncQueue *q = wait->queue;
+    OpalAsyncDecision decision = status == OPAL_CHANNEL_PENDING ? OPAL_EVENT_CANCELLED : OPAL_EVENT_COMPLETED;
+    if (!opal_async_decide(q, wait->ticket, decision)) abort();
+    if (wait->endpoint->sender) {
+        --wait->endpoint->blocked;
+        if (wait->previous) wait->previous->next = wait->next;
+        else channel->first = wait->next;
+        if (wait->next) wait->next->previous = wait->previous;
+        else channel->last = wait->previous;
+        wait->previous = wait->next = NULL;
+    } else {
+        if (channel->reader != wait) abort();
+        channel->reader = NULL;
+    }
+    wait->status = status;
+    OpalAsyncTask *task = opal_async_drain_ticket(q, wait->ticket);
+    if (!task || opal_async_frame(task) != wait) abort();
+    wait->queue = NULL;
+    opal_async_schedule(q, task);
+}
+
+/* A byte reservation can release more than one slot. Admit the oldest
+ * writer now; its next turn can promote another, avoiding an unbounded
+ * synchronous cascade. Neither smaller nor newer packets jump the queue. */
+static void opal_channel_progress(OpalChannel *channel) {
+    if (channel->pumping) return;
+    channel->pumping = 1;
+    OpalChannelWait *reader = channel->reader;
+    if (reader) {
+        OpalChannelStatus status = opal_channel_pop(reader->endpoint, &reader->packet);
+        if (status != OPAL_CHANNEL_PENDING) opal_channel_wake(reader, status);
+    }
+    OpalChannelWait *writer = channel->first;
+    if (writer) {
+        OpalChannelStatus status = opal_channel_push(writer->endpoint, &writer->packet);
+        if (status != OPAL_CHANNEL_PENDING) opal_channel_wake(writer, status);
+    }
+    channel->pumping = 0;
+}
+
+static void opal_channel_closed(OpalChannelEndpoint *endpoint) {
+    OpalChannel *channel = endpoint->channel;
+    /* Most senders are dropped on a completed operation. Their last share
+     * cannot still own a waiter, so avoid scanning unrelated producers. */
+    OpalChannelWait *first = endpoint->sender && !endpoint->blocked ? NULL : channel->first;
+    for (OpalChannelWait *wait = first, *next; wait; wait = next) {
+        next = wait->next;
+        if (!endpoint->sender || endpoint == wait->endpoint) opal_channel_wake(wait, OPAL_CHANNEL_CLOSED);
+    }
+    opal_channel_progress(channel);
+}
+
+static void opal_channel_cancel(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    OpalChannelWait *wait = opal_async_frame(task);
+    if (wait->queue != queue || !task->stop_requested) abort();
+    /* A recursive stop walks siblings synchronously. Do not promote a later
+     * sibling in the middle of disarming the same subtree. */
+    opal_channel_wake(wait, OPAL_CHANNEL_PENDING);
+}
+
+static void opal_channel_retire(void *data) {
+    OpalChannelWait *wait = data;
+    if (wait->queue) abort();
+    if (wait->packet) opal_std_channel_dispose(wait->packet);
+    wait->packet = NULL;
+    opal_std_channel_release(wait->endpoint);
+    wait->endpoint = NULL;
+}
+
+static int32_t opal_channel_step(void *data) {
+    OpalChannelWait *wait = data;
+    OpalChannelEndpoint *endpoint = wait->endpoint;
+    OpalChannel *channel = endpoint->channel;
+    if (wait->status == OPAL_CHANNEL_PENDING) {
+        if (opal_async_loop_stop()) {
+            opal_channel_progress(channel);
+            opal_channel_retire(data);
+            return OPAL_ASYNC_CANCELLED;
+        }
+        if (!endpoint->sender) {
+            wait->status = opal_channel_pop(endpoint, &wait->packet);
+        } else if (!channel->first || endpoint->closed || channel->receiver_closed ||
+                   wait->packet->charge > channel->byte_limit) {
+            wait->status = opal_channel_push(endpoint, &wait->packet);
+        }
+        if (wait->status == OPAL_CHANNEL_PENDING) return OPAL_ASYNC_CHANNEL_WAIT;
+    }
+    if (wait->status == OPAL_CHANNEL_OK && !endpoint->sender) {
+        wait->result.value = wait->packet;
+        wait->packet = NULL;
+    } else if (wait->status == OPAL_CHANNEL_CLOSED) wait->result.error = "ReceiverClosedError";
+    else if (wait->status == OPAL_CHANNEL_OVERSIZE) wait->result.error = "ChannelMessageTooLargeError";
+    opal_channel_progress(channel);
+    opal_channel_retire(data);
+    opal_async_publish(data, &wait->result);
+    return OPAL_ASYNC_DONE;
+}
+
+static void opal_channel_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    if (task->resume != opal_channel_step) abort();
+    OpalChannelWait *wait = opal_async_frame(task);
+    OpalChannel *channel = wait->endpoint->channel;
+    wait->queue = queue;
+    wait->ticket = opal_async_arm(queue, task);
+    task->cancel_wait = opal_channel_cancel;
+    if (wait->endpoint->sender) {
+        ++wait->endpoint->blocked;
+        wait->previous = channel->last;
+        if (channel->last) channel->last->next = wait;
+        else channel->first = wait;
+        channel->last = wait;
+    } else {
+        if (channel->reader) abort();
+        channel->reader = wait;
+    }
+}
+
+static OpalAsyncTask *opal_channel_operation(OpalChannelEndpoint *endpoint, OpalChannelPacket *packet) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalChannelWait), opal_channel_step);
+    OpalChannelWait *wait = opal_async_frame(task);
+    opal_std_channel_retain(endpoint);
+    wait->endpoint = endpoint;
+    wait->packet = packet;
+    wait->status = OPAL_CHANNEL_PENDING;
+    opal_async_set_cold_drop(task, opal_channel_retire);
+    return task;
+}
+
+OpalAsyncTask *opal_std_channel_send(OpalChannelEndpoint *sender, OpalChannelPacket *packet) {
+    if (!sender->sender || !packet) abort();
+    return opal_channel_operation(sender, packet);
+}
+
+OpalAsyncTask *opal_std_channel_next(OpalChannelEndpoint *receiver) {
+    if (receiver->sender) abort();
+    return opal_channel_operation(receiver, NULL);
+}
+#endif
