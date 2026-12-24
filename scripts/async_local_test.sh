@@ -11,6 +11,16 @@ if [[ ! -x $OPAL_COMPILER ]]; then
     exit 2
 fi
 export OPAL_COMPILER=$(realpath "$OPAL_COMPILER")
+# Reuse only invariant C translation units for this invocation. Audit drivers
+# still add their own flags and sources before calling this private driver.
+if [[ $(uname -s) == Linux ]]; then
+    gate=$(mktemp -d)
+    trap 'rm -rf "$gate"' EXIT
+    export OPAL_FIXTURE_CC=$(command -v cc) OPAL_FIXTURE_OBJECTS="$gate/objects"
+    mkdir "$OPAL_FIXTURE_OBJECTS"
+    ln -s "$PWD/scripts/async_fixture_link.py" "$gate/cc"
+    export PATH="$gate:$PATH"
+fi
 for suite in provider_test diagnostics_test supervision_test native_owners native_cancel_test native_leak_test output_test output_parity perceus_differential memory_sanitizer; do
     # memory_sanitizer also runs the independent scheduler and loader cases.
     "scripts/async_$suite.sh"
