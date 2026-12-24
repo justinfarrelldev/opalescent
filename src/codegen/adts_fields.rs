@@ -12,6 +12,57 @@ use crate::type_system::types::CoreType;
 use alloc::collections::BTreeMap;
 use inkwell::values::BasicValueEnum;
 
+/// Pair is an inline structural ABI, including across module and async
+/// packet boundaries. Evaluate in source order, but never use that order
+/// for the destination indices or the field-specific retention strategy.
+pub(super) fn pair<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    expr: &Expr,
+    fields: &[ConstructorField],
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let checked = crate::codegen::statements::inference::batch_operand(env, expr);
+    let mut slots = [None, None];
+    env.enter_operand_scope();
+    for field in fields {
+        let index = match field.name.as_str() {
+            "first" => 0,
+            "second" => 1,
+            _ => return Err(CodegenError::new("unexpected Pair field")),
+        };
+        let ty = match checked {
+            Some(CoreType::Generic { ref type_args, .. }) if type_args.len() == 2 => {
+                type_args[index].clone()
+            }
+            _ => crate::codegen::statements::inference::infer_core_type_from_expr(
+                cg,
+                env,
+                &field.value,
+            ),
+        };
+        let value = codegen_expression(cg, env, &field.value, Some(&ty))?;
+        slots[index] = Some(if binding_requires_rc_cleanup(cg, &ty) {
+            own_managed_field(cg, env, &ty, &field.value, value)?
+        } else {
+            value
+        });
+    }
+    let [Some(first), Some(second)] = slots else {
+        return Err(CodegenError::new("incomplete Pair"));
+    };
+    let layout = cg
+        .context
+        .struct_type(&[first.get_type(), second.get_type()], false);
+    let prefix = cg
+        .builder
+        .build_insert_value(layout.get_undef(), first, 0, "pair.first")?;
+    let pair = cg
+        .builder
+        .build_insert_value(prefix, second, 1, "pair.second")?;
+    env.finish_construction(cg)?;
+    Ok(pair.into_struct_value().into())
+}
+
 /// Evaluate fields in layout order. Hold managed references in a provisional
 /// scope until all initializers succeed, then transfer them to the product.
 /// A return or native-abort edge in a later initializer cleans up that scope.

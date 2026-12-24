@@ -1,5 +1,10 @@
 import work from ../src/work
-import timeout from standard.async
+import timeout, race from standard.async
+
+let packaged = async f(label: string): Pair<string, f(string): string> =>
+    return new Pair:
+        second: work
+        first: label
 
 let invoke = async f(callback: f(string): string): string =>
     return callback('item {1}')
@@ -21,6 +26,17 @@ scenario activated callbacks:
                 second: work
                 first: 'label'
             let pending = invoke(pair.second)
+            guard await timeout(pending, 5) into result else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect result to be '2 results'
+            return void
+
+    it should project a callback from a reversed pair after race:
+        async f(): void =>
+            let packet = await race([packaged('label {1}'), packaged('label {2}')])
+            expect packet.first to be 'label 1'
+            let pending = invoke(packet.second)
             guard await timeout(pending, 5) into result else err =>
                 expect '{err}' to be 'TimeoutError'
                 return void

@@ -121,7 +121,7 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
     env: &CodegenEnv<'context>,
     expr: &Expr,
 ) -> CoreType {
-    if matches!(expr, Expr::If { .. }) {
+    if matches!(expr, Expr::If { .. } | Expr::Constructor { .. }) {
         if let Some(result) = batch_operand(env, expr) {
             return result;
         }

@@ -74,6 +74,11 @@ impl TypeChecker {
                 "operation consumers must be called directly",
             ));
         }
+        if matches!(expr, Expr::Constructor { .. })
+            && matches!(&ty, CoreType::Generic { name, .. } if name == "Pair")
+        {
+            self.context.batch_layouts.record(expr, ty.clone());
+        }
         if let Some(observation) = super::operation_flow::Observation::of(&ty) {
             if matches!(expr, Expr::If { .. }) {
                 self.context.batch_layouts.record(expr, ty.clone());

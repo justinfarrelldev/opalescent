@@ -89,6 +89,9 @@ pub fn codegen_constructor_expression<'context>(
             .or_else(|| adts_manifest::constructor_nominal_expected_type(env, callee.as_ref()));
         let effective_expected_type = inferred_expected_type.as_ref();
         if let Expr::Identifier { ref name, .. } = *callee.as_ref() {
+            if name == "Pair" {
+                return adts_fields::pair(codegen_context, env, expr, fields);
+            }
             let canonical_entry = effective_expected_type
                 .and_then(CanonicalTypeIdentity::from_core_type)
                 .and_then(lookup_fallible_constructor);
@@ -578,7 +581,18 @@ pub fn codegen_match_expression<'context>(
 
 #[doc = "Capture field-name to index mapping from product constructors."]
 pub fn product_field_indices_from_constructor(constructor: &Expr) -> Option<BTreeMap<String, u32>> {
-    if let Expr::Constructor { ref fields, .. } = *constructor {
+    if let Expr::Constructor {
+        ref fields,
+        ref callee,
+        ..
+    } = *constructor
+    {
+        if matches!(**callee, Expr::Identifier { ref name, .. } if name == "Pair") {
+            return Some(BTreeMap::from([
+                (String::from("first"), 0),
+                (String::from("second"), 1),
+            ]));
+        }
         let mut indices = BTreeMap::new();
         for (index, field) in fields.iter().enumerate() {
             let converted_index = u32::try_from(index).ok()?;
