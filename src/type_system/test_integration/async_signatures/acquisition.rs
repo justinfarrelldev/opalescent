@@ -2,6 +2,12 @@
 use super::{accepted, check};
 
 fn channel_payloads_require_safe_disposal() {
+    check_endpoint_moves();
+    let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
+    check_payloads(source);
+}
+
+fn check_endpoint_moves() {
     let moves = include_str!("../../../../test-projects/async-channel-duplicate/src/main.op");
     for factory in [
         moves.to_owned(),
@@ -21,11 +27,22 @@ fn channel_payloads_require_safe_disposal() {
             super::accepted(
                 &program.replace(&format!("let _second = {name}"), "let _second = _first"),
             );
+            let copy = format!(
+                "import array_filled from standard\n{}",
+                program.replace(
+                    &format!("let _first = {name}\n    let _second = {name}"),
+                    &format!("let _copies = array_filled(2, {name})")
+                )
+            );
+            let generic = check(&copy).expect_err("a generic cannot duplicate endpoints");
+            assert!(generic.contains("channel endpoint"), "{generic}");
             let err = check(&program).expect_err("second transfer must fail");
             assert!(err.contains("already consumed at line 6"), "{err}");
         }
     }
-    let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
+}
+
+fn check_payloads(source: &str) {
     let wide = source
         .replace("Promise<void>", "int32")
         .replace("(1)", "(4294967297 as int64)");

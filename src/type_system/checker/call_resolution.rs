@@ -257,6 +257,14 @@ impl TypeChecker {
         span: Span,
     ) -> Result<(), TypeError> {
         use crate::type_system::async_types::{contains_operation, outcome};
+        if crate::type_system::async_types::channels::is_endpoint(argument)
+            && !crate::type_system::async_types::channels::is_endpoint(parameter)
+        {
+            return Err(super::async_effects::invalid(
+                span,
+                "a channel endpoint requires an explicit endpoint parameter; implicit copies are not allowed",
+            ));
+        }
         if crate::type_system::async_types::settlement(argument).is_some() {
             return Err(super::async_effects::invalid(
                 span,
@@ -657,6 +665,16 @@ impl TypeChecker {
                         CoreType::Variable(declared_generic.type_var.clone()),
                     );
                     let inferred_generic_type = local_inference.apply(&variable_type);
+                    if declared_generic.name != crate::type_system::async_types::channels::PAYLOAD
+                        && crate::type_system::async_types::channels::contains_endpoint(
+                            &inferred_generic_type,
+                        )
+                    {
+                        return Err(super::async_effects::invalid(
+                            span,
+                            "an unrestricted generic cannot hide a channel endpoint; declare its full endpoint type",
+                        ));
+                    }
                     if crate::type_system::async_types::contains_operation(&inferred_generic_type) {
                         return Err(super::async_effects::invalid(
                             span,

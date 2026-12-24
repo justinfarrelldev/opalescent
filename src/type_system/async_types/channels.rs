@@ -12,6 +12,18 @@ pub fn is_endpoint(ty: &CoreType) -> bool {
     matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"))
 }
 
+/// An unrestricted generic may duplicate any of its stored fields. Function
+/// values are reusable; their argument and result types are checked at calls.
+pub fn contains_endpoint(ty: &CoreType) -> bool {
+    match *ty {
+        CoreType::Array(ref item) => contains_endpoint(item),
+        CoreType::Generic { ref type_args, .. } => {
+            is_endpoint(ty) || type_args.iter().any(contains_endpoint)
+        }
+        _ => false,
+    }
+}
+
 /// Two separately owned capabilities, not a copyable pair value.
 pub(super) fn factory(reply: bool) -> CoreType {
     let variable = TypeVar::new(0, PAYLOAD.to_owned());
