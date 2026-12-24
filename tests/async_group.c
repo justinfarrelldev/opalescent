@@ -72,9 +72,50 @@ static int32_t drive(void *data) {
     parent->late = opal_std_group_submit(parent->group, work(), dispose);
     return wait_for(parent, opal_std_group_close(parent->group, 0));
 }
+static OpalAsyncTask *nested_group;
+static int nested_limit, observed;
+static int32_t nested(void *data) {
+    OpalAsyncTask **pending = data;
+    if (!*pending) {
+        *pending = opal_std_group_submit(nested_group, work(), dispose);
+        opal_async_wait(data, *pending);
+        return OPAL_ASYNC_WAIT;
+    }
+    OpalAsyncVoidResult *packet = opal_async_take(*pending);
+    if (nested_limit == 1) assert(packet->error && !strcmp(packet->error, "TaskGroupReentryError"));
+    else assert(!packet->error);
+    ++observed;
+    opal_async_release(*pending);
+    return OPAL_ASYNC_DONE;
+}
+static int32_t reenter(void *data) {
+    Parent *parent = data;
+    if (!parent->request) {
+        nested_group = opal_std_group_open(nested_limit);
+        OpalAsyncTask *job = opal_async_new(sizeof(OpalAsyncTask *), nested);
+        return wait_for(parent, opal_std_group_submit(nested_group, job, dispose));
+    }
+    if (!observed) {
+        assert(++parent->admitted < 12 && "nested admission stalled");
+        return OPAL_ASYNC_YIELD;
+    }
+    OpalAsyncVoidResult *packet = opal_async_take(parent->request);
+    assert(!packet->error);
+    opal_async_release(parent->request);
+    if (!parent->phase++) return wait_for(parent, opal_std_group_close(nested_group, 0));
+    return OPAL_ASYNC_DONE;
+}
 int main(void) {
     OpalAsyncTask *root = opal_async_new(sizeof(Parent), drive);
     opal_async_run_virtual(root);
     opal_async_release(root);
     assert(made == 1003 && done == 1000 && discarded == 3);
+    for (nested_limit = 1; nested_limit <= 2; ++nested_limit) {
+        observed = 0;
+        root = opal_async_new(sizeof(Parent), reenter);
+        opal_async_run_virtual(root);
+        opal_async_release(root);
+        assert(observed == 1);
+    }
+    assert(made == 1005 && done == 1001 && discarded == 4);
 }
