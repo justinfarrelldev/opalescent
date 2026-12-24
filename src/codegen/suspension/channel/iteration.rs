@@ -15,6 +15,7 @@ fn pull<'ctx>(
     owner: BasicValueEnum<'ctx>,
     slot: inkwell::values::PointerValue<'ctx>,
     item: &CoreType,
+    failure: Option<inkwell::values::PointerValue<'ctx>>,
 ) -> Result<inkwell::values::IntValue<'ctx>, CodegenError> {
     let b = &cg.builder;
     let ctx = cg.context;
@@ -45,21 +46,36 @@ fn pull<'ctx>(
         .ok_or_else(|| CodegenError::new("unsized channel item"))?;
     let destination = b.build_pointer_cast(slot, raw, "pull.destination")?;
     let word = ctx.i32_type();
-    let take = declare(
-        &cg.module,
-        "opal_std_channel_take_item",
-        word.fn_type(&[raw.into(), raw.into(), bytes.get_type().into()], false),
-    );
+    let mut parameters = vec![raw.into(), raw.into(), bytes.get_type().into()];
+    let mut arguments = vec![task.into(), destination.into(), bytes.into()];
+    let symbol = failure.map_or("opal_std_channel_take_item", |error| {
+        parameters.push(error.get_type().into());
+        arguments.push(error.into());
+        "opal_std_stream_take_item"
+    });
+    let take = declare(&cg.module, symbol, word.fn_type(&parameters, false));
     let present = b
-        .build_call(
-            take,
-            &[task.into(), destination.into(), bytes.into()],
-            "pull.present",
-        )?
+        .build_call(take, &arguments, "pull.present")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing pull status"))?
         .into_int_value();
+    if let Some(error) = failure {
+        let function = expressions::current_function(cg)?;
+        let propagate = ctx.append_basic_block(function, "pull.propagate");
+        let success = ctx.append_basic_block(function, "pull.success");
+        let value = b.build_load(error, "pull.error")?.into_pointer_value();
+        b.build_conditional_branch(b.build_is_null(value, "pull.ok")?, success, propagate)?;
+        b.position_at_end(propagate);
+        crate::codegen::functions_call::emit_cleanup_aware_error_return(
+            cg,
+            env,
+            function,
+            Some(value),
+            &[],
+        )?;
+        b.position_at_end(success);
+    }
     Ok(b.build_int_compare(IntPredicate::NE, present, word.const_zero(), "has.item")?)
 }
 
@@ -92,10 +108,19 @@ pub(in crate::codegen) fn iterate<'ctx>(
     let iteration = ctx.append_basic_block(function, "channel.item");
     let exit = ctx.append_basic_block(function, "channel.exit");
     let slot = b.build_alloca(types::core_type_to_llvm(ctx, item), "pull.transfer")?;
+    let failure = crate::type_system::async_types::channels::pull(receiver)
+        .is_some_and(|(_, errors)| !errors.is_empty())
+        .then(|| {
+            b.build_alloca(
+                ctx.i8_type().ptr_type(AddressSpace::default()),
+                "pull.failure",
+            )
+        })
+        .transpose()?;
     b.build_unconditional_branch(header)?;
     b.position_at_end(header);
     suspension::loop_checkpoint(cg, env)?;
-    let present = pull(cg, env, source, owner, slot, item)?;
+    let present = pull(cg, env, source, owner, slot, item, failure)?;
     b.build_conditional_branch(present, iteration, exit)?;
     b.position_at_end(iteration);
     let depth = env.current_scope_depth();

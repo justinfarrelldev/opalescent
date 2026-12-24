@@ -183,15 +183,39 @@ OpalAsyncTask *opal_std_channel_pull(OpalChannelOwner *receiver) {
 /* Only reached after the child cancellation check. On EOF leave the
  * destination untouched. Otherwise transfer the full initialized value and
  * any provider needed after the pull frame and queue have both retired. */
-int32_t opal_std_channel_take_item(OpalAsyncTask *pull, void *destination, size_t size) {
+static int32_t opal_channel_take_item(OpalAsyncTask *pull, void *destination, size_t size, char **failure) {
     OpalAsyncVoidResult *result = opal_async_take(pull);
     if (result->error || !opal_current_task) abort();
     OpalChannelPacket *packet = result->value;
     result->value = NULL;
     opal_async_release(pull);
     if (!packet) return 0;
+    if (packet->pull_error) {
+        if (!failure) abort();
+        opal_channel_unpack(packet, failure, sizeof(*failure));
+        return 0;
+    }
     opal_channel_unpack(packet, destination, size);
     return 1;
+}
+
+int32_t opal_std_channel_take_item(OpalAsyncTask *pull, void *destination, size_t size) {
+    return opal_channel_take_item(pull, destination, size, NULL);
+}
+
+/* A failed pull occupies one normal bounded slot in source order. The
+ * consumer propagates it before publishing a new iteration binding. */
+OpalAsyncTask *opal_std_stream_offer_error(OpalChannelOwner *source, char *error) {
+    if (!error) abort();
+    OpalAsyncTask *task = opal_std_channel_offer_string(source, error);
+    OpalChannelWait *wait = opal_async_frame(task);
+    if (wait->packet) wait->packet->pull_error = 1;
+    return task;
+}
+
+int32_t opal_std_stream_take_item(OpalAsyncTask *pull, void *destination, size_t size, char **failure) {
+    *failure = NULL;
+    return opal_channel_take_item(pull, destination, size, failure);
 }
 
 /* Return the target's checked packet directly so timeout, start and batch

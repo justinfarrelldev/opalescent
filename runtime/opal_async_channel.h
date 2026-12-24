@@ -23,6 +23,7 @@ typedef struct OpalChannelPacket {
     void *module, *data_module;
     OpalChannelLeaf *leaves;
     size_t leaf_count;
+    int pull_error;
     max_align_t payload[];
 } OpalChannelPacket;
 
@@ -57,6 +58,7 @@ OpalChannelPacket *opal_std_channel_packet(size_t size, size_t retained, void (*
     packet->data_module = NULL;
     packet->leaves = NULL;
     packet->leaf_count = 0;
+    packet->pull_error = 0;
     return packet;
 }
 
