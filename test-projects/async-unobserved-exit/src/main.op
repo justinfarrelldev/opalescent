@@ -10,9 +10,9 @@ entry main = async f(): void =>
         if false:
             await yield_now()
         else:
-            let _number = if true:
-                1
+            let _result = await if true:
+                yield_now()
             else:
-                2
+                yield_now()
             # The next dedent is not the unobserved exit.
     return void
