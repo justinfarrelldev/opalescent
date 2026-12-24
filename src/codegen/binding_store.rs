@@ -351,6 +351,11 @@ pub(crate) fn result_ownership(
     expr: &crate::ast::Expr,
     core: &CoreType,
 ) -> Ownership {
+    if crate::type_system::async_types::channels::is_endpoint(core) {
+        // Ordinary endpoint reads take and clear their slot. Only method
+        // receiver loads bypass that move, including a deferred close.
+        return Ownership::Owned;
+    }
     if binding_requires_rc_cleanup(codegen, core) {
         // Materializing an overloaded printer for a concrete destination
         // allocates a new closure. Never borrow (or donate) the generic

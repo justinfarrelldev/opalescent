@@ -30,7 +30,7 @@ pub(in crate::codegen) fn send<'ctx>(
     let arg = args
         .first()
         .ok_or_else(|| CodegenError::new("missing channel message"))?;
-    let owner = codegen_expression(cg, env, object, Some(&ty))?;
+    let owner = borrow(cg, env, object)?;
     let value = codegen_expression(cg, env, arg, Some(payload))?;
     if binding_store::result_ownership(cg, env, arg, payload) == binding_store::Ownership::Borrowed
     {
@@ -127,6 +127,22 @@ fn offer_scalar<'ctx>(
     .ok_or_else(|| CodegenError::new("missing scalar send frame"))
 }
 
+/// Methods are the sole non-consuming reads of a lexical endpoint.
+pub(in crate::codegen) fn borrow<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    receiver: &Expr,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let Expr::Identifier { ref name, .. } = *receiver.direct_callee() else {
+        return Err(CodegenError::new("expected a bound endpoint"));
+    };
+    let binding = env
+        .variables
+        .get(name)
+        .ok_or_else(|| CodegenError::new("missing endpoint owner"))?;
+    Ok(cg.builder.build_load(binding.alloca, "channel.borrow")?)
+}
+
 /// Match a checked owner by storage type, never by method spelling alone.
 pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
     let Expr::Member {
@@ -148,13 +164,13 @@ pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
 /// Borrow the lexical share, including a deferred registration's snapshot.
 pub(in crate::codegen) fn finish<'ctx>(
     cg: &CodegenContext<'ctx>,
-    env: &mut CodegenEnv<'ctx>,
+    env: &CodegenEnv<'ctx>,
     callee: &Expr,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let Expr::Member { ref object, .. } = *callee else {
         return Err(CodegenError::new("missing close receiver"));
     };
-    let owner = crate::codegen::expressions::codegen_expression(cg, env, object, None)?;
+    let owner = borrow(cg, env, object)?;
     let signature = cg
         .context
         .void_type()

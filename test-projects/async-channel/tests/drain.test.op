@@ -6,7 +6,24 @@ let publish = async f(sender: Sender<string>): void errors SendErrors =>
     propagate await sender.send('Grace {2}')
     return void
 
+let automatic = async f(sender: Sender<string>): void errors SendErrors =>
+    propagate await sender.send('last {3}')
+    return void
+
 scenario bounded iteration:
+    it should reach EOF when the moved producer drops its sender without a defer:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            let moved = sender
+            let producer = start propagate automatic(moved)
+            let mutable count: int64 = 0
+            for await name in receiver:
+                expect name to be 'last 3'
+                count = count + 1
+            await producer
+            expect count to be 1
+            return void
+
     it should drain in order with one slot before joining:
         async f(): void errors ChannelErrors, SendErrors =>
             let sender, receiver = propagate channel<string>(1)

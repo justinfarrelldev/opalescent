@@ -24,6 +24,18 @@ fn capture<'ctx>(
         .unwrap_or_else(|| infer_core_type_from_expr(cg, env, expr));
     let value = codegen_expression(cg, env, expr, Some(&ty))?;
     let retain = result_ownership(cg, env, expr, &ty) == Ownership::Borrowed;
+    snapshot(cg, env, expr, ty, value, retain)
+}
+
+/// Publish either an evaluated argument or a retained method receiver.
+fn snapshot<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    expr: &mut Expr,
+    ty: CoreType,
+    value: inkwell::values::BasicValueEnum<'ctx>,
+    retain: bool,
+) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
     let cold = crate::type_system::async_types::outcome(&ty).is_some();
     let name = env.next_name("defer.capture");
     let alloca = cg.builder.build_alloca(value.get_type(), &name)?;
@@ -366,7 +378,9 @@ impl<'ctx> CodegenEnv<'ctx> {
         }
         if suspension::channel::closes(self, callee) {
             if let Expr::Member { ref mut object, .. } = **callee {
-                capture(cg, self, object, None)?;
+                let ty = infer_core_type_from_expr(cg, self, object);
+                let owner = suspension::channel::borrow(cg, self, object)?;
+                snapshot(cg, self, object, ty, owner, true)?;
             }
             return self.publish_defer(action, Vec::new());
         }
