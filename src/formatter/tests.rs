@@ -1691,6 +1691,21 @@ mod formatter_tests {
         );
         let fmt = Formatter::with_defaults();
         let formatted = fmt.format_source(source).expect("should format");
+        for header in [
+            "for await x in items:",
+            "for await x in propagate items:",
+            "for await in items:",
+        ] {
+            let variant = source
+                .replace("= f()", "= async f()")
+                .replace("for x in items:", header);
+            let printed = fmt.format_source(&variant).expect("parse stream loop");
+            assert!(printed.contains(header), "{printed}");
+            assert_eq!(
+                fmt.format_source(&printed).expect("reparse stream loop"),
+                printed
+            );
+        }
         assert!(
             formatted.contains("for x in items:"),
             "for-loop should use colon syntax per language spec, got: {formatted}"

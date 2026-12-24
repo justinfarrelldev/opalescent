@@ -654,6 +654,11 @@ impl Parser {
     pub(super) fn parse_for_statement(&mut self) -> ParseResult<Stmt> {
         let start_span = self.current_token().span;
         self.advance(); // consume 'for'
+        let asynchronous =
+            self.check_contextual_keyword("await") && self.next_token_is_identifier(1);
+        if asynchronous {
+            self.advance();
+        }
 
         // Parse variable name
         let variable = if self.check_identifier() {
@@ -679,7 +684,15 @@ impl Parser {
         // Parse 'in' keyword
         self.consume(&TokenType::In, "Expected 'in' after for variable")?;
 
-        // Parse iterable expression
+        // Propagation belongs to each pull, not to the source expression.
+        let iteration = if !asynchronous {
+            crate::ast::Iteration::Sync
+        } else if self.check(&TokenType::Propagate) {
+            self.advance();
+            crate::ast::Iteration::Propagate
+        } else {
+            crate::ast::Iteration::Await
+        };
         let iterable = self.parse_expression()?;
 
         let body = if self.check(&TokenType::LeftBrace) {
@@ -700,6 +713,7 @@ impl Parser {
         let span = Span::new(start_span.start, end_span.end);
 
         Ok(Stmt::For {
+            iteration,
             variable,
             iterable,
             body,

@@ -170,22 +170,25 @@ impl FormatterStatementPrinter for Formatter {
                 format!("{indent}if {cond_str}:\n{body_str}{else_str}")
             }
             Stmt::For {
+                iteration,
                 ref variable,
                 ref iterable,
                 ref body,
                 ..
             } => {
                 // Per language spec: colon-block syntax
-                let iter_prefix_width = indent
-                    .chars()
-                    .count()
-                    .saturating_add("for ".chars().count())
-                    .saturating_add(variable.chars().count())
-                    .saturating_add(" in ".chars().count());
+                let prefix = match iteration {
+                    crate::ast::Iteration::Sync => format!("{indent}for {variable} in "),
+                    crate::ast::Iteration::Await => format!("{indent}for await {variable} in "),
+                    crate::ast::Iteration::Propagate => {
+                        format!("{indent}for await {variable} in propagate ")
+                    }
+                };
+                let iter_prefix_width = prefix.chars().count();
                 let iter_str =
                     self.print_expr_with_prefix_width(iterable, depth, iter_prefix_width);
                 let body_str = self.print_block_body_indented(body, depth.saturating_add(1));
-                format!("{indent}for {variable} in {iter_str}:\n{body_str}")
+                format!("{prefix}{iter_str}:\n{body_str}")
             }
             Stmt::While {
                 ref condition,

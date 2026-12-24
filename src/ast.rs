@@ -503,6 +503,17 @@ pub struct LabeledValue {
     pub id: NodeId,
 }
 
+/// How a loop acquires each successive item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Iteration {
+    /// Ordinary synchronous collection traversal.
+    Sync,
+    /// Suspend for each item until the stream ends.
+    Await,
+    /// Propagate a checked failure from a pull, not from constructing the stream.
+    Propagate,
+}
+
 /// Statement AST nodes
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
@@ -595,6 +606,8 @@ pub enum Stmt {
 
     /// For loops (for item in collection)
     For {
+        /// Synchronous collection or consuming asynchronous stream.
+        iteration: Iteration,
         /// Loop variable name
         variable: String,
         /// Expression that provides the collection to iterate over

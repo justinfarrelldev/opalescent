@@ -136,6 +136,7 @@ impl TypeChecker {
                 Ok(())
             }
             Stmt::For {
+                iteration,
                 ref variable,
                 ref iterable,
                 ref body,
@@ -143,6 +144,13 @@ impl TypeChecker {
                 ..
             } => {
                 let iterable_type = self.type_check_expr(iterable)?;
+                if iteration != crate::ast::Iteration::Sync {
+                    return Err(TypeError::InvalidOperation {
+                        operation: String::from("for await requires an asynchronous stream"),
+                        type_name: iterable_type.to_string(),
+                        span: TypeError::span_from_span(span),
+                    });
+                }
                 self.forget_rc_origins_at_backedge();
                 if let Some(element_core) = self.iterable_element_type_for(&iterable_type) {
                     self.within_new_scope(move |checker| {

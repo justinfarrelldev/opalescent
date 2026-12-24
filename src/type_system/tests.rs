@@ -5671,6 +5671,7 @@ fn test_type_check_assignment_type_mismatch() {
 fn test_type_check_for_loop_registers_loop_variable_in_body_scope() {
     let mut checker = TypeChecker::new();
     let for_stmt = Stmt::For {
+        iteration: crate::ast::Iteration::Sync,
         variable: "item".to_owned(),
         iterable: Expr::Array {
             elements: vec![literal_expr(LiteralValue::Integer(1), 20_100)],
@@ -5700,6 +5701,7 @@ fn test_type_check_for_loop_registers_loop_variable_in_body_scope() {
 fn test_type_check_for_loop_requires_iterable_array() {
     let mut checker = TypeChecker::new();
     let for_stmt = Stmt::For {
+        iteration: crate::ast::Iteration::Sync,
         variable: "value".to_owned(),
         iterable: literal_expr(LiteralValue::Integer(1), 20_110),
         body: Box::new(Stmt::Expression {

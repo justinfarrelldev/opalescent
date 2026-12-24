@@ -1,0 +1,7 @@
+##
+  Description: Synchronous collections must not silently become asynchronous streams.
+##
+entry main = async f(): void =>
+    for await item in [1, 2]:
+        break
+    return void
