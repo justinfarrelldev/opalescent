@@ -1,6 +1,6 @@
 //! Resolve heterogeneous submissions by lexical owner, not by method spelling.
-//! One speculative check of the outermost group discovers the union even for
-//! an observation before a later submission or on the other side of a branch.
+//! Discover the union before checking exact request signatures, including
+//! observations preceding submissions or occurring on a different branch.
 use super::{TypeChecker, TypeError, async_effects::invalid};
 use crate::ast::{AstNode, Expr, LetBinding, Stmt, Type};
 use crate::token::Span;
@@ -15,6 +15,22 @@ pub(super) struct Groups {
     discovering: bool,
     /// Binding offsets distinguish nested scopes that reuse a name.
     errors: BTreeMap<usize, Vec<CoreType>>,
+}
+
+impl Groups {
+    /// During discovery only, request errors are lower bounds. Keep the
+    /// cold void shape exact and defer equality of the provisional sets.
+    pub(super) fn provisional(&self, left: &CoreType, right: &CoreType) -> bool {
+        self.discovering
+            && [left, right].into_iter().all(|ty| {
+                let Some((&[CoreType::Unit], errors)) = async_types::outcome(ty) else {
+                    return false;
+                };
+                !async_types::is_started(ty) && errors.iter().any(|error| {
+                matches!(*error, CoreType::Generic {ref name,..} if name == "TaskGroupReentryError")
+            })
+            })
+    }
 }
 
 impl TypeChecker {
@@ -33,10 +49,21 @@ impl TypeChecker {
         }
         let outer = self.context.groups.errors.is_empty();
         if outer {
-            let mut probe = self.clone();
-            probe.context.groups.discovering = true;
-            probe.check_group_scope(binding, acquisition, body, expected)?;
-            self.context.groups.errors = probe.context.groups.errors;
+            // Submitting another group's request introduces a dependency.
+            // Monotone union of the finite submitted leaves also handles
+            // cycles; restart from the same lexical state on every pass.
+            let mut known = BTreeMap::new();
+            loop {
+                let mut probe = self.clone();
+                probe.context.groups.discovering = true;
+                probe.context.groups.errors.clone_from(&known);
+                probe.check_group_scope(binding, acquisition, body, expected)?;
+                if probe.context.groups.errors == known {
+                    self.context.groups.errors = known;
+                    break;
+                }
+                known = probe.context.groups.errors;
+            }
         }
         let errors = self
             .context

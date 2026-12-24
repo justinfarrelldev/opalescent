@@ -878,6 +878,9 @@ impl TypeChecker {
     /// arrays, functions, and generics, ensuring all nested components are compatible.
     /// For simple equality checking, use the `==` operator on `CoreType` directly.
     pub fn types_compatible(&self, left: &CoreType, right: &CoreType) -> bool {
+        if self.context.groups.provisional(left, right) {
+            return true;
+        }
         if let Some(right_source_type) = self.constrained_alias_source_core_type(right) {
             if right_source_type == CoreType::String
                 && self.types_compatible(left, &right_source_type)
@@ -885,9 +888,7 @@ impl TypeChecker {
                 return true;
             }
         }
-        let l = left.clone();
-        let r = right.clone();
-        match (l, r) {
+        match (left.clone(), right.clone()) {
             (CoreType::Int8, CoreType::Int8)
             | (CoreType::Int16, CoreType::Int16)
             | (CoreType::Int32, CoreType::Int32)

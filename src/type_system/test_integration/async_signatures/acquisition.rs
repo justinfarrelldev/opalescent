@@ -120,8 +120,33 @@ fn check_submissions() {
     }
 }
 
+fn check_forward_group_errors() {
+    let source = "import task_group from standard.async
+import string_to_int64 from standard
+let reject = async f(): void errors ParseError =>
+    let _value = propagate string_to_int64('bad')
+    return void
+let run = async f(choose: boolean): void errors ParseError, TaskGroupClosedError, TaskGroupReentryError =>
+    using group = propagate await task_group(2)
+    let pending = if choose:
+        group.finish()
+    else:
+        group.submit(reject())
+    propagate await pending
+    return void
+entry main = f(): void =>
+    return void
+";
+    super::accepted(source);
+    let annotated = source.replace("    let pending = if choose:", "    let end: Promise<void errors ParseError, TaskGroupClosedError, TaskGroupReentryError> = group.finish()\n    propagate await end\n    let pending = if choose:");
+    super::accepted(&annotated);
+    check(&annotated.replace("Promise<void errors ParseError, ", "Promise<void errors "))
+        .expect_err("final checking must reject a narrowed early annotation");
+}
+
 fn check_group() {
     check_submissions();
+    check_forward_group_errors();
     let leak = "import task_group from standard.async\nlet leak = async f(): Promise<void> =>\n    using group = propagate await task_group(1)\n    return group.finish()\nentry main = f(): void =>\n    return void\n";
     check(leak).expect_err("a delayed finish must account for loss of its manager");
     let checked = leak.replace(
