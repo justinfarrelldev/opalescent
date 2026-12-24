@@ -28,6 +28,10 @@ pub(super) struct Captures {
     pub(super) local_calls: BTreeMap<usize, Span>,
     /// Provider constraints originating outside the diagnostic module.
     pub(super) imported: BTreeSet<usize>,
+    /// Async constructors that own a promise argument until activation.
+    pub(super) nested: BTreeSet<usize>,
+    /// Explicit discards, grouped by the body executing them.
+    pub(super) discards: BTreeMap<usize, Vec<(Span, Edge)>>,
     /// Mapper inputs by the body that executes the mapping operation.
     pub(super) sources: BTreeMap<usize, Vec<Edge>>,
     /// Each concrete argument whose type contains a raw callback provider.
@@ -50,6 +54,23 @@ impl TypeChecker {
             .output_argument(expr)
             .unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()));
         self.context.output.frozen.insert(expr.node_id().0, edge);
+    }
+
+    /// A synchronous factory forwards a cold owner without adding a layer.
+    /// Delay the discard decision until its actual producer is known.
+    pub(in crate::type_system::checker) fn record_discard(&mut self, operand: &Expr, span: Span) {
+        if let (Some(owner), Some(edge)) = (
+            self.symbol_table.current_function_span(),
+            self.output_argument(operand),
+        ) {
+            self.context
+                .output
+                .captures
+                .discards
+                .entry(owner.start.offset)
+                .or_default()
+                .push((span, edge));
+        }
     }
 
     /// Register a possible generic capture before the limit is evaluated.
@@ -122,6 +143,8 @@ impl TypeChecker {
 /// Only retaining the latter constitutes a violation, not invoking it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
+    /// A constructed async body. Its returned value exists only after await.
+    Cold(usize, usize),
     /// Callable body and the lexical environment in which it was created.
     Body(usize, usize),
     /// Zipped element expressions and the environment that constructed them.
@@ -240,11 +263,13 @@ impl Origins {
             for &value in values {
                 let mut key = value;
                 let leaf = match value {
-                    Origin::Body(body, context) | Origin::Pair(body, context) => {
-                        let summary = if matches!(value, Origin::Pair(..)) {
-                            Origin::Pair(body, 0)
-                        } else {
-                            Origin::Body(body, 0)
+                    Origin::Body(body, context)
+                    | Origin::Pair(body, context)
+                    | Origin::Cold(body, context) => {
+                        let summary = match value {
+                            Origin::Pair(..) => Origin::Pair(body, 0),
+                            Origin::Cold(..) => Origin::Cold(body, 0),
+                            _ => Origin::Body(body, 0),
                         };
                         let recursive = bindings.site.is_some_and(|site| {
                             self.reachable[context]
@@ -401,13 +426,32 @@ impl Origins {
                     }
                 }
             }
-            Edge::ResultOf(operation, _, super::Output::Awaited(_)) => {
-                result.extend(self.demand(bindings, operation));
+            Edge::ResultOf(operation, _, super::Output::Awaited(field)) => {
+                for value in self.demand(bindings, operation) {
+                    if let Origin::Cold(body, context) = value {
+                        let captured = Bindings {
+                            slots: self.captures[context].clone(),
+                            ..*bindings
+                        };
+                        let key = (body, super::Output::Result(*field));
+                        for returned in graph.returned.get(&key).into_iter().flatten() {
+                            result.extend(self.demand(&captured, returned));
+                        }
+                    } else {
+                        result.insert(value);
+                    }
+                }
             }
             Edge::ResultOf(factory, site, position) => {
                 for (body, invocation) in
                     self.invoke(graph, bindings, factory, *site, bindings.site)
                 {
+                    if graph.deadlines.bodies.contains(&body)
+                        && matches!(*position, super::Output::Result(_))
+                    {
+                        result.insert(Origin::Cold(body, self.environment(&invocation)));
+                        continue;
+                    }
                     for returned in graph.returned.get(&(body, *position)).into_iter().flatten() {
                         result.extend(self.demand(&invocation, returned));
                     }
@@ -456,7 +500,11 @@ impl Origins {
 
     /// Iterate to the least fixed point, including new projection demands
     /// discovered when a previously unknown higher-order callee resolves.
-    fn retained(mut self, graph: &Graph) -> BTreeSet<(usize, usize, Option<usize>)> {
+    fn retained(
+        mut self,
+        graph: &Graph,
+        violations: &mut BTreeMap<usize, Span>,
+    ) -> BTreeSet<(usize, usize, Option<usize>)> {
         let mut retained = BTreeSet::new();
         // Ordinary nongeneric callers can supply a transform, and invoking
         // a returned closure may require no arguments or checks of its own.
@@ -481,6 +529,20 @@ impl Origins {
                 }
             }
             for (body, bindings) in self.invocations.clone() {
+                for &(span, ref edge) in graph.captures.discards.get(&body).into_iter().flatten() {
+                    if self.demand(&bindings, edge).into_iter().any(|value| matches!(value, Origin::Cold(producer, _) if graph.captures.nested.contains(&producer))) {
+                        let blame = if graph.deadlines.imported.contains(&body) {
+                            bindings
+                                .local
+                                .and_then(|site| graph.captures.local_calls.get(&site).copied())
+                        } else {
+                            Some(span)
+                        };
+                        if let Some(location) = blame {
+                            violations.insert(location.start.offset, location);
+                        }
+                    }
+                }
                 for edge in graph.captures.sources.get(&body).into_iter().flatten() {
                     for value in self.demand(&bindings, edge) {
                         if let Origin::Provider(site, index, ..) = value {
@@ -514,11 +576,14 @@ mod tests;
 impl Graph {
     /// Report each unowned provider once, at its original concrete argument.
     pub(super) fn capture_diagnostics(&self) -> Vec<TypeError> {
-        if self.captures.checks.is_empty() || self.captures.sources.is_empty() {
+        if (self.captures.checks.is_empty() || self.captures.sources.is_empty())
+            && (self.captures.discards.is_empty() || self.captures.nested.is_empty())
+        {
             return Vec::new();
         }
+        let mut violations = BTreeMap::new();
         Origins::new(self)
-            .retained(self)
+            .retained(self, &mut violations)
             .into_iter()
             .filter_map(|(site, index, caller)| {
                 let span = if self.captures.imported.contains(&site) {
@@ -528,6 +593,7 @@ impl Graph {
                 };
                 Some(invalid(span, TypeChecker::RAW_CALLBACK_CAPTURE))
             })
+            .chain(violations.into_values().map(|span| invalid(span, "discard_promise cannot erase a nested promise; await the enclosing operation or discard the argument before constructing it")))
             .collect()
     }
 }

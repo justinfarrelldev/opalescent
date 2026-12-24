@@ -165,6 +165,9 @@ impl TypeChecker {
                 "discard_promise requires a cold promise; use `await cancel_operation(operation)` for a started handle",
             ));
         }
+        if let [ref operation] = *args {
+            self.record_discard(operation, span);
+        }
         Ok(Some(CoreType::Unit))
     }
 

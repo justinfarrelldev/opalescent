@@ -89,8 +89,8 @@ impl Linker {
         }
     }
 
-    /// Copy the executable equations, leaving lexical lookup tables behind.
-    fn include(
+    /// Rebase capture and discard constraints together with their producers.
+    fn link_captures(
         &mut self,
         resolver: &ModuleResolver,
         module: &str,
@@ -99,6 +99,19 @@ impl Linker {
     ) {
         for &body in &source.captures.module_bodies {
             target.captures.module_bodies.insert(self.id(module, body));
+        }
+        for &body in &source.captures.nested {
+            target.captures.nested.insert(self.id(module, body));
+        }
+        for (&body, checks) in &source.captures.discards {
+            let discards = checks
+                .iter()
+                .map(|&(span, ref edge)| (span, self.edge(resolver, module, edge)))
+                .collect();
+            target
+                .captures
+                .discards
+                .insert(self.id(module, body), discards);
         }
         for (&body, edges) in &source.captures.sources {
             let sources = edges
@@ -123,6 +136,17 @@ impl Linker {
                 },
             );
         }
+    }
+
+    /// Copy the executable equations, leaving lexical lookup tables behind.
+    fn include(
+        &mut self,
+        resolver: &ModuleResolver,
+        module: &str,
+        source: &Graph,
+        target: &mut Graph,
+    ) {
+        self.link_captures(resolver, module, source, target);
         for (&node, name) in &source.names {
             target.names.insert(self.id(module, node), name.clone());
         }

@@ -1,6 +1,42 @@
 //! Starting a child and observing it are separate error-checking boundaries.
 use super::{accepted, check};
 
+pub(super) fn nested_discard() {
+    let factory = include_str!("../../../../test-projects/async-discard-nested/src/factory.op");
+    let source = |body: &str| {
+        format!(
+            "import yield_now, timeout, all from standard.async\n{factory}\nentry main = async f(): void =>\n    let work = yield_now()\n    {body}\n    return void\n"
+        )
+    };
+    for body in [
+        "discard_promise(consume(work))",
+        "let pending = consume(work)\n    let moved = pending\n    discard_promise(moved)",
+        "abandon(prepare(work))",
+        "let wrap = prepare\n    discard_promise(timeout(wrap(work), 10))",
+        "discard_promise(all([prepare(work)]))",
+    ] {
+        let error = check(&source(body)).expect_err("must preserve captured observation");
+        assert!(
+            error.contains("cannot erase a nested promise"),
+            "{body}: {error}"
+        );
+    }
+    accepted(&source("await prepare(work)\n    abandon(yield_now())"));
+    accepted(&source("discard_promise(all([work]))"));
+    let returned = source("let nested = await make()\n    discard_promise(nested)")
+        .replace("    let work = yield_now()", "")
+        .replace(
+            "entry main",
+            "let make = async f(): Promise<void> =>\n    return consume(yield_now())\n\nentry main",
+        );
+    assert!(
+        check(&returned)
+            .unwrap_err()
+            .contains("cannot erase a nested promise")
+    );
+    accepted(&returned.replace("let nested = await make()", "let nested = make()"));
+}
+
 fn check_loop_transfers() {
     let once = include_str!("../../../../test-projects/async-break-once/src/main.op");
     accepted(once);

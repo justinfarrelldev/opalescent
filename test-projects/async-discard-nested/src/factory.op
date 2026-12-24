@@ -1,0 +1,12 @@
+import discard_promise from standard.async
+
+let consume = async f(work: Promise<void>): void =>
+    await work
+    return void
+
+public let prepare = f(work: Promise<void>): Promise<void> =>
+    return consume(work)
+
+public let abandon = f(pending: Promise<void>): void =>
+    discard_promise(pending)
+    return void

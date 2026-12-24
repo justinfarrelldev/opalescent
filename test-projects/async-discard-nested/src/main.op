@@ -1,0 +1,12 @@
+import yield_now from standard.async
+import prepare, abandon from ./factory
+
+##
+  Description: A moved cold call cannot erase a promise captured by its callee.
+##
+entry main = f(): void =>
+    let work = yield_now()
+    let enclosing = prepare(work)
+    let moved = enclosing
+    abandon(moved)
+    return void

@@ -362,6 +362,12 @@ impl Graph {
     ) {
         if is_async {
             self.deadlines.bodies.insert(body.start.offset);
+            if params
+                .iter()
+                .any(|param| matches!(param.param_type, crate::ast::Type::Promise { .. }))
+            {
+                self.captures.nested.insert(body.start.offset);
+            }
         }
         for (index, param) in params.iter().enumerate() {
             if param.borrow_kind == crate::ast::BorrowKind::MutableRef {

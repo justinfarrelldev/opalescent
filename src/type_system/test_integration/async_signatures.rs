@@ -803,6 +803,7 @@ fn local_direct_and_named_await() -> Result<(), String> {
 
 #[test]
 fn cold_construction_does_not_observe_errors() -> Result<(), String> {
+    start::nested_discard();
     check(
         "import string_to_int32 from standard\n\nlet number = async f(s: string): int32 errors ParseError =>\n    return propagate string_to_int32(s)\n\nentry main = async f(): void errors ParseError =>\n    let pending = number('12')\n    let result = propagate await pending\n    return void\n",
     )

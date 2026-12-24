@@ -118,6 +118,7 @@ reject recover-void build "expected 'int64'"
 reject blocking-nested-return build 'make -> later -> display -> print' 'print_async'
 reject blocking-expression build 'identity -> display -> print' 'print_async'
 reject factory-map build 'single-use promise'
+reject discard-nested build 'cannot erase a nested promise' 'await'
 reject blocking-predicate build 'noisy -> print' 'print_async'
 reject blocking-returned-import build 'make -> later -> display -> print' 'print_async'
 reject blocking-returned build 'later -> display -> print' 'print_async'
