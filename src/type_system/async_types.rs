@@ -125,6 +125,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "cancel_operation",
     "timeout",
     "sleep_ms",
+    "wait_for_shutdown",
     "print_async",
     "diagnostic",
     "println_async",

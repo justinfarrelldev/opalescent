@@ -1,0 +1,18 @@
+import wait_for_shutdown, sleep_ms, race, timeout, cancel_operation from standard.async
+
+scenario shutdown subscription:
+    it should disarm a pending wait when ordinary work wins:
+        async f(): void errors inferred =>
+            propagate await race([wait_for_shutdown(), sleep_ms(50)])
+            let waiting = start wait_for_shutdown()
+            propagate await sleep_ms(30)
+            await cancel_operation(waiting)
+            return void
+
+    it should not invent a shutdown during a virtual deadline:
+        async f(): void =>
+            guard await timeout(wait_for_shutdown(), 100) else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect false to be true
+            return void

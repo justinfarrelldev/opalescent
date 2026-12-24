@@ -1,5 +1,5 @@
 import string_replace_all, string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
-import print_text_async, flush_standard_output_async, sleep_ms from standard.async
+import print_text_async, flush_standard_output_async, sleep_ms, wait_for_shutdown, race from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 import current_greeting from ./civil_time
 import condition_scene from ./condition
@@ -43,6 +43,10 @@ let show = async f(scene: string, greeting: string, place: string, reduced: bool
     let frames = propagate await animate(lookup, stdout_columns, stdout_rows, display, greeting, place, reduced)
     return frames > 0
 
+let interrupted = async f(): boolean =>
+    await wait_for_shutdown()
+    return true
+
 ## Description: Preview a sky locally without sending the user's location anywhere. ##
 entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let greeting = guard current_greeting() into local else 'Hello'
@@ -57,7 +61,8 @@ entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedErr
         propagate await print_text_async('{grid}\n')
         return void
     if fits(stdout_columns(), stdout_rows()) and not string_array_contains(args, '--plain'):
-        let shown = propagate await show(scene, greeting, place, string_array_contains(args, '--reduced-motion'))
+        let reduced = string_array_contains(args, '--reduced-motion')
+        let shown = propagate await race([interrupted(), show(scene, greeting, place, reduced)])
         if shown:
             return void
     propagate await print_text_async('{summary(greeting, place, scene)}\n')

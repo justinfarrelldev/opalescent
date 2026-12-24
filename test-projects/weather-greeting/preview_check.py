@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import select
+import signal
 import struct
 import subprocess
 import termios
@@ -18,7 +19,7 @@ def resize(fd, width, height):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
 
 
-def play(*args):
+def play(*args, interrupt=False):
     master, slave = os.openpty()
     initial = termios.tcgetattr(slave)
     if args:
@@ -37,6 +38,10 @@ def play(*args):
             data = os.read(master, 65536)
             assert data
             output.extend(data)
+            if interrupt and not changed and ENTER in output:
+                child.send_signal(signal.SIGINT)
+                changed = True
+                assert child.wait(timeout=2) == 0, 'interrupt bypassed structured cleanup'
             if not changed and output.count(HOME) >= (2 if args else 10):
                 resize(slave, 42, 11)
                 changed = True
@@ -48,7 +53,10 @@ def play(*args):
             child.wait()
         os.close(master)
         os.close(slave)
-    assert output.startswith(ENTER + HOME) and output.count(LEAVE) == 1
+    assert output.startswith(ENTER) and output.count(LEAVE) == 1
+    if interrupt:
+        return []
+    assert output.startswith(ENTER + HOME)
     grids = output[len(ENTER):-len(LEAVE)].split(HOME)[1:]
     if args:
         assert b'\n' not in output, 'bare LF cannot position rows with ONLCR off'
@@ -64,6 +72,7 @@ for name in ('clear', 'partly cloudy', 'overcast', 'rain', 'thunder', 'snow', 'f
 assert len(scenes) == 8
 plain = subprocess.check_output([PROGRAM, 'rain', 'bad\x1b[2J'], timeout=5)
 assert len(plain.splitlines()) == 1 and b'\x1b' not in plain and b'bad' not in plain
+play(interrupt=True)
 frames = play()
 assert len(frames) >= 25 and len(frames[0]) == 15 and len(frames[-1]) == 11
 assert frames[0][6].strip() == '.-.' and '/' in ''.join(frames[-1])

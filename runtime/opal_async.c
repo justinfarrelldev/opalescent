@@ -119,7 +119,7 @@ struct OpalAsyncQueue {
     uint64_t replay_seed, slow_turns;
     unsigned ready_budget, timer_batch;
     int64_t slow_ms, longest_ms;
-    int virtual_time;
+    int virtual_time, shutdown_subscribed;
     int64_t virtual_ms;
     struct OpalOutputService *output;
 #ifdef OPAL_ASYNC_OUTPUT
@@ -701,6 +701,8 @@ typedef struct {
     OpalAsyncTask *deadline_owner; /* Borrowed while the alarm is armed. */
 } OpalAsyncTimer;
 
+#include "opal_async_shutdown.h"
+
 static int32_t opal_timer_step(void *data) {
     OpalAsyncTimer *timer = data;
     if (!timer->armed && opal_async_cancel_requested()) return OPAL_ASYNC_CANCELLED;
@@ -1062,6 +1064,7 @@ static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
 #endif
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);
+    opal_shutdown_release(&queue);
     if (root->state != OPAL_COMPLETE) abort();
     if (root->suppressed && !root->cancelled)
         opal_async_report_notes("Opalescent: async cancellation report\n", root->suppressed);

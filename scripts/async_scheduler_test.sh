@@ -9,7 +9,7 @@ cc -std=gnu11 -DPROVIDER -shared -fPIC tests/async_module.c -o "$tmp/poll.so"
 cp "$tmp/poll.so" "$tmp/drop.so"
 flags=(-std=gnu11 -pthread -DOPAL_VIRTUAL_TEST_REPLAY -fsanitize=address,undefined -no-pie)
 full=0
-if (($# == 0)); then full=1; set -- module scheduler timers timer_cancel registrations fairness start scope join deadline barrier shield cleanup batch map each continuous group group_failure group_deadline group_stop group_scope group_acquire channel channel_wait channel_deadline channel_owner reply civil locality ranges parse byte_copy path; fi
+if (($# == 0)); then full=1; set -- module scheduler shutdown timers timer_cancel registrations fairness start scope join deadline barrier shield cleanup batch map each continuous group group_failure group_deadline group_stop group_scope group_acquire channel channel_wait channel_deadline channel_owner reply civil locality ranges parse byte_copy path; fi
 for case in "$@"; do
     echo "async-$case"
     extra=()

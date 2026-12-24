@@ -46,6 +46,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_portability.h"),
         header!("opal_cancellation.h"),
         header!("opal_async_worker.h"),
+        header!("opal_async_shutdown.h"),
         header!("opal_async_observer.h"),
         header!("opal_async_scope.h"),
         header!("opal_async_deadline.h"),
