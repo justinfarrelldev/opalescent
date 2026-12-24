@@ -39,6 +39,7 @@ impl TypeChecker {
         // even outside a native test artifact.
         if self.native_source_type_identities_enabled()
             || matches!(*annotation, Type::Promise { .. } | Type::Function { .. })
+            || matches!(*annotation, Type::Generic { ref name, .. } if name == "AsyncStream")
         {
             self.ast_type_to_core_type_with_generics(annotation, &[])
         } else {

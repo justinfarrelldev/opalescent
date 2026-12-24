@@ -24,10 +24,19 @@ fn check_send_receiver_lifetime() {
 }
 
 fn check_stream() {
+    let moved = "let relay = async f(messages: AsyncStream<string errors ChannelErrors>): void errors ChannelErrors =>\n    let moved: AsyncStream<string errors ChannelErrors> = messages\n    for await _message in propagate moved:\n        break\n    return void\nentry main = f(): void =>\n    return void\n";
+    super::accepted(moved);
+    let expanded = moved.replace("moved: AsyncStream<string errors ChannelErrors>", "moved: AsyncStream<string errors InvalidChannelCapacityError, AllocationFailureError, InvalidChannelCapacityError>");
+    super::accepted(&expanded);
+    check(&expanded.replace(
+        "InvalidChannelCapacityError, AllocationFailureError, InvalidChannelCapacityError",
+        "AllocationFailureError",
+    ))
+    .expect_err("a move cannot narrow the set of pull failures");
     let source = include_str!("../../../../test-projects/async-stream/src/main.op");
     super::accepted(source);
     let plain = source.replace("string errors ParseError", "string");
-    super::accepted(&plain.replace("in propagate", "in"));
+    super::accepted(&plain.replace("in propagate messages", "in messages"));
     for invalid in [
         plain,
         source.replace("in propagate", "in"),

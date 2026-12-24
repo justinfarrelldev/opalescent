@@ -170,6 +170,10 @@ impl TypeChecker {
                         self.ast_type_to_core_type_with_generics(type_arg, generic_bindings)?,
                     );
                 }
+                if name == "AsyncStream" && resolved_args.len() > 1 {
+                    let errors = resolved_args.split_off(1);
+                    resolved_args.extend(crate::type_system::async_types::canonical_errors(errors));
+                }
                 Ok(CoreType::Generic {
                     name: self.native_constructor_owner(name),
                     type_args: resolved_args,

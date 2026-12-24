@@ -37,7 +37,7 @@ static void failed_pull(int early) {
     supply(pair.sender, "before");
     char *error = opal_string_alloc(32);
     assert(error);
-    strcpy(error, "ParseError");
+    strcpy(error, early ? "InvalidChannelCapacityError" : "ParseError");
     OpalAsyncTask *send = opal_std_stream_offer_error(pair.sender, error);
     opal_async_run(send);
     assert(!((OpalAsyncVoidResult *)opal_async_take(send))->error);

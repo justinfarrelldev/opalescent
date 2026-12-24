@@ -7,8 +7,9 @@ public let consume = async f(messages: AsyncStream<string errors ParseError>): v
     return void
 
 ## Description: Stop after one item without requesting the pending failure. ##
-public let first_only = async f(messages: AsyncStream<string errors ParseError>): void errors ParseError =>
-    for await _message in propagate messages:
+public let first_only = async f(messages: AsyncStream<string errors ChannelErrors>): void errors ChannelErrors =>
+    let moved: AsyncStream<string errors InvalidChannelCapacityError, AllocationFailureError> = messages
+    for await _message in propagate moved:
         break
     return void
 
