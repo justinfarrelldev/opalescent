@@ -299,6 +299,16 @@ pub const HTTP_RESPONSE: &str = "$HttpResponse";
 /// Opaque response headers use a separate managed allocation.
 pub const HTTP_HEADERS: &str = "$HttpHeaders";
 
+/// Identify an imported runtime product by its private key, never its alias.
+pub fn http_identity(ty: &CoreType) -> Option<&str> {
+    if let CoreType::Generic { name, .. } = ty {
+        if matches!(name.as_str(), HTTP_RESPONSE | HTTP_HEADERS) {
+            return Some(name);
+        }
+    }
+    None
+}
+
 /// Ordered runtime response layout, shared by checking and both lowering paths.
 pub fn response_fields() -> Vec<(String, CoreType)> {
     vec![

@@ -1,0 +1,19 @@
+import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
+import get from standard.async
+
+let read = async f(uri: string): HttpResponse errors HttpRequestErrors =>
+    return propagate await get(uri)
+
+let status = f(response: HttpResponse): int32 =>
+    let _headers: HttpHeaders = response.headers
+    return response.status
+
+scenario HTTP type imports:
+    it should forward a checked request through its public signature:
+        async f(): void =>
+            guard await read('bad') into response else err =>
+                expect '{err}' to be 'InvalidUriError'
+                return void
+            expect status(response) to be 0
+            expect false to be true
+            return void

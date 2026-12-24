@@ -265,6 +265,12 @@ impl TypeChecker {
     /// artifacts; ordinary application type mapping remains unchanged.
     pub(super) fn native_source_type(&self, local_name: &str) -> Option<CoreType> {
         if !self.native_testing.enabled && self.native_testing.source_types.is_none() {
+            let symbol = self.symbol_table().lookup(local_name)?;
+            if symbol.symbol_type == SymbolType::Type
+                && crate::type_system::async_types::http_identity(&symbol.core_type).is_some()
+            {
+                return Some(symbol.core_type.clone());
+            }
             return None;
         }
         if let Some(name) = self

@@ -1,6 +1,14 @@
 import get, timeout, print_text_async from standard.async
 import bytes_length from standard
 import type StdoutWriteErrors from standard.errors
+import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
+
+let read = async f(uri: string): HttpResponse errors HttpRequestErrors =>
+    return propagate await get(uri)
+
+let status = f(response: HttpResponse): int32 =>
+    let _headers: HttpHeaders = response.headers
+    return response.status
 
 ## Description: Inspect buffered loopback responses and recover from a stalled exchange. ##
 entry main = async f(args: string[]): void errors StdoutWriteErrors =>
@@ -9,9 +17,9 @@ entry main = async f(args: string[]): void errors StdoutWriteErrors =>
         let mutable budget: int32 = 3000
         if path is 'slow':
             budget = 100
-        guard await timeout(get('{base}/{path}'), budget) into reply else err =>
+        guard await timeout(read('{base}/{path}'), budget) into reply else err =>
             propagate await print_text_async('{err}\n')
             continue
         let body = reply.body
-        propagate await print_text_async('{reply.status}: {bytes_length(body)}\n')
+        propagate await print_text_async('{status(reply)}: {bytes_length(body)}\n')
     return void

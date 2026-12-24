@@ -38,6 +38,7 @@ impl TypeChecker {
         // Deferred effects require the current module's error set resolver
         // even outside a native test artifact.
         if self.native_source_type_identities_enabled()
+            || matches!(*annotation, Type::Basic { ref name, .. } if self.native_source_type(name).is_some())
             || matches!(*annotation, Type::Promise { .. } | Type::Function { .. })
             || matches!(*annotation, Type::Generic { ref name, .. } if name == "AsyncStream")
         {

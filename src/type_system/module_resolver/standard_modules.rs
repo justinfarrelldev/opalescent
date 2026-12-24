@@ -45,6 +45,7 @@ fn register_standard_modules(resolver: &mut ModuleResolver) {
     register_math_module(resolver);
     register_numeric_module(resolver);
     register_async_module(resolver);
+    register_http_module(resolver);
     register_process_module(resolver);
     register_core_prerequisite_module(resolver);
     register_terminal_proposal_modules(resolver);
@@ -74,6 +75,41 @@ fn register_async_module(resolver: &mut ModuleResolver) {
             return;
         }
     }
+    resolver.register_module_interface(interface);
+}
+
+/// Keep public spellings separate from the runtime's private nominal keys.
+fn register_http_module(resolver: &mut ModuleResolver) {
+    use crate::type_system::async_types::{HTTP_ERRORS, HTTP_HEADERS, HTTP_RESPONSE};
+    let mut interface = ModuleInterface::new(String::from("standard.async.http"));
+    for (public, identity) in [
+        ("HttpResponse", HTTP_RESPONSE),
+        ("HttpHeaders", HTTP_HEADERS),
+        ("HttpRequestErrors", "HttpRequestErrors"),
+    ] {
+        let ty = CoreType::Generic {
+            name: identity.to_owned(),
+            type_args: Vec::new(),
+        };
+        let symbol = ModuleResolver::module_symbol(
+            public.to_owned(),
+            SymbolType::Type,
+            ty,
+            Visibility::Public,
+        );
+        if interface.register_symbol(symbol).is_err() {
+            return;
+        }
+    }
+    let members: Vec<_> = HTTP_ERRORS.iter().map(|&name| name.to_owned()).collect();
+    interface.register_error_set_declaration(ModuleErrorSetDeclaration {
+        name: "HttpRequestErrors".to_owned(),
+        source_path: "__stdlib__/standard.async.http".to_owned(),
+        expanded_members: members.clone(),
+        members,
+        visibility: AstVisibility::Public,
+        span: Span::single(Position::start()),
+    });
     resolver.register_module_interface(interface);
 }
 

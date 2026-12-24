@@ -432,6 +432,17 @@ fn register_imported_type_alias(
     imported_name: &str,
     alias: Option<&str>,
 ) {
+    if let Some(identity) = interface
+        .exports
+        .get(imported_name)
+        .and_then(|symbol| crate::type_system::async_types::http_identity(&symbol.core_type))
+    {
+        aliases.insert(
+            alias.unwrap_or(imported_name).to_owned(),
+            identity.to_owned(),
+        );
+        return;
+    }
     let Some(manifest) = interface.adt_layout_manifest(imported_name) else {
         return;
     };
@@ -727,6 +738,11 @@ pub(super) fn excludes_weak_construction(program: &Program) -> bool {
 /// Retain both names so allocation and drop agree across module boundaries.
 fn include_managed_aliases(managed: &mut BTreeSet<String>, env: &CodegenEnv<'_>) {
     for (alias, canonical) in &env.adt_layout_aliases {
+        use crate::type_system::async_types::{HTTP_HEADERS, HTTP_RESPONSE};
+        if matches!(canonical.as_str(), HTTP_RESPONSE | HTTP_HEADERS) {
+            managed.insert(alias.clone());
+            continue;
+        }
         if canonical.contains("::")
             && !canonical.starts_with("standard")
             && (env.adt_field_layouts.contains_key(canonical)
