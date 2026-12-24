@@ -58,7 +58,8 @@ static void opal_each_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
         each->primary_admission = job->admission;
         opal_each_seal(each);
     }
-    if (owner->state == OPAL_WAITING) opal_async_schedule(queue, owner);
+    if (owner->resume == opal_group_step) opal_group_notify(owner);
+    else if (owner->state == OPAL_WAITING) opal_async_schedule(queue, owner);
     else if (owner->state != OPAL_READY && owner->state != OPAL_RUNNING) abort();
 }
 

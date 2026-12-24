@@ -651,6 +651,7 @@ static int32_t opal_each_step(void *);
 static int32_t opal_group_step(void *);
 static void opal_group_retire(void *);
 static void opal_group_wake_all(void *);
+static void opal_group_notify(OpalAsyncTask *);
 static void opal_group_park(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_each_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
@@ -964,8 +965,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
                 opal_group_park(queue, task);
                 break;
             case OPAL_ASYNC_MAP_WAIT:
-                if ((task->resume != opal_map_step && task->resume != opal_each_step &&
-                     task->resume != opal_group_step) ||
+                if ((task->resume != opal_map_step && task->resume != opal_each_step) ||
                     !task->first_child || task->child) abort();
                 task->state = OPAL_WAITING;
                 break;

@@ -83,8 +83,7 @@ static void opal_group_cancel(OpalAsyncQueue *queue, OpalAsyncTask *task) {
  * inherited stop. With children, their completion is also a wake source. */
 static void opal_group_notify(OpalAsyncTask *owner) {
     if (owner->state != OPAL_WAITING) return;
-    if (owner->registration.generation) opal_group_wake(opal_running_queue, owner, OPAL_EVENT_COMPLETED);
-    else opal_async_schedule(opal_running_queue, owner);
+    opal_group_wake(opal_running_queue, owner, OPAL_EVENT_COMPLETED);
 }
 
 static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
@@ -135,8 +134,9 @@ static int32_t opal_group_step(void *data) {
         opal_group_remove(opal_running_queue, request, OPAL_EVENT_COMPLETED);
     }
     if (jobs->first) return OPAL_ASYNC_YIELD;
-    if (jobs->reserved) return OPAL_ASYNC_MAP_WAIT;
-    if (!jobs->sealed && !group->finishing) return OPAL_ASYNC_GROUP_WAIT;
+    /* Even a busy manager must wake on stop. Its children can be shielded
+     * and depend on a cold capability held by a parked submitter. */
+    if (jobs->reserved || (!jobs->sealed && !group->finishing)) return OPAL_ASYNC_GROUP_WAIT;
     opal_group_wake_all(group);
     return opal_each_publish(jobs);
 }
