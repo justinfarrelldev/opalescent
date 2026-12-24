@@ -37,6 +37,11 @@ impl TypeChecker {
         self.type_check_expr(arg)
     }
 
+    /// The lowering environment shares immutable layouts across nested bodies.
+    pub(crate) fn batch_layouts(&self) -> async_types::batches::Layouts {
+        self.context.batch_layouts.clone()
+    }
+
     /// Mark each literal separately so affine checking merges their exit
     /// states instead of consuming the unselected members too.
     fn check_batch_literal(
@@ -52,6 +57,7 @@ impl TypeChecker {
             .iter()
             .map(|item| {
                 let member = self.type_check_expr(item)?;
+                self.context.batch_layouts.record(item, member.clone());
                 self.freeze_operand(item);
                 Ok(member)
             })

@@ -67,8 +67,15 @@ pub(super) fn bind_template(
 
 /// Normalize explicit and inferred operands before crossing a module boundary.
 /// A caller's spelling is not a provider's destructor identity.
-fn resolve(env: &CodegenEnv<'_>, mapped: CoreType) -> CoreType {
+pub(super) fn resolve(env: &CodegenEnv<'_>, mapped: CoreType) -> CoreType {
     match mapped {
+        // Checked templates retain a type variable where source annotations
+        // encode the same parameter as a zero-argument nominal.
+        CoreType::Variable(ref var) => env
+            .native_type_arguments
+            .get(&var.name)
+            .cloned()
+            .unwrap_or(mapped),
         CoreType::Generic { name, type_args } => {
             if type_args.is_empty() {
                 if let Some(concrete) = env.native_type_arguments.get(&name) {

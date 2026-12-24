@@ -464,6 +464,7 @@ fn emit_lambda<'ctx>(
 /// Share only module metadata; never carry outer allocas, guard slots or cleanup scopes into a function.
 pub(super) fn module_environment<'ctx>(env: &CodegenEnv<'ctx>) -> CodegenEnv<'ctx> {
     let mut nested = CodegenEnv::new(env.debug_mode);
+    nested.batch_layouts.clone_from(&env.batch_layouts);
     nested
         .imported_functions
         .clone_from(&env.imported_functions);

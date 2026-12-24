@@ -96,6 +96,22 @@ pub(super) fn lower_let_annotation(
     }
 }
 
+/// Guard-bound callables may exist only between two member evaluations.
+/// Resolve the checked producer type in the current concrete specialization,
+/// never by consulting the outer variables before lowering the arm.
+pub(in crate::codegen) fn batch_members(
+    env: &CodegenEnv<'_>,
+    input: crate::type_system::async_types::batches::Input<'_>,
+) -> Option<Vec<CoreType>> {
+    input
+        .members()
+        .map(|item| {
+            let ty = env.batch_layouts.member(item)?;
+            Some(crate::codegen::native_generics::resolve(env, ty.clone()))
+        })
+        .collect()
+}
+
 /// Infer the lowered core type for an expression when statement lowering must allocate storage.
 pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
     codegen_context: &CodegenContext<'context>,
@@ -426,10 +442,7 @@ pub(super) fn producer_types<'ctx>(
             }
             if let Some(crate::type_system::async_types::Consumer::Batch(mode)) = consumer {
                 let input = crate::type_system::async_types::batches::Input::parse(args.first()?)?;
-                let members = input
-                    .members()
-                    .map(|item| infer_core_type_from_expr(cg, env, item))
-                    .collect::<Vec<_>>();
+                let members = batch_members(env, input)?;
                 return Some(vec![input.signature(&members, mode)?]);
             }
             if consumer == Some(crate::type_system::async_types::Consumer::Timeout) {

@@ -510,7 +510,10 @@ pub fn collect_imported_symbol_signatures(
     checker: &TypeChecker,
     program: &Program,
 ) -> ImportedSymbolSignatures {
-    let mut imported_signatures = ImportedSymbolSignatures::default();
+    let mut imported_signatures = ImportedSymbolSignatures {
+        batch_layouts: checker.batch_layouts(),
+        ..ImportedSymbolSignatures::default()
+    };
 
     for declaration in &program.declarations {
         if let &Decl::Import {
@@ -640,6 +643,8 @@ pub(super) fn local_helpers(checker: &TypeChecker, module: &Path) -> BTreeSet<St
 /// Types and passing modes captured from imported module interfaces.
 #[derive(Clone, Default)]
 pub struct ImportedSymbolSignatures {
+    /// Local checked member types for this module's code generation.
+    pub batch_layouts: crate::type_system::async_types::batches::Layouts,
     /// Callable bindings with a value accessor rather than a direct entry point.
     pub callable_values: BTreeMap<String, ValueAccessorBinding>,
     /// Shared by all provider objects in this build only.
@@ -761,6 +766,7 @@ pub fn compile_checked_program_to_module<'context>(
     let mut env = CodegenEnv::new(true);
     env.adt_product_layouts = imported_signatures.product_layouts;
     env.imported_signatures = imported_signatures.types;
+    env.batch_layouts = imported_signatures.batch_layouts;
     env.value_accessors = imported_signatures.callable_values;
     env.source_borrow_modes = imported_signatures.borrow_modes;
     env.current_source_path = source_path.display().to_string();

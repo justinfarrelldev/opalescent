@@ -275,6 +275,7 @@ pub fn compile_to_module_for_target<'context>(
     codegen_context.weak_free = compiler_helpers::standalone_weak_free(&program);
     codegen_context.scheduler_helpers = compiler_helpers::local_helpers(&checker, source_path);
     let mut env = CodegenEnv::new(true);
+    env.batch_layouts = checker.batch_layouts();
     env.current_source_path = source_path.display().to_string();
     env.current_source_text.clone_from(&normalized_source);
     env.adt_field_indices = adt_field_indices;

@@ -15,6 +15,8 @@ pub(super) struct TypeCheckContext {
     pub(super) output: super::output_effects::Graph,
     /// Whether the innermost callable may suspend.
     pub(super) is_async: bool,
+    /// Checked member packets for this module revision, including nested bodies.
+    pub(super) batch_layouts: crate::type_system::async_types::batches::Layouts,
     /// Symbol-resolved promise ownership facts for this activation.
     pub(super) operations: super::operation_flow::Facts,
     /// Nesting depth of guard `else` handlers currently being type checked.

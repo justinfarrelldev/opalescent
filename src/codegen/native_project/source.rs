@@ -245,6 +245,7 @@ impl SourceLayouts {
         env.adt_field_indices = self.indices.clone();
         env.adt_variant_discriminants = self.variants.clone();
         env.native_assertion_types = checker.native_assertion_operand_types().clone();
+        env.batch_layouts = checker.batch_layouts();
     }
 
     /// No implicit imports: only actual checker symbols install source aliases.

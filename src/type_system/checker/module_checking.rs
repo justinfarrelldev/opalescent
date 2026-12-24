@@ -65,6 +65,7 @@ impl TypeChecker {
                 labels: self.function_return_labels.clone(),
             }));
         }
+        self.context.batch_layouts = crate::type_system::async_types::batches::Layouts::default();
         self.type_check_program_part(program)
     }
 

@@ -1,7 +1,37 @@
 //! Consuming literals are never materialized as ordinary arrays. A conditional
 //! selects exactly one literal at construction, before any child is activated.
 use super::{BatchMode, CoreType, batch, nominal, outcome, promise};
-use crate::ast::{Expr, LiteralValue, Stmt};
+use crate::ast::{AstNode, Expr, LiteralValue, Stmt};
+extern crate alloc;
+use alloc::{collections::BTreeMap, sync::Arc};
+
+/// Node identity and source offset within a single module.
+type MemberTypes = BTreeMap<(usize, usize), CoreType>;
+
+/// Module-local member signatures captured before lexical guards go out of
+/// scope. The offset also distinguishes nested parser node-id sequences.
+#[derive(Clone, Debug, Default)]
+pub struct Layouts(Option<Arc<MemberTypes>>);
+
+impl Layouts {
+    /// Programs without batches do not need a layout table.
+    pub const fn empty() -> Self {
+        Self(None)
+    }
+
+    /// Freeze the actual producer before the next member can shadow it.
+    pub fn record(&mut self, item: &Expr, ty: CoreType) {
+        let members = Arc::make_mut(self.0.get_or_insert_default());
+        members.insert((item.node_id().0, item.span().start.offset), ty);
+    }
+
+    /// Used by both observation inference and the typed member visitor.
+    pub fn member(&self, item: &Expr) -> Option<&CoreType> {
+        self.0
+            .as_ref()?
+            .get(&(item.node_id().0, item.span().start.offset))
+    }
+}
 
 /// A literal and the node whose children must move into the batch owner.
 #[derive(Clone, Copy)]

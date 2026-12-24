@@ -107,6 +107,8 @@ pub struct CodegenEnv<'context> {
     pub adt_product_layouts: alloc::collections::BTreeSet<String>,
     /// Checked native assertion operands keyed by original source extent.
     pub native_assertion_types: BTreeMap<(usize, usize), CoreType>,
+    /// Member signatures from the defining module, before guard shadows retire.
+    pub batch_layouts: crate::type_system::async_types::batches::Layouts,
     /// Canonical nominal handles mapped to immutable native double descriptors.
     pub native_double_descriptors: BTreeMap<String, PointerValue<'context>>,
     /// Explicit import-edge overrides applied before compiler special lowering.
@@ -156,6 +158,7 @@ impl<'context> CodegenEnv<'context> {
             adt_field_layouts: BTreeMap::new(),
             adt_product_layouts: alloc::collections::BTreeSet::new(),
             native_assertion_types: BTreeMap::new(),
+            batch_layouts: crate::type_system::async_types::batches::Layouts::empty(),
             native_double_descriptors: BTreeMap::new(),
             native_double_calls: BTreeMap::new(),
             native_generic_parameters: BTreeMap::new(),

@@ -188,10 +188,8 @@ pub(in crate::codegen) fn batch<'ctx>(
         .first()
         .and_then(async_types::batches::Input::parse)
         .ok_or_else(|| CodegenError::new("expected batch literal"))?;
-    let members = input
-        .members()
-        .map(|item| inference::infer_core_type_from_expr(cg, env, item))
-        .collect::<Vec<_>>();
+    let members = inference::batch_members(env, input)
+        .ok_or_else(|| CodegenError::new("missing checked batch member signature"))?;
     let ty = input
         .signature(&members, mode)
         .ok_or_else(|| CodegenError::new("invalid cold member signature"))?;

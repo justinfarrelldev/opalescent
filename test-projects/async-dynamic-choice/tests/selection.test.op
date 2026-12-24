@@ -34,7 +34,39 @@ let scoped = async f(flag: boolean): string =>
     let result = await group
     return '{result} / {selected}'
 
+let scoped_callback = async f(include: boolean): string =>
+    let arm_callback: int64 = 1
+    let callbacks = [text]
+    let group = race(if include:
+        [(guard callbacks.at(0) into arm_callback else text)(2), arm_callback(3)]
+    else:
+        [text(arm_callback)]
+    )
+    return await group
+
+let identity = async f<T>(item: T): T =>
+    return item
+
+let concrete = async f<T>(item: T): T =>
+    return await race([identity(item), identity(item)])
+
 scenario selected batches:
+    it should specialize both visitors from the same checked member types:
+        async f(): void =>
+            let word = await concrete('item {3}')
+            let index = await concrete(42)
+            expect word to be 'item 3'
+            expect index to be 42
+            return void
+
+    it should resolve a callback bound by an earlier member of the same arm:
+        async f(): void =>
+            let left = await scoped_callback(true)
+            let right = await scoped_callback(false)
+            expect left to be 'value 2'
+            expect right to be 'value 1'
+            return void
+
     it should retire only the selected guard and restore the outer binding:
         async f(): void =>
             let left = await scoped(true)

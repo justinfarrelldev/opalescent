@@ -21,8 +21,9 @@ let choose = async f(include: boolean): string errors EmptyBatchError =>
 ##
 entry main = async f(): void errors EmptyBatchError =>
     let first = propagate await choose(true)
+    let callbacks = [value]
     let selected = propagate await first_success(if first is 'item 1':
-        [value(3)]
+        [(guard callbacks.at(0) into make else value)(3), make(4)]
     else:
         []
     )
