@@ -230,7 +230,11 @@ pub(in crate::codegen) fn batch<'ctx>(
         cg.builder.build_conditional_branch(test, yes, no)?;
         for (block, items, types) in [(yes, first, left), (no, other, right)] {
             cg.builder.position_at_end(block);
+            // Guard bindings belong to the selected lexical arm, not the
+            // provisional group owner which survives the merge.
+            let _arm = env.enter_scope();
             push_members(cg, env, group, items, types)?;
+            env.exit_scope_cleanup(cg, &[])?;
             cg.builder.build_unconditional_branch(ready)?;
         }
         cg.builder.position_at_end(ready);

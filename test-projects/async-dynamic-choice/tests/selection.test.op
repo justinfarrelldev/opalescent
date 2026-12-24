@@ -19,7 +19,30 @@ let select = async f(include: boolean): int64 errors EmptyBatchError, ParseError
     )
     return propagate await operation
 
+let echo = async f(word: string): string =>
+    return 'kept {word}'
+
+let scoped = async f(flag: boolean): string =>
+    let words = ['word {1}']
+    let selected = 'outer {2}'
+    let group = race(if flag:
+        [echo(guard words.at(0) into selected else 'fallback')]
+    else:
+        [echo(selected)]
+    )
+    await yield_now()
+    let result = await group
+    return '{result} / {selected}'
+
 scenario selected batches:
+    it should retire only the selected guard and restore the outer binding:
+        async f(): void =>
+            let left = await scoped(true)
+            let right = await scoped(false)
+            expect left to be 'kept word 1 / outer 2'
+            expect right to be 'kept outer 2 / outer 2'
+            return void
+
     it should normalize the member union and report an empty choice only on activation:
         async f(): void errors EmptyBatchError, ParseError =>
             let answer = propagate await select(false)

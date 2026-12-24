@@ -723,6 +723,24 @@ fn settlement_transfers_one_obligation_per_iteration() {
 fn batch_literals_move_cold_members_only_once() {
     let dynamic = include_str!("../../../../test-projects/async-dynamic-choice/src/main.op");
     accepted(dynamic);
+    let guarded = dynamic
+        .replace("let group = race", "let words = [1]\n    let group = race")
+        .replace(
+            "[value(1), value(await second())]",
+            "[value(guard words.at(0) into local else 0)]",
+        );
+    for leaked in [
+        guarded
+            .replacen("[]", "[value(local)]", 1)
+            .replace("propagate await group", "await group"),
+        guarded.replace(
+            "return propagate await group",
+            "let _outside = local\n    return propagate await group",
+        ),
+    ] {
+        let errors = check(&leaked).expect_err("batch-local guard must not escape its branch");
+        assert!(errors.contains("local"), "{errors}");
+    }
     let unhandled = dynamic.replacen("propagate await group", "await group", 1);
     assert!(check(&unhandled).unwrap_err().contains("EmptyBatchError"));
     let both_empty = dynamic.replace("[value(1), value(await second())]", "[]");

@@ -102,9 +102,10 @@ impl TypeChecker {
                 let ty = self.type_check_expr(condition)?;
                 super::helpers::ensure_boolean_type(&ty, condition.span(), "batch condition")?;
                 let before = self.binding_state();
-                let mut first = self.check_batch_literal(input.first)?;
+                let mut first =
+                    self.within_new_scope(|checker| checker.check_batch_literal(input.first))?;
                 let selected = self.swap_bindings(before);
-                first.extend(self.check_batch_literal(other)?);
+                first.extend(self.within_new_scope(|checker| checker.check_batch_literal(other))?);
                 self.join_bindings(selected);
                 first
             } else {

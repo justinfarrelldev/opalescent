@@ -105,6 +105,8 @@ import type StdoutWriteErrors from standard.errors
 let deliver = async f(text: string): void errors StdoutWriteErrors =>
     propagate await print_text_async(text)
     return void
+let quiet = async f(_text: string): void errors StdoutWriteErrors =>
+    return void
 let prepare = async f(): Promise<void errors StdoutWriteErrors> =>
     return deliver('one')
 let work = async f(): void errors StdoutWriteErrors =>
@@ -147,6 +149,7 @@ fn deadline_tracks_the_operation_returned_by_an_await() {
 fn deadlines_follow_activated_composite_operations() {
     for body in [
         "let _reports = await all_settled([print_text_async('one')])",
+        "let output = deliver\n    let choices = [quiet]\n    let _reports = await all_settled(if false:\n        [(guard choices.at(0) into output else quiet)('fallback')]\n    else:\n        [output('unsafe')]\n    )",
         "let _reports = await map_concurrent(['one'], 1, print_text_async)",
         "let _reports = await all_settled([deliver('one')])",
         "let _reports = await all_settled(if true:\n        [deliver('one')]\n        # Keep the provider visible\n    else:\n        []\n    )",
