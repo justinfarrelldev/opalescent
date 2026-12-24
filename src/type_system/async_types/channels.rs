@@ -7,6 +7,11 @@ use crate::type_system::types::{GenericTypeParameter, TypeVar};
 /// Only compiler-owned declarations may bind this type parameter.
 pub const PAYLOAD: &str = "$channel_payload";
 
+/// Lexical endpoint owners cannot implicitly create more capabilities.
+pub fn is_endpoint(ty: &CoreType) -> bool {
+    matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"))
+}
+
 /// Two separately owned capabilities, not a copyable pair value.
 pub(super) fn factory(reply: bool) -> CoreType {
     let variable = TypeVar::new(0, PAYLOAD.to_owned());

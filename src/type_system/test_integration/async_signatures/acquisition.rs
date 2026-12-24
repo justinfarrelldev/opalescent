@@ -2,6 +2,29 @@
 use super::{accepted, check};
 
 fn channel_payloads_require_safe_disposal() {
+    let moves = include_str!("../../../../test-projects/async-channel-duplicate/src/main.op");
+    for factory in [
+        moves.to_owned(),
+        moves
+            .replace("channel", "reply_channel")
+            .replace("(1)", "()"),
+    ] {
+        for name in ["sender", "receiver"] {
+            let bindings = if name == "sender" {
+                "sender, receiver: _rx"
+            } else {
+                "sender: _tx, receiver"
+            };
+            let program = factory
+                .replace("sender, receiver: _rx", bindings)
+                .replace("= sender", &format!("= {name}"));
+            super::accepted(
+                &program.replace(&format!("let _second = {name}"), "let _second = _first"),
+            );
+            let err = check(&program).expect_err("second transfer must fail");
+            assert!(err.contains("already consumed at line 6"), "{err}");
+        }
+    }
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
     let wide = source
         .replace("Promise<void>", "int32")

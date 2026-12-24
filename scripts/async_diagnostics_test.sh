@@ -84,6 +84,7 @@ reject start-uncovered build 'outside a function that declares errors'
 reject start-twice build 'already started handle'
 reject start-escape build 'cannot escape its lexical scope'
 reject channel-unsafe build 'channel payload must be safe to drop'
+reject channel-duplicate build "'sender' already consumed at line 6"
 reject stream-array build 'for await requires an asynchronous stream'
 reject start-expression build 'cannot escape its lexical scope'
 reject start-nested build 'cannot leave its admitting scope'

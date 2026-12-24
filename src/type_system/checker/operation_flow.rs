@@ -54,6 +54,8 @@ pub(super) struct Facts {
 /// the start policy, not the underlying function's declaration.
 #[derive(Clone, Copy)]
 pub(super) struct Observation {
+    /// Endpoint moves are single-use but lexical retirement is an allowed exit.
+    endpoint: bool,
     /// A collection or a synchronous element guard, neither of which can be awaited.
     settled: Option<Settlement>,
     /// A local observation right rather than a cold promise.
@@ -65,11 +67,20 @@ pub(super) struct Observation {
 impl Observation {
     /// Keep only diagnostic facts, not a copy of the full structural type.
     pub(super) fn of(ty: &crate::type_system::types::CoreType) -> Option<Self> {
+        if async_types::channels::is_endpoint(ty) {
+            return Some(Self {
+                endpoint: true,
+                settled: None,
+                started: false,
+                fallible: false,
+            });
+        }
         if let Some(kind) = async_types::settlement(ty) {
             return Some(Self::checked(kind));
         }
         let (_, errors) = async_types::outcome(ty)?;
         Some(Self {
+            endpoint: false,
             settled: None,
             started: crate::type_system::async_types::is_started(ty),
             fallible: !errors.is_empty(),
@@ -79,6 +90,7 @@ impl Observation {
     /// Guard obligations are independent of the size of the error union.
     const fn checked(kind: Settlement) -> Self {
         Self {
+            endpoint: false,
             settled: Some(kind),
             started: false,
             fallible: false,
@@ -119,6 +131,13 @@ struct Obligation {
     observation: Observation,
     /// First transfer on this path, retained for double-use diagnostics.
     consumed: Option<Span>,
+}
+
+impl Obligation {
+    /// Unlike promises, an unused endpoint is closed by ordinary scope cleanup.
+    const fn outstanding(&self) -> bool {
+        !self.observation.endpoint && self.consumed.is_none()
+    }
 }
 
 /// One entry per producer and first transfer, not per route through a
@@ -247,7 +266,7 @@ impl Facts {
             Body::Lambda(LambdaBody::Expression(expr), _) => flow.return_value(expr),
         }?;
         if flow.reachable {
-            if let Some(slot) = flow.slots.values().find(|s| s.consumed.is_none()) {
+            if let Some(slot) = flow.slots.values().find(|s| s.outstanding()) {
                 return Err(unobserved(slot, body.exit()));
             }
         }
@@ -291,6 +310,9 @@ impl Flow<'_> {
     fn compatible(&self, expected: &Slots, span: Span, edge: &str) -> Result<(), TypeError> {
         for (id, slot) in &self.slots {
             let live = slot.consumed.is_none();
+            if slot.observation.endpoint && !expected.contains_key(id) {
+                continue;
+            }
             if live != expected.get(id).is_some_and(|s| s.consumed.is_none()) {
                 let conflict = slot
                     .consumed
@@ -401,7 +423,7 @@ impl Flow<'_> {
         }
         if self.reachable {
             for (id, slot) in &self.slots {
-                if !outer.contains(id) && slot.consumed.is_none() {
+                if !outer.contains(id) && slot.outstanding() {
                     return Err(unobserved(slot, implicit_exit(statements, span)));
                 }
             }
@@ -661,7 +683,7 @@ impl Flow<'_> {
                 for value in values {
                     self.return_value(&value.value)?;
                 }
-                if let Some(slot) = self.slots.values().find(|s| s.consumed.is_none()) {
+                if let Some(slot) = self.slots.values().find(|s| s.outstanding()) {
                     return Err(unobserved(slot, *span));
                 }
                 self.reachable = false;
@@ -782,6 +804,12 @@ impl Flow<'_> {
     /// An operation in an ordinary value position has no receiving owner.
     fn require_value(&self, expr: &Expr) -> Result<(), TypeError> {
         if let Some(observation) = self.facts.producers.get(&expr.node_id().0) {
+            if observation.endpoint {
+                return Err(invalid(
+                    expr.span(),
+                    "channel endpoints must be moved, not copied",
+                ));
+            }
             let name = crate::formatter::printer::Formatter::with_defaults().print_expr(expr, 0);
             return Err(invalid(
                 expr.span(),

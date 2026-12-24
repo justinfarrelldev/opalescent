@@ -1,0 +1,8 @@
+import channel from standard.async
+
+## Description: Moving a sender must not create another producer. ##
+entry main = async f(): void errors ChannelErrors =>
+    let sender, receiver: _rx = propagate channel<string>(1)
+    let _first = sender
+    let _second = sender
+    return void
