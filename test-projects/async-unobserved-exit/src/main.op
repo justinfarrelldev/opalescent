@@ -7,5 +7,9 @@ entry main = async f(): void =>
     if true:
         let work = yield_now()
         let moved = work
-        await yield_now()
+        if false:
+            await yield_now()
+        else:
+            await yield_now()
+            # The next dedent is not the unobserved exit.
     return void
