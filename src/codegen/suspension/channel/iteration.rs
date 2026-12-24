@@ -1,0 +1,142 @@
+//! A receiver is owned outside the loop; only a successful pull initializes
+//! an item. Neither the parked child nor the EOF edge owns an item binding.
+extern crate alloc;
+use super::{CodegenContext, CodegenEnv, CodegenError, CoreType, Expr, declare};
+use crate::ast::{AstNode, Stmt};
+use crate::codegen::{binding_store, control_flow, expressions, statements, suspension, types};
+use inkwell::{AddressSpace, IntPredicate, types::BasicType, values::BasicValueEnum};
+
+/// Pull exactly once per iteration. The ordinary wait marker preserves the
+/// same frame ownership checks and cancellation edge as an explicit await.
+fn pull<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    source: &Expr,
+    owner: BasicValueEnum<'ctx>,
+    slot: inkwell::values::PointerValue<'ctx>,
+    item: &CoreType,
+) -> Result<inkwell::values::IntValue<'ctx>, CodegenError> {
+    let b = &cg.builder;
+    let ctx = cg.context;
+    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let next = declare(
+        &cg.module,
+        "opal_std_channel_pull",
+        raw.fn_type(&[raw.into()], false),
+    );
+    let task = b
+        .build_call(next, &[owner.into()], "pull")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing channel pull"))?;
+    let wait = declare(
+        &cg.module,
+        suspension::cold::WAIT,
+        ctx.void_type().fn_type(&[raw.into()], false),
+    );
+    let ready = ctx.append_basic_block(expressions::current_function(cg)?, "pull.ready");
+    suspension::supervision::record(cg, env, source, true)?;
+    b.build_call(wait, &[task.into()], "")?;
+    b.build_unconditional_branch(ready)?;
+    b.position_at_end(ready);
+    suspension::unwind::checkpoint(cg, env, Some(task))?;
+    let bytes = types::core_type_to_llvm(ctx, item)
+        .size_of()
+        .ok_or_else(|| CodegenError::new("unsized channel item"))?;
+    let destination = b.build_pointer_cast(slot, raw, "pull.destination")?;
+    let word = ctx.i32_type();
+    let take = declare(
+        &cg.module,
+        "opal_std_channel_take_item",
+        word.fn_type(&[raw.into(), raw.into(), bytes.get_type().into()], false),
+    );
+    let present = b
+        .build_call(
+            take,
+            &[task.into(), destination.into(), bytes.into()],
+            "pull.present",
+        )?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing pull status"))?
+        .into_int_value();
+    Ok(b.build_int_compare(IntPredicate::NE, present, word.const_zero(), "has.item")?)
+}
+
+/// The receiver close is registered before parking. Break, return, stopped
+/// pulls, and native assertions all use ordinary lexical cleanup ordering.
+pub(in crate::codegen) fn iterate<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    name: &str,
+    source: &Expr,
+    body: &Stmt,
+    receiver: &CoreType,
+    item: &CoreType,
+) -> Result<(), CodegenError> {
+    let _scope = env.enter_scope();
+    let owner = expressions::codegen_expression(cg, env, source, Some(receiver))?;
+    let retain = binding_store::result_ownership(cg, env, source, receiver)
+        == binding_store::Ownership::Borrowed;
+    let local = env.next_name("channel.iterator");
+    bind(cg, env, &local, receiver, owner, retain)?;
+    env.defer_receiver_close(Expr::Identifier {
+        name: local,
+        span: source.span(),
+        id: source.node_id(),
+    })?;
+    let b = &cg.builder;
+    let ctx = cg.context;
+    let function = expressions::current_function(cg)?;
+    let header = ctx.append_basic_block(function, "channel.header");
+    let iteration = ctx.append_basic_block(function, "channel.item");
+    let exit = ctx.append_basic_block(function, "channel.exit");
+    let slot = b.build_alloca(types::core_type_to_llvm(ctx, item), "pull.transfer")?;
+    b.build_unconditional_branch(header)?;
+    b.position_at_end(header);
+    suspension::loop_checkpoint(cg, env)?;
+    let present = pull(cg, env, source, owner, slot, item)?;
+    b.build_conditional_branch(present, iteration, exit)?;
+    b.position_at_end(iteration);
+    let depth = env.current_scope_depth();
+    let _iteration_scope = env.enter_scope();
+    let value = suspension::captures::take(cg, slot, "pull.value")?;
+    bind(cg, env, name, item, value, false)?;
+    suspension::loop_checkpoint(cg, env)?;
+    control_flow::emit_loop_body_with_targets(cg, env, body, header, exit, depth, &[], &[])?;
+    if b.get_insert_block()
+        .is_some_and(|block| block.get_terminator().is_none())
+    {
+        env.exit_scope_cleanup(cg, &[])?;
+        b.build_unconditional_branch(header)?;
+    } else {
+        statements::unwind_scope_without_cleanup(env);
+    }
+    b.position_at_end(exit);
+    env.exit_scope_cleanup(cg, &[])?;
+    suspension::loop_checkpoint(cg, env)
+}
+
+/// Publish the slot only on the path that acquired the share.
+fn bind<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    name: &str,
+    ty: &CoreType,
+    value: BasicValueEnum<'ctx>,
+    retain: bool,
+) -> Result<(), CodegenError> {
+    env.prepare_binding_shadow(name);
+    env.variables.insert(
+        name.to_owned(),
+        expressions::VariableBinding {
+            alloca: cg.builder.build_alloca(value.get_type(), name)?,
+            core_type: ty.clone(),
+            length: None,
+            capacity: None,
+            is_mutable: false,
+        },
+    );
+    env.register_scope_binding(name);
+    binding_store::initialize_binding_value(cg, env, name, value, "channel.init", retain)
+}

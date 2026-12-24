@@ -3,6 +3,7 @@ use super::{CodegenContext, CodegenEnv, CodegenError, Expr, declare};
 use crate::type_system::async_types::{Consumer, channels::PAYLOAD};
 use crate::type_system::types::CoreType;
 use inkwell::values::BasicValueEnum;
+pub(in crate::codegen) mod iteration;
 
 /// Only a checked sender method can move a message into a cold wait frame.
 pub(in crate::codegen) fn send<'ctx>(

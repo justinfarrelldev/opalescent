@@ -1,0 +1,37 @@
+import channel, yield_now from standard.async
+
+let publish = async f(sender: Sender<string>): void errors SendErrors =>
+    defer sender.close()
+    propagate await sender.send('Ada {1}')
+    propagate await sender.send('Grace {2}')
+    return void
+
+scenario bounded iteration:
+    it should drain in order with one slot before joining:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            let producer = start propagate publish(sender)
+            let mutable names = ''
+            for await name in receiver:
+                await yield_now()
+                names = '{names}{name}'
+            await producer
+            expect names to be 'Ada 1Grace 2'
+            return void
+
+    it should wake a blocked sender on break:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('first {1}')
+            let second = start independent sender.send('second {2}')
+            let third = start independent sender.send('third {3}')
+            await yield_now()
+            for await name in receiver:
+                expect name to be 'first 1'
+                break
+            propagate await second
+            guard await third else err =>
+                expect '{err}' to be 'ReceiverClosedError'
+                return void
+            expect true to be false
+            return void

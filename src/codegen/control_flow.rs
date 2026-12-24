@@ -361,6 +361,18 @@ pub fn codegen_loop_statement<'context>(
                 env,
                 iterable,
             );
+            if let Some(item) = crate::type_system::async_types::channels::received(&iterable_type)
+            {
+                return super::suspension::channel::iteration::iterate(
+                    codegen_context,
+                    env,
+                    variable,
+                    iterable,
+                    body,
+                    &iterable_type,
+                    item,
+                );
+            }
             if let Some(item) = crate::type_system::async_types::settled_item(&iterable_type) {
                 return super::suspension::settled::iterate(
                     codegen_context,

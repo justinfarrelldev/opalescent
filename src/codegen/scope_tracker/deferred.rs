@@ -388,6 +388,32 @@ impl<'ctx> CodegenEnv<'ctx> {
         self.publish_defer(action, cleanup_inputs)
     }
 
+    /// A loop owns its hidden receiver binding directly. No second capture
+    /// is needed: publish the close just after this binding was initialized.
+    pub(in crate::codegen) fn defer_receiver_close(
+        &mut self,
+        receiver: Expr,
+    ) -> Result<(), CodegenError> {
+        let span = receiver.span();
+        let id = receiver.node_id();
+        let callee = Expr::Member {
+            object: Box::new(receiver),
+            member: "close".to_owned(),
+            span,
+            id,
+        };
+        self.publish_defer(
+            Expr::Call {
+                callee: Box::new(callee),
+                generic_args: None,
+                args: Vec::new(),
+                span,
+                id,
+            },
+            Vec::new(),
+        )
+    }
+
     /// Commit only after all capture ownership transfers are complete.
     fn publish_defer(
         &mut self,

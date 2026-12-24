@@ -17,6 +17,14 @@ __attribute__((destructor)) static void check_entry_teardown(void) {
 }
 
 int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
+    /* Two initialized packets and EOF. Stop between the completed pull and
+     * the transfer into the iteration binding, with the producer still owned. */
+    if (getenv("OPAL_TEST_PULL") && opal_current_task == selected_root && child->resume == opal_channel_step) {
+        assert(child->state == OPAL_COMPLETE && !child->waiter && child->result);
+        OpalAsyncVoidResult *item = child->result;
+        assert(!item->error && !!item->value == (visited_edges < 2));
+        if (++visited_edges == selected_edge) opal_async_request_stop(selected_root);
+    }
     /* A stop injected into a yielding child also resumes its parent. That
      * unwind is not another candidate for the same injection. */
     if (getenv("OPAL_TEST_AFTER_WAIT") && visited_edges < selected_edge &&
@@ -118,7 +126,7 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
 #endif
 #endif
     if (!selected_edge) {
-        if (getenv("OPAL_TEST_CHECKPOINT")) {
+        if (getenv("OPAL_TEST_CHECKPOINT") || getenv("OPAL_TEST_PULL")) {
             const char *expected = getenv("OPAL_TEST_EXPECT_EDGES");
             if (expected && visited_edges != atoi(expected))
                 fprintf(stderr, "expected %s checkpoints, visited %d\n", expected, visited_edges);
