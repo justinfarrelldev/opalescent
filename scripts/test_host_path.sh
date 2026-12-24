@@ -22,7 +22,9 @@ test_host_path() (
     if [ -z "$candidate" ]; then printf '%s\n' "$original"; return; fi
     # A mounted custom toolchain must not silently turn into a different
     # compiler. Resolve in subshells so shell command caches cannot leak.
-    for tool in cargo rustc cc gcc clang as ld ar nm llvm-config x86_64-w64-mingw32-gcc wine; do
+    for tool in cargo rustc cc gcc clang as ld ar nm llvm-config \
+            x86_64-w64-mingw32-gcc x86_64-w64-mingw32-objdump wine \
+            python3 sh bash which ls timeout awk realpath mktemp diff cmp; do
         before=$(PATH=$original; command -v "$tool" || :)
         after=$(PATH=$candidate; command -v "$tool" || :)
         if [ "$before" != "$after" ]; then printf '%s\n' "$original"; return; fi
