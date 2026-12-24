@@ -278,6 +278,13 @@ fn register_using_cleanup_obligation<'context>(
     // Registration is a compile-time association with the initialized owner
     // slot, not a fallible runtime allocation. Only after this association
     // can a pending stop unwind without either leaking or double closing.
+    if name == "TaskGroup" {
+        let handle = cg
+            .builder
+            .build_load(binding_info.alloca, "group.manager")?
+            .into_pointer_value();
+        crate::codegen::suspension::group::transfer(cg, handle, true)?;
+    }
     env.register_using_cleanup_obligation(binding, cleanup_operation, cleanup_errors, transfer);
     if transfer.is_some() {
         env.close_authority(cg, binding)?;
@@ -297,6 +304,7 @@ pub(in crate::codegen) fn cleanup_registration_for_type(
         "SystemWaitSet" => Some(("system_wait_set_drop", &[], None)),
         "SystemOwnedWaitRegistration" => Some(("system_owned_wait_registration_drop", &[], None)),
         "ProcessControlSource" => Some(("process_control_source_drop", &[], None)),
+        "TaskGroup" => Some(("task_group_close", &[], None)),
         "MonotonicTimer" => Some(("monotonic_timer_drop", &[], None)),
         "CancellationSource" => Some(("cancellation_source_drop", &[], None)),
         "TerminalSession" => Some((

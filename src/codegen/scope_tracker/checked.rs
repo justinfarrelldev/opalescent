@@ -6,6 +6,31 @@ use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValueEnum, PointerValue};
 
 impl<'ctx> CodegenEnv<'ctx> {
+    /// Only registered task groups need an asynchronous join. Displaced
+    /// acquisition packets still contain cold, unattached managers.
+    pub(super) fn close_registered(
+        &self,
+        cg: &CodegenContext<'ctx>,
+        obligation: &crate::codegen::expressions::UsingCleanupObligation<'ctx>,
+        handle: PointerValue<'ctx>,
+        primary: Option<PointerValue<'ctx>>,
+    ) -> Result<(), CodegenError> {
+        let error = if obligation.cleanup_operation == "task_group_close" {
+            Some(suspension::group::close(cg, handle, primary)?)
+        } else {
+            super::emit_resource_close(
+                cg,
+                &obligation.cleanup_operation,
+                !obligation.cleanup_errors.is_empty(),
+                handle,
+            )?
+        };
+        if let Some(error) = error {
+            suspension::completed::record_close(cg, self, primary, error)?;
+        }
+        Ok(())
+    }
+
     /// One authority bit per registered owner, never per close attempt.
     /// Its initializing store must dominate both sides of every branch.
     pub(in crate::codegen) fn close_authority(

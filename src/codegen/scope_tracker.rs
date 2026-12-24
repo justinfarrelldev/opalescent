@@ -354,19 +354,12 @@ impl<'context> CodegenEnv<'context> {
             .map(|flag| self.enter_using_cleanup_runtime_guard(codegen_context, flag))
             .transpose()?;
 
-        if let Some(cleanup_error) = emit_resource_close(
+        self.close_registered(
             codegen_context,
-            obligation.cleanup_operation.as_str(),
-            !obligation.cleanup_errors.is_empty(),
+            &obligation,
             loaded_value.into_pointer_value(),
-        )? {
-            super::suspension::completed::record_close(
-                codegen_context,
-                self,
-                primary_cleanup_error,
-                cleanup_error,
-            )?;
-        }
+            primary_cleanup_error,
+        )?;
         if let Some(merge_block) = cleanup_merge {
             codegen_context
                 .builder
@@ -548,6 +541,10 @@ pub(super) fn emit_resource_close<'ctx>(
     fallible: bool,
     handle: inkwell::values::PointerValue<'ctx>,
 ) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
+    if operation == "task_group_close" {
+        super::suspension::group::transfer(cg, handle, false)?;
+        return Ok(None);
+    }
     let close = declare_using_cleanup_scaffold(cg, operation, fallible);
     let shield = super::suspension::can_unwind(super::expressions::current_function(cg)?);
     if shield {

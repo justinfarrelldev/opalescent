@@ -1,0 +1,22 @@
+import task_group, yield_now, sleep_ms, cancel_operation from standard.async
+
+let hold = async f(): void errors InvalidDurationError =>
+    using _first = propagate await task_group(1)
+    using _second = propagate await task_group(2)
+    propagate await sleep_ms(60000)
+    return void
+
+scenario lexical task managers:
+    it should drain nested empty managers after suspension:
+        async f(): void =>
+            using _first = propagate await task_group(1)
+            using _second = propagate await task_group(2)
+            await yield_now()
+            return void
+
+    it should stop and close both managers when the owner is cancelled:
+        async f(): void errors InvalidDurationError =>
+            let running = start independent hold()
+            propagate await sleep_ms(1)
+            propagate await cancel_operation(running)
+            return void
