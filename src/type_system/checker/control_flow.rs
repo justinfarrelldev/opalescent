@@ -148,14 +148,14 @@ impl TypeChecker {
 
     /// Infer the resulting value type of a block in expression position.
     fn infer_block_value_type(&mut self, statements: &[Stmt]) -> Result<CoreType, TypeError> {
-        let Some((last_stmt, prefix)) = statements.split_last() else {
+        let mut executable = statements.iter();
+        let Some(last_stmt) = executable.rfind(|item| !matches!(**item, Stmt::Comment { .. }))
+        else {
             return Ok(CoreType::Unit);
         };
-
-        for statement in prefix {
-            self.type_check_stmt_with_return(statement, None)?;
-        }
-
+        // Keep adjacent acquisition/defer pairs together. Only the last
+        // executable statement is checked as the value of this arm.
+        self.type_check_statements(executable.as_slice(), None)?;
         self.infer_stmt_value_type(last_stmt)
     }
 

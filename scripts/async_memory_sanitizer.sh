@@ -89,7 +89,8 @@ for project in "$@"; do
         dynamic-choice) edges=3 ;;
         conditional-owner) edges=5 ;;
         all) export OPAL_TEST_AFTER_WAIT=1; edges=3 ;;
-        batch-cold|using|manual-close) edges=2 ;;
+        batch-cold|using) edges=2 ;;
+        manual-close) edges=4 ;;
         using-registration) export CHECK_REGISTRATION=1; edges=4 ;;
         using-late) export ACQUISITION_AUDIT="$root/tests/async_acquisition.c"; edges=0 ;;
         timeout) edges=1 ;;

@@ -21,6 +21,16 @@ entry main = async f(): void errors AllocationFailureError =>
     await yield_now()
     let _copy = observation
     propagate check_timer()
+    let pending = if true:
+        let local = propagate cancellation_source_new()
+        defer release(local)
+        await yield_now()
+        yield_now()
+        # The tail before this comment produces the outer cold handle.
+    else:
+        yield_now()
+    await yield_now()
+    await pending
     guard terminal_session_close_sync(mutable ref source) else err =>
         cancellation_request(mutable ref source)
         propagate err
