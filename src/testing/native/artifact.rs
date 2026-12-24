@@ -93,6 +93,14 @@ pub fn build_native_artifact(
             inputs.push(path);
         }
     }
+    let runtime_path = runtime.path().to_owned();
+    #[cfg(all(test, target_os = "linux"))]
+    let runtime_path = fixture_objects::prepare(
+        &codegen.target,
+        &mut inputs[1..],
+        &runtime_path,
+        runtime.include_dir(),
+    )?;
     let registry = directory.join("native-registry.c");
     std::fs::write(&registry, registry_source(&compiled)?)?;
     inputs.push(registry);
@@ -109,18 +117,11 @@ pub fn build_native_artifact(
     let mut linker = build_test_linker_command(
         &codegen.target,
         &inputs,
-        runtime.path(),
+        &runtime_path,
         &staged,
         runtime.include_dir(),
     );
-    let output = linker.output()?;
-    if !output.status.success() {
-        return Err(NativeArtifactError::Link(format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
+    run_driver(&mut linker)?;
     std::fs::rename(staged, &executable)?;
     Ok(NativeTestArtifact {
         executable,
@@ -130,6 +131,19 @@ pub fn build_native_artifact(
             .map(|case| case.identity.clone())
             .collect(),
     })
+}
+
+/// Surface both output streams from a failed C compilation or final link.
+fn run_driver(command: &mut std::process::Command) -> Result<(), NativeArtifactError> {
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(NativeArtifactError::Link(format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
 }
 
 /// Test-only link additions are shared with cache key construction.
@@ -146,6 +160,52 @@ pub(super) fn build_test_linker_command(
         linker.arg("-lutil");
     }
     linker
+}
+
+/// Only libtest has a fixed set of embedded worker sources and one test
+/// toolchain for the lifetime of its process. Never reuse a suite's registry,
+/// generated LLVM object, executable, or temporary directory.
+#[cfg(all(test, target_os = "linux"))]
+mod fixture_objects {
+    use super::{NativeArtifactError, Path, PathBuf, build_test_linker_command};
+    use crate::build_system::targets::TargetTriple;
+    use std::sync::Mutex;
+
+    /// Compile each translation unit with the link driver's own flags. Publish
+    /// only a complete set, so a failed first invocation can be retried.
+    pub(super) fn prepare(
+        target: &TargetTriple,
+        sources: &mut [PathBuf],
+        runtime: &Path,
+        include: &Path,
+    ) -> Result<PathBuf, NativeArtifactError> {
+        static OBJECTS: Mutex<Option<Vec<Vec<u8>>>> = Mutex::new(None);
+        let mut cache = OBJECTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut main = runtime.to_owned();
+        let mut built = Vec::new();
+        for (index, source) in sources
+            .iter_mut()
+            .chain(core::iter::once(&mut main))
+            .enumerate()
+        {
+            let object = source.with_extension("o");
+            if let Some(bytes) = cache.as_ref() {
+                std::fs::write(&object, &bytes[index])?;
+            } else {
+                let mut driver = build_test_linker_command(target, &[], source, &object, include);
+                super::run_driver(driver.arg("-c"))?;
+                built.push(std::fs::read(&object)?);
+            }
+            *source = object;
+        }
+        if cache.is_none() {
+            *cache = Some(built);
+        }
+        drop(cache);
+        Ok(main)
+    }
 }
 
 /// Static registry strings encode complete identities, never example positions.
