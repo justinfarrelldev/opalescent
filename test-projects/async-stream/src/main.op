@@ -1,10 +1,11 @@
 import print_async from standard.async
 
 ## Description: Forward errors from individual pulls, not stream construction. ##
-let consume = async f(messages: AsyncStream<string errors ParseError>): void errors ParseError, StdoutWriteErrors =>
+public let consume = async f(messages: AsyncStream<string errors ParseError>): void errors ParseError, StdoutWriteErrors =>
     for await message in propagate messages:
         propagate await print_async(message)
     return void
 
+## Description: Compile the stream consumer without opening an external source. ##
 entry main = async f(): void =>
     return void

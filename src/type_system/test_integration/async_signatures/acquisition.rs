@@ -36,8 +36,8 @@ fn check_stream() {
             "errors StdoutWriteErrors",
         ),
         source.replace(
-            "    return void\n\nentry",
-            "    let _again = messages\n    return void\n\nentry",
+            "print_async(message)",
+            "print_async(message)\n    let _again = messages",
         ),
     ] {
         check(&invalid).expect_err("pull effects and ownership are checked at the loop");

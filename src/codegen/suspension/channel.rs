@@ -243,7 +243,11 @@ pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
         return false;
     };
     env.variables.get(name).is_some_and(|binding| {
+        // Iteration registers a synthetic close even for stream types
+        // whose public interface does not expose a close method.
         crate::type_system::async_types::channels::close(&binding.core_type, member)
+            || (member == "close"
+                && crate::type_system::async_types::channels::pull(&binding.core_type).is_some())
     })
 }
 
