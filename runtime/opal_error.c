@@ -441,6 +441,16 @@ static int opal_site_bytes(const char *site) {
     return bytes;
 }
 
+static void opal_error_snapshot_origin(OpalErrorMeta *meta, const char *origin) {
+    if (meta->observed_origin) return;
+    if (!origin) origin = "runtime operation";
+    size_t length = (size_t)opal_site_bytes(origin);
+    meta->observed_origin = malloc(length + 1);
+    if (!meta->observed_origin) opal_runtime_error("out of memory recording failure origin");
+    memcpy(meta->observed_origin, origin, length);
+    meta->observed_origin[length] = 0;
+}
+
 /* Only the observed share receives provenance. A guard can recover, pass
  * the error elsewhere or later propagate it; no sticky task label should
  * affect another error. Further relay hops reuse the first snapshot. */
@@ -450,11 +460,7 @@ char *opal_std_error_observed(char *error, const char *origin) {
     if (meta && (meta->observed_origin || meta->supervision)) return error;
     char *owned = opal_error_clone_identity(error, &meta);
     if (!owned) opal_runtime_error("out of memory preserving failure origin");
-    size_t length = (size_t)opal_site_bytes(origin);
-    meta->observed_origin = malloc(length + 1);
-    if (!meta->observed_origin) opal_runtime_error("out of memory recording failure origin");
-    memcpy(meta->observed_origin, origin, length);
-    meta->observed_origin[length] = 0;
+    opal_error_snapshot_origin(meta, origin);
     opal_string_release(error);
     return owned;
 }
@@ -466,18 +472,18 @@ char *opal_error_supervised(char *error, const char *origin, const char *site, c
     char *owned = opal_error_clone_identity(error, &meta);
     if (!owned) opal_runtime_error("out of memory annotating supervised error");
     opal_string_release(error);
-    if (!meta->supervision) {
-        if (meta->observed_origin) origin = meta->observed_origin;
-        if (!origin) origin = "runtime operation";
-        char report[1536];
-        int length = snprintf(report, sizeof(report), "  Origin: %.*s\n  Supervised by: %.*s%s%.*s\n",
-            opal_site_bytes(origin), origin, opal_site_bytes(site), site,
-            wait ? "\n  Interrupted wait: " : "", wait ? opal_site_bytes(wait) : 0, wait ? wait : "");
-        if (length < 0 || (size_t)length >= sizeof(report)) abort();
-        meta->supervision = malloc((size_t)length + 1);
-        if (!meta->supervision) opal_runtime_error("out of memory recording failure context");
-        memcpy(meta->supervision, report, (size_t)length + 1);
-    }
+    /* Origin follows the error. The interrupted wait and its supervisor
+     * belong to this delivery only, never to an earlier owner. */
+    opal_error_snapshot_origin(meta, origin);
+    char report[1536];
+    int length = snprintf(report, sizeof(report), "  Origin: %s\n  Supervised by: %.*s%s%.*s\n",
+        meta->observed_origin, opal_site_bytes(site), site,
+        wait ? "\n  Interrupted wait: " : "", wait ? opal_site_bytes(wait) : 0, wait ? wait : "");
+    if (length < 0 || (size_t)length >= sizeof(report)) abort();
+    free(meta->supervision);
+    meta->supervision = malloc((size_t)length + 1);
+    if (!meta->supervision) opal_runtime_error("out of memory recording failure context");
+    memcpy(meta->supervision, report, (size_t)length + 1);
     return owned;
 }
 

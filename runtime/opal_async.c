@@ -1088,7 +1088,10 @@ char *opal_async_cancel_result(OpalAsyncTask *child, int64_t error_offset) {
         char *error = NULL;
         memcpy(&error, (const unsigned char *)child->result + error_offset, sizeof(error));
         if (error) {
-            opal_async_take(child); /* Transfer any provider references with the error. */
+            /* This is a checked observation, not a synthetic cancellation.
+             * Adopt provider pins and snapshot the same origin as await. */
+            void *taken = opal_std_async_take_checked(child, (uint64_t)error_offset);
+            memcpy(&error, (const unsigned char *)taken + error_offset, sizeof(error));
             return error;
         }
     }

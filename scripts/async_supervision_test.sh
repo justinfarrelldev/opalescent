@@ -58,8 +58,15 @@ awk '
     NR==15 && /Origin: tests\/uncaught.test.op:34 — construct sleep_ms$/ {later=1}
     NR==16 && /Supervised by: tests\/uncaught.test.op:27 — start propagate recover_then_fail$/ {relay=1}
     NR==17 && /Interrupted wait: tests\/uncaught.test.op:28 — await sleep_ms$/ {next_wait=1}
-    NR==18 && /^0 passed, 0 flaky, 3 failed/ {summary=1}
-    END {exit !(cases==3 && primaries==3 && origins==3 && starts==3 && waits==2 &&
+    NR==21 && /Origin: tests\/uncaught.test.op:39 — construct sleep_ms$/ {inner=1}
+    NR==22 && /Supervised by: tests\/uncaught.test.op:52 — start propagate supervise$/ {outer=1}
+    NR==23 && /Interrupted wait: tests\/uncaught.test.op:53 — await sleep_ms$/ {timer=1}
+    NR==27 && /Origin: tests\/uncaught.test.op:44 — construct sleep_ms$/ {committed=1}
+    NR==28 && /Supervised by: tests\/uncaught.test.op:59 — start propagate cancel_committed$/ {cancel=1}
+    NR==29 && /Interrupted wait: tests\/uncaught.test.op:60 — await sleep_ms$/ {pending=1}
+    NR==30 && /^0 passed, 0 flaky, 5 failed/ {summary=1}
+    END {exit !(cases==5 && primaries==5 && origins==5 && starts==5 && waits==4 &&
+        inner && outer && timer && committed && cancel && pending &&
         first && ctor && direct && wait && second && parse && child && third && later &&
         relay && next_wait && summary)}
 ' native.log || { head -20 native.log; exit 1; }
@@ -80,7 +87,7 @@ awk '
     /Origin: .*uncaught.test.op:34 — construct sleep_ms$/ {relay=1}
     /Supervised by: .*uncaught.test.op:27 — start propagate recover_then_fail$/ {start=1}
     /Interrupted wait: .*uncaught.test.op:28 — await sleep_ms$/ {wait=1}
-    END {exit !(cases==3 && ctor && relay && start && wait)}
+    END {exit !(cases==5 && ctor && relay && start && wait)}
 ' long.log || { head -20 long.log; exit 1; }
 echo 'supervision: bounded UTF-8 sites retained native paths and lines'
 
