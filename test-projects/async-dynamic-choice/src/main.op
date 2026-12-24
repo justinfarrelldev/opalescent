@@ -1,0 +1,27 @@
+import race, first_success, diagnostic from standard.async
+
+let value = async f(index: int64): string =>
+    return 'item {index}'
+
+let choose = async f(include: boolean): string errors EmptyBatchError =>
+    let group = race(if include:
+        [value(1), value(2)]
+    else:
+        []
+    )
+    return propagate await group
+
+##
+  Description: Construct only the selected cold batch and observe empty input on activation.
+##
+entry main = async f(): void errors EmptyBatchError =>
+    let first = propagate await choose(true)
+    let selected = propagate await first_success(if first is 'item 1':
+        [value(3)]
+    else:
+        []
+    )
+    guard await choose(false) into _item else err =>
+        diagnostic('{selected}: {err}')
+        return void
+    return void

@@ -1,0 +1,118 @@
+//! Consuming literals are never materialized as ordinary arrays. A conditional
+//! selects exactly one literal at construction, before any child is activated.
+use super::{BatchMode, CoreType, batch, nominal, outcome, promise};
+use crate::ast::{Expr, LiteralValue, Stmt};
+
+/// A literal and the node whose children must move into the batch owner.
+#[derive(Clone, Copy)]
+pub struct Literal<'ast> {
+    /// Source identity for affine flow.
+    pub source: &'ast Expr,
+    /// Operands evaluated in order only if selected.
+    pub members: &'ast [Expr],
+}
+
+/// A plain batch or a runtime choice between two consuming literals.
+#[derive(Clone, Copy)]
+pub struct Input<'ast> {
+    /// Plain input or true branch.
+    pub first: Literal<'ast>,
+    /// Selector and false branch, when present.
+    pub alternative: Option<(&'ast Expr, Literal<'ast>)>,
+}
+
+/// Grouping cannot obscure a literal batch or a known boolean selector.
+fn ungroup(mut expr: &Expr) -> &Expr {
+    while let Expr::Parenthesized { expr: inner, .. } = expr {
+        expr = inner;
+    }
+    expr
+}
+
+/// Reject aliases and ordinary array-producing calls.
+fn literal(expr: &Expr) -> Option<Literal<'_>> {
+    let source = ungroup(expr);
+    let Expr::Array { elements, .. } = source else {
+        return None;
+    };
+    Some(Literal {
+        source,
+        members: elements,
+    })
+}
+
+/// Do not silently discard side effects in either branch.
+fn branch(stmt: &Stmt) -> Option<Literal<'_>> {
+    let Stmt::Block { statements, .. } = stmt else {
+        return None;
+    };
+    let mut body = statements
+        .iter()
+        .filter(|item| !matches!(item, Stmt::Comment { .. }));
+    let Stmt::Expression { expr, .. } = body.next()? else {
+        return None;
+    };
+    if body.next().is_some() {
+        return None;
+    }
+    literal(expr)
+}
+
+impl<'ast> Input<'ast> {
+    /// The checker and both lowering paths must agree on every member.
+    pub fn parse(expr: &'ast Expr) -> Option<Self> {
+        if let Expr::If {
+            condition,
+            then_branch,
+            else_branch: Some(other),
+            ..
+        } = ungroup(expr)
+        {
+            Some(Self {
+                first: branch(then_branch)?,
+                alternative: Some((condition, branch(other)?)),
+            })
+        } else {
+            Some(Self {
+                first: literal(expr)?,
+                alternative: None,
+            })
+        }
+    }
+
+    /// Static selectors still typecheck both arms, but only the selected
+    /// cardinality determines whether the runtime needs an empty error lane.
+    fn emptiness(self) -> (bool, bool) {
+        let first = self.first.members.is_empty();
+        let Some((condition, other)) = self.alternative else {
+            return (first, first);
+        };
+        let second = other.members.is_empty();
+        if let Expr::Literal {
+            value: LiteralValue::Boolean(selected),
+            ..
+        } = *ungroup(condition)
+        {
+            let empty = if selected { first } else { second };
+            return (empty, empty);
+        }
+        (first && second, first || second)
+    }
+
+    /// A choice with no possible winner is rejected at its construction site.
+    pub(crate) fn known_empty(self, mode: BatchMode) -> bool {
+        matches!(mode, BatchMode::Race | BatchMode::FirstSuccess) && self.emptiness().0
+    }
+
+    /// Use one physical packet for all arms, including infallible winners.
+    pub(crate) fn signature(self, members: &[CoreType], mode: BatchMode) -> Option<CoreType> {
+        let ty = batch(members, mode)?;
+        if matches!(mode, BatchMode::Race | BatchMode::FirstSuccess) && self.emptiness().1 {
+            let (values, errors) = outcome(&ty)?;
+            let mut leaves = errors.to_vec();
+            leaves.push(nominal("EmptyBatchError"));
+            return Some(promise(values.first()?.clone(), leaves, false));
+        }
+        Some(ty)
+    }
+}

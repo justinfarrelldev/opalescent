@@ -558,7 +558,11 @@ impl TypeChecker {
         use crate::ast::Stmt;
         match arm {
             Stmt::Expression { expr, .. } => self.output_argument(expr),
-            Stmt::Block { statements, .. } => self.branch_argument(statements.last()?),
+            Stmt::Block { statements, .. } => self.branch_argument(
+                statements
+                    .iter()
+                    .rfind(|item| !matches!(item, Stmt::Comment { .. }))?,
+            ),
             _ => None,
         }
     }

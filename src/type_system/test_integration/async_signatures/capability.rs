@@ -149,6 +149,7 @@ fn deadlines_follow_activated_composite_operations() {
         "let _reports = await all_settled([print_text_async('one')])",
         "let _reports = await map_concurrent(['one'], 1, print_text_async)",
         "let _reports = await all_settled([deliver('one')])",
+        "let _reports = await all_settled(if true:\n        [deliver('one')]\n        # Keep the provider visible\n    else:\n        []\n    )",
         "let _reports = await map_concurrent(['one'], 1, deliver)",
         "defer propagate await deliver('one')",
         "defer propagate await print_text_async('one')",

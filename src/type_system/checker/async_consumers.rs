@@ -37,6 +37,27 @@ impl TypeChecker {
         self.type_check_expr(arg)
     }
 
+    /// Mark each literal separately so affine checking merges their exit
+    /// states instead of consuming the unselected members too.
+    fn check_batch_literal(
+        &mut self,
+        input: async_types::batches::Literal<'_>,
+    ) -> Result<Vec<CoreType>, TypeError> {
+        self.context
+            .operations
+            .batch_literals
+            .insert(input.source.node_id().0);
+        input
+            .members
+            .iter()
+            .map(|item| {
+                let member = self.type_check_expr(item)?;
+                self.freeze_operand(item);
+                Ok(member)
+            })
+            .collect()
+    }
+
     /// Ordinary calls may discard or wrap cold work; cancellation instead
     /// belongs to the enclosing observation, never a standalone expression.
     pub(super) fn check_consumer(
@@ -62,18 +83,13 @@ impl TypeChecker {
             let [ref literal] = *args else {
                 return Err(invalid(span, "expected one batch literal"));
             };
-            let Expr::Array { ref elements, .. } = *literal else {
+            let Some(input) = async_types::batches::Input::parse(literal) else {
                 return Err(invalid(span, &format!("{name} requires a batch literal")));
             };
             if generics.is_some() {
                 return Err(invalid(span, &format!("{name} infers its member type")));
             }
-            if elements.is_empty()
-                && matches!(
-                    mode,
-                    async_types::BatchMode::Race | async_types::BatchMode::FirstSuccess
-                )
-            {
+            if input.known_empty(mode) {
                 return Err(invalid(
                     span,
                     "race and first_success require a nonempty batch",
@@ -82,24 +98,24 @@ impl TypeChecker {
             if let Some(binding) = self.symbol_table_mut().lookup_mut(&name) {
                 binding.read_count = binding.read_count.saturating_add(1);
             }
-            let members = elements
-                .iter()
-                .map(|item| {
-                    let member = self.type_check_expr(item)?;
-                    self.freeze_operand(item);
-                    Ok::<_, TypeError>(member)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let operation = async_types::batch(&members, mode).ok_or_else(|| {
+            let members = if let Some((condition, other)) = input.alternative {
+                let ty = self.type_check_expr(condition)?;
+                super::helpers::ensure_boolean_type(&ty, condition.span(), "batch condition")?;
+                let before = self.binding_state();
+                let mut first = self.check_batch_literal(input.first)?;
+                let selected = self.swap_bindings(before);
+                first.extend(self.check_batch_literal(other)?);
+                self.join_bindings(selected);
+                first
+            } else {
+                self.check_batch_literal(input.first)?
+            };
+            let operation = input.signature(&members, mode).ok_or_else(|| {
                 invalid(
                     span,
                     "batch members must be cold promises with the same success type (one success value or void)",
                 )
             })?;
-            self.context
-                .operations
-                .batch_literals
-                .insert(literal.node_id().0);
             return Ok(Some(operation));
         }
         if kind == Consumer::Timeout {

@@ -721,6 +721,27 @@ fn settlement_transfers_one_obligation_per_iteration() {
 
 #[test]
 fn batch_literals_move_cold_members_only_once() {
+    let dynamic = include_str!("../../../../test-projects/async-dynamic-choice/src/main.op");
+    accepted(dynamic);
+    let unhandled = dynamic.replacen("propagate await group", "await group", 1);
+    assert!(check(&unhandled).unwrap_err().contains("EmptyBatchError"));
+    let both_empty = dynamic.replace("[value(1), value(2)]", "[]");
+    assert!(check(&both_empty).unwrap_err().contains("nonempty batch"));
+    let known = dynamic.replace("if include:", "if (false):");
+    assert!(check(&known).unwrap_err().contains("nonempty batch"));
+    let nonempty = unhandled.replacen("[]", "[value(4)]", 1);
+    accepted(&nonempty);
+    let inconsistent = dynamic
+        .replace(
+            "let group = race",
+            "let moved = value(1)\n    let group = race",
+        )
+        .replace("[value(1), value(2)]", "[moved]");
+    assert!(
+        check(&inconsistent)
+            .unwrap_err()
+            .contains("inconsistent obligation")
+    );
     let all = include_str!("../../../../test-projects/async-all/src/main.op");
     accepted(all);
     for invalid in [

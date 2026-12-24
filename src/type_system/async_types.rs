@@ -326,6 +326,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
     )
 }
 
+pub mod batches;
 pub mod limits;
 
 /// Project a unary async callback into the cold group signature. The

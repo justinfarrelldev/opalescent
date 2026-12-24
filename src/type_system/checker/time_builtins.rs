@@ -39,6 +39,10 @@ impl TypeChecker {
             vec![stdlib_error_core_type("CivilTimeUnavailableError")],
         );
         self.environment.register_type(
+            "EmptyBatchError".to_owned(),
+            stdlib_error_core_type("EmptyBatchError"),
+        );
+        self.environment.register_type(
             "InvalidConcurrencyLimitError".to_owned(),
             stdlib_error_core_type("InvalidConcurrencyLimitError"),
         );
