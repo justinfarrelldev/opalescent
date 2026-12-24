@@ -12,7 +12,7 @@ for case in "$@"; do
     echo "async-$case"
     extra=()
     if [[ $case == locality || $case == byte_copy || $case == channel_owner ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -Wl,--gc-sections); fi
-    if [[ $case == channel_owner ]]; then extra+=(runtime/opal_string.c -Wl,--wrap=opal_rc_alloc,--wrap=malloc); fi
+    if [[ $case == channel_owner ]]; then extra+=(runtime/opal_string.c -Wl,--wrap=opal_rc_alloc,--wrap=malloc,--wrap=opal_string_release); fi
     if [[ $case == ranges ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -fno-builtin-memset -Wl,--gc-sections,--wrap=memset,--wrap=calloc); fi
     if [[ $case == civil ]]; then extra+=(runtime/opal_runtime.c -Wl,--wrap=time); fi
     if [[ $case == module || $case == cleanup || $case == path ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi

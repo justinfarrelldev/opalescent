@@ -98,6 +98,17 @@ static void typed_reply(void) {
     }
 }
 
+/* The runtime registry itself can keep a leaked allocation reachable.
+ * Require one release for each distinct field, not merely a clean LSan exit. */
+static char *live_fields[2];
+void __real_opal_string_release(char *text);
+void __wrap_opal_string_release(char *text) {
+    if (text && text == live_fields[0]) live_fields[0] = NULL;
+    else if (text && text == live_fields[1]) live_fields[1] = NULL;
+    else abort();
+    __real_opal_string_release(text);
+}
+
 extern char *opal_string_alloc(uint64_t size);
 static void product_rollback(void) {
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -105,13 +116,15 @@ static void product_rollback(void) {
         opal_std_channel_create(&pair, 1, 0);
         assert(!pair.error);
         char *words[] = {opal_string_alloc(64), opal_string_alloc(128)};
-        assert(words[0] && words[1]);
+        assert(words[0] && words[1] && words[0] != words[1]);
+        memcpy(live_fields, words, sizeof(words));
         size_t offsets[] = {0, sizeof(char *)};
         if (!attempt) product_failure = sizeof(OpalChannelPacket) + sizeof(words);
         if (attempt == 1) product_failure = 2 * sizeof(OpalChannelLeaf);
         if (attempt == 2) pair.sender->endpoint->channel->byte_limit = 128;
         OpalAsyncTask *send = opal_std_channel_product(pair.sender, words, sizeof(words), offsets, 2);
         assert(!product_failure && !pair.sender->endpoint->channel->count);
+        assert(!live_fields[0] && !live_fields[1]);
         opal_async_run(send);
         OpalAsyncVoidResult *result = opal_async_take(send);
         assert(result->error && !strcmp(result->error, attempt == 2 ? "ChannelMessageTooLargeError" : "AllocationFailureError"));
