@@ -76,6 +76,9 @@ struct OpalAsyncTask {
     /* Keep provider versions alive even if replaced before first poll. */
     void *resume_module, *drop_module;
     OpalAsyncResume resume;
+    /* A consumed capability can become externally visible at admission,
+     * before the queued task has registered a wait. */
+    void (*stop_before_dispatch)(void *);
     void (*drop_captures)(void *);
     void (*dispose_result)(void *);
     /* Site strings are borrowed from the generating frame's pinned image.

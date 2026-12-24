@@ -175,8 +175,16 @@ const char *opal_std_send_reply(OpalChannelEndpoint *sender, OpalChannelPacket *
     return status == OPAL_CHANNEL_OK ? NULL : "ReceiverClosedError";
 }
 
+/* Close synchronously but keep the share for the ordinary cold drop. */
+static void opal_reply_stop(void *data) {
+    OpalChannelWait *wait = data;
+    opal_std_channel_close(wait->endpoint);
+}
+
 OpalAsyncTask *opal_std_receive_reply(OpalChannelEndpoint *receiver) {
     if (receiver->sender || !receiver->channel->reply || receiver->shares != 1) abort();
-    return opal_channel_operation(receiver, NULL);
+    OpalAsyncTask *task = opal_channel_operation(receiver, NULL);
+    task->stop_before_dispatch = opal_reply_stop;
+    return task;
 }
 #endif

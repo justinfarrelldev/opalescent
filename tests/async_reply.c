@@ -84,5 +84,15 @@ int main(void) {
     opal_async_drop_cold(client);
     assert(!strcmp(opal_std_send_reply(sender, response()), "ReceiverClosedError"));
     assert(drops == 4);
+    pair();
+    OpalAsyncQueue q = {0};
+    opal_async_schedule(&q, client);
+    opal_async_request_stop(client);
+    const char *error = opal_std_send_reply(sender, response());
+    assert(error && !strcmp(error, "ReceiverClosedError"));
+    assert(drops == 5);
+    opal_async_drain(&q);
+    assert(client->cancelled && !client->result);
+    opal_async_release(client);
     return 0;
 }
