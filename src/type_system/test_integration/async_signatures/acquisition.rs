@@ -4,11 +4,22 @@ use super::{accepted, check};
 fn channel_payloads_require_safe_disposal() {
     check_generic_send();
     check_channel_callback();
+    check_send_receiver_lifetime();
     check_endpoint_moves();
     check_send();
     check_receive();
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
     check_payloads(source);
+}
+
+fn check_send_receiver_lifetime() {
+    let source = "import channel from standard.async\nlet consume = f(input: Sender<string>): string =>\n    return 'message'\nentry main = async f(): void errors ChannelErrors, SendErrors, SenderClosedError =>\n    let sender, receiver = propagate channel<string>(1)\n    propagate await sender.send(consume(sender))\n    return void\n";
+    super::accepted(&source.replace(
+        "consume(sender)",
+        "consume(propagate sender.clone_sender())",
+    ));
+    let error = check(source).expect_err("a send must not move its receiver into its own argument");
+    assert!(error.contains("already consumed"), "{error}");
 }
 
 fn check_channel_callback() {

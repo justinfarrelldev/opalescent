@@ -283,6 +283,7 @@ pub(super) enum Body<'ast> {
     Lambda(&'ast LambdaBody, Span),
 }
 
+mod channels;
 mod exits;
 use exits::{implicit_exit, unobserved};
 
@@ -751,7 +752,10 @@ impl Flow<'_> {
     /// An await ends evaluation of a cold operation, but cannot split a
     /// previous argument's open borrow. Nested calls inherit the prefix.
     fn argument_list(&mut self, callee: &Expr, args: &[Expr]) -> Result<(), TypeError> {
-        if !self.endpoint_method(callee.direct_callee())? {
+        let receiver = channels::receiver(self.facts, callee.direct_callee())?;
+        if let Some(span) = receiver {
+            self.access(span, false)?;
+        } else {
             self.expression(callee, false)?;
         }
         let outer = self.borrowed;
@@ -762,31 +766,12 @@ impl Flow<'_> {
             }
         }
         self.borrowed = outer;
-        Ok(())
-    }
-
-    /// An endpoint method requires a live owner but does not transfer it.
-    fn endpoint_method(&mut self, callee: &Expr) -> Result<bool, TypeError> {
-        let Expr::Member { object, member, .. } = callee else {
-            return Ok(false);
-        };
-        if !matches!(member.as_str(), "close" | "send" | "clone_sender")
-            || !self
-                .facts
-                .producers
-                .get(&object.node_id().0)
-                .is_some_and(|o| o.endpoint)
-        {
-            return Ok(false);
+        // Arguments can move the very share borrowed by method dispatch.
+        // Recheck its original binding identity after every argument ran.
+        if let Some(span) = receiver {
+            self.access(span, false)?;
         }
-        let Expr::Identifier { span, .. } = ungroup(object) else {
-            return Err(invalid(
-                object.span(),
-                "bind the endpoint before calling its method",
-            ));
-        };
-        self.access(*span, false)?;
-        Ok(true)
+        Ok(())
     }
 
     /// A resolved use transfers the obligation once, independent of the
