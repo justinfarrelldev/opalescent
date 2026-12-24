@@ -257,6 +257,8 @@ FsHandleResult stdout_writer(void);
 FsVoidResult writer_write_sync(OpalStdoutWriter* writer, const char* value);
 FsVoidResult writer_flush_sync(OpalStdoutWriter* writer);
 FsHandleResult stdout_terminal(void);
+int64_t stdout_columns(void);
+int64_t stdout_rows(void);
 FsBooleanResult terminal_supports_ansi(OpalStdoutTerminal* terminal);
 FsVoidResult terminal_clear_screen_on_sync(OpalStdoutTerminal* terminal);
 FsVoidResult terminal_move_cursor_on_sync(OpalStdoutTerminal* terminal, int32_t row, int32_t column);

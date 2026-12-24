@@ -465,6 +465,26 @@ macro_rules! standard_symbols_core_io_and_bytes_vec {
                 SymbolType::Function,
             ),
             (
+                String::from("stdout_columns"),
+                CoreType::Function {
+                    generic_params: Vec::new(),
+                    parameters: Vec::new(),
+                    return_types: vec![CoreType::Int64],
+                    error_types: Vec::new(),
+                },
+                SymbolType::Function,
+            ),
+            (
+                String::from("stdout_rows"),
+                CoreType::Function {
+                    generic_params: Vec::new(),
+                    parameters: Vec::new(),
+                    return_types: vec![CoreType::Int64],
+                    error_types: Vec::new(),
+                },
+                SymbolType::Function,
+            ),
+            (
                 String::from("stdout_terminal"),
                 CoreType::Function {
                     generic_params: Vec::new(),

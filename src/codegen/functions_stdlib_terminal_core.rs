@@ -6,6 +6,8 @@ use inkwell::values::FunctionValue;
 
 /// Proposal core prerequisite runtime names that already lower to generated runtime targets.
 pub(super) const TERMINAL_CORE_PREREQUISITE_RUNTIME_NAMES: &[&str] = &[
+    "stdout_columns",
+    "stdout_rows",
     "system_wait_set_new",
     "system_wait_set_register",
     "system_wait_set_remove",
@@ -51,6 +53,9 @@ pub(super) fn declare_terminal_core_prerequisite_function<'context>(
     let void_type = ctx.void_type();
 
     match name {
+        "stdout_columns" | "stdout_rows" => module
+            .get_function(name)
+            .or_else(|| Some(module.add_function(name, i64_type.fn_type(&[], false), None))),
         "system_wait_set_new"
         | "cancellation_source_new"
         | "monotonic_timer_new"

@@ -1,0 +1,10 @@
+import stdout_columns, stdout_rows from standard
+import println_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+## Description: Probe the same viewport callbacks used by the weather renderer. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let width = stdout_columns
+    let height = stdout_rows
+    propagate await println_async('{width()}x{height()}')
+    return void

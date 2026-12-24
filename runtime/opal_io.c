@@ -491,6 +491,29 @@ static int8_t terminal_supports_ansi_stream(FILE *stream) {
 #endif
 }
 
+/* Zero selects plain output for pipes and consoles without cursor control.
+ * Query the live viewport without taking an input lease or changing modes. */
+static int64_t stdout_dimension(int columns) {
+#if OPAL_WINDOWS
+  HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+  DWORD mode;
+  CONSOLE_SCREEN_BUFFER_INFO info;
+  if (!GetConsoleMode(output, &mode) || !(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+      !GetConsoleScreenBufferInfo(output, &info)) return 0;
+  return columns ? info.srWindow.Right - info.srWindow.Left + 1
+                 : info.srWindow.Bottom - info.srWindow.Top + 1;
+#else
+  struct winsize size;
+  const char *term = getenv("TERM");
+  if ((term && !strcmp(term, "dumb")) || !terminal_supports_ansi_stream(stdout) ||
+      ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0 || !size.ws_col || !size.ws_row) return 0;
+  return columns ? size.ws_col : size.ws_row;
+#endif
+}
+
+int64_t stdout_columns(void) { return stdout_dimension(1); }
+int64_t stdout_rows(void) { return stdout_dimension(0); }
+
 static FsVoidResult terminal_invalid_cursor_position_error(void) {
   return stdout_void_error(OPAL_INVALID_CURSOR_POSITION_ERROR);
 }

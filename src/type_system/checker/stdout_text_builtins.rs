@@ -95,6 +95,9 @@ impl TypeChecker {
 
     /// Register stdout terminal builtins.
     fn register_stdout_terminal_builtins(&mut self) {
+        for name in ["stdout_columns", "stdout_rows"] {
+            self.register_stdout_text_builtin(name, Vec::new(), vec![CoreType::Int64], Vec::new());
+        }
         self.register_stdout_text_builtin(
             "stdout_terminal",
             Vec::new(),
