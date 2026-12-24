@@ -745,8 +745,12 @@ fn batch_literals_move_cold_members_only_once() {
     assert!(check(&unhandled).unwrap_err().contains("EmptyBatchError"));
     let both_empty = dynamic.replace("[value(1), value(await second())]", "[]");
     assert!(check(&both_empty).unwrap_err().contains("nonempty batch"));
-    let known = dynamic.replace("if include:", "if (false):");
-    assert!(check(&known).unwrap_err().contains("nonempty batch"));
+    for selector in ["(false)", "not true", "not (not false)"] {
+        let known = dynamic.replace("if include:", &format!("if {selector}:"));
+        let error = check(&known).expect_err("known empty selector");
+        assert!(error.contains("nonempty batch"), "{error}");
+    }
+    accepted(&unhandled.replace("if include:", "if not (false):"));
     let nonempty = unhandled.replacen("[]", "[value(4)]", 1);
     accepted(&nonempty);
     let inconsistent = dynamic

@@ -29,6 +29,29 @@ fn ungroup(mut expr: &Expr) -> &Expr {
     expr
 }
 
+/// Prove only pure literal selectors. Never execute a call during inference
+/// or erase the runtime evaluation of a selector with unknown effects.
+fn selected_arm(mut condition: &Expr) -> Option<bool> {
+    let mut inverted = false;
+    loop {
+        match *ungroup(condition) {
+            Expr::Literal {
+                value: LiteralValue::Boolean(value),
+                ..
+            } => return Some(value != inverted),
+            Expr::Unary {
+                operator: crate::ast::UnaryOp::Not,
+                ref operand,
+                ..
+            } => {
+                inverted = !inverted;
+                condition = operand;
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Reject aliases and ordinary array-producing calls.
 fn literal(expr: &Expr) -> Option<Literal<'_>> {
     let source = ungroup(expr);
@@ -98,11 +121,7 @@ impl<'ast> Input<'ast> {
             return (first, first);
         };
         let second = other.members.is_empty();
-        if let Expr::Literal {
-            value: LiteralValue::Boolean(selected),
-            ..
-        } = *ungroup(condition)
-        {
+        if let Some(selected) = selected_arm(condition) {
             let empty = if selected { first } else { second };
             return (empty, empty);
         }
