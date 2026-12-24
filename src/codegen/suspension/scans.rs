@@ -100,6 +100,10 @@ pub(in crate::codegen) enum Scan {
     Decode,
     /// Encode bytes directly to a managed string, without an error packet.
     EncodeHex,
+    /// Copy two borrowed buffers into a single private owner.
+    Concatenate,
+    /// Copy a checked range with the original signed 32-bit bounds.
+    Slice,
     /// Decode hexadecimal pairs into a private Bytes buffer.
     Hex,
     /// Join a borrowed string array without publishing partial output.
@@ -157,6 +161,17 @@ impl Scan {
             Self::Primitive(name) => {
                 return error_types.is_empty()
                     && primitive::matches(name, parameters, return_types);
+            }
+            Self::Slice | Self::Concatenate => {
+                let bytes = crate::standard_helpers::Kind::Bytes.core();
+                let slice = matches!(self, Self::Slice);
+                return return_types == core::slice::from_ref(&bytes)
+                    && error_types.is_empty() != slice
+                    && if slice {
+                        *parameters == [bytes, CoreType::Int32, CoreType::Int32]
+                    } else {
+                        *parameters == [bytes.clone(), bytes]
+                    };
             }
             Self::EncodeHex => {
                 return *parameters == [crate::standard_helpers::Kind::Bytes.core()]
@@ -229,6 +244,8 @@ impl Scan {
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
             b"bytes_from_hex" => Some(Self::Hex),
             b"bytes_to_hex" => Some(Self::EncodeHex),
+            b"bytes_slice" => Some(Self::Slice),
+            b"bytes_concatenate" => Some(Self::Concatenate),
             b"opal_std_string_repeat" => Some(Self::Repeat),
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_join" => Some(Self::Join),
@@ -275,6 +292,8 @@ impl Scan {
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),
             Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
             Self::Hex => Some("opal_std_bytes_from_hex_chunked"),
+            Self::Slice => Some("opal_std_bytes_slice_chunked"),
+            Self::FindLast => Some("opal_std_string_find_last_index_of_text_chunked"),
             _ => None,
         }
     }
@@ -304,38 +323,25 @@ impl Scan {
         if let Self::Primitive(name) = self {
             return primitive::emit(ctx, name, args, poll);
         }
-        if let (Self::EncodeHex, &[bytes]) = (self, args) {
-            let signature = raw.fn_type(&[raw.into(), poll.get_type().into()], false);
-            let encode = declare(&ctx.module, "opal_std_bytes_to_hex_chunked", signature);
+        let direct = match self {
+            Self::Concatenate => Some("opal_std_bytes_concatenate_chunked"),
+            Self::EncodeHex => Some("opal_std_bytes_to_hex_chunked"),
+            _ => None,
+        };
+        if let Some(symbol) = direct {
+            let mut inputs = args.to_vec();
+            inputs.push(poll.into());
+            let signature = raw.fn_type(&primitive::inputs(&inputs)?, false);
+            let copy = declare(&ctx.module, symbol, signature);
             return ctx
                 .builder
-                .build_call(encode, &[bytes, poll.into()], "hex.text")?
+                .build_call(copy, &inputs, "bytes.copy")?
                 .try_as_basic_value()
                 .basic()
-                .ok_or_else(|| CodegenError::new("missing hex output"));
-        }
-        if let (Self::FindLast, &[text, needle]) = (self, args) {
-            let packet = ctx.context.struct_type(&[word.into(), raw.into()], false);
-            let out = ctx.builder.build_alloca(packet, "search.packet")?;
-            let signature = ctx.context.void_type().fn_type(
-                &[
-                    out.get_type().into(),
-                    raw.into(),
-                    raw.into(),
-                    poll.get_type().into(),
-                ],
-                false,
-            );
-            let search = declare(
-                &ctx.module,
-                "opal_std_string_find_last_index_of_text_chunked",
-                signature,
-            );
-            ctx.builder
-                .build_call(search, &[out.into(), text, needle, poll.into()], "")?;
-            return Ok(ctx.builder.build_load(out, "search.result")?);
+                .ok_or_else(|| CodegenError::new("missing byte conversion output"));
         }
         let success = match self {
+            Self::FindLast => word.into(),
             Self::Number(_, result) => {
                 crate::codegen::types::core_type_to_llvm(ctx.context, result)
             }
@@ -484,6 +490,8 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Decode,
         Scan::Hex,
         Scan::EncodeHex,
+        Scan::Concatenate,
+        Scan::Slice,
         Scan::Repeat,
         Scan::ReplaceAll,
         Scan::Join,

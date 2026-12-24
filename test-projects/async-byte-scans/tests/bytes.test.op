@@ -1,8 +1,13 @@
-import bytes_from_hex, bytes_count, bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_equals, bytes_starts_with, bytes_ends_with from standard
+import bytes_from_hex, bytes_count, bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_equals, bytes_starts_with, bytes_ends_with, bytes_concatenate, bytes_slice from standard
 import timeout from standard.async
 
-let scan = async f(): int64 errors HexDecodeError =>
+let scan = async f(): int64 errors BytesErrors =>
     let data = propagate bytes_from_hex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00')
+    let combine = bytes_concatenate
+    let copy = bytes_slice
+    let joined = combine(data, data)
+    let part = propagate copy(joined, 33 as int32, 66 as int32)
+    expect bytes_equals(part, data) to be true
     let count = bytes_count
     let hits = count(data, 0 as uint8)
     let first = bytes_find_index_or
@@ -20,6 +25,8 @@ let scan = async f(): int64 errors HexDecodeError =>
     expect starts(data, edge) to be true
     expect ends(data, edge) to be false
     expect starts(edge, data) to be false
+    let fallback = guard bytes_slice(joined, 0, 67) into selected else edge
+    expect same(fallback, edge) to be true
     return hits
 
 scenario byte scans:

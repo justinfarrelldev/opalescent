@@ -1,9 +1,9 @@
-import bytes_from_hex, bytes_count, bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_equals, bytes_starts_with, bytes_ends_with from standard
+import bytes_from_hex, bytes_count, bytes_contains, bytes_find_index_or, bytes_find_last_index_or, bytes_equals, bytes_starts_with, bytes_ends_with, bytes_concatenate, bytes_slice from standard
 
 ##
   Description: Stop at every chunk boundary with the same buffer borrowed twice.
 ##
-entry main = async f(): void errors HexDecodeError =>
+entry main = async f(): void errors BytesErrors =>
     let data = propagate bytes_from_hex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20')
     let missing: uint8 = 255
     let _count = bytes_count(data, missing)
@@ -15,4 +15,8 @@ entry main = async f(): void errors HexDecodeError =>
     let _suffix = bytes_ends_with(data, data)
     let count = bytes_count
     let _indirect = count(data, missing)
+    let copy = bytes_slice
+    let combine = bytes_concatenate
+    let part = propagate copy(bytes_concatenate(data, data), 1 as int32, 34 as int32)
+    let _again = propagate bytes_slice(combine(data, part), 32, 65)
     return void
