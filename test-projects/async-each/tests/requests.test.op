@@ -1,0 +1,53 @@
+import channel, for_each_concurrent, reply_channel, send_reply, receive_reply, yield_now, sleep_ms, cancel_operation from standard.async
+
+let wait_to_answer = async f(request: Pair<string, ReplySender<string>>): void errors InvalidDurationError, ReceiverClosedError, AllocationFailureError =>
+    propagate await sleep_ms(60000)
+    propagate await answer(request)
+    return void
+
+let answer = async f(request: Pair<string, ReplySender<string>>): void errors ReceiverClosedError, AllocationFailureError =>
+    let label = request.first
+    await yield_now()
+    propagate send_reply(request.second, 'handled {label}')
+    return void
+
+scenario handler request ownership:
+    it should release both the active request and its queued successor before cancellation returns:
+        async f(): void errors ChannelErrors, SendErrors, InvalidDurationError =>
+            let sender, receiver = propagate channel<Pair<string, ReplySender<string>>>(2)
+            let sender: respond, receiver: reply = propagate reply_channel<string>()
+            let sender: other, receiver: queued = propagate reply_channel<string>()
+            let first = new Pair:
+                first: 'active {1}'
+                second: respond
+            let second = new Pair:
+                first: 'queued {2}'
+                second: other
+            propagate await sender.send(first)
+            propagate await sender.send(second)
+            let running = start independent for_each_concurrent(receiver, 1, wait_to_answer)
+            propagate await sleep_ms(1)
+            propagate await cancel_operation(running)
+            guard await receive_reply(reply) into value else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                guard await receive_reply(queued) into next else missing =>
+                    expect '{missing}' to be 'ReplyMissingError'
+                    return void
+                expect next to be 'unreachable'
+                return void
+            expect value to be 'unreachable'
+            return void
+
+    it should lend neither text nor reply authority from a retired packet:
+        async f(): void errors ChannelErrors, SendErrors, ReplyMissingError =>
+            let sender, receiver = propagate channel<Pair<string, ReplySender<string>>>(1)
+            let sender: respond, receiver: reply = propagate reply_channel<string>()
+            let request = new Pair:
+                first: 'item {8}'
+                second: respond
+            propagate await sender.send(request)
+            sender.close()
+            propagate await for_each_concurrent(receiver, 2, answer)
+            let result = propagate await receive_reply(reply)
+            expect result to be 'handled item 8'
+            return void
