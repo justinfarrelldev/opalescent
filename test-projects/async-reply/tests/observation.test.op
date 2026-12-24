@@ -1,0 +1,65 @@
+import reply_channel, send_reply, receive_reply, timeout, all, race, yield_now, cancel_operation from standard.async
+
+let deliver = async f(sender: ReplySender<string>): void errors AllocationFailureError, ReceiverClosedError =>
+    propagate send_reply(sender, 'late {42}')
+    return void
+
+scenario typed response packets:
+    it should transfer owned text from every member in admission order:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender: first, receiver: left = propagate reply_channel<string>()
+            let sender: second, receiver: right = propagate reply_channel<string>()
+            propagate send_reply(second, 'second {2}')
+            propagate send_reply(first, 'first {1}')
+            let values = propagate await all([receive_reply(left), receive_reply(right)])
+            expect values to be ['first 1', 'second 2']
+            return void
+
+    it should preserve a zero byte void response:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<void>()
+            propagate send_reply(sender, void)
+            propagate await receive_reply(receiver)
+            return void
+
+    it should retire an already completed success during explicit cancellation:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<string>()
+            propagate send_reply(sender, 'unobserved {42}')
+            let response = start independent receive_reply(receiver)
+            await yield_now()
+            await yield_now()
+            propagate await cancel_operation(response)
+            return void
+
+    it should move a narrow result through a checked deadline:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError, InvalidDurationError, TimeoutError =>
+            let sender, receiver = propagate reply_channel<int8>()
+            propagate send_reply(sender, -128)
+            let result = propagate await timeout(receive_reply(receiver), 5)
+            expect result to be -128 as int8
+            return void
+
+    it should discard ready losers and keep the winning response:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender: first, receiver: left = propagate reply_channel<string>()
+            let sender: second, receiver: right = propagate reply_channel<string>()
+            propagate send_reply(first, 'first {1}')
+            propagate send_reply(second, 'second {2}')
+            let text = propagate await race([receive_reply(left), receive_reply(right)])
+            expect text to be 'first 1'
+            return void
+
+    it should close the waiting endpoint on timeout before reporting failure:
+        async f(): void errors AllocationFailureError =>
+            let sender, receiver = propagate reply_channel<string>()
+            guard await timeout(receive_reply(receiver), 5) into response else err =>
+                expect '{err}' to be 'TimeoutError'
+                guard await deliver(sender) else late =>
+                    expect '{late}' to be 'ReceiverClosedError'
+                    return void
+                expect true to be false
+                return void
+            expect response to be 'unreachable'
+            expect true to be false
+            return void
