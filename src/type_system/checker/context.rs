@@ -29,8 +29,8 @@ pub(super) struct TypeCheckContext {
     pub(super) error_identities: alloc::collections::BTreeSet<(usize, String)>,
     /// Stack of active guard error binding metadata currently in scope.
     pub(super) active_guard_error_bindings: Vec<ActiveGuardErrorBinding>,
-    /// Stack tracking return label mode for active function/lambda bodies.
-    pub(super) return_label_modes: Vec<ReturnLabelMode>,
+    /// Enclosing callable result shape, including returns inside expression arms.
+    pub(super) return_contexts: Vec<(ReturnLabelMode, Vec<CoreType>)>,
     /// Stack of inferred break payload types for nested loop analysis.
     pub(super) loop_break_type_stack: Vec<Option<Vec<CoreType>>>,
     /// Pending cleanup obligations introduced by active `using` bindings.

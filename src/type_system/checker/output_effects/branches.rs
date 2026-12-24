@@ -100,6 +100,7 @@ impl TypeChecker {
             | Stmt::Break { .. }
             | Stmt::PropagateGuardError { .. } => true,
             Stmt::Block { ref statements, .. } => statements.iter().any(Self::branch_exits),
+            Stmt::Using { ref body, .. } => Self::branch_exits(body),
             Stmt::If {
                 ref then_branch,
                 ref else_branch,

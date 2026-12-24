@@ -781,7 +781,7 @@ impl TypeChecker {
             params.span,
         );
         self.enter_function_modifier_context(effective_modifiers);
-        self.begin_return_context(params.return_labels);
+        self.begin_return_context(params.return_labels, &return_core_types);
         self.begin_escaping_error_collection();
 
         let result = self.within_new_scope(|checker| -> Result<(), TypeError> {

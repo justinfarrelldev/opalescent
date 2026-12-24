@@ -4,14 +4,29 @@ let choose = async f(leave: boolean): string =>
     loop =>
         let pending = if leave:
             break
-            yield_now()
         else:
             yield_now()
         await pending
         return 'late {2}'
     return 'early {1}'
 
+let directly = async f(leave: boolean): string =>
+    let pending = if leave:
+        return 'early {1}'
+    else:
+        yield_now()
+    await pending
+    return 'late {2}'
+
 scenario terminal branch prefixes:
+    it should use the enclosing return type and only transfer a live result:
+        async f(): void =>
+            let early = await directly(true)
+            let late = await directly(false)
+            expect early to be 'early 1'
+            expect late to be 'late 2'
+            return void
+
     it should merge only continuing promise producers:
         async f(): void =>
             let early = await choose(true)

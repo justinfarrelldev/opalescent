@@ -77,7 +77,15 @@ impl TypeChecker {
         if let Some(else_stmt) = else_branch {
             let else_type =
                 self.within_new_scope(|checker| checker.infer_stmt_value_type(else_stmt))?;
-            self.merge_continuing_bindings(selected, exits, Self::branch_exits(else_stmt));
+            let alternate_exits = Self::branch_exits(else_stmt);
+            self.merge_continuing_bindings(selected, exits, alternate_exits);
+            // An abrupt edge supplies no owner or packet layout to the join.
+            if exits && !alternate_exits && crate::type_system::async_types::linear(&else_type) {
+                return Ok(else_type);
+            }
+            if alternate_exits && !exits && crate::type_system::async_types::linear(&then_type) {
+                return Ok(then_type);
+            }
 
             self.add_constraint(TypeConstraint::equality(
                 then_type.clone(),
@@ -140,7 +148,12 @@ impl TypeChecker {
                 self.type_check_if_expr(condition, then_branch, else_branch.as_deref(), span, None)
             }
             _ => {
-                self.type_check_stmt_with_return(stmt, None)?;
+                let results = self
+                    .context
+                    .return_contexts
+                    .last()
+                    .map(|entry| entry.1.clone());
+                self.type_check_stmt_with_return(stmt, results.as_deref())?;
                 Ok(CoreType::Unit)
             }
         }
@@ -155,7 +168,12 @@ impl TypeChecker {
         };
         // Keep adjacent acquisition/defer pairs together. Only the last
         // executable statement is checked as the value of this arm.
-        self.type_check_statements(executable.as_slice(), None)?;
+        let results = self
+            .context
+            .return_contexts
+            .last()
+            .map(|entry| entry.1.clone());
+        self.type_check_statements(executable.as_slice(), results.as_deref())?;
         self.infer_stmt_value_type(last_stmt)
     }
 

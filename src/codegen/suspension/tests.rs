@@ -185,6 +185,20 @@ entry main = async f(): void =>
         "one continuing edge needs no phi"
     );
     module.verify().expect("valid conditional predecessors");
+    let scoped = source.replace("import yield_now", "import cancellation_source_new from standard.system\nimport yield_now").replace("main = async f(): void =>", "main = async f(): void errors AllocationFailureError =>").replace("            break", "            using _resource = propagate cancellation_source_new():\n                break");
+    let with_close = compile_to_module(&context, Path::new("main.op"), &scoped)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("scoped terminal prefix");
+    let scoped_ir = with_close.print_to_string().to_string();
+    assert!(
+        !scoped_ir
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@unreachable_job(")),
+        "using must preserve the terminal exit"
+    );
+    with_close
+        .verify()
+        .expect("valid scoped conditional predecessors");
     let nested = source.replace("        else:\n            yield_now()", "        else if false:\n            break\n            unreachable_job()\n        else:\n            break\n            unreachable_job()");
     let detached = compile_to_module(&context, Path::new("main.op"), &nested)
         .map_err(|(errors, _)| format!("{errors:?}"))

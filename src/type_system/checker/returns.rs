@@ -222,7 +222,11 @@ impl TypeChecker {
     }
 
     /// Start return-shape tracking for a function or lambda body.
-    pub(super) fn begin_return_context(&mut self, declared_labels: Option<&[String]>) {
+    pub(super) fn begin_return_context(
+        &mut self,
+        declared_labels: Option<&[String]>,
+        results: &[crate::type_system::types::CoreType],
+    ) {
         let mode = declared_labels.map_or(ReturnLabelMode::Unknown, |labels| {
             if labels.is_empty() {
                 ReturnLabelMode::Unknown
@@ -230,13 +234,13 @@ impl TypeChecker {
                 ReturnLabelMode::Labeled(labels.to_vec())
             }
         });
-        self.context.return_label_modes.push(mode);
+        self.context.return_contexts.push((mode, results.to_vec()));
     }
 
     /// Finish return-shape tracking for a function or lambda body.
     pub(super) fn end_return_context(&mut self) {
         self.record_writebacks();
-        let popped = self.context.return_label_modes.pop();
+        let popped = self.context.return_contexts.pop();
         debug_assert!(
             popped.is_some(),
             "return label mode stack underflow when exiting return context"
@@ -249,7 +253,7 @@ impl TypeChecker {
         labels: &[String],
         span: Span,
     ) -> Result<(), TypeError> {
-        let Some(mode) = self.context.return_label_modes.last_mut() else {
+        let Some(&mut (ref mut mode, _)) = self.context.return_contexts.last_mut() else {
             return Ok(());
         };
 

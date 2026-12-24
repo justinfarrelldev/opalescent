@@ -115,6 +115,17 @@ fn arm<'ctx>(
             }
             Ok(Some(value))
         }
+        _ if crate::type_system::checker::TypeChecker::branch_exits(stmt) => {
+            statements::codegen_statement(cg, env, stmt)?;
+            if cg
+                .builder
+                .get_insert_block()
+                .is_some_and(|block| block.get_terminator().is_none())
+            {
+                cg.builder.build_unreachable()?;
+            }
+            Ok(None)
+        }
         _ => Err(CodegenError::new("expected affine conditional result")),
     }
 }
