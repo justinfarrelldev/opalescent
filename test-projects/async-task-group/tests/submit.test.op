@@ -7,14 +7,14 @@ let reject = async f(text: string): void errors ParseError =>
     let _value = propagate string_to_int64(text)
     return void
 
-let implicit = async f(): void errors TaskGroupClosedError, ParseError =>
+let implicit = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError =>
     using group = propagate await task_group(1)
     propagate await group.submit(reject('bad {8}'))
     return void
 
 scenario heterogeneous tasks:
     it should finish both distinct operations:
-        async f(): void errors TaskGroupClosedError, InvalidDurationError, ParseError =>
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, ParseError =>
             propagate await submit_jobs('42')
             return void
 
@@ -27,7 +27,7 @@ scenario heterogeneous tasks:
             return void
 
     it should surface a failure at finish only once:
-        async f(): void errors TaskGroupClosedError, ParseError =>
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError =>
             using group = propagate await task_group(2)
             propagate await group.submit(reject('bad {1}'))
             guard await group.finish() else err =>

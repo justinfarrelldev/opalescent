@@ -122,6 +122,15 @@ fn check_submissions() {
 
 fn check_group() {
     check_submissions();
+    let leak = "import task_group from standard.async\nlet leak = async f(): Promise<void> =>\n    using group = propagate await task_group(1)\n    return group.finish()\nentry main = f(): void =>\n    return void\n";
+    check(leak).expect_err("a delayed finish must account for loss of its manager");
+    let checked = leak.replace(
+        "Promise<void>",
+        "Promise<void errors TaskGroupClosedError, TaskGroupReentryError>",
+    );
+    super::accepted(&checked);
+    check(&checked.replace(", TaskGroupReentryError", ""))
+        .expect_err("a descendant cannot join its own manager");
     let source = include_str!("../../../../test-projects/async-task-group/src/main.op");
     super::accepted(source);
     super::accepted(

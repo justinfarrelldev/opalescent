@@ -7,7 +7,7 @@ let parse = async f(text: string): void errors ParseError =>
     return void
 
 ## Description: Bound heterogeneous tasks and observe failures at the group boundary. ##
-public let submit_jobs = async f(text: string): void errors InvalidDurationError, ParseError, TaskGroupClosedError =>
+public let submit_jobs = async f(text: string): void errors InvalidDurationError, ParseError, TaskGroupClosedError, TaskGroupReentryError =>
     using group = propagate await task_group(2)
     propagate await group.submit(sleep_ms(1))
     propagate await group.submit(parse(text))

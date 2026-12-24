@@ -1,0 +1,98 @@
+import task_group, yield_now, sleep_ms, cancel_operation, timeout, reply_channel, send_reply, receive_reply from standard.async
+import string_to_int64 from standard
+
+let forbidden = async f(): void =>
+    expect 'rejected' to be 'unreachable'
+    return void
+
+let fail_later = async f(): void errors ParseError =>
+    await yield_now()
+    await yield_now()
+    await yield_now()
+    let _number = propagate string_to_int64('bad')
+    return void
+
+let respond = async f(sender: ReplySender<string>, text: string): void errors ReceiverClosedError, AllocationFailureError =>
+    propagate send_reply(sender, text)
+    return void
+
+let delayed = async f(): Promise<void errors TaskGroupClosedError, TaskGroupReentryError> =>
+    using group = propagate await task_group(1)
+    return group.finish()
+
+let join_parent = async f(request: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): void =>
+    guard await request else err =>
+        expect '{err}' to be 'TaskGroupReentryError'
+        return void
+    expect false to be true
+    return void
+
+scenario bounded admission:
+    it should safely reject a request after lexical retirement:
+        async f(): void =>
+            let request = await delayed()
+            guard await request else err =>
+                expect '{err}' to be 'TaskGroupClosedError'
+                return void
+            expect false to be true
+            return void
+
+    it should prevent a child from joining its own manager:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(join_parent(group.finish()))
+            propagate await group.finish()
+            return void
+
+    it should finish an infallible job and reject later input:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(yield_now())
+            propagate await group.finish()
+            guard await group.submit(forbidden()) else err =>
+                expect '{err}' to be 'TaskGroupClosedError'
+                return void
+            expect false to be true
+            return void
+
+    it should wake a parked submission with the first member failure:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(fail_later())
+            guard await group.submit(forbidden()) else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                propagate await group.finish()
+                return void
+            expect false to be true
+            return void
+
+    it should discard a timed out input and retain the admitted sleeper:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, ChannelErrors, ReceiverClosedError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(sleep_ms(100))
+            let sender, receiver = propagate reply_channel<string>()
+            let pending = group.submit(respond(sender, 'deadline {1}'))
+            guard await timeout(pending, 1) else err =>
+                expect '{err}' to be 'TimeoutError'
+                guard await receive_reply(receiver) into text else missing =>
+                    expect '{missing}' to be 'ReplyMissingError'
+                    propagate await group.finish()
+                    return void
+                expect text to be 'unreachable'
+                return void
+            expect false to be true
+            return void
+
+    it should drop an explicitly cancelled queued request exactly once:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, ChannelErrors, ReceiverClosedError =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(sleep_ms(100))
+            let sender, receiver = propagate reply_channel<string>()
+            let pending = start independent group.submit(respond(sender, 'cancel {2}'))
+            await yield_now()
+            propagate await cancel_operation(pending)
+            guard await receive_reply(receiver) into text else missing =>
+                expect '{missing}' to be 'ReplyMissingError'
+                return void
+            expect text to be 'unreachable'
+            return void

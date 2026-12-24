@@ -134,13 +134,17 @@ impl TypeChecker {
             .get(&key)
             .cloned()
             .unwrap_or_default();
-        if member == "submit" {
+        // Either cold method can run after lexical close or inside a
+        // descendant of this manager. Even a group with only infallible
+        // members therefore uses the checked request packet ABI.
+        for failure in ["TaskGroupClosedError", "TaskGroupReentryError"] {
             errors.push(CoreType::Generic {
-                name: "TaskGroupClosedError".to_owned(),
+                name: failure.to_owned(),
                 type_args: Vec::new(),
             });
         }
-        let request = async_types::promise(CoreType::Unit, errors, false);
+        let request =
+            async_types::promise(CoreType::Unit, async_types::canonical_errors(errors), false);
         self.context.batch_layouts.record(callee, request.clone());
         Ok(Some(request))
     }
