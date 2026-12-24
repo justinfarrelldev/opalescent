@@ -24,8 +24,12 @@ if [[ $(uname -s) == Linux ]]; then
 fi
 for suite in provider_test diagnostics_test supervision_test native_owners native_cancel_test native_leak_test offline_test output_test output_parity perceus_differential memory_sanitizer; do
     # memory_sanitizer also runs the independent scheduler and loader cases.
-    "scripts/async_$suite.sh"
-    echo "verified $suite"
+    if "scripts/async_$suite.sh"; then
+        echo "verified $suite"
+    else
+        status=$?
+        [[ $suite == offline_test && $status == 77 && $(uname -s) != Linux ]] || exit "$status"
+    fi
 done
 # The ordinary weather test must never resolve the instrumented driver.
 export PATH=$host_path

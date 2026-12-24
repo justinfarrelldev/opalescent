@@ -2,7 +2,10 @@
 # Only the disposable audit worker links the raw socket probe. No DNS,
 # connect, or public endpoint is used, including on the regression path.
 set -euo pipefail
-[[ $(uname -s) == Linux ]] || exit 0
+if [[ $(uname -s) != Linux ]]; then
+    echo 'skipped offline_test: worker network isolation probe requires Linux'
+    exit 77
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
 . "$root/scripts/async_native_fixture.sh"
