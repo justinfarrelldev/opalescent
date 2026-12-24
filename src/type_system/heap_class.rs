@@ -77,7 +77,13 @@ pub fn classify_core_type(core_type: &CoreType) -> HeapClass {
         CoreType::Generic {
             ref name,
             ref type_args,
-        } if name == "Weak" && type_args.len() == 1 => HeapClass::ReferenceCounted,
+        } if matches!(
+            name.as_str(),
+            "Weak" | "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"
+        ) && type_args.len() == 1 =>
+        {
+            HeapClass::ReferenceCounted
+        }
         CoreType::Generic {
             ref name,
             ref type_args,

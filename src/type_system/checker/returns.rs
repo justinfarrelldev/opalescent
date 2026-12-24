@@ -9,7 +9,7 @@ use alloc::{collections::BTreeSet, format, string::String};
 
 /// Only signs and grouping preserve a contextual literal. General constant
 /// folding also traverses casts, which already specify a concrete width.
-fn signed_literal(mut expr: &crate::ast::Expr) -> Option<i128> {
+pub(super) fn signed_literal(mut expr: &crate::ast::Expr) -> Option<i128> {
     use crate::ast::{Expr, LiteralValue, UnaryOp};
     let mut negative = false;
     loop {

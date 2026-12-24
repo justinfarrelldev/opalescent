@@ -438,6 +438,12 @@ pub(super) fn producer_types<'ctx>(
             ..
         } => {
             let callee = callee.direct_callee();
+            if let Some(reply) = crate::codegen::suspension::channel::factory(env, callee) {
+                let element = lower_let_annotation(env, generic_args.as_ref()?.first()?).ok()?;
+                return Some(crate::type_system::async_types::channels::endpoints(
+                    &element, reply,
+                ));
+            }
             let consumer = crate::codegen::suspension::consumer(env, callee);
             if consumer == Some(crate::type_system::async_types::Consumer::Map) {
                 let [_, limit, mapper] = args.as_slice() else {

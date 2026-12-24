@@ -23,6 +23,7 @@ use inkwell::{
 };
 
 pub(super) mod captures;
+pub(super) mod channel;
 pub(super) mod closure;
 pub(super) mod cold;
 pub(super) mod completed;

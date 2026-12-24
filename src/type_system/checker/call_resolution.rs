@@ -497,7 +497,15 @@ impl TypeChecker {
                         &arg_type,
                         arg_expr.span(),
                     )?;
-                    if checked_integers && !integer_argument_fits(&param_type, &arg_type, arg_expr)
+                    let capacity = generic_params.first().is_some_and(|param| {
+                        param.name == crate::type_system::async_types::channels::PAYLOAD
+                    });
+                    if (capacity
+                        && arg_type != CoreType::Int32
+                        && super::returns::signed_literal(arg_expr)
+                            .is_none_or(|value| i32::try_from(value).is_err()))
+                        || (checked_integers
+                            && !integer_argument_fits(&param_type, &arg_type, arg_expr))
                     {
                         return Err(type_mismatch_error(
                             &param_type,

@@ -1,0 +1,22 @@
+import channel, reply_channel, yield_now from standard.async
+
+let open = async f(capacity: int32): void errors ChannelErrors =>
+    let sender, receiver = propagate channel<string>(capacity)
+    await yield_now()
+    return void
+
+scenario channel construction:
+    it should reject invalid capacities without publishing partial owners:
+        async f(): void =>
+            guard await open(0) else err =>
+                expect '{err}' to be 'InvalidChannelCapacityError'
+                return void
+            expect true to be false
+            return void
+
+    it should retire both types of unused pair:
+        async f(): void errors ChannelErrors =>
+            propagate await open(1)
+            let sender, receiver = propagate reply_channel<int32>()
+            await yield_now()
+            return void

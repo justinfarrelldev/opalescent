@@ -3,6 +3,12 @@ use super::{accepted, check};
 
 fn channel_payloads_require_safe_disposal() {
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
+    let wide = source
+        .replace("Promise<void>", "int32")
+        .replace("(1)", "(4294967297 as int64)");
+    super::accepted(&wide.replace("4294967297 as int64", "-1"));
+    let rejected = check(&wide).expect_err("capacity must not wrap to one");
+    assert!(rejected.contains("int32"), "{rejected}");
     for factory in [
         source.to_owned(),
         source
