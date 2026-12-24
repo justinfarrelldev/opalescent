@@ -11,12 +11,14 @@ typedef struct { OpalAsyncVoidResult result; int number, turns; } Handler;
 static int32_t handle(void *data) {
     Handler *job = data;
     if (opal_async_loop_stop()) {
+        if (fail == 2 && !job->number) opal_async_suppress("EarlierCleanup");
         --active;
         ++done;
         return OPAL_ASYNC_CANCELLED;
     }
+    if (fail == 2 && !job->number) return OPAL_ASYNC_YIELD;
     if (job->turns++ < 12) return OPAL_ASYNC_YIELD;
-    if (fail && job->number == 0) {
+    if (fail && job->number == fail - 1) {
         assert(sender->channel->reader && "next pull should be parked");
         job->result.error = "HandlerError";
     }
@@ -91,7 +93,45 @@ static void source_failure(void) {
     opal_std_channel_release(sender);
 }
 
+typedef struct { OpalAsyncTask *group; int direct, waiting; } Parent;
+static int32_t cancel_selected(void *data) {
+    Parent *parent = data;
+    if (!parent->group) {
+        parent->group = prepare(2, 3, 2);
+        opal_async_start_owned(parent->group, dispose);
+        return OPAL_ASYNC_YIELD;
+    }
+    OpalAsyncTask *group = parent->group;
+    if (!parent->waiting) {
+        if (!((OpalEach *)opal_async_frame(group))->sealed) return OPAL_ASYNC_YIELD;
+        assert(group->state != OPAL_COMPLETE);
+        if (parent->direct) opal_async_request_cancel(group);
+        else opal_async_request_stop(opal_current_task);
+        parent->waiting = 1;
+        opal_async_wait(data, group);
+        return OPAL_ASYNC_WAIT;
+    }
+    assert(done == 2 && closed == 1 && sender->channel->receiver_closed);
+    if (parent->direct) {
+        char *error = opal_async_cancel_result(group, offsetof(OpalAsyncVoidResult, error));
+        assert(error && !strcmp(error, "HandlerError"));
+    } else {
+        assert(group->cancelled && group->suppressed && group->suppressed->count == 2);
+        assert(!strcmp(group->suppressed->names[0], "EarlierCleanup"));
+        assert(!strcmp(group->suppressed->names[1], "HandlerError"));
+    }
+    opal_async_release(group);
+    opal_std_channel_release(sender);
+    return parent->direct ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;
+}
+
 int main(void) {
+    for (int direct = 1; direct >= 0; --direct) {
+        OpalAsyncTask *parent = opal_async_new(sizeof(Parent), cancel_selected);
+        ((Parent *)opal_async_frame(parent))->direct = direct;
+        opal_async_run_virtual(parent);
+        opal_async_release(parent);
+    }
     source_failure();
     run(0, 1, 0);
     run(1000, 3, 0);

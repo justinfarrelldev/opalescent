@@ -12,6 +12,7 @@ typedef struct {
     OpalEachFactory make;
     void (*drop)(void *), (*dispose)(void *);
     OpalAsyncTask *pull, *first, *last, *primary;
+    uint64_t primary_admission;
     int32_t limit, reserved, checked;
     int ended, sealed;
 } OpalEach;
@@ -53,6 +54,7 @@ static void opal_each_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
         ((OpalChannelPacket *)out->value)->pull_error));
     if (!each->sealed && (failed || job->test_failure)) {
         each->primary = job;
+        each->primary_admission = job->admission;
         opal_each_seal(each);
     }
     if (owner->state == OPAL_WAITING) opal_async_schedule(queue, owner);
@@ -132,9 +134,16 @@ static int32_t opal_each_step(void *data) {
     }
     if (each->reserved) return OPAL_ASYNC_MAP_WAIT;
     opal_each_drop(data);
-    if (owner->stop_requested || owner->test_failure) {
+    /* A selected failure belongs to an explicit cancelling observer. An
+     * inherited stop or an assertion still displaces the checked outcome. */
+    if (owner->test_failure || (owner->stop_requested &&
+            (!each->result.error || opal_async_cleanup_stop()))) {
         if (each->result.error) {
+            /* The selected child has already been released. Preserve its
+             * ordering relative to sibling failures staged during joining. */
+            uint64_t enclosing = opal_reporting_admission(each->primary_admission);
             opal_async_suppress(each->result.error);
+            opal_reporting_leave(enclosing);
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
             opal_string_release((char *)each->result.error);
 #endif

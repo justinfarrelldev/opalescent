@@ -1067,10 +1067,14 @@ void opal_async_run_virtual(OpalAsyncTask *root) { opal_async_drive(root, 1); }
  * consumes the outcome before reclaiming this raw allocation. */
 /* Forwarded notes and recursively disposed packets belong to the outermost
  * observed child, not to whichever inner task finished first. */
-uint64_t opal_reporting_enter(const OpalAsyncTask *child) {
+static uint64_t opal_reporting_admission(uint64_t admission) {
     uint64_t enclosing = opal_current_task->reporting;
-    if (!enclosing) opal_current_task->reporting = child->admission;
+    if (!enclosing) opal_current_task->reporting = admission;
     return enclosing;
+}
+
+uint64_t opal_reporting_enter(const OpalAsyncTask *child) {
+    return opal_reporting_admission(child->admission);
 }
 
 void opal_reporting_leave(uint64_t enclosing) {
