@@ -42,7 +42,11 @@ fn checked_reload_admits_every_unit_spelling() {
 
 #[test]
 fn checked_reload_rejects_uninterruptible_output_with_unchanged_signature() {
-    check_callback_activation();
+    check_callback_activation("render", "");
+    check_callback_activation(
+        "pair.second",
+        "let pair = new Pair:\n        second: render\n        first: 'tag'\n    ",
+    );
     let project = tempfile::tempdir().expect("project");
     let src = project.path().join("src");
     fs::create_dir_all(&src).expect("source directory");
@@ -94,13 +98,14 @@ public deliver = async f(): void errors StdoutWriteErrors =>
 
 /// A provider can become blocking without changing the callback ABI. The
 /// consumer transfers the callback before activating its cold operation.
-fn check_callback_activation() {
+fn check_callback_activation(callback: &str, setup: &str) {
     let project = tempfile::tempdir().expect("project");
     let src = project.path().join("src");
     fs::create_dir_all(&src).expect("source directory");
     fs::write(
         src.join("main.op"),
-        "import render from ./output
+        format!(
+            "import render from ./output
 let invoke = async f(callback: f(string): void): void =>
     callback('value')
     return void
@@ -108,11 +113,12 @@ let invoke = async f(callback: f(string): void): void =>
   Description: Admit the original callback through a moved operation.
 ##
 entry main = async f(): void =>
-    let work = invoke(render)
+    {setup}let work = invoke({callback})
     let running = start work
     await running
     return void
-",
+"
+        ),
     )
     .expect("entry");
     let output = src.join("output.op");

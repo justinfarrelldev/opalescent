@@ -178,9 +178,26 @@ fn deadline_tracks_the_operation_returned_by_an_await() {
     }
 }
 
+fn check_constructed_callbacks() {
+    let constructed = "let pair = new Pair:\n        second: deliver\n        first: quiet\n    let chosen = pair.second\n    propagate await chosen('selected')";
+    let shadowed = "let chosen = deliver\n    let choices = [quiet]\n    let pair = new Pair:\n        second: chosen\n        first: (guard choices.at(0) into chosen else quiet)\n    let call = pair.second\n    propagate await call('selected')";
+    let captured = composite_admission(shadowed).expect_err("field read before later shadow");
+    assert!(
+        captured.contains("deliver -> print_text_async"),
+        "{captured}"
+    );
+    let errors = composite_admission(constructed).expect_err("constructor callback activated");
+    assert!(errors.contains("deliver -> print_text_async"), "{errors}");
+    assert_eq!(
+        composite_admission(&constructed.replace("pair.second", "pair.first")),
+        Ok(())
+    );
+}
+
 #[test]
 fn deadlines_follow_activated_composite_operations() {
     check_bound_guard_fallback();
+    check_constructed_callbacks();
     for body in [
         "let _reports = await all_settled([print_text_async('one')])",
         "let output = deliver\n    let choices = [quiet]\n    let _reports = await all_settled(if false:\n        [(guard choices.at(0) into output else quiet)('fallback')]\n    else:\n        [output('unsafe')]\n    )",

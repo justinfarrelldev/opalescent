@@ -37,6 +37,16 @@ impl TypeChecker {
         ))
     }
 
+    /// Constructor fields and zipped elements have the same projection
+    /// order, independent of the source evaluation order of named fields.
+    pub(super) fn pair_argument(&self, first: &Expr, second: &Expr) -> Edge {
+        let fields = [first, second].map(|expr| {
+            self.output_argument(expr)
+                .unwrap_or_else(|| Edge::alternatives([]))
+        });
+        Edge::Pair(Box::new(fields))
+    }
+
     /// Persistent edits return a new collection. Do not mutate the source
     /// binding, which can still be used independently after the edit.
     pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {
@@ -59,13 +69,7 @@ impl TypeChecker {
             match method {
                 "at" | "pop" | "filter" | "remove_at" => (Some(object), None),
                 "insert" => (Some(object), args.get(1)),
-                "zip" => {
-                    let fields = [object, args.first()?].map(|expr| {
-                        self.output_argument(expr)
-                            .unwrap_or_else(|| Edge::alternatives([]))
-                    });
-                    return Some(Edge::Pair(Box::new(fields)));
-                }
+                "zip" => return Some(self.pair_argument(object, args.first()?)),
                 "map" | "reduce" => {
                     let callback = self.output_argument(args.last()?)?;
                     let initial = if method == "reduce" {

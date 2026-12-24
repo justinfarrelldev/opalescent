@@ -651,6 +651,12 @@ impl TypeChecker {
         {
             return Some(self.conditional_argument(then_branch, else_branch.as_deref()));
         }
+        if let Expr::Constructor { callee, fields, .. } = expr {
+            if matches!(callee.as_ref(), Expr::Identifier { name, .. } if name == "Pair") {
+                let field = |name: &str| fields.iter().find(|field| field.name == name);
+                return Some(self.pair_argument(&field("first")?.value, &field("second")?.value));
+            }
+        }
         if let Some(field) = self.pair_field(expr) {
             return Some(field);
         }

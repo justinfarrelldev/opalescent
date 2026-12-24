@@ -14,3 +14,15 @@ scenario activated callbacks:
                 return void
             expect result to be '2 results'
             return void
+
+    it should poll an imported callback projected from a constructed pair:
+        async f(): void =>
+            let pair = new Pair:
+                second: work
+                first: 'label'
+            let pending = invoke(pair.second)
+            guard await timeout(pending, 5) into result else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect result to be '2 results'
+            return void

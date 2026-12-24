@@ -234,6 +234,10 @@ impl TypeChecker {
             let expected_field_instantiated =
                 self.instantiate_call_type(expected_type, fresh_instantiations, field.span)?;
             let field_value_type = self.type_check_expr(&field.value)?;
+            // A later field can overwrite the callback binding just read.
+            if owner_name == "Pair" {
+                self.freeze_operand(&field.value);
+            }
             if !self.allow_affine_aggregate_constructor_field(
                 owner_name,
                 field.name.as_str(),
