@@ -1,0 +1,160 @@
+/* A scoped task group is a child of the lexical owner. Only its own turn
+ * admits work. Pending submitters own their cold inputs until that instant;
+ * the intrusive FIFO owns no additional frame, packet or provider share. */
+#ifndef OPAL_ASYNC_GROUP_H
+#define OPAL_ASYNC_GROUP_H
+
+typedef struct OpalGroupRequest OpalGroupRequest;
+typedef struct {
+    OpalEach jobs; /* common first member, including the completion queue */
+    OpalGroupRequest *first, *last;
+    int finishing;
+} OpalGroup;
+struct OpalGroupRequest {
+    OpalAsyncVoidResult result;
+    OpalGroup *group;
+    OpalGroupRequest *previous, *next;
+    OpalAsyncTask *work;
+    void (*dispose)(void *);
+    int submitted, waiting;
+};
+
+static void opal_group_drop(void *data) {
+    OpalGroupRequest *request = data;
+    if (request->waiting) abort();
+    if (request->work) opal_async_drop_cold(request->work);
+    request->work = NULL;
+}
+
+static void opal_group_wake(OpalAsyncQueue *queue, OpalAsyncTask *task, OpalAsyncDecision decision) {
+    OpalAsyncTicket ticket = task->registration;
+    if (!opal_async_decide(queue, ticket, decision)) abort();
+    if (opal_async_drain_ticket(queue, ticket) != task) abort();
+    opal_async_schedule(queue, task);
+}
+
+static void opal_group_remove(OpalAsyncQueue *queue, OpalGroupRequest *request, OpalAsyncDecision decision) {
+    OpalGroup *group = request->group;
+    if (!request->waiting) abort();
+    if (request->previous) request->previous->next = request->next;
+    else group->first = request->next;
+    if (request->next) request->next->previous = request->previous;
+    else group->last = request->previous;
+    request->previous = request->next = NULL;
+    request->waiting = 0;
+    opal_group_wake(queue, opal_async_owner(request), decision);
+}
+
+static void opal_group_cancel(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    if (task->resume == opal_group_step) opal_group_wake(queue, task, OPAL_EVENT_CANCELLED);
+    else opal_group_remove(queue, opal_async_frame(task), OPAL_EVENT_CANCELLED);
+}
+
+/* A group with no children can sleep until the next submission, close or
+ * inherited stop. With children, their completion is also a wake source. */
+static void opal_group_notify(OpalAsyncTask *owner) {
+    if (owner->state != OPAL_WAITING) return;
+    if (owner->registration.generation) opal_group_wake(opal_running_queue, owner, OPAL_EVENT_COMPLETED);
+    else opal_async_schedule(opal_running_queue, owner);
+}
+
+static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    opal_async_arm(queue, task);
+    task->cancel_wait = opal_group_cancel;
+    if (task->resume == opal_group_step) return;
+    OpalGroupRequest *request = opal_async_frame(task);
+    OpalGroup *group = request->group;
+    request->previous = group->last;
+    if (group->last) group->last->next = request;
+    else group->first = request;
+    group->last = request;
+    request->waiting = 1;
+    if (!request->work) group->finishing = 1;
+    opal_group_notify(opal_async_owner(group));
+}
+
+static int32_t opal_group_step(void *data) {
+    OpalGroup *group = data;
+    OpalEach *jobs = &group->jobs;
+    unsigned budget = opal_running_queue->ready_budget;
+    if (!budget) budget = OPAL_READY_BUDGET;
+    if (!opal_each_drain(jobs, &budget)) return OPAL_ASYNC_YIELD;
+    while (!jobs->sealed && !group->finishing && group->first && jobs->reserved < jobs->limit) {
+        if (!budget) return OPAL_ASYNC_YIELD;
+        --budget;
+        OpalGroupRequest *request = group->first;
+        if (!request->work) abort();
+        ++jobs->reserved;
+        opal_async_start_owned(request->work, request->dispose);
+        request->work = NULL;
+        request->submitted = 1;
+        opal_group_remove(opal_running_queue, request, OPAL_EVENT_COMPLETED);
+    }
+    if (jobs->reserved) return OPAL_ASYNC_MAP_WAIT;
+    if (!jobs->sealed && !group->finishing) return OPAL_ASYNC_GROUP_WAIT;
+    while (group->first) opal_group_remove(opal_running_queue, group->first, OPAL_EVENT_COMPLETED);
+    return opal_each_publish(jobs);
+}
+
+/* The checked error is moved once. Later finish/close observations still
+ * join the manager, but cannot report the same application failure twice. */
+static int32_t opal_group_request(void *data) {
+    OpalGroupRequest *request = data;
+    OpalAsyncTask *owner = opal_async_owner(request->group);
+    if (opal_async_loop_stop()) {
+        opal_group_drop(data);
+        return OPAL_ASYNC_CANCELLED;
+    }
+    if (!request->submitted) {
+        if (owner->state != OPAL_COMPLETE) return OPAL_ASYNC_GROUP_WAIT;
+        if (owner->test_failure) {
+            opal_group_drop(data);
+            opal_current_task->test_failure = owner->test_failure;
+            return OPAL_ASYNC_DONE;
+        }
+        if (request->group->jobs.result.error) {
+            OpalAsyncVoidResult *packet = opal_async_take_forwarded(owner, 1);
+            request->result.error = packet->error;
+            packet->error = NULL;
+            owner->result = packet;
+        } else if (request->work) request->result.error = "TaskGroupClosedError";
+        opal_group_drop(data);
+    }
+    opal_async_publish(data, &request->result);
+    return OPAL_ASYNC_DONE;
+}
+
+/* Called after acquisition validation, on the lexical owner's turn. */
+OpalAsyncTask *opal_std_group_open(int32_t limit) {
+    if (limit <= 0) abort();
+    OpalAsyncTask *owner = opal_async_new(sizeof(OpalGroup), opal_group_step);
+    OpalGroup *group = opal_async_frame(owner);
+    group->jobs.checked = 1;
+    group->jobs.limit = limit;
+    opal_async_start(owner);
+    return owner;
+}
+
+OpalAsyncTask *opal_std_group_submit(OpalAsyncTask *owner, OpalAsyncTask *work, void (*dispose)(void *)) {
+    if (owner->resume != opal_group_step || (work && (!dispose || work->state != OPAL_COLD))) abort();
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalGroupRequest), opal_group_request);
+    OpalGroupRequest *request = opal_async_frame(task);
+    request->group = opal_async_frame(owner);
+    request->work = work;
+    request->dispose = dispose;
+    if (dispose) opal_async_pin_callable(task, (const void *)dispose);
+    opal_async_set_cold_drop(task, opal_group_drop);
+    return task;
+}
+OpalAsyncTask *opal_std_group_finish(OpalAsyncTask *owner) {
+    return opal_std_group_submit(owner, NULL, NULL);
+}
+OpalAsyncTask *opal_std_group_close(OpalAsyncTask *owner, int32_t exceptional) {
+    if (owner->owner != opal_current_task || owner->resume != opal_group_step) abort();
+    OpalGroup *group = opal_async_frame(owner);
+    group->finishing = 1;
+    if (exceptional && owner->state != OPAL_COMPLETE) opal_async_request_stop(owner);
+    opal_group_notify(owner);
+    return owner;
+}
+#endif

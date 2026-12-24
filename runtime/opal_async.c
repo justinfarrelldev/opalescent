@@ -17,7 +17,7 @@ typedef struct { void *value; const char *error; } OpalAsyncVoidResult;
 enum { OPAL_READY_BUDGET = 32, OPAL_TIMER_BATCH = 32 };
 
 typedef int32_t (*OpalAsyncResume)(void *frame);
-enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT, OPAL_ASYNC_CHANNEL_WAIT };
+enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT, OPAL_ASYNC_CHANNEL_WAIT, OPAL_ASYNC_GROUP_WAIT };
 typedef enum { OPAL_COLD, OPAL_READY, OPAL_RUNNING, OPAL_WAITING, OPAL_COMPLETE } OpalAsyncState;
 typedef struct OpalAsyncTask OpalAsyncTask;
 typedef struct OpalAsyncQueue OpalAsyncQueue;
@@ -648,6 +648,8 @@ static void opal_batch_completed(OpalAsyncTask *);
 static int32_t opal_map_step(void *);
 static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 static int32_t opal_each_step(void *);
+static int32_t opal_group_step(void *);
+static void opal_group_park(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_each_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
 /* A broken terminal action may violate several invariants. Report live
@@ -665,7 +667,7 @@ static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     opal_async_check_drained(task);
     task->state = OPAL_COMPLETE;
     opal_scope_decide(task);
-    if (task->owner && task->owner->resume == opal_each_step) {
+    if (task->owner && (task->owner->resume == opal_each_step || task->owner->resume == opal_group_step)) {
         opal_each_completed(queue, task);
         return;
     }
@@ -956,8 +958,12 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
             case OPAL_ASYNC_CHANNEL_WAIT:
                 opal_channel_park(queue, task);
                 break;
+            case OPAL_ASYNC_GROUP_WAIT:
+                opal_group_park(queue, task);
+                break;
             case OPAL_ASYNC_MAP_WAIT:
-                if ((task->resume != opal_map_step && task->resume != opal_each_step) ||
+                if ((task->resume != opal_map_step && task->resume != opal_each_step &&
+                     task->resume != opal_group_step) ||
                     !task->first_child || task->child) abort();
                 task->state = OPAL_WAITING;
                 break;
@@ -1145,6 +1151,7 @@ void opal_async_dispose(OpalAsyncTask *task) {
 }
 
 #include "opal_async_each.h"
+#include "opal_async_group.h"
 
 /* An interrupted entry has no language result, not even a void success.
  * Its scheduler has already drained all registrations and lexical owners. */

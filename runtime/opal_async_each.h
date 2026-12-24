@@ -36,7 +36,7 @@ static void opal_each_seal(OpalEach *each) {
         next = job->next_sibling;
         opal_async_request_stop(job);
     }
-    opal_std_channel_close(each->receiver);
+    if (each->receiver) opal_std_channel_close(each->receiver);
 }
 
 /* Use the now-idle ready link for one bounded completion queue. A parked
@@ -112,19 +112,11 @@ static void opal_each_observe(OpalEach *each, OpalAsyncTask *job) {
     --each->reserved;
 }
 
-static int32_t opal_each_step(void *data) {
-    OpalEach *each = data;
-    OpalAsyncTask *owner = opal_async_owner(data);
-    if (each->limit <= 0) {
-        if (!each->checked) abort();
-        each->result.error = "InvalidConcurrencyLimitError";
-        each->ended = 1;
-    }
-    unsigned budget = opal_running_queue->ready_budget;
-    if (!budget) budget = OPAL_READY_BUDGET;
+/* Stream handlers and submitted tasks share completion accounting. */
+static int opal_each_drain(OpalEach *each, unsigned *budget) {
     while (each->first) {
-        if (!budget) return OPAL_ASYNC_YIELD;
-        --budget;
+        if (!*budget) return 0;
+        --*budget;
         if (opal_async_loop_stop()) opal_each_seal(each);
         OpalAsyncTask *job = each->first;
         each->first = job->next;
@@ -133,13 +125,11 @@ static int32_t opal_each_step(void *data) {
         opal_each_observe(each, job);
     }
     if (opal_async_loop_stop()) opal_each_seal(each);
-    if (!each->sealed && !each->ended && !each->pull && each->reserved < each->limit) {
-        ++each->reserved;
-        each->pull = opal_std_channel_next(each->receiver);
-        opal_async_start(each->pull);
-    }
-    if (each->reserved) return OPAL_ASYNC_MAP_WAIT;
-    opal_each_drop(data);
+    return 1;
+}
+
+static int32_t opal_each_publish(OpalEach *each) {
+    OpalAsyncTask *owner = opal_async_owner(each);
     /* A selected failure belongs to an explicit cancelling observer. An
      * inherited stop or an assertion still displaces the checked outcome. */
     if (owner->test_failure || (owner->stop_requested &&
@@ -159,9 +149,29 @@ static int32_t opal_each_step(void *data) {
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
     if (each->result.error) each->result.error = opal_async_finish_error((char *)each->result.error);
 #endif
-    if (each->checked) opal_async_publish(data, &each->result);
+    if (each->checked) opal_async_publish(each, &each->result);
     else if (each->result.error) abort();
     return OPAL_ASYNC_DONE;
+}
+
+static int32_t opal_each_step(void *data) {
+    OpalEach *each = data;
+    if (each->limit <= 0) {
+        if (!each->checked) abort();
+        each->result.error = "InvalidConcurrencyLimitError";
+        each->ended = 1;
+    }
+    unsigned budget = opal_running_queue->ready_budget;
+    if (!budget) budget = OPAL_READY_BUDGET;
+    if (!opal_each_drain(each, &budget)) return OPAL_ASYNC_YIELD;
+    if (!each->sealed && !each->ended && !each->pull && each->reserved < each->limit) {
+        ++each->reserved;
+        each->pull = opal_std_channel_next(each->receiver);
+        opal_async_start(each->pull);
+    }
+    if (each->reserved) return OPAL_ASYNC_MAP_WAIT;
+    opal_each_drop(data);
+    return opal_each_publish(each);
 }
 
 OpalAsyncTask *opal_std_each(OpalChannelEndpoint *receiver, int32_t limit, void *callback,
