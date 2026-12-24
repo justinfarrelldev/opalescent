@@ -126,7 +126,9 @@ static int opal_each_drain(OpalEach *each, unsigned *budget) {
         opal_each_observe(each, job);
     }
     if (opal_async_loop_stop()) opal_each_seal(each);
-    return 1;
+    /* Deadline polling can detach a parked timer synchronously. Its
+     * completion is already queued; no future wake is owed for it. */
+    return !each->first;
 }
 
 static int32_t opal_each_publish(OpalEach *each) {

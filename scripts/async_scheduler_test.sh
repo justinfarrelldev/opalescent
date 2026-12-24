@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -DPROVIDER -shared -fPIC tests/async_module.c -o "$tmp/poll.so"
 cp "$tmp/poll.so" "$tmp/drop.so"
-if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline barrier shield cleanup batch map each continuous group group_failure group_deadline channel channel_wait channel_deadline channel_owner reply civil locality ranges parse byte_copy path; fi
+if (($# == 0)); then set -- module scheduler timers timer_cancel registrations fairness start scope join deadline barrier shield cleanup batch map each continuous group group_failure group_deadline group_stop channel channel_wait channel_deadline channel_owner reply civil locality ranges parse byte_copy path; fi
 for case in "$@"; do
     echo "async-$case"
     extra=()

@@ -134,6 +134,7 @@ static int32_t opal_group_step(void *data) {
         request->submitted = 1;
         opal_group_remove(opal_running_queue, request, OPAL_EVENT_COMPLETED);
     }
+    if (jobs->first) return OPAL_ASYNC_YIELD;
     if (jobs->reserved) return OPAL_ASYNC_MAP_WAIT;
     if (!jobs->sealed && !group->finishing) return OPAL_ASYNC_GROUP_WAIT;
     opal_group_wake_all(group);
