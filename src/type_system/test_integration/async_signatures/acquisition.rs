@@ -3,8 +3,32 @@ use super::{accepted, check};
 
 fn channel_payloads_require_safe_disposal() {
     check_endpoint_moves();
+    check_send();
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
     check_payloads(source);
+}
+
+fn check_send() {
+    let source = include_str!("../../../../test-projects/async-channel-send/src/main.op");
+    let numeric = source
+        .replace("<string>", "<int32>")
+        .replace("'name {42}'", "4294967297 as int64");
+    super::accepted(&numeric.replace("4294967297 as int64", "42 as int32"));
+    check(&numeric).expect_err("a message must fit its declared slot");
+    super::accepted(source);
+    super::accepted(&source.replace(
+        "propagate await send",
+        "propagate await send\n    propagate await sender.send('Grace')",
+    ));
+    for rejected in [
+        source.replace("sender.send(value)", "sender.send(42)"),
+        source.replace("sender.send(value)", "sender.send()"),
+        source.replace("propagate await send", "await send"),
+        source.replace("receiver.close()", "sender.close()"),
+        source.replace("let send = sender.send(value)", "let send = sender.send"),
+    ] {
+        check(&rejected).expect_err("send is a typed, checked method on a live sender");
+    }
 }
 
 fn check_endpoint_moves() {

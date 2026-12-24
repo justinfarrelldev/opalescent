@@ -478,6 +478,11 @@ impl TypeChecker {
                 let checked_integers = matches!(*callee, Expr::Identifier { ref name, .. }
                     if self.module_resolver.standard_export(&self.current_module_path, name)
                         .and_then(crate::standard_helpers::lookup).is_some());
+                let message = self
+                    .context
+                    .batch_layouts
+                    .member(callee)
+                    .is_some_and(crate::type_system::async_types::channels::is_endpoint);
                 let mut inputs = super::output_effects::CallInputs::default();
                 let mut generic_arguments = Vec::new();
                 for (index, arg_expr) in args.iter().enumerate() {
@@ -508,10 +513,12 @@ impl TypeChecker {
                     let capacity = generic_params.first().is_some_and(|param| {
                         param.name == crate::type_system::async_types::channels::PAYLOAD
                     });
-                    if (capacity
-                        && arg_type != CoreType::Int32
+                    if ((capacity || message)
+                        && is_integer_type(&param_type)
+                        && arg_type != param_type
                         && super::returns::signed_literal(arg_expr)
-                            .is_none_or(|value| i32::try_from(value).is_err()))
+                            .zip(integer_bounds(&param_type))
+                            .is_none_or(|(value, (min, max))| !(min..=max).contains(&value)))
                         || (checked_integers
                             && !integer_argument_fits(&param_type, &arg_type, arg_expr))
                     {

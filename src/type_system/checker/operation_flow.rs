@@ -769,7 +769,7 @@ impl Flow<'_> {
         let Expr::Member { object, member, .. } = callee else {
             return Ok(false);
         };
-        if member != "close"
+        if !matches!(member.as_str(), "close" | "send")
             || !self
                 .facts
                 .producers
@@ -781,7 +781,7 @@ impl Flow<'_> {
         let Expr::Identifier { span, .. } = ungroup(object) else {
             return Err(invalid(
                 object.span(),
-                "bind the endpoint before closing it",
+                "bind the endpoint before calling its method",
             ));
         };
         self.access(*span, false)?;

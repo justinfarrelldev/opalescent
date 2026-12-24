@@ -172,6 +172,17 @@ impl TypeChecker {
             } => {
                 self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
+                if let Some(payload) =
+                    crate::type_system::async_types::channels::message(&object_type, member)
+                {
+                    self.context.batch_layouts.record(expr, object_type.clone());
+                    return Ok(CoreType::Function {
+                        generic_params: Vec::new(),
+                        parameters: vec![payload.clone()],
+                        return_types: vec![crate::type_system::async_types::channels::send_result()],
+                        error_types: Vec::new(),
+                    });
+                }
                 if crate::type_system::async_types::channels::close(&object_type, member) {
                     return Ok(CoreType::Function {
                         generic_params: Vec::new(),

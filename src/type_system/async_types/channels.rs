@@ -12,6 +12,30 @@ pub fn is_endpoint(ty: &CoreType) -> bool {
     matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"))
 }
 
+/// Message type borrowed from the checked sender specialization.
+pub fn message<'sender>(ty: &'sender CoreType, member: &str) -> Option<&'sender CoreType> {
+    match *ty {
+        CoreType::Generic {
+            ref name,
+            ref type_args,
+        } if name == "Sender" && member == "send" => type_args.first(),
+        _ => None,
+    }
+}
+
+/// Packet allocation, queue pressure and receiver closure are observed at await.
+pub fn send_result() -> CoreType {
+    super::promise(
+        CoreType::Unit,
+        vec![
+            nominal("ReceiverClosedError"),
+            nominal("ChannelMessageTooLargeError"),
+            nominal("AllocationFailureError"),
+        ],
+        false,
+    )
+}
+
 /// Local close is synchronous and idempotent, never a producer clone.
 pub fn close(ty: &CoreType, member: &str) -> bool {
     member == "close"
