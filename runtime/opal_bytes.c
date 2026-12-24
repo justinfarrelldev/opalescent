@@ -227,7 +227,23 @@ int32_t bytes_length(OpalBytes *bytes) {
  * Combinators
  * ------------------------------------------------------------------------ */
 
-OpalBytes *bytes_concatenate(OpalBytes *left, OpalBytes *right) {
+/* Both inputs remain borrowed until the caller checks for a stop. The
+ * destination is private, so a failed copy owns no nested references. */
+static int opal_bytes_copy_span(OpalBytes *out, size_t target, const OpalBytes *source,
+                                size_t start, size_t length, OpalBytePoll poll) {
+  while (length) {
+    if (poll && poll()) return 0;
+    size_t step = poll && length > 32 ? 32 : length;
+    if (source->data) memcpy(out->data + target, source->data + start, step);
+    else memset(out->data + target, 0, step);
+    length -= step;
+    target += step;
+    start += step;
+  }
+  return 1;
+}
+
+OpalBytes *opal_std_bytes_concatenate_chunked(OpalBytes *left, OpalBytes *right, OpalBytePoll poll) {
   if (left == NULL || right == NULL) {
     opal_runtime_error("bytes_concatenate called with NULL Bytes pointer");
     return NULL;
@@ -238,20 +254,22 @@ OpalBytes *bytes_concatenate(OpalBytes *left, OpalBytes *right) {
         "bytes_concatenate overflow: combined length exceeds size_t");
     return NULL;
   }
-  OpalBytes *combined = opal_bytes_allocate(total);
-  if (combined == NULL) {
+  OpalBytes *combined = opal_bytes_storage(total, poll != NULL);
+  if (!combined) return NULL;
+  if (!opal_bytes_copy_span(combined, 0, left, 0, left->length, poll) ||
+      !opal_bytes_copy_span(combined, left->length, right, 0, right->length, poll)) {
+    opal_rc_dec(combined);
     return NULL;
-  }
-  if (left->length > 0 && left->data != NULL) {
-    memcpy(combined->data, left->data, left->length);
-  }
-  if (right->length > 0 && right->data != NULL) {
-    memcpy(combined->data + left->length, right->data, right->length);
   }
   return combined;
 }
 
-BytesResult bytes_slice(OpalBytes *source, int32_t start, int32_t end) {
+OpalBytes *bytes_concatenate(OpalBytes *left, OpalBytes *right) {
+  return opal_std_bytes_concatenate_chunked(left, right, NULL);
+}
+
+static BytesResult opal_bytes_slice_impl(OpalBytes *source, int32_t start, int32_t end,
+                                         OpalBytePoll poll) {
   BytesResult result = {NULL, NULL};
   if (source == NULL) {
     result.error = "bytes_slice called with NULL Bytes pointer";
@@ -272,15 +290,23 @@ BytesResult bytes_slice(OpalBytes *source, int32_t start, int32_t end) {
     return result;
   }
   size_t span = end_unsigned - start_unsigned;
-  OpalBytes *sub = opal_bytes_allocate(span);
-  if (sub == NULL) {
+  OpalBytes *sub = opal_bytes_storage(span, poll != NULL);
+  if (!sub) return result;
+  if (!opal_bytes_copy_span(sub, 0, source, start_unsigned, span, poll)) {
+    opal_rc_dec(sub);
     return result;
-  }
-  if (span > 0 && source->data != NULL) {
-    memcpy(sub->data, source->data + start_unsigned, span);
   }
   result.value = sub;
   return result;
+}
+
+BytesResult bytes_slice(OpalBytes *source, int32_t start, int32_t end) {
+  return opal_bytes_slice_impl(source, start, end, NULL);
+}
+
+void opal_std_bytes_slice_chunked(BytesResult *out, OpalBytes *source, int32_t start,
+                                  int32_t end, OpalBytePoll poll) {
+  *out = opal_bytes_slice_impl(source, start, end, poll);
 }
 
 /* ------------------------------------------------------------------------
