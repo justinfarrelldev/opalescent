@@ -1116,6 +1116,11 @@ char* normalize_path(const char* path) {
     return lex_normalize_path(path);
 }
 
+char *opal_std_normalize_path_chunked(const char *path, int32_t (*poll)(void)) {
+    if (!poll) return opal_string_adopt(normalize_path(path));
+    return opal_std_join_path_components_chunked(path, NULL, 0, poll);
+}
+
 char* path_to_string(const char* path) {
     return safe_strdup(path);
 }

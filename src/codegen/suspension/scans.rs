@@ -110,6 +110,8 @@ pub(in crate::codegen) enum Scan {
     Join,
     /// Normalize a path assembled from a borrowed component array.
     PathJoin,
+    /// Compact a single path using the same lexical pass as a join.
+    NormalizePath,
     /// Return a managed array with a checked allocation error packet.
     Split,
     /// Recognize CRLF as one delimiter and omit a final empty line.
@@ -202,14 +204,18 @@ impl Scan {
             }
             Self::Uri | Self::UnaryText(_) => &[Text],
             Self::Join => &[CoreType::Array(Box::new(Text)), Text],
-            Self::PathJoin => {
+            Self::PathJoin | Self::NormalizePath => {
                 let path = CoreType::Generic {
                     name: "FilesystemPath".to_owned(),
                     type_args: Vec::new(),
                 };
                 return error_types.is_empty()
                     && return_types == core::slice::from_ref(&path)
-                    && *parameters == [path, CoreType::Array(Box::new(Text))];
+                    && if matches!(self, Self::NormalizePath) {
+                        *parameters == [path]
+                    } else {
+                        *parameters == [path, CoreType::Array(Box::new(Text))]
+                    };
             }
             Self::Strip(_) => &[Text, Text],
             Self::ReplaceAll => &[Text, Text, Text],
@@ -261,6 +267,7 @@ impl Scan {
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_join" => Some(Self::Join),
             b"join_path_components" => Some(Self::PathJoin),
+            b"normalize_path" => Some(Self::NormalizePath),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -338,6 +345,7 @@ impl Scan {
         let direct = match self {
             Self::PathJoin if args.len() == 3 => Some("opal_std_join_path_components_chunked"),
             Self::PathJoin => Some("opal_std_join_path_array_chunked"),
+            Self::NormalizePath => Some("opal_std_normalize_path_chunked"),
             Self::Concatenate => Some("opal_std_bytes_concatenate_chunked"),
             Self::EncodeHex => Some("opal_std_bytes_to_hex_chunked"),
             _ => None,
@@ -510,6 +518,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::ReplaceAll,
         Scan::Join,
         Scan::PathJoin,
+        Scan::NormalizePath,
         Scan::Split,
         Scan::SplitLines,
         Scan::SplitWords,

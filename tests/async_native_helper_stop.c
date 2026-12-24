@@ -5,6 +5,8 @@
 static unsigned helper_checks;
 static unsigned helper_stops;
 static unsigned stop_at(void) {
+    const char *path_stop = getenv("OPAL_EXPECT_PATH_STOP");
+    if (path_stop) return (unsigned)strtoul(path_stop, NULL, 10);
     /* Three hex sizing chunks, three pair chunks, then two UTF-8
      * validation and two copying chunks. Interrupt each private buffer. */
     /* After six hex polls: concatenation (7–10), slice (11–12),

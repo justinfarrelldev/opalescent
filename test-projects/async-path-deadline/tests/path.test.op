@@ -1,9 +1,10 @@
-import path_from, join_path_components, path_file_name from standard
+import path_from, join_path_components, path_file_name, normalize_path from standard
 import timeout from standard.async
 
 let scan = async f(base: FilesystemPath): FilesystemPath =>
     let combine = join_path_components
-    return combine(base, ['0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'tail'])
+    let clean = normalize_path
+    return clean(combine(base, ['0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'tail']))
 
 scenario lexical paths:
     it should unwind a partially built path on expiration:
