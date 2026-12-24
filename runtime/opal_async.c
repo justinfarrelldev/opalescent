@@ -835,6 +835,7 @@ static void opal_choice_diagnostics(OpalAsyncTask *task) {
 
 #include "opal_async_batch.h"
 #include "opal_async_map.h"
+#include "opal_async_channel.h"
 
 static void opal_timer_poll(OpalAsyncQueue *q) {
     if (!q->timer_count) return;

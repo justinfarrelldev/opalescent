@@ -122,8 +122,27 @@ static int32_t consume_literal(void *frame) {
     return OPAL_ASYNC_DONE;
 }
 
+static void channel_provider(const char *path) {
+    void *library = dlopen(path, RTLD_NOW);
+    assert(library);
+    void (*drop)(void *) = dlsym(library, "drop_prefix");
+    assert(drop);
+    OpalChannelEndpoint *tx, *rx;
+    assert(opal_std_channel_open(1, 64, &tx, &rx));
+    int drops = 0;
+    OpalChannelPacket *packet = opal_std_channel_packet(sizeof(int *), 0, drop);
+    *(int **)opal_std_channel_payload(packet) = &drops;
+    assert(opal_channel_push(tx, &packet) == OPAL_CHANNEL_OK && !packet);
+    opal_std_channel_release(tx);
+    dlclose(library);
+    assert(loaded(path) && !drops);
+    opal_std_channel_release(rx);
+    assert(!loaded(path) && drops == 1);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 3);
+    channel_provider(argv[2]);
     void *code = dlopen(argv[1], RTLD_NOW);
     void *cleanup = dlopen(argv[2], RTLD_NOW);
     assert(code && cleanup);
