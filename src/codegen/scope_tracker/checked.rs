@@ -147,7 +147,19 @@ impl<'ctx> CodegenEnv<'ctx> {
         transfers: &[String],
         body: Option<PointerValue<'ctx>>,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
-        self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, body, false))
+        // Managers are joined by lexical cleanup, after ordinary starts.
+        // Keep all sibling notes staged until the last manager has delivered
+        // its cancelled members, including when the body already failed.
+        let managers = self
+            .using_cleanup_obligations
+            .iter()
+            .any(|close| !close.consumed && close.cleanup_operation == "task_group_close");
+        let error =
+            self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, body, managers))?;
+        if managers {
+            return Ok(suspension::supervision::attach_joined(cg, error)?.into_pointer_value());
+        }
+        Ok(error)
     }
 
     /// Preserve the compile-time lexical prefix while emitting an exit branch.

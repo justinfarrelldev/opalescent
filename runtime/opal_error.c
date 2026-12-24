@@ -387,8 +387,9 @@ void opal_error_record_cleanup(char **outgoing, char *failure) {
     opal_error_suppress_owned(*outgoing, owned);
 }
 
-/* The slot starts empty and is exclusively owned until the stop poll.
- * Keep siblings separate: the first error may already have a full graph. */
+/* A stop decision starts empty; a group join can start with a shared body
+ * error. A pending list proves exclusive ownership, otherwise privatize
+ * before staging the first sibling. Never mutate published error graphs. */
 void opal_error_stage_cleanup(char **slot, char *failure) {
     if (!failure) return;
     if (!*slot) {
@@ -396,7 +397,9 @@ void opal_error_stage_cleanup(char **slot, char *failure) {
         return;
     }
     OpalErrorMeta *meta = opal_error_find_meta(*slot);
-    if (!meta->pending) {
+    if (!meta || !meta->pending) {
+        *slot = opal_cleanup_private_identity(*slot);
+        meta = opal_error_find_meta(*slot);
         meta->pending = calloc(1, sizeof(*meta->pending));
         if (!meta->pending) opal_runtime_error("out of memory staging cleanup failures");
     }

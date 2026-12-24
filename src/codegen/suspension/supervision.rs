@@ -58,7 +58,7 @@ pub(in crate::codegen) fn finish_return<'ctx>(
 
 /// Transfer the staged child notes into a private primary identity. The
 /// runtime consumes the notes, so final publication cannot attach them twice.
-pub(super) fn attach_joined<'ctx>(
+pub(in crate::codegen) fn attach_joined<'ctx>(
     cg: &CodegenContext<'ctx>,
     error: PointerValue<'ctx>,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
