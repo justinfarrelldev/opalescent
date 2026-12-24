@@ -44,6 +44,12 @@ path = "src/lib.rs"
 name = "opalescent"
 path = "src/main.rs"
 
+# Each native test invocation verifies the full compiler and worker images.
+# Keep debug assertions and full cache validation; optimize just the library
+# that streams those bytes, including in the inherited test profile.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [dev-dependencies]
 proptest = "1.4"
 serial_test = "3"
