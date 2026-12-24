@@ -144,15 +144,13 @@ impl TypeChecker {
                 ..
             } => {
                 let iterable_type = self.type_check_expr(iterable)?;
-                if iteration != crate::ast::Iteration::Sync {
-                    return Err(TypeError::InvalidOperation {
-                        operation: String::from("for await requires an asynchronous stream"),
-                        type_name: iterable_type.to_string(),
-                        span: TypeError::span_from_span(span),
-                    });
-                }
+                let element = if iteration == crate::ast::Iteration::Sync {
+                    self.iterable_element_type_for(&iterable_type)
+                } else {
+                    Some(self.check_receiver_loop(iteration, &iterable_type, span)?)
+                };
                 self.forget_rc_origins_at_backedge();
-                if let Some(element_core) = self.iterable_element_type_for(&iterable_type) {
+                if let Some(element_core) = element {
                     self.within_new_scope(move |checker| {
                         checker.clear_binding_ownership(variable);
                         checker.record_projected_binding(span, iterable, None, &element_core);

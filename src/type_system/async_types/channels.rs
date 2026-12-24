@@ -12,6 +12,17 @@ pub fn is_endpoint(ty: &CoreType) -> bool {
     matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"))
 }
 
+/// The unique ordinary receiver is also a consuming infallible stream.
+pub fn received(ty: &CoreType) -> Option<&CoreType> {
+    match *ty {
+        CoreType::Generic {
+            ref name,
+            ref type_args,
+        } if name == "Receiver" => type_args.first(),
+        _ => None,
+    }
+}
+
 /// Message type borrowed from the checked sender specialization.
 pub fn message<'sender>(ty: &'sender CoreType, member: &str) -> Option<&'sender CoreType> {
     match *ty {

@@ -284,18 +284,7 @@ pub(super) enum Body<'ast> {
 }
 
 mod exits;
-use exits::{executable_end, implicit_exit, unobserved};
-
-impl Body<'_> {
-    /// Parameter obligations live until the entire callable exits.
-    fn exit(self) -> Span {
-        match self {
-            Self::Statement(stmt) => executable_end(stmt),
-            Self::Lambda(LambdaBody::Block(stmts), span) => implicit_exit(stmts, span),
-            Self::Lambda(LambdaBody::Expression(expr), _) => Span::single(expr.span().end),
-        }
-    }
-}
+use exits::{implicit_exit, unobserved};
 
 /// Grouping never changes an expression's ownership or literal identity.
 fn ungroup(mut expr: &Expr) -> &Expr {
@@ -618,6 +607,32 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// The consuming pull transfers once, before capturing the loop header.
+    fn iterate(&mut self, stmt: &Stmt) -> Result<(), TypeError> {
+        let Stmt::For {
+            iterable,
+            body,
+            span,
+            variable,
+            iteration,
+            ..
+        } = stmt
+        else {
+            return Ok(());
+        };
+        let checked = self.is_checked(iterable, Settlement::Collection);
+        let pulling = *iteration != crate::ast::Iteration::Sync;
+        if pulling {
+            self.require_closed_borrows(*span)?;
+        }
+        self.expression(iterable, checked || pulling)?;
+        self.loop_body(
+            body,
+            checked.then_some((variable, *span, iterable)),
+            Some(self.slots.clone()),
+        )
+    }
+
     /// Apply declaration, jump and return transfers in execution order.
     fn statement(&mut self, stmt: &Stmt) -> Result<(), TypeError> {
         match stmt {
@@ -662,21 +677,7 @@ impl Flow<'_> {
                 );
                 self.loop_body(body, None, (!unconditional).then_some(header))?;
             }
-            Stmt::For {
-                iterable,
-                body,
-                span,
-                variable,
-                ..
-            } => {
-                let checked = self.is_checked(iterable, Settlement::Collection);
-                self.expression(iterable, checked)?;
-                self.loop_body(
-                    body,
-                    checked.then_some((variable, *span, iterable)),
-                    Some(self.slots.clone()),
-                )?;
-            }
+            Stmt::For { .. } => self.iterate(stmt)?,
             Stmt::Loop { body, .. } => self.loop_body(body, None, None)?,
             Stmt::Return { values, span, .. } => {
                 self.check_batch_exit(stmt)?;

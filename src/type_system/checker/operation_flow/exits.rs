@@ -1,6 +1,17 @@
 //! Locate the source exit of an affine obligation, even under a dedent.
-use super::{Expr, Span, Stmt};
+use super::{Body, Expr, LambdaBody, Span, Stmt};
 use crate::ast::AstNode;
+
+impl Body<'_> {
+    /// Parameter obligations live until the entire callable exits.
+    pub(super) fn exit(self) -> Span {
+        match self {
+            Self::Statement(stmt) => executable_end(stmt),
+            Self::Lambda(LambdaBody::Block(stmts), span) => implicit_exit(stmts, span),
+            Self::Lambda(LambdaBody::Expression(expr), _) => Span::single(expr.span().end),
+        }
+    }
+}
 
 /// Report creation and any transfer separately from the failing exit.
 pub(super) fn unobserved(slot: &super::Obligation, span: Span) -> super::TypeError {

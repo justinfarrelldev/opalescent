@@ -4,8 +4,26 @@ use super::{accepted, check};
 fn channel_payloads_require_safe_disposal() {
     check_endpoint_moves();
     check_send();
+    check_receive();
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
     check_payloads(source);
+}
+
+fn check_receive() {
+    let program = include_str!("../../../../test-projects/async-channel/src/main.op");
+    super::accepted(program);
+    for bad in [
+        program.replace("for await", "for"),
+        program.replace("in receiver:", "in propagate receiver:"),
+        program.replace("in receiver:", "in sender:"),
+        program.replace("await producer", "await producer\n    receiver.close()"),
+        program.replace("print_async(name)", "print_async(name + 42)"),
+    ] {
+        check(&bad).expect_err("receiver iteration is typed, infallible and consuming");
+    }
+    let sync = "import channel from standard.async\nentry main = f(): void errors ChannelErrors =>\n    let sender, receiver = propagate channel<string>(1)\n    sender.close()\n    for await name in receiver:\n        print(name)\n    return void\n";
+    let err = check(sync).expect_err("synchronous pulls must fail");
+    assert!(err.contains("async function"), "{err}");
 }
 
 fn check_send() {

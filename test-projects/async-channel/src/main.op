@@ -1,0 +1,17 @@
+import channel, print_async from standard.async
+
+## Description: Wait for room before publishing the second name. ##
+let publish_names = async f(sender: Sender<string>): void errors SendErrors =>
+    defer sender.close()
+    propagate await sender.send('Ada')
+    propagate await sender.send('Grace')
+    return void
+
+## Description: Drain the capacity-one queue before joining its producer. ##
+entry main = async f(): void errors ChannelErrors, SendErrors, StdoutWriteErrors =>
+    let sender, receiver = propagate channel<string>(1)
+    let producer = start propagate publish_names(sender)
+    for await name in receiver:
+        propagate await print_async(name)
+    await producer
+    return void

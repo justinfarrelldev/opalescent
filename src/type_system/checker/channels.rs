@@ -6,6 +6,37 @@ use crate::type_system::{async_types, types::CoreType};
 use alloc::collections::BTreeSet;
 
 impl TypeChecker {
+    /// The channel is constructed separately. Pulling it has EOF but no
+    /// application error; `propagate` belongs only on a fallible stream.
+    pub(super) fn check_receiver_loop(
+        &mut self,
+        iteration: crate::ast::Iteration,
+        ty: &CoreType,
+        span: crate::token::Span,
+    ) -> Result<CoreType, TypeError> {
+        if !self.context.is_async {
+            return Err(super::async_effects::invalid(
+                span,
+                "for await requires an async function",
+            ));
+        }
+        let item = crate::type_system::async_types::channels::received(ty).ok_or_else(|| {
+            TypeError::InvalidOperation {
+                operation: String::from("for await requires an asynchronous stream"),
+                type_name: ty.to_string(),
+                span: TypeError::span_from_span(span),
+            }
+        })?;
+        if iteration == crate::ast::Iteration::Propagate {
+            return Err(super::async_effects::invalid(
+                span,
+                "channel pulls are infallible; omit propagate",
+            ));
+        }
+        self.note_progress();
+        Ok(item.clone())
+    }
+
     /// A receiver can depart without examining any field of an accepted
     /// message. Walk storage, including nominal products and all variants,
     /// rather than just the visible type arguments. Revisit arguments on
