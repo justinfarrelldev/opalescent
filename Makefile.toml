@@ -89,12 +89,21 @@ description = "Package the VS Code extension as a VSIX"
 dependencies = ["vscode-extension-install"]
 script = ["cd vscode-extension && pnpm package"]
 
+[tasks.test-runtime-reuse]
+description = "Verify separate runtime profiles, fresh fixture links, retries and shared deadlines"
+condition = { platforms = ["linux"] }
+command = "bash"
+args = ["scripts/runtime_reuse_gate.sh"]
+
 [tasks.test-all]
 description = "Run unit/doc tests and the integration E2E suite"
 script = [
-    ". ./scripts/test_host_path.sh && use_test_host_path",
+    "set -e",
+    ". ./scripts/test_host_path.sh",
+    "use_test_host_path",
     "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} cargo test -j ${CARGO_BUILD_JOBS:-1} -- --test-threads=1",
     "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} cargo test -j ${CARGO_BUILD_JOBS:-1} --features integration --test integration_e2e -- --test-threads=1",
+    "if [ \"$(uname -s)\" = Linux ]; then bash scripts/runtime_reuse_gate.sh --quick; fi",
 ]
 
 [tasks.test-verbose]
