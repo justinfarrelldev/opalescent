@@ -21,7 +21,7 @@ Or use the compiler from this worktree:
 
 Choose `clear`, `partly cloudy` (default), `overcast`, `rain`, `thunder`, `snow` or `fog`. Unknown conditions give a neutral sky. Use an empty second argument if you want a flag without a locality, e.g. `./target/program clear '' --snapshot`.
 
-In an interactive ANSI terminal the little cloud bobs for about half a second, then the scene opens around it. Try resizing during the reveal: the cloud should stay centered and keep moving without a restart. The previous screen returns at the end. Reduced motion shows two stills. Redirected output and `--plain` give a one-line greeting; `--snapshot` prints a full 54 by 15 grid without cursor controls.
+In an interactive ANSI terminal the little cloud bobs for about half a second, then the scene opens around it. Try resizing during the reveal: the cloud should stay centered and keep moving without a restart. The previous screen returns at the end. Reduced motion shows two stills and redraws them on resize. Viewports over 320 columns, 160 rows or 20,000 cells fall back to plain text to bound the work per frame. Redirected output and `--plain` give a one-line greeting; `--snapshot` prints a full 54 by 15 grid without cursor controls.
 
 `src/animation.op` starts the clock and forecast **after** the first write. Both send to one capacity-one mailbox. Only the renderer writes frames, and it joins the producers on exit. `src/main.op` supplies the local preview condition. `src/lookup.op` and `src/forecast.op` exercise the separate bounded request and consent pipeline with scripted transports in tests.
 

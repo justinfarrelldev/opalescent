@@ -77,9 +77,13 @@ let paint = f(width: int64, height: int64, tick: int64, reveal: int64, scene: st
             x = x + 1
     return line
 
+## Description: Limit both synchronous row work and total retained frame cells. ##
+public let fits = f(width: int64, height: int64): boolean =>
+    return width > 0 and width <= 320 and height > 0 and height <= 160 and width * height <= 20000
+
 ## Description: Reveal the sky around the original cloud without resetting its phase. ##
 public let frame = f(width: int64, height: int64, tick: int64, reveal: int64, scene: string, greeting: string, place: string, reduced: boolean): string =>
-    if width <= 0 or height <= 0:
+    if not fits(width, height):
         return ''
     let mutable phase = tick
     if reduced:
@@ -87,8 +91,10 @@ public let frame = f(width: int64, height: int64, tick: int64, reveal: int64, sc
     let mutable rows: string[] = []
     let mutable y: int64 = 0
     while y < height:
-        if y is 0 and greeting is not '' and (height > 6 or reveal >= 8):
+        if y is 0 and greeting is not '' and (height >= 4 or reveal >= 8):
             rows.push(title(width, greeting, place))
+        else if greeting is not '' and height >= 4 and height <= 6:
+            rows.push(paint(width, height - 1, phase, reveal, scene, y - 1))
         else:
             rows.push(paint(width, height, phase, reveal, scene, y))
         y = y + 1

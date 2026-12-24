@@ -21,6 +21,9 @@ def resize(fd, width, height):
 def play(*args):
     master, slave = os.openpty()
     initial = termios.tcgetattr(slave)
+    if args:
+        initial[1] &= ~termios.ONLCR
+        termios.tcsetattr(slave, termios.TCSANOW, initial)
     resize(slave, 54, 15)
     output = bytearray()
     child = subprocess.Popen([PROGRAM, 'rain', 'Orlando', *args], stdout=slave,
@@ -34,7 +37,7 @@ def play(*args):
             data = os.read(master, 65536)
             assert data
             output.extend(data)
-            if not args and not changed and output.count(HOME) >= 10:
+            if not changed and output.count(HOME) >= (2 if args else 10):
                 resize(slave, 42, 11)
                 changed = True
         assert child.wait(timeout=2) == 0
@@ -46,7 +49,10 @@ def play(*args):
         os.close(master)
         os.close(slave)
     assert output.startswith(ENTER + HOME) and output.count(LEAVE) == 1
-    return [grid.decode().splitlines() for grid in output[len(ENTER):-len(LEAVE)].split(HOME)[1:]]
+    grids = output[len(ENTER):-len(LEAVE)].split(HOME)[1:]
+    if args:
+        assert b'\n' not in output, 'bare LF cannot position rows with ONLCR off'
+    return [grid.replace(b'\x1b[E', b'\n').decode().splitlines() for grid in grids]
 
 
 scenes = set()
@@ -66,7 +72,9 @@ for rows in frames:
     assert all(len(row) == width for row in rows)
     left = (width - 7) // 2
     assert any(row[left:left + 7] in ('(___._)', '(_.___)') for row in rows)
-assert len(play('--reduced-motion')) == 2
+stills = play('--reduced-motion')
+assert [len(rows) for rows in stills] == [15, 15, 11]
+assert '/' in ''.join(stills[-1])
 # The first frame at the new size must preserve the previous bob and contours.
 change = next(i for i, rows in enumerate(frames) if len(rows) == 11)
 for old, new in zip(frames[change - 1][5:10], frames[change][3:8]):

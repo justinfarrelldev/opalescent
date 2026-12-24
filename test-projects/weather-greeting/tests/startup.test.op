@@ -1,6 +1,7 @@
 import frame, title, summary from ../src/scene
 import animate from ../src/animation
-import sleep_ms, cancel_operation from standard.async
+import sleep_ms, cancel_operation, timeout from standard.async
+import string_repeat from standard
 import fetch_scene from ../src/lookup
 import type WeatherReply from ../src/request.types
 import bytes_from_hex from standard
@@ -36,7 +37,34 @@ let scripted = async f(uri: string, limit: int32): WeatherReply =>
 let mapped = async f(): string =>
     return await fetch_scene('Orlando,FL', scripted, 100)
 
+let oversized = async f(): string =>
+    let huge = loop =>
+        guard string_repeat('x', 8388609) into text else _err =>
+            break result: ''
+        break result: text
+    return huge
+
 scenario startup from loading to weather:
+    it should stop the clock when the forecast cannot enter the mailbox:
+        async f(): void =>
+            guard await timeout(animate(oversized, width, height, capture, 'Hello', '', false), 2000) into count else err =>
+                expect '{err}' to be 'ChannelMessageTooLargeError'
+                return void
+            expect count to be 0
+            return void
+
+    it should reserve a label row above a puffed cloud on a short display:
+        f(): void =>
+            let puff = frame(11, 5, 2, 8, 'neutral', 'Hello', '', false)
+            expect puff to be 'Hello      \n   .--.    \n  (    ).  \n  (_.___)  \n           '
+            return void
+
+    it should avoid composing a grid beyond the viewport budget:
+        f(): void =>
+            expect frame(321, 1, 0, 0, '', 'Hello', '', false) to be ''
+            expect frame(1, 161, 0, 0, '', 'Hello', '', false) to be ''
+            return void
+
     it should unfold the same cloud in the middle of the reveal:
         f(): void =>
             let half = frame(17, 5, 8, 4, 'rain', '', '', false)
