@@ -184,7 +184,8 @@ ParseResultU64 string_to_uint64(const char* s) {
  * parser decides sign, overflow precedence and the exact invalid byte. A
  * sign, 21 significant digits (always overflow), one separating space,
  * the first invalid byte and NUL fit in 25 bytes. Never scan past it. */
-static int opal_decimal_prefix(char out[25], const char *input, int32_t (*poll)(void)) {
+static int opal_decimal_prefix(char out[25], const char *input, int allow_negative,
+                               int32_t (*poll)(void)) {
     enum { LEADING, SIGN, ZEROES, DIGITS, TRAILING } state = LEADING;
     unsigned used = 0, significant = 0, remaining = 32;
     for (;;) {
@@ -202,6 +203,7 @@ static int opal_decimal_prefix(char out[25], const char *input, int32_t (*poll)(
             state = TRAILING;
         } else if (state == LEADING && (c == '+' || c == '-')) {
             out[used++] = c;
+            if (c == '-' && !allow_negative) break;
             state = SIGN;
         } else if (state != TRAILING && c >= '0' && c <= '9') {
             if (!significant && c == '0') {
@@ -221,21 +223,21 @@ static int opal_decimal_prefix(char out[25], const char *input, int32_t (*poll)(
     return 1;
 }
 
-#define OPAL_DECIMAL_ADAPTER(name, type) \
+#define OPAL_DECIMAL_ADAPTER(name, type, allow_negative) \
 void opal_std_##name##_chunked(type *out, const char *input, int32_t (*poll)(void)) { \
     char compact[25]; \
     if (!poll || !input) *out = name(input); \
-    else if (opal_decimal_prefix(compact, input, poll)) *out = name(compact); \
+    else if (opal_decimal_prefix(compact, input, allow_negative, poll)) *out = name(compact); \
     else *out = (type){0, NULL}; \
 }
-OPAL_DECIMAL_ADAPTER(string_to_int8, ParseResultI8)
-OPAL_DECIMAL_ADAPTER(string_to_int16, ParseResultI16)
-OPAL_DECIMAL_ADAPTER(string_to_int32, ParseResultI32)
-OPAL_DECIMAL_ADAPTER(string_to_int64, ParseResultI64)
-OPAL_DECIMAL_ADAPTER(string_to_uint8, ParseResultU8)
-OPAL_DECIMAL_ADAPTER(string_to_uint16, ParseResultU16)
-OPAL_DECIMAL_ADAPTER(string_to_uint32, ParseResultU32)
-OPAL_DECIMAL_ADAPTER(string_to_uint64, ParseResultU64)
+OPAL_DECIMAL_ADAPTER(string_to_int8, ParseResultI8, 1)
+OPAL_DECIMAL_ADAPTER(string_to_int16, ParseResultI16, 1)
+OPAL_DECIMAL_ADAPTER(string_to_int32, ParseResultI32, 1)
+OPAL_DECIMAL_ADAPTER(string_to_int64, ParseResultI64, 1)
+OPAL_DECIMAL_ADAPTER(string_to_uint8, ParseResultU8, 0)
+OPAL_DECIMAL_ADAPTER(string_to_uint16, ParseResultU16, 0)
+OPAL_DECIMAL_ADAPTER(string_to_uint32, ParseResultU32, 0)
+OPAL_DECIMAL_ADAPTER(string_to_uint64, ParseResultU64, 0)
 #undef OPAL_DECIMAL_ADAPTER
 
 ParseResultF32 string_to_float32(const char* s) {
