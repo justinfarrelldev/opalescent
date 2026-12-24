@@ -121,6 +121,11 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
     env: &CodegenEnv<'context>,
     expr: &Expr,
 ) -> CoreType {
+    if matches!(expr, Expr::If { .. }) {
+        if let Some(result) = batch_operand(env, expr) {
+            return result;
+        }
+    }
     match *expr {
         Expr::Literal { ref value, .. } => match *value {
             crate::ast::LiteralValue::Integer(_) => CoreType::Int64,

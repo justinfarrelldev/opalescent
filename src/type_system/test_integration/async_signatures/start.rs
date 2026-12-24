@@ -123,6 +123,7 @@ fn check_loop_transfers() {
 #[test]
 fn start_requires_both_fixes_at_admission_for_direct_and_named_work() {
     check_loop_transfers();
+    check_conditional_transfer();
     let named = include_str!("../../../../test-projects/async-start-policy/src/main.op");
     let direct = named
         .replace("    let pending = sleep_ms(1)\n", "")
@@ -139,6 +140,21 @@ fn start_requires_both_fixes_at_admission_for_direct_and_named_work() {
                 .replace("start ", "start propagate ")
                 .replace("propagate await running", "await running"),
         );
+    }
+}
+
+fn check_conditional_transfer() {
+    let source = include_str!("../../../../test-projects/async-conditional-owner/src/main.op");
+    accepted(source);
+    for abandoned in [
+        source.replace("return await pending", "return 'unused'"),
+        source.replace(
+            "        local\n",
+            "        local\n        produce('other')\n",
+        ),
+    ] {
+        let error = check(&abandoned).expect_err("only the final expression transfers");
+        assert!(error.contains("unobserved promise"), "{error}");
     }
 }
 

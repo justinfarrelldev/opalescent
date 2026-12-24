@@ -234,13 +234,27 @@ pub fn codegen_expression<'context>(
             ref then_branch,
             ref else_branch,
             ..
-        } => codegen_if_expression(
-            codegen_context,
-            env,
-            condition.as_ref(),
-            then_branch.as_ref(),
-            else_branch.as_deref(),
-        ),
+        } => {
+            let checked = crate::codegen::statements::inference::batch_operand(env, expr)
+                .filter(crate::type_system::async_types::linear);
+            if let (Some(ty), Some(other)) = (checked, else_branch.as_deref()) {
+                return crate::codegen::suspension::conditional::emit(
+                    codegen_context,
+                    env,
+                    condition,
+                    then_branch,
+                    other,
+                    &ty,
+                );
+            }
+            codegen_if_expression(
+                codegen_context,
+                env,
+                condition,
+                then_branch,
+                else_branch.as_deref(),
+            )
+        }
         Expr::Guard {
             ref expr,
             ref binding_name,

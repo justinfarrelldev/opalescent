@@ -26,6 +26,7 @@ pub(super) mod captures;
 pub(super) mod closure;
 pub(super) mod cold;
 pub(super) mod completed;
+pub(super) mod conditional;
 pub(super) mod mapper;
 pub(super) mod ownership;
 pub(super) mod polling;

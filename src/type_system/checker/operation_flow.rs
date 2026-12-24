@@ -201,7 +201,7 @@ impl Facts {
         };
         match body {
             Body::Statement(stmt) => flow.statement(stmt),
-            Body::Lambda(LambdaBody::Block(stmts), span) => flow.block(stmts, span),
+            Body::Lambda(LambdaBody::Block(stmts), span) => flow.block(stmts, span, false),
             Body::Lambda(LambdaBody::Expression(expr), _) => flow.return_value(expr),
         }?;
         if flow.reachable {
@@ -287,9 +287,10 @@ impl Flow<'_> {
         taken: &Stmt,
         alternate: Option<&Stmt>,
         span: Span,
+        consume: bool,
     ) -> Result<(), TypeError> {
         self.expression(condition, false)?;
-        self.branch(taken, alternate, span)
+        self.branch(taken, alternate, span, consume)
     }
 
     /// Only normally returning paths contribute to the continuation.
@@ -298,11 +299,12 @@ impl Flow<'_> {
         taken: &Stmt,
         alternate: Option<&Stmt>,
         span: Span,
+        consume: bool,
     ) -> Result<(), TypeError> {
         let mut other = self.clone();
-        self.statement(taken)?;
+        self.arm(taken, consume)?;
         if let Some(stmt) = alternate {
-            other.statement(stmt)?;
+            other.arm(stmt, consume)?;
         }
         if !self.reachable {
             *self = other;
@@ -312,14 +314,51 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// Only the final expression can transfer the branch result. A nested
+    /// else-if is represented as a statement but inherits the same demand.
+    fn arm(&mut self, stmt: &Stmt, consume: bool) -> Result<(), TypeError> {
+        if consume {
+            match stmt {
+                Stmt::Expression { expr, .. } => return self.expression(expr, true),
+                Stmt::Block {
+                    statements, span, ..
+                } => return self.block(statements, *span, true),
+                Stmt::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                    span,
+                    ..
+                } => {
+                    return self.conditional(
+                        condition,
+                        then_branch,
+                        else_branch.as_deref(),
+                        *span,
+                        true,
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.statement(stmt)
+    }
+
     /// Require observation before leaving each binding's lexical scope.
-    fn block(&mut self, statements: &[Stmt], span: Span) -> Result<(), TypeError> {
+    fn block(&mut self, statements: &[Stmt], span: Span, consume: bool) -> Result<(), TypeError> {
         let outer = self.slots.keys().copied().collect::<BTreeSet<_>>();
-        for stmt in statements {
+        let result = consume
+            .then(|| {
+                statements
+                    .iter()
+                    .rposition(|stmt| !matches!(stmt, Stmt::Comment { .. }))
+            })
+            .flatten();
+        for (index, stmt) in statements.iter().enumerate() {
             if !self.reachable {
                 break;
             }
-            self.statement(stmt)?;
+            self.arm(stmt, result == Some(index))?;
         }
         if self.reachable {
             for (id, slot) in &self.slots {
@@ -531,14 +570,14 @@ impl Flow<'_> {
             }
             Stmt::Block {
                 statements, span, ..
-            } => self.block(statements, *span)?,
+            } => self.block(statements, *span, false)?,
             Stmt::If {
                 condition,
                 then_branch,
                 else_branch,
                 span,
                 ..
-            } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
+            } => self.conditional(condition, then_branch, else_branch.as_deref(), *span, false)?,
             Stmt::While {
                 condition, body, ..
             } => {
@@ -595,7 +634,7 @@ impl Flow<'_> {
                 ..
             } => {
                 self.expression(expression, self.is_checked(expression, Settlement::Item))?;
-                self.branch(else_body, None, *span)?;
+                self.branch(else_body, None, *span, false)?;
                 self.receive(success_bindings);
             }
             Stmt::Using {
@@ -705,6 +744,21 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// The skipped edge survives even if evaluating the RHS never reaches
+    /// the join. Both paths still contribute to enclosing loop exits.
+    fn binary(&mut self, left: &Expr, operator: &BinaryOp, right: &Expr) -> Result<(), TypeError> {
+        self.expression(left, false)?;
+        if !matches!(operator, BinaryOp::And | BinaryOp::Or) {
+            return self.expression(right, false);
+        }
+        let mut evaluated = self.clone();
+        evaluated.expression(right, false)?;
+        if evaluated.reachable {
+            evaluated.compatible(&self.slots, right.span(), "short circuit")?;
+        }
+        Ok(())
+    }
+
     /// Visit an expression in a consuming or ordinary value position.
     fn expression(&mut self, expr: &Expr, consume: bool) -> Result<(), TypeError> {
         if !consume {
@@ -737,34 +791,27 @@ impl Flow<'_> {
                 ..
             } => {
                 self.expression(expr, self.is_checked(expr, Settlement::Item))?;
-                self.branch(else_branch, None, *span)?;
+                self.branch(else_branch, None, *span, false)?;
             }
             Expr::Binary {
                 left,
                 right,
                 operator,
                 ..
-            } => {
-                self.expression(left, false)?;
-                if matches!(operator, BinaryOp::And | BinaryOp::Or) {
-                    // The skipped edge survives even if evaluating the RHS
-                    // never reaches the join. Both paths share loop exits.
-                    let mut evaluated = self.clone();
-                    evaluated.expression(right, false)?;
-                    if evaluated.reachable {
-                        evaluated.compatible(&self.slots, right.span(), "short circuit")?;
-                    }
-                } else {
-                    self.expression(right, false)?;
-                }
-            }
+            } => self.binary(left, operator, right)?,
             Expr::If {
                 condition,
                 then_branch,
                 else_branch,
                 span,
                 ..
-            } => self.conditional(condition, then_branch, else_branch.as_deref(), *span)?,
+            } => self.conditional(
+                condition,
+                then_branch,
+                else_branch.as_deref(),
+                *span,
+                consume,
+            )?,
             Expr::Loop { body, .. } => self.loop_body(body, None, None)?,
             Expr::Array { elements, .. } => {
                 let batch = self.facts.batch_literals.contains(&expr.node_id().0);

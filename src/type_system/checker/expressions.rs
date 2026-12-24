@@ -75,6 +75,9 @@ impl TypeChecker {
             ));
         }
         if let Some(observation) = super::operation_flow::Observation::of(&ty) {
+            if matches!(expr, Expr::If { .. }) {
+                self.context.batch_layouts.record(expr, ty.clone());
+            }
             self.context
                 .operations
                 .producers

@@ -1,0 +1,23 @@
+import yield_now from standard.async
+
+let produce = async f(text: string): string =>
+    await yield_now()
+    return text
+
+scenario transferring branch results:
+    it should transfer a promise on either continuing edge:
+        async f(): void =>
+            for flag in [true, false]:
+                let pending = if flag:
+                    let local = produce('first {1}')
+                    await yield_now()
+                    local
+                else:
+                    produce('second {2}')
+                await yield_now()
+                let value = await pending
+                if flag:
+                    expect value to be 'first 1'
+                else:
+                    expect value to be 'second 2'
+            return void
