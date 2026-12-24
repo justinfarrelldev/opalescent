@@ -11,10 +11,10 @@ if (($# == 0)); then set -- module scheduler timers timer_cancel registrations f
 for case in "$@"; do
     echo "async-$case"
     extra=()
-    if [[ $case == locality || $case == byte_copy || $case == path ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -Wl,--gc-sections); fi
+    if [[ $case == locality || $case == byte_copy ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -Wl,--gc-sections); fi
     if [[ $case == ranges ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -fno-builtin-memset -Wl,--gc-sections,--wrap=memset,--wrap=calloc); fi
     if [[ $case == civil ]]; then extra+=(runtime/opal_runtime.c -Wl,--wrap=time); fi
-    if [[ $case == module || $case == cleanup ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
+    if [[ $case == module || $case == cleanup || $case == path ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
     cc -std=gnu11 -pthread -DOPAL_VIRTUAL_TEST_REPLAY -fsanitize=address,undefined -no-pie "tests/async_$case.c" "${extra[@]}" -o "$tmp/test" -ldl -lm
     timeout 15 "$tmp/test" "$tmp/poll.so" "$tmp/drop.so"
     if [[ $case == parse && -f /usr/share/i18n/charmaps/UTF-8.gz ]] && command -v localedef >/dev/null; then

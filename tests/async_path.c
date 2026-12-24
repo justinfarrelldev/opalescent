@@ -11,7 +11,7 @@ static void check(const char *base, const char **parts, int count) {
     assert(path && !strcmp(path, expected));
     int total = ticks;
     if (count >= 512) assert(total >= count / 32);
-    free(path);
+    opal_string_release(path);
     free(expected);
     for (stop = 1; stop <= total; ++stop) {
         ticks = 0;

@@ -1,0 +1,18 @@
+import path_from, join_path_components, path_file_name from standard
+import timeout from standard.async
+
+let scan = async f(base: FilesystemPath): FilesystemPath =>
+    let combine = join_path_components
+    return combine(base, ['0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'tail'])
+
+scenario lexical paths:
+    it should unwind a partially built path on expiration:
+        async f(): void =>
+            let injected = false
+            guard await timeout(scan(path_from('root')), 5) into result else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect path_file_name(result) to be 'tail'
+            return void

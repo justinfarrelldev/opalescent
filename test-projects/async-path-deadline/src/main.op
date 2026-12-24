@@ -1,0 +1,12 @@
+import path_from, join_path_components from standard
+
+##
+  Description: Retire temporary path owners when direct and indirect joins stop.
+##
+entry main = async f(): void =>
+    let base = path_from('root')
+    let parts = ['0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'tail']
+    let _first = join_path_components(base, parts)
+    let combine = join_path_components
+    let _second = combine(base, parts)
+    return void

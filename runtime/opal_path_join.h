@@ -100,7 +100,9 @@ char *opal_std_join_path_components_chunked(const char *base, const char **parts
     }
     size_t length;
     if (!opal_path_join_pass(&scan, base, parts, count, NULL, &length)) return NULL;
-    char *path = malloc(length + 1);
+    /* Direct and indirect calls share one managed result. Never run a
+     * second unbounded strlen/copy to adopt the path after the final poll. */
+    char *path = opal_std_string_alloc_private(length + 1);
     if (!path) opal_fs_fatal_path_oom();
     int complete = opal_path_join_pass(&scan, base, parts, count, path, &length);
     if (complete && !raw && length) {
@@ -111,8 +113,7 @@ char *opal_std_join_path_components_chunked(const char *base, const char **parts
         complete = opal_path_compact(&scan, path, length, rewind);
         free(rewind);
     }
-    if (!complete) { free(path); return NULL; }
-    opal_rc_debug_note_alloc(OPAL_RC_DEBUG_COUNTER_STRINGS);
+    if (!complete) { opal_string_release(path); return NULL; }
     return path;
 }
 #endif

@@ -108,6 +108,8 @@ pub(in crate::codegen) enum Scan {
     Hex,
     /// Join a borrowed string array without publishing partial output.
     Join,
+    /// Normalize a path assembled from a borrowed component array.
+    PathJoin,
     /// Return a managed array with a checked allocation error packet.
     Split,
     /// Recognize CRLF as one delimiter and omit a final empty line.
@@ -200,6 +202,15 @@ impl Scan {
             }
             Self::Uri | Self::UnaryText(_) => &[Text],
             Self::Join => &[CoreType::Array(Box::new(Text)), Text],
+            Self::PathJoin => {
+                let path = CoreType::Generic {
+                    name: "FilesystemPath".to_owned(),
+                    type_args: Vec::new(),
+                };
+                return error_types.is_empty()
+                    && return_types == core::slice::from_ref(&path)
+                    && *parameters == [path, CoreType::Array(Box::new(Text))];
+            }
             Self::Strip(_) => &[Text, Text],
             Self::ReplaceAll => &[Text, Text, Text],
             Self::Repeat | Self::Take(_) => &[Text, Index],
@@ -249,6 +260,7 @@ impl Scan {
             b"opal_std_string_repeat" => Some(Self::Repeat),
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_join" => Some(Self::Join),
+            b"join_path_components" => Some(Self::PathJoin),
             b"string_extract_range" => Some(Self::Extract),
             b"string_insert_at" => Some(Self::Insert),
             b"string_delete_range" => Some(Self::Delete),
@@ -324,6 +336,8 @@ impl Scan {
             return primitive::emit(ctx, name, args, poll);
         }
         let direct = match self {
+            Self::PathJoin if args.len() == 3 => Some("opal_std_join_path_components_chunked"),
+            Self::PathJoin => Some("opal_std_join_path_array_chunked"),
             Self::Concatenate => Some("opal_std_bytes_concatenate_chunked"),
             Self::EncodeHex => Some("opal_std_bytes_to_hex_chunked"),
             _ => None,
@@ -335,10 +349,10 @@ impl Scan {
             let copy = declare(&ctx.module, symbol, signature);
             return ctx
                 .builder
-                .build_call(copy, &inputs, "bytes.copy")?
+                .build_call(copy, &inputs, "scan.copy")?
                 .try_as_basic_value()
                 .basic()
-                .ok_or_else(|| CodegenError::new("missing byte conversion output"));
+                .ok_or_else(|| CodegenError::new("missing scan output"));
         }
         let success = match self {
             Self::FindLast => word.into(),
@@ -495,6 +509,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::Repeat,
         Scan::ReplaceAll,
         Scan::Join,
+        Scan::PathJoin,
         Scan::Split,
         Scan::SplitLines,
         Scan::SplitWords,

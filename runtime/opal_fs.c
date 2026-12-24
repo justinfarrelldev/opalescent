@@ -39,6 +39,7 @@
 
 extern char* opal_string_alloc(uint64_t size);
 extern char* opal_std_string_alloc_private(uint64_t size);
+extern char* opal_string_adopt(char *value);
 extern void opal_string_release(char* value);
 
 #if !defined(OPAL_RC_DEBUG_NOTES_IMPLEMENTED) && (defined(__GNUC__) || defined(__clang__))
@@ -1022,6 +1023,16 @@ char* join_path_components(const char* base, const char** components, int64_t co
     char* normalized = lex_normalize_path(accumulator);
     free(accumulator);
     return normalized;
+}
+
+/* First-class callbacks receive the array payload rather than a slice.
+ * A synchronous caller passes no poll and keeps its original implementation. */
+char *opal_std_join_path_array_chunked(const char *base, const void *array, int32_t (*poll)(void)) {
+    size_t count = opal_array_len(array);
+    if (count > INT64_MAX) opal_fs_fatal_path_oom();
+    const char **parts = count ? (const char **)opal_array_data_const(array, _Alignof(char *)) : NULL;
+    if (!poll) return opal_string_adopt(join_path_components(base, parts, (int64_t)count));
+    return opal_std_join_path_components_chunked(base, parts, (int64_t)count, poll);
 }
 
 char* path_parent_directory(const char* path) {
