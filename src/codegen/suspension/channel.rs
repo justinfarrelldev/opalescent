@@ -4,6 +4,7 @@ use crate::type_system::async_types::{Consumer, channels::PAYLOAD};
 use crate::type_system::types::CoreType;
 use inkwell::values::BasicValueEnum;
 pub(in crate::codegen) mod iteration;
+pub(in crate::codegen) mod reply;
 
 /// A sender method borrows the lexical owner. Only `clone_sender` adds a
 /// producer, while `send` moves its message into a cold frame.
@@ -13,7 +14,7 @@ pub(in crate::codegen) fn sender_method<'ctx>(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-    use crate::codegen::{binding_store, expressions::codegen_expression, statements::inference};
+    use crate::codegen::statements::inference;
     let Expr::Member {
         ref object,
         ref member,
@@ -38,27 +39,45 @@ pub(in crate::codegen) fn sender_method<'ctx>(
         .first()
         .ok_or_else(|| CodegenError::new("missing channel message"))?;
     let owner = borrow(cg, env, object)?;
+    deliver(cg, env, owner, arg, payload, false).map(Some)
+}
+
+/// Move one owned message share into either a buffered send or a reply.
+fn deliver<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    owner: BasicValueEnum<'ctx>,
+    arg: &Expr,
+    payload: &CoreType,
+    reply: bool,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    use crate::codegen::{binding_store, expressions::codegen_expression};
     let value = codegen_expression(cg, env, arg, Some(payload))?;
     if binding_store::result_ownership(cg, env, arg, payload) == binding_store::Ownership::Borrowed
     {
         binding_store::retain_new_binding_value_if_needed(cg, payload, value)?;
     }
     if *payload != CoreType::String {
-        return offer_scalar(cg, owner, value, payload).map(Some);
+        return offer_scalar(cg, owner, value, payload, reply);
     }
     let raw = cg
         .context
         .i8_type()
         .ptr_type(inkwell::AddressSpace::default());
     let signature = raw.fn_type(&[raw.into(), raw.into()], false);
-    let offer = declare(&cg.module, "opal_std_channel_offer_string", signature);
+    let symbol = if reply {
+        "opal_std_channel_answer_string"
+    } else {
+        "opal_std_channel_offer_string"
+    };
+    let offer = declare(&cg.module, symbol, signature);
     let task = cg
         .builder
         .build_call(offer, &[owner.into(), value.into()], "channel.send")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing cold send frame"))?;
-    Ok(Some(task))
+    Ok(task)
 }
 
 /// The runtime initializes the out slot on both paths. Reassemble the
@@ -99,6 +118,7 @@ fn offer_scalar<'ctx>(
     owner: BasicValueEnum<'ctx>,
     value: BasicValueEnum<'ctx>,
     payload: &CoreType,
+    reply: bool,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     use inkwell::types::BasicType;
     let ty = crate::codegen::types::core_type_to_llvm(cg.context, payload);
@@ -137,6 +157,27 @@ fn offer_scalar<'ctx>(
         .void_type()
         .fn_type(&[raw.into()], false)
         .ptr_type(inkwell::AddressSpace::default());
+    if reply {
+        let signature = raw.fn_type(
+            &[raw.into(), raw.into(), word.into(), visitor.into()],
+            false,
+        );
+        let answer = declare(&cg.module, "opal_std_channel_answer", signature);
+        return b
+            .build_call(
+                answer,
+                &[
+                    owner.into(),
+                    source.into(),
+                    size.into(),
+                    visitor.const_null().into(),
+                ],
+                "reply.error",
+            )?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("missing delivery result"));
+    }
     let signature = raw.fn_type(
         &[
             raw.into(),

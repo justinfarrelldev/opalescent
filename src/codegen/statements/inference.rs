@@ -438,6 +438,13 @@ pub(super) fn producer_types<'ctx>(
             ..
         } => {
             let callee = callee.direct_callee();
+            if let Some(operation) =
+                crate::codegen::suspension::channel::reply::operation(env, callee)
+            {
+                return Some(vec![crate::codegen::suspension::channel::reply::result(
+                    cg, env, args, operation,
+                )?]);
+            }
             if let Some(reply) = crate::codegen::suspension::channel::factory(env, callee) {
                 let element = lower_let_annotation(env, generic_args.as_ref()?.first()?).ok()?;
                 return Some(crate::type_system::async_types::channels::endpoints(

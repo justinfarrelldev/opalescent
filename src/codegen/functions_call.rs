@@ -121,6 +121,9 @@ pub fn codegen_call_expression<'context>(
     if super::suspension::channel::closes(env, callee) {
         return super::suspension::channel::finish(codegen_context, env, callee);
     }
+    if let Some(operation) = super::suspension::channel::reply::operation(env, callee) {
+        return super::suspension::channel::reply::emit(codegen_context, env, args, operation);
+    }
     if let Some(reply) = super::suspension::channel::factory(env, callee) {
         return super::suspension::channel::create(codegen_context, env, args, reply);
     }

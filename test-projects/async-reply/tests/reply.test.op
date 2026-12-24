@@ -1,0 +1,64 @@
+import reply_channel, send_reply, receive_reply, yield_now, discard_promise, cancel_operation from standard.async
+
+let late = async f(sender: ReplySender<string>): void errors AllocationFailureError, ReceiverClosedError =>
+    propagate send_reply(sender, 'late {1}')
+    return void
+
+let abandon = async f(sender: ReplySender<string>): void =>
+    await yield_now()
+    return void
+
+scenario response ownership:
+    it should report a missing reply when its producer drops the sender:
+        async f(): void errors AllocationFailureError =>
+            let sender, receiver = propagate reply_channel<string>()
+            let job = start abandon(sender)
+            await job
+            guard await receive_reply(receiver) into answer else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect answer to be 'unreachable'
+            expect true to be false
+            return void
+
+    it should close a parked receiver before cancellation returns:
+        async f(): void errors AllocationFailureError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<string>()
+            let pending = start independent receive_reply(receiver)
+            await yield_now()
+            propagate await cancel_operation(pending)
+            guard await late(sender) else err =>
+                expect '{err}' to be 'ReceiverClosedError'
+                return void
+            expect true to be false
+            return void
+
+    it should prebuffer one owned response without waiting:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<string>()
+            let message = 'answer {42}'
+            propagate send_reply(sender, message)
+            await yield_now()
+            let text = propagate await receive_reply(receiver)
+            expect text to be message
+            return void
+
+    it should preserve a narrow response through a started receive:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<int32>()
+            let pending = start independent receive_reply(receiver)
+            await yield_now()
+            propagate send_reply(sender, 42)
+            let result = propagate await pending
+            expect result to be 42
+            return void
+
+    it should refuse a response to an abandoned receive:
+        async f(): void errors AllocationFailureError =>
+            let sender, receiver = propagate reply_channel<string>()
+            discard_promise(receive_reply(receiver))
+            guard await late(sender) else err =>
+                expect '{err}' to be 'ReceiverClosedError'
+                return void
+            expect true to be false
+            return void
