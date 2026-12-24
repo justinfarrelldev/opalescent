@@ -16,7 +16,7 @@ typedef struct {
     OpalGroupRequest *first, *last;
     OpalGroupLease *lease;
     size_t queued;
-    int finishing;
+    int finishing, closing;
 } OpalGroup;
 struct OpalGroupRequest {
     OpalAsyncVoidResult result;
@@ -238,9 +238,14 @@ OpalAsyncTask *opal_std_group_submit(OpalAsyncTask *owner, OpalAsyncTask *work, 
 OpalAsyncTask *opal_std_group_finish(OpalAsyncTask *owner) {
     return opal_std_group_submit(owner, NULL, NULL);
 }
+static int opal_group_closing(OpalAsyncTask *task) {
+    return task->resume == opal_group_step && ((OpalGroup *)opal_async_frame(task))->closing;
+}
+
 OpalAsyncTask *opal_std_group_close(OpalAsyncTask *owner, int32_t exceptional) {
     if (owner->owner != opal_current_task || owner->resume != opal_group_step) abort();
     OpalGroup *group = opal_async_frame(owner);
+    group->closing = 1;
     if (!group->finishing) {
         group->finishing = 1;
         opal_group_wake_all(group);

@@ -40,7 +40,7 @@ static void opal_scope_unlink(OpalAsyncTask *child) {
     OpalAsyncTask *parent = child->owner;
     if (!parent || parent->child != child || child->waiter != parent) abort();
     /* A shielded wait cannot produce packetless cancellation. */
-    if (parent->shield_depth && child->cancelled) abort();
+    if (parent->shield_depth && child->cancelled && !opal_group_closing(child)) abort();
     opal_scope_detach(child);
     child->waiter = parent->child = NULL;
 }
@@ -77,7 +77,10 @@ void opal_async_request_stop(OpalAsyncTask *root) {
     for (OpalAsyncTask *node = root, *next; node; node = next) {
         /* Skip only the cleanup wait subtree. Existing siblings must still
          * stop, and a cleanup-local timeout may stop its own child. */
-        int protected_wait = node != root && node->owner->shield_depth && node->owner->child == node;
+        /* A group close shields the join, not the jobs admitted before
+         * cleanup. Their own cleanup waits remain protected as usual. */
+        int protected_wait = node != root && node->owner->shield_depth &&
+            node->owner->child == node && !opal_group_closing(node);
         next = opal_scope_next(root, node, !protected_wait);
         if (protected_wait || node->state == OPAL_COMPLETE || node->stop_requested) continue;
         node->stop_requested = 1;
@@ -160,11 +163,19 @@ static void opal_scope_decide(OpalAsyncTask *task) {
     opal_async_request_stop(owner);
 }
 
+/* Group managers remain in the stop tree, but their lexical using slots
+ * are the sole join authority. They must not be disposed as bare starts. */
+static OpalAsyncTask *opal_scope_unjoined_start(OpalAsyncTask *owner) {
+    OpalAsyncTask *child = owner->first_child;
+    while (child && child->resume == opal_group_step) child = child->next_sibling;
+    return child;
+}
+
 /* This is called only on the owner's generated unwind path, after joining
  * every outstanding child. The result moves directly into the outgoing ABI. */
 char *opal_async_take_supervised(void) {
     OpalAsyncTask *owner = opal_current_task;
-    if (!owner || owner->first_child || owner->child) abort();
+    if (!owner || opal_scope_unjoined_start(owner) || owner->child) abort();
     char *error = owner->supervised_error;
     owner->supervised_error = NULL;
     return error;
@@ -179,9 +190,9 @@ OpalAsyncTask *opal_async_join_next(void) {
     if (!parent->joining) {
         parent->joining = 1;
         for (OpalAsyncTask *child = parent->first_child; child; child = child->next_sibling)
-            opal_async_request_stop(child);
+            if (child->resume != opal_group_step) opal_async_request_stop(child);
     }
-    return parent->first_child;
+    return opal_scope_unjoined_start(parent);
 }
 
 /* Both a direct await and an observation of already started work end the

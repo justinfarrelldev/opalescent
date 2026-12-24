@@ -378,6 +378,8 @@ void opal_async_drop_cold(OpalAsyncTask *task) {
  * error or inspect an uninitialized application packet. */
 static OPAL_THREAD_LOCAL OpalAsyncTask *opal_current_task;
 
+static int32_t opal_group_step(void *);
+static int opal_group_closing(OpalAsyncTask *);
 #include "opal_async_scope.h"
 
 static void opal_deadline_poll(OpalAsyncTask *task);
@@ -516,7 +518,7 @@ void opal_async_cancel_cleanup(char *error) {
  * joined. Never mutate a shared, literal or already published identity. */
 char *opal_async_finish_error(char *primary) {
     OpalAsyncTask *task = opal_current_task;
-    if (!task || task->first_child) abort();
+    if (!task || opal_scope_unjoined_start(task)) abort();
     OpalAsyncSuppressed *notes = task->suppressed;
     if (!primary) return NULL;
     if (!notes) {
@@ -552,7 +554,7 @@ void opal_async_wait(void *frame, OpalAsyncTask *child) {
     OpalAsyncTask *parent = opal_async_owner(frame);
     if (parent->state != OPAL_RUNNING || parent->child || child->waiter) abort();
     if (child->state == OPAL_COLD) opal_scope_attach(parent, child);
-    else if (child->owner != parent || parent->shield_depth) abort();
+    else if (child->owner != parent || (parent->shield_depth && !opal_group_closing(child))) abort();
     parent->child = child;
     child->waiter = parent;
     if (parent->stop_requested && !parent->shield_depth) opal_async_request_stop(child);
@@ -648,7 +650,6 @@ static void opal_batch_completed(OpalAsyncTask *);
 static int32_t opal_map_step(void *);
 static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 static int32_t opal_each_step(void *);
-static int32_t opal_group_step(void *);
 static void opal_group_retire(void *);
 static void opal_group_wake_all(void *);
 static void opal_group_notify(OpalAsyncTask *);
