@@ -47,6 +47,12 @@ mod tests {
                 .lines()
                 .find(|line| line.starts_with(&quote))
                 .expect("inline contract");
+            assert!(
+                include_str!("../STDLIB.md")
+                    .lines()
+                    .any(|line| line == expected),
+                "standard library reference missing the inline {name} contract"
+            );
             let source = format!(
                 "import {name} from standard.async\n\nentry main = async f(): void =>\n    {call}\n    return void\n"
             );

@@ -844,6 +844,44 @@ The result is a `string[]` containing a city and, if available, a second region 
 
 An embedding host may install a current, permission-checked `OpalLocalitySnapshot` on its owner thread through `opal_std_install_locality` (`runtime/opal_locality_host.h`). The runtime copies bounded fields, not callbacks or device handles. Clear with `NULL` on expiry or revocation. Snapshots do not carry across run generations. No platform lookup runs on the scheduler.
 
+## Local deadlines and cancellation (`standard.async`)
+
+These operations run on the local scheduler. Constructing a cold promise evaluates its arguments but does not start the operation. Use `timeout` **before** starting work. To stop work you already started, pass its handle to `cancel_operation` instead. Neither operation takes ownership of a native thread or an external process.
+
+### `timeout(operation, milliseconds)`
+
+> **`timeout(operation, milliseconds)` sets a deadline, not a maximum wait.** The clock starts when the wrapper starts. If the deadline wins, the runtime requests cancellation and waits for the operation, its children and cleanup to finish before returning `TimeoutError`. A 5,000 ms timeout can therefore take longer than five seconds. Cancellation cannot undo an accepted write.
+
+The wrapper consumes a cold promise and returns another cold promise with the same success results and the original errors plus `InvalidDurationError` and `TimeoutError`. A negative duration is invalid. Zero expires without running the operation. A result at the exact deadline counts as late.
+
+```opal
+import sleep_ms, timeout from standard.async
+
+##
+  Description: Start the timer and its deadline together at await.
+##
+entry main = async f(): void errors InvalidDurationError, TimeoutError =>
+    let pending = timeout(sleep_ms(10), 5000)
+    propagate await pending
+    return void
+```
+
+### `await cancel_operation(operation)`
+
+> **`await cancel_operation(operation)`** asks this started operation and its children to stop, then waits until they have finished and released their resources. It consumes the handle. It cannot undo a write or forcibly stop a thread. A completed success is discarded. Use `guard` or `propagate` for errors remaining on the handle. Failures covered by `start propagate` already propagate through the owner.
+
+```opal
+import cancel_operation, sleep_ms from standard.async
+
+##
+  Description: Stop a started timer and observe any committed failure.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    let pending = start independent sleep_ms(60000)
+    propagate await cancel_operation(pending)
+    return void
+```
+
 ## Time APIs
 
 ```opal
