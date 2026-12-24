@@ -70,12 +70,7 @@ pub(super) fn prepare_module(
     };
     // Only a validated wrapper receives this reserved name. Never fall back
     // to a `main` exported by another image or the host executable.
-    entry.as_global_value().set_name("opal_std_reload_main");
-    if target.is_windows() {
-        entry
-            .as_global_value()
-            .set_dll_storage_class(inkwell::DLLStorageClass::Export);
-    }
+    entry.as_global_value().set_name("opal_std_checked_entry");
     Ok(())
 }
 
@@ -100,7 +95,7 @@ fn compile_for(
         target,
         Image::CheckedReload,
         |objects, output| {
-            let runtime = RuntimeTempFile::create()?;
+            let runtime = RuntimeTempFile::reload()?;
             let ext = crate::build_system::dynamic_lib_extension(target);
             let image = output.with_extension(ext.trim_start_matches('.'));
             let runtime_object = if target.is_windows_msvc() {
@@ -153,11 +148,11 @@ fn image_command(
         command.args([
             "-dynamiclib",
             "-Wl,-undefined,error",
-            "-Wl,-exported_symbol,_opal_std_reload_main",
+            "-Wl,-exported_symbol,_opal_std_reload_main_v2",
         ]);
     } else {
         let exports = directory.join("exports.map");
-        std::fs::write(&exports, "{ global: opal_std_reload_main; local: *; };\n")
+        std::fs::write(&exports, "{ global: opal_std_reload_main_v2; local: *; };\n")
             .map_err(CompileError::Io)?;
         command
             .args([

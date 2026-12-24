@@ -19,7 +19,7 @@ fn checked_reload_rechecks_callers_before_replacing_the_active_image() {
     .expect("generation worker");
     let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
     assert!(
-        stdout.contains("[9]\n[9]\n[10]\n[10]\n"),
+        stdout.contains("[9]\n[9]\n[10]\n[10]\nhost shutdown\nexpired\n"),
         "old and new provider results: {stdout}"
     );
 }
@@ -226,4 +226,11 @@ entry main = async f(): void errors StdoutWriteErrors =>
     );
     drop(host);
     assert!(!replacement.exists(), "final generation retired");
+    let shutdown =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/async-shutdown");
+    // SAFETY: The fixture uses only a deadline and a bounded output operation.
+    let mut listener = unsafe { AsyncProjectHost::load(&shutdown) }.expect("shutdown image");
+    let stop = core::sync::atomic::AtomicBool::new(true);
+    assert_eq!(listener.run_with_shutdown(&stop), 0_i32);
+    assert_eq!(listener.run(), 0_i32);
 }

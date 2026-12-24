@@ -1,0 +1,10 @@
+import wait_for_shutdown, timeout, print_text_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+## Description: A checked host can request shutdown before the first suspension. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await timeout(wait_for_shutdown(), 100) else _err =>
+        propagate await print_text_async('expired\n')
+        return void
+    propagate await print_text_async('host shutdown\n')
+    return void

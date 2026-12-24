@@ -2,6 +2,28 @@
  * A signal handler never touches a task, a queue, a lock or an RC object.
  * Keep the subscription through loser cleanup (not just until race decides):
  * a second interrupt must not cut short terminal restoration. */
+#if defined(OPAL_CHECKED_IMAGE)
+/* A process signal disposition must never point into an unloadable image.
+ * The host retains its own flag until the synchronous entry has drained. */
+typedef int (*OpalHostShutdown)(const void *);
+static OPAL_THREAD_LOCAL OpalHostShutdown opal_host_shutdown;
+static OPAL_THREAD_LOCAL const void *opal_host_context;
+extern int opal_std_checked_entry(int, char **);
+#if OPAL_WINDOWS
+__declspec(dllexport)
+#endif
+int opal_std_reload_main_v2(int argc, char **argv, OpalHostShutdown poll, const void *context) {
+    OpalHostShutdown previous = opal_host_shutdown;
+    const void *saved = opal_host_context;
+    opal_host_shutdown = poll;
+    opal_host_context = context;
+    int status = opal_std_checked_entry(argc, argv);
+    opal_host_shutdown = previous;
+    opal_host_context = saved;
+    return status;
+}
+static void opal_shutdown_release(OpalAsyncQueue *queue) { (void)queue; }
+#else
 #if OPAL_WINDOWS
 #include <windows.h>
 static SRWLOCK opal_shutdown_lock = SRWLOCK_INIT;
@@ -63,12 +85,17 @@ static void opal_shutdown_release(OpalAsyncQueue *queue) {
     opal_shutdown_leave();
 }
 
+#endif /* OPAL_CHECKED_IMAGE */
+
 /* Reuse one indexed timer and its normal disarm-before-completion path.
  * Virtual executors never install handlers or sample ambient signals. */
 static int32_t opal_shutdown_step(void *data) {
     if (opal_async_cancel_requested()) return OPAL_ASYNC_CANCELLED;
     OpalAsyncQueue *queue = opal_running_queue;
     if (!queue->virtual_time) {
+#ifdef OPAL_CHECKED_IMAGE
+        if (opal_host_shutdown && opal_host_shutdown(opal_host_context)) return OPAL_ASYNC_DONE;
+#else
         if (!queue->shutdown_subscribed) {
             opal_shutdown_enter();
             if (!opal_shutdown_subscribers++) opal_shutdown_install();
@@ -76,6 +103,7 @@ static int32_t opal_shutdown_step(void *data) {
             opal_shutdown_leave();
         }
         if (opal_shutdown_requested()) return OPAL_ASYNC_DONE;
+#endif
     }
     OpalAsyncTimer *timer = data;
     timer->duration = 25;

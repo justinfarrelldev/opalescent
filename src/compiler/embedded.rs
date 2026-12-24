@@ -19,8 +19,10 @@ macro_rules! header {
 /// ambient compiler flags (including cross-target CFLAGS).
 #[derive(Clone, Copy)]
 enum Profile {
-    /// Applications and reload images.
+    /// Standalone applications.
     Ordinary,
+    /// An unloadable image delegates shutdown to the embedding host.
+    Reload,
     /// Native test worker only, not the application under test.
     Worker,
     /// Scripted terminal integration fixtures only.
@@ -31,9 +33,10 @@ enum Profile {
 /// Clear external definitions before the first runtime header is processed.
 fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()> {
     let mut source = std::fs::File::create(source_file)?;
-    source.write_all(b"#undef OPAL_SCRIPTED_TERMINAL_FIXTURE\n#undef OPAL_VIRTUAL_TEST_REPLAY\n#undef OPAL_ENABLE_INTERNAL_TESTING\n")?;
+    source.write_all(b"#undef OPAL_CHECKED_IMAGE\n#undef OPAL_SCRIPTED_TERMINAL_FIXTURE\n#undef OPAL_VIRTUAL_TEST_REPLAY\n#undef OPAL_ENABLE_INTERNAL_TESTING\n")?;
     match profile {
         Profile::Ordinary => (),
+        Profile::Reload => source.write_all(b"#define OPAL_CHECKED_IMAGE\n")?,
         Profile::Worker => source.write_all(b"#define OPAL_VIRTUAL_TEST_REPLAY\n")?,
         #[cfg(feature = "integration")]
         Profile::Scripted => source.write_all(b"#define OPAL_SCRIPTED_TERMINAL_FIXTURE\n")?,
@@ -87,6 +90,11 @@ impl RuntimeTempFile {
     /// Create a uniquely named temporary directory with runtime source and headers.
     pub(crate) fn create() -> Result<Self, CompileError> {
         Self::materialize(Profile::Ordinary)
+    }
+
+    /// Build a private runtime that cannot install process signal handlers.
+    pub(super) fn reload() -> Result<Self, CompileError> {
+        Self::materialize(Profile::Reload)
     }
 
     /// Build the worker runtime for native test cases.

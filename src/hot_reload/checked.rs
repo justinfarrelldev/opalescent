@@ -1,15 +1,31 @@
 //! Checked whole-project reload on supported desktop hosts. Unlike the raw C plugin loader,
 //! this host accepts only source projects, never unverified object metadata.
 use crate::compiler::{CompileError, reload};
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_void};
+use core::sync::atomic::{AtomicBool, Ordering};
 use libloading::Library;
 use std::path::Path;
+
+/// Private versioned image entry. Only the host knows the atomic representation.
+type Entry = unsafe extern "C" fn(
+    c_int,
+    *mut *mut c_char,
+    extern "C" fn(*const c_void) -> c_int,
+    *const c_void,
+) -> c_int;
+
+/// The image calls this on the local executor only, never from a signal handler.
+extern "C" fn shutdown_requested(context: *const c_void) -> c_int {
+    // SAFETY: run_with_shutdown lends this atomic for the entire synchronous call.
+    let stop = unsafe { &*context.cast::<AtomicBool>() };
+    c_int::from(stop.load(Ordering::Acquire))
+}
 
 /// Each generation has exactly one entry and shares no runtime ABI with any
 /// other generation. Exclusive access prevents swapping during a scheduler run.
 pub struct AsyncProjectHost {
     /// Pointer cannot escape the library that owns it.
-    entry: unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int,
+    entry: Entry,
     /// Keep the code mapped until the application has drained its children.
     _library: Library,
     /// Keep the unique image path resolvable for runtime module pins. Fields
@@ -37,7 +53,11 @@ impl AsyncProjectHost {
         let library = unsafe { Library::new(image) }.map_err(load_error)?;
         // SAFETY: The compiler checked the generated C entry ABI in this
         // generation. Keep the handle and private function pointer together.
-        let entry = unsafe { *library.get(b"opal_std_reload_main\0").map_err(load_error)? };
+        let entry = unsafe {
+            *library
+                .get(b"opal_std_reload_main_v2\0")
+                .map_err(load_error)?
+        };
         Ok(Self {
             entry,
             _library: library,
@@ -69,6 +89,12 @@ impl AsyncProjectHost {
     /// Drive the checked entry with an empty user argument list. As for a
     /// standalone binary, a fatal runtime error can terminate the process.
     pub fn run(&mut self) -> i32 {
+        self.run_with_shutdown(&AtomicBool::new(false))
+    }
+
+    /// Drive the entry with a host-owned shutdown source. Set the flag to true
+    /// to wake `wait_for_shutdown` without installing handlers in unloadable code.
+    pub fn run_with_shutdown(&mut self, stop: &AtomicBool) -> i32 {
         debug_assert!(
             self.directory.path().is_dir(),
             "generation directory removed while active"
@@ -77,7 +103,14 @@ impl AsyncProjectHost {
         let mut argv = [name.as_mut_ptr().cast(), core::ptr::null_mut()];
         // SAFETY: Both argv slots and the mutable program name remain live for
         // the entire run. Exclusive access retains the loaded image.
-        unsafe { (self.entry)(1, argv.as_mut_ptr()) }
+        unsafe {
+            (self.entry)(
+                1,
+                argv.as_mut_ptr(),
+                shutdown_requested,
+                core::ptr::from_ref(stop).cast(),
+            )
+        }
     }
 }
 

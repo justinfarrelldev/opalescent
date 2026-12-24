@@ -127,7 +127,7 @@ fn checked_reload_mingw_image_exports_only_the_validated_wrapper() {
         .take_while(|line| line.starts_with('['))
         .map(|line| line.split_once(']').expect("ordinal").1.trim())
         .collect();
-    assert_eq!(exports, ["opal_std_reload_main"]);
+    assert_eq!(exports, ["opal_std_reload_main_v2"]);
     for heading in ["Export Address Table", "[Name Pointer/Ordinal] Table"] {
         let count = table
             .lines()
