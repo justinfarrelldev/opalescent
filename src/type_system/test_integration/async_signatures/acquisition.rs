@@ -45,6 +45,14 @@ fn check_reply() {
     check_request_move();
     let program = include_str!("../../../../test-projects/async-reply/src/main.op");
     super::accepted(program);
+    let grouped = program
+        .replace(
+            "send_reply, receive_reply,",
+            "send_reply as answer, receive_reply as take,",
+        )
+        .replace("send_reply(", "(answer)(")
+        .replace("receive_reply(", "(take)(");
+    super::accepted(&grouped);
     for intrinsic in ["send_reply", "receive_reply", "reply_channel"] {
         let alias = program.replace(
             "    await child",

@@ -1,0 +1,10 @@
+import reply_channel, send_reply as answer, receive_reply as take from standard.async
+
+scenario grouped reply imports:
+    it should use the direct packet ABI after renaming and grouping:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<string>()
+            propagate (answer)(sender, 'ready {42}')
+            let text = propagate await (take)(receiver)
+            expect text to be 'ready 42'
+            return void

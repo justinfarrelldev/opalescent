@@ -74,6 +74,7 @@ impl TypeChecker {
     /// Channel factories and replies need target-specific packet adapters.
     /// They have no ordinary function address, even under an import alias.
     pub(super) fn check_direct_callee(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
+        let expr = expr.direct_callee();
         let ty = self.check_expression_kind(expr)?;
         if crate::type_system::async_types::channels::intrinsic(&ty) {
             return Ok(ty);
