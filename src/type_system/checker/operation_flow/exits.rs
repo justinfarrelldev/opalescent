@@ -40,7 +40,20 @@ pub(super) fn executable_end(stmt: &Stmt) -> Span {
         | Stmt::Expression { expr, .. }
         | Stmt::Assignment { value: expr, .. } => {
             let mut tail = ungroup(expr);
-            while let Expr::Unary { operand, .. } = tail {
+            // Follow the syntactically last operand through wrappers, not
+            // just the outer await. An explicit cause follows the call.
+            while let Expr::Unary { operand, .. }
+            | Expr::Binary { right: operand, .. }
+            | Expr::Propagate {
+                call: operand,
+                cause: None,
+                ..
+            }
+            | Expr::Propagate {
+                cause: Some(operand),
+                ..
+            } = tail
+            {
                 tail = ungroup(operand);
             }
             expression_end(tail, stmt)

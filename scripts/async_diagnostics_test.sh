@@ -87,7 +87,9 @@ reject start-expression build 'cannot escape its lexical scope'
 reject start-nested build 'cannot leave its admitting scope'
 reject start-capture build 'captured promise cannot escape'
 reject start-branch build 'inconsistent obligation' 'created at line 4' 'first consumed at line 6' 'main.op:5:5'
-reject unobserved-exit build 'unobserved promise' 'created at line 8' 'first moved at line 9' 'main.op:16:'
+for tail in exit propagate; do
+    reject "unobserved-$tail" build 'unobserved promise' 'created at line 8' 'first moved at line 9' 'main.op:16:'
+done
 reject blocking-projected build 'display -> print' 'print_async'
 reject blocking-return-arg build 'display -> print' 'print_async'
 reject blocking-destructure build 'pair -> display -> print' 'print_async'
