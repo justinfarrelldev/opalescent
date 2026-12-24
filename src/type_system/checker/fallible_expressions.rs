@@ -270,7 +270,7 @@ impl TypeChecker {
         };
 
         self.validate_call_preconditions(callee)?;
-        let callee_type = self.type_check_expr(callee.as_ref())?;
+        let callee_type = self.check_direct_callee(callee.as_ref())?;
         let CoreType::Function { error_types, .. } = callee_type else {
             return Err(Self::non_error_expression_type_error(context, expr.span()));
         };
@@ -310,7 +310,7 @@ impl TypeChecker {
             } => self.classify_call_fallible_expression(expr, context),
             Expr::Call { callee, .. } => {
                 if context == FallibleExpressionContext::Guard {
-                    let signature = self.type_check_expr(callee)?;
+                    let signature = self.check_direct_callee(callee)?;
                     if matches!(signature, CoreType::Function { ref error_types, .. } if error_types.is_empty())
                     {
                         return self.classify_weak_guard(expr);

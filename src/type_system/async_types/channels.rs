@@ -10,6 +10,11 @@ pub const PAYLOAD: &str = "$channel_payload";
 /// The response type is inferred from the one-shot capability.
 pub const RESPONSE: &str = "$reply_response";
 
+/// Only the compiler can introduce the private packet-layout binders.
+pub fn intrinsic(ty: &CoreType) -> bool {
+    matches!(ty, CoreType::Function { generic_params, .. } if generic_params.first().is_some_and(|param| matches!(param.name.as_str(), PAYLOAD | RESPONSE)))
+}
+
 /// Sending commits synchronously; receiving transfers the unique receiver
 /// into a cold, fallible pull. Neither operation can be invoked twice.
 pub(super) fn reply(send: bool) -> CoreType {

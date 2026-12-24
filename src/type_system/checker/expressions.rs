@@ -71,6 +71,16 @@ impl TypeChecker {
         self.record_expression_result(expr, ty)
     }
 
+    /// Channel factories and replies need target-specific packet adapters.
+    /// They have no ordinary function address, even under an import alias.
+    pub(super) fn check_direct_callee(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
+        let ty = self.check_expression_kind(expr)?;
+        if crate::type_system::async_types::channels::intrinsic(&ty) {
+            return Ok(ty);
+        }
+        self.record_expression_result(expr, ty)
+    }
+
     /// Contextually checked returns and ordinary expressions must publish
     /// the same affine obligation and the same layout for lowering.
     pub(super) fn record_expression_result(
@@ -78,6 +88,12 @@ impl TypeChecker {
         expr: &Expr,
         ty: CoreType,
     ) -> Result<CoreType, TypeError> {
+        if crate::type_system::async_types::channels::intrinsic(&ty) {
+            return Err(super::async_effects::invalid(
+                expr.span(),
+                "channel intrinsics must be called directly",
+            ));
+        }
         if crate::type_system::async_types::Consumer::from_type(&ty).is_some() {
             return Err(super::async_effects::invalid(
                 expr.span(),

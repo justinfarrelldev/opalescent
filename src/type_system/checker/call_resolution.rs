@@ -399,7 +399,7 @@ impl TypeChecker {
                 return_labels: Vec::new(),
             });
         }
-        let callee_type = self.type_check_expr(callee)?;
+        let callee_type = self.check_direct_callee(callee)?;
         let cold_factory = self.record_callee(callee, args, &callee_type)?;
         match callee_type {
             CoreType::Function {

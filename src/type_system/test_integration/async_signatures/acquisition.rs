@@ -26,6 +26,18 @@ fn check_send_receiver_lifetime() {
 fn check_reply() {
     let program = include_str!("../../../../test-projects/async-reply/src/main.op");
     super::accepted(program);
+    for intrinsic in ["send_reply", "receive_reply", "reply_channel"] {
+        let alias = program.replace(
+            "    await child",
+            &format!("    let _alias = {intrinsic}\n    await child"),
+        );
+        let diagnostic =
+            check(&alias).expect_err("compiler-owned channel intrinsics have no first-class ABI");
+        assert!(
+            diagnostic.contains("must be called directly"),
+            "{diagnostic}"
+        );
+    }
     let numeric = program
         .replace("<string>", "<int32>")
         .replace("'ready {42}'", "42 as int32");
