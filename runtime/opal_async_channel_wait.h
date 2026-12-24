@@ -10,7 +10,20 @@ struct OpalChannelWait {
     OpalAsyncTicket ticket;
     OpalChannelStatus status;
     OpalAsyncVoidResult result;
+    size_t response_size, response_error;
+    max_align_t response[];
 };
+
+/* The destination is not yet visible to cancellation or cleanup. Transfer
+ * the packet's only initialized share and pins before retiring its shell. */
+static void opal_channel_unpack(OpalChannelPacket *packet, void *destination, size_t size) {
+    if (packet->size != size || !opal_current_task) abort();
+    if (size) memcpy(destination, packet->payload, size);
+    opal_async_adopt_provider(opal_current_task, packet->data_module);
+    packet->data_module = NULL;
+    packet->drop = NULL;
+    opal_std_channel_dispose(packet);
+}
 
 /* Detach before scheduling. A cancellation that arrives after a commit
  * finds no pending ticket and cannot release the channel's share. */
@@ -147,9 +160,18 @@ static int32_t opal_channel_step(void *data) {
     else if (wait->status == OPAL_CHANNEL_CLOSED) wait->result.error = "ReceiverClosedError";
     else if (wait->status == OPAL_CHANNEL_OVERSIZE) wait->result.error = "ChannelMessageTooLargeError";
     else if (wait->status == OPAL_CHANNEL_ALLOCATION_FAILED) wait->result.error = "AllocationFailureError";
+    void *outcome = &wait->result;
+    if (wait->response_error) {
+        outcome = wait->response;
+        if (!wait->result.error) {
+            opal_channel_unpack(wait->result.value, outcome, wait->response_size);
+            wait->result.value = NULL;
+        }
+        memcpy((unsigned char *)outcome + wait->response_error, &wait->result.error, sizeof(wait->result.error));
+    }
     opal_channel_progress(channel);
     opal_channel_retire(data);
-    opal_async_publish(data, &wait->result);
+    opal_async_publish(data, outcome);
     return OPAL_ASYNC_DONE;
 }
 
@@ -172,8 +194,9 @@ static void opal_channel_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     }
 }
 
-static OpalAsyncTask *opal_channel_operation(OpalChannelEndpoint *endpoint, OpalChannelPacket *packet) {
-    OpalAsyncTask *task = opal_async_new(sizeof(OpalChannelWait), opal_channel_step);
+static OpalAsyncTask *opal_channel_frame(OpalChannelEndpoint *endpoint, OpalChannelPacket *packet, size_t extra) {
+    if (extra > SIZE_MAX - sizeof(OpalChannelWait)) abort();
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalChannelWait) + extra, opal_channel_step);
     OpalChannelWait *wait = opal_async_frame(task);
     /* A normal pull borrows the iterator's endpoint. Receiving a reply
      * instead moves the caller's sole share into this cold operation. */
@@ -183,6 +206,10 @@ static OpalAsyncTask *opal_channel_operation(OpalChannelEndpoint *endpoint, Opal
     wait->status = OPAL_CHANNEL_PENDING;
     opal_async_set_cold_drop(task, opal_channel_retire);
     return task;
+}
+
+static OpalAsyncTask *opal_channel_operation(OpalChannelEndpoint *endpoint, OpalChannelPacket *packet) {
+    return opal_channel_frame(endpoint, packet, 0);
 }
 
 OpalAsyncTask *opal_std_channel_send(OpalChannelEndpoint *sender, OpalChannelPacket *packet) {

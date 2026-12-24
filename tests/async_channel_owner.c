@@ -60,8 +60,42 @@ static void construct_send(void) {
     assert(drops == 4);
 }
 
+typedef struct { int32_t number; const char *error; } CheckedReply;
+static void typed_reply(void) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        OpalChannelPair pair;
+        opal_std_channel_create(&pair, 1, 1);
+        assert(!pair.error);
+        OpalAsyncTask *receive = opal_std_channel_response(pair.receiver, sizeof(int32_t), offsetof(CheckedReply, error));
+        opal_rc_dec(pair.receiver);
+        if (attempt == 3) opal_async_drop_cold(receive);
+        int32_t value = 42;
+        int prior = drops;
+        if (attempt != 1) {
+            packet_failure = attempt == 2;
+            const char *error = opal_std_channel_answer(pair.sender, &value, sizeof(value), drop_message);
+            if (!attempt) assert(!error);
+            else assert(error && !strcmp(error, attempt == 2 ? "AllocationFailureError" : "ReceiverClosedError"));
+            assert(!packet_failure && !pair.sender->endpoint);
+        }
+        opal_rc_dec(pair.sender);
+        if (attempt != 3) {
+            opal_async_run(receive);
+            CheckedReply *reply = opal_async_take(receive);
+            if (attempt) assert(reply->error && !strcmp(reply->error, "ReplyMissingError"));
+            else {
+                assert(!reply->error && reply->number == 42 && prior == drops);
+                drop_message(&reply->number);
+            }
+            opal_async_release(receive);
+        }
+        assert(drops == prior + (attempt != 1));
+    }
+}
+
 int main(void) {
     construct_send();
+    typed_reply();
     OpalChannelPair pair;
     for (int reply = 0; reply <= 1; ++reply) {
         for (int i = 1; i <= 2; ++i) {

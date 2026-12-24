@@ -195,6 +195,28 @@ static void receive_literal(const char *path) {
     assert(!loaded(path));
 }
 
+static void reply_literal(const char *path) {
+    void *library = dlopen(path, RTLD_NOW);
+    assert(library);
+    char *(*literal)(void) = dlsym(library, "foreign_argument");
+    assert(literal);
+    OpalChannelPair pair;
+    opal_std_channel_create(&pair, 1, 1);
+    assert(!pair.error);
+    assert(!opal_std_channel_answer_string(pair.sender, literal()));
+    opal_rc_dec(pair.sender);
+    dlclose(library);
+    assert(loaded(path));
+    OpalAsyncTask *receive = opal_std_channel_response(pair.receiver, sizeof(char *), sizeof(char *));
+    opal_rc_dec(pair.receiver);
+    opal_async_run(receive);
+    OpalAsyncVoidResult *result = opal_async_take(receive);
+    assert(loaded(path) && !result->error && !strcmp(result->value, "cold input"));
+    opal_string_release(result->value);
+    opal_async_release(receive);
+    assert(!loaded(path));
+}
+
 static void channel_provider(const char *path) {
     void *library = dlopen(path, RTLD_NOW);
     assert(library);
@@ -218,6 +240,7 @@ int main(int argc, char **argv) {
     channel_provider(argv[2]);
     channel_literal(argv[1]);
     receive_literal(argv[1]);
+    reply_literal(argv[1]);
     void *code = dlopen(argv[1], RTLD_NOW);
     void *cleanup = dlopen(argv[2], RTLD_NOW);
     assert(code && cleanup);

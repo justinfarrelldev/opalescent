@@ -92,13 +92,50 @@ int32_t opal_std_channel_take_item(OpalAsyncTask *pull, void *destination, size_
     result->value = NULL;
     opal_async_release(pull);
     if (!packet) return 0;
-    if (packet->size != size) abort();
-    if (size) memcpy(destination, packet->payload, size);
-    opal_async_adopt_provider(opal_current_task, packet->data_module);
-    packet->data_module = NULL;
-    packet->drop = NULL;
-    opal_std_channel_dispose(packet);
+    opal_channel_unpack(packet, destination, size);
     return 1;
+}
+
+/* Return the target's checked packet directly so timeout, start and batch
+ * observations all use the same typed result visitor as an ordinary await. */
+OpalAsyncTask *opal_std_channel_response(OpalChannelOwner *owner, size_t size, uint64_t offset) {
+    OpalChannelEndpoint *receiver = opal_std_channel_move(owner);
+    if (receiver->sender || !offset || offset < size || offset > SIZE_MAX - sizeof(void *)) abort();
+    OpalAsyncTask *task = opal_channel_frame(receiver, NULL, (size_t)offset + sizeof(void *));
+    OpalChannelWait *wait = opal_async_frame(task);
+    wait->response_size = size;
+    wait->response_error = (size_t)offset;
+    task->stop_before_dispatch = opal_reply_stop;
+    return task;
+}
+
+/* The sole sender is consumed even on allocation failure. Dropping it then
+ * wakes the waiting receiver with ReplyMissingError, never an empty slot. */
+static const char *opal_channel_answer(OpalChannelOwner *owner, void *value, size_t size,
+                                       void (*drop)(void *), void *data_module) {
+    OpalChannelEndpoint *sender = opal_std_channel_move(owner);
+    if (!sender->sender) abort();
+    int closed = sender->channel->receiver_closed;
+    OpalChannelPacket *packet = closed ? NULL : opal_std_channel_packet(size, size, drop);
+    if (!packet) {
+        opal_std_channel_release(sender);
+        if (drop) drop(value);
+        opal_unpin_address(data_module);
+        return closed ? "ReceiverClosedError" : "AllocationFailureError";
+    }
+    if (size) memcpy(packet->payload, value, size);
+    packet->data_module = data_module;
+    return opal_std_send_reply(sender, packet);
+}
+
+const char *opal_std_channel_answer(OpalChannelOwner *owner, void *value, size_t size,
+                                    void (*drop)(void *)) {
+    return opal_channel_answer(owner, value, size, drop, NULL);
+}
+
+const char *opal_std_channel_answer_string(OpalChannelOwner *owner, char *text) {
+    void *module = opal_string_capacity(text) ? NULL : opal_pin_string_image(text);
+    return opal_channel_answer(owner, &text, sizeof(text), opal_channel_drop_string, module);
 }
 
 OpalChannelOwner *opal_std_channel_clone(OpalChannelOwner *owner) {
