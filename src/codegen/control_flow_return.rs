@@ -7,7 +7,7 @@ extern crate alloc;
 
 use crate::ast::{Expr, LabeledValue};
 use crate::codegen::binding_store::{
-    hold_managed_initializer, retain_new_binding_value_if_needed, value_expr_is_borrowed,
+    Ownership, hold_managed_initializer, result_ownership, retain_new_binding_value_if_needed,
 };
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -77,7 +77,7 @@ pub(super) fn lower_return_operands<'context>(
                 after: &[],
             },
         )?;
-        let retain = value_expr_is_borrowed(env, expr);
+        let retain = result_ownership(codegen, env, expr, &ty) == Ownership::Borrowed;
         hold_managed_initializer(codegen, env, &ty, result, retain)?;
         results.push(result);
     }
@@ -111,7 +111,7 @@ fn retain_borrowed_return<'context>(
     let Some(core_type) = core_type else {
         return Ok(());
     };
-    if !value_expr_is_borrowed(env, expression) {
+    if result_ownership(codegen, env, expression, core_type) != Ownership::Borrowed {
         return Ok(());
     }
     if let Expr::Identifier { ref name, .. } = *expression {

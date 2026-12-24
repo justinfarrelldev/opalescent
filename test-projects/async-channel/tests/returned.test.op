@@ -1,0 +1,32 @@
+import channel, yield_now from standard.async
+
+let grouped = f(input: Sender<string>): Sender<string> =>
+    return (input)
+
+let labeled = f(input: Sender<string>): sender: Sender<string>, label: string =>
+    return sender: input, label: 'item {1}'
+
+let retire = async f(input: Sender<string>): void =>
+    await yield_now()
+    return void
+
+scenario transferred senders:
+    it should not retain the grouped return after the last owner finishes:
+        async f(): void errors ChannelErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            await retire(grouped(sender))
+            for await item in receiver:
+                expect item to be 'unreachable'
+                expect false to be true
+            return void
+
+    it should not retain an endpoint field of a labeled return:
+        async f(): void errors ChannelErrors =>
+            let sender: original, receiver = propagate channel<string>(1)
+            let sender, label = labeled(original)
+            await retire(sender)
+            for await item in receiver:
+                expect item to be 'unreachable'
+                expect false to be true
+            expect label to be 'item 1'
+            return void
