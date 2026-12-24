@@ -1,0 +1,19 @@
+import string_to_int64, string_to_uint8 from standard
+import timeout from standard.async
+
+let parse = async f(text: string): int64 errors ParseError =>
+    let read = string_to_int64
+    let _small = propagate string_to_uint8(text)
+    return propagate read(text)
+
+scenario bounded decimal conversion:
+    it should stop in an indirect parser without fabricating an error:
+        async f(): void =>
+            let injected = false
+            guard await timeout(parse('000000000000000000000000000000000000000000000000000000000000000042'), 10) into result else err =>
+                expect injected to be true
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect injected to be false
+            expect result to be 42
+            return void

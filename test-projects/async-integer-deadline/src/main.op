@@ -1,0 +1,20 @@
+import string_to_int8, string_to_int16, string_to_int32, string_to_int64, string_to_uint8, string_to_uint16, string_to_uint32, string_to_uint64 from standard
+import timeout from standard.async
+
+let parse = async f(text: string): int64 errors ParseError =>
+    let read = string_to_int64
+    let _i8 = propagate string_to_int8(text)
+    let _u8 = propagate string_to_uint8(text)
+    let _i16 = propagate string_to_int16(text)
+    let _u16 = propagate string_to_uint16(text)
+    let _i32 = propagate string_to_int32(text)
+    let _u32 = propagate string_to_uint32(text)
+    let _u64 = propagate string_to_uint64(text)
+    return propagate read(text)
+
+##
+  Description: Stop decimal scans while a borrowed input is live.
+##
+entry main = async f(): void errors ParseError, TimeoutError, InvalidDurationError =>
+    let _answer = propagate await timeout(parse('000000000000000000000000000000000000000000000000000000000000000042'), 1000)
+    return void
