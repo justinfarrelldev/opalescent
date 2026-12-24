@@ -16,13 +16,15 @@ done
 # non-WSL host. No file creation or writes to a host mount are required.
 (
     command() {
-        if [ "$2" = python3 ]; then
+        if [ "$2" = "$required" ]; then
             case $PATH in
-                /mnt/c/*) printf '%s\n' '/mnt/c/Program Files/Test/python3' ;;
-                *) printf '%s\n' '/usr/bin/python3' ;;
+                /mnt/c/*) printf '%s/%s\n' '/mnt/c/Program Files/Test' "$required" ;;
+                *) if [ "$required" = python3 ]; then printf '%s\n' '/usr/bin/python3'; fi ;;
             esac
         fi
     }
-    [ "$(test_host_path 6.1-microsoft-standard-WSL2 "$mixed")" = "$mixed" ]
+    for required in python3 sleep; do
+        [ "$(test_host_path 6.1-microsoft-standard-WSL2 "$mixed")" = "$mixed" ]
+    done
 )
 printf '%s\n' 'host test PATH selection passed'
