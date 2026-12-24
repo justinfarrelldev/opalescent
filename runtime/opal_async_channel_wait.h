@@ -16,17 +16,22 @@ struct OpalChannelWait {
     max_align_t response[];
 };
 
+/* Adopt each provider into the task that will actually read the item. */
+static void opal_channel_adopt(OpalAsyncTask *task, OpalChannelPacket *packet) {
+    opal_async_adopt_provider(task, packet->data_module);
+    packet->data_module = NULL;
+    for (size_t i = 0; i < packet->leaf_count; ++i) {
+        opal_async_adopt_provider(task, packet->leaves[i].module);
+        packet->leaves[i].module = NULL;
+    }
+}
+
 /* The destination is not yet visible to cancellation or cleanup. Transfer
  * the packet's only initialized share and pins before retiring its shell. */
 static void opal_channel_unpack(OpalChannelPacket *packet, void *destination, size_t size) {
     if (packet->size != size || !opal_current_task) abort();
     if (size) memcpy(destination, packet->payload, size);
-    opal_async_adopt_provider(opal_current_task, packet->data_module);
-    packet->data_module = NULL;
-    for (size_t i = 0; i < packet->leaf_count; ++i) {
-        opal_async_adopt_provider(opal_current_task, packet->leaves[i].module);
-        packet->leaves[i].module = NULL;
-    }
+    opal_channel_adopt(opal_current_task, packet);
     packet->drop = NULL;
     opal_std_channel_dispose(packet);
 }

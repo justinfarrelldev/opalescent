@@ -647,6 +647,8 @@ static int32_t opal_batch_step(void *);
 static void opal_batch_completed(OpalAsyncTask *);
 static int32_t opal_map_step(void *);
 static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
+static int32_t opal_each_step(void *);
+static void opal_each_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
 /* A broken terminal action may violate several invariants. Report live
  * owners before aborting for an unbalanced shield or a malformed result. */
@@ -663,6 +665,10 @@ static void opal_async_complete(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     opal_async_check_drained(task);
     task->state = OPAL_COMPLETE;
     opal_scope_decide(task);
+    if (task->owner && task->owner->resume == opal_each_step) {
+        opal_each_completed(queue, task);
+        return;
+    }
     if (task->owner && task->owner->resume == opal_map_step) {
         opal_map_completed(queue, task);
         return;
@@ -951,7 +957,8 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
                 opal_channel_park(queue, task);
                 break;
             case OPAL_ASYNC_MAP_WAIT:
-                if (task->resume != opal_map_step || !task->first_child || task->child) abort();
+                if ((task->resume != opal_map_step && task->resume != opal_each_step) ||
+                    !task->first_child || task->child) abort();
                 task->state = OPAL_WAITING;
                 break;
             case OPAL_ASYNC_OUTPUT_WAIT:
@@ -1132,6 +1139,8 @@ void opal_async_dispose(OpalAsyncTask *task) {
     opal_async_release(task);
     opal_reporting_leave(enclosing);
 }
+
+#include "opal_async_each.h"
 
 /* An interrupted entry has no language result, not even a void success.
  * Its scheduler has already drained all registrations and lexical owners. */
