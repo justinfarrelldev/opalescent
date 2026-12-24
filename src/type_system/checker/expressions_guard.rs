@@ -84,6 +84,7 @@ impl TypeChecker {
             expression_kind,
             ..
         } = self.classify_fallible_expression(expr, FallibleExpressionContext::Guard)?;
+        self.freeze_operand(expr);
         let weak_upgrade = expression_kind == FallibleExpressionKind::WeakUpgrade;
         if weak_upgrade && usage == GuardUsage::Statement && binding.name == "_" {
             return Err(TypeError::ConstraintSolvingFailed {
@@ -135,10 +136,9 @@ impl TypeChecker {
         })?;
 
         if should_register_success_binding {
-            // The fallback reads the old name. Only the merged result owns
-            // the new binding, in lockstep with publish_guard_binding.
             self.clear_binding_ownership(binding.name);
-            self.record_projected_binding(binding.span, expr, None, &success_type);
+            let fallback = (usage == GuardUsage::Expression).then_some(else_branch);
+            self.record_guard_binding(binding.span, expr, fallback, &success_type);
             if let Some(observation) = operation.filter(|_| usage == GuardUsage::Statement) {
                 self.context
                     .operations
@@ -350,6 +350,7 @@ impl TypeChecker {
                 let handler_type = self.type_check_expr(expr)?;
                 match usage {
                     GuardUsage::Expression => {
+                        self.freeze_operand(expr);
                         self.check_value_escape_in(
                             expr,
                             &handler_type,

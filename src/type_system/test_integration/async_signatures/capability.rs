@@ -133,7 +133,7 @@ entry main = async f(): void =>
 }
 
 fn composite_admission(body: &str) -> Result<(), String> {
-    let source = format!("import all_settled, map_concurrent, discard_promise, print_text_async, timeout from standard.async
+    let source = format!("import all, race, first_success, all_settled, map_concurrent, discard_promise, print_text_async, timeout from standard.async
 import type StdoutWriteErrors from standard.errors
 let deliver = async f(text: string): void errors StdoutWriteErrors =>
     propagate await print_text_async(text)
@@ -180,6 +180,7 @@ fn deadline_tracks_the_operation_returned_by_an_await() {
 
 #[test]
 fn deadlines_follow_activated_composite_operations() {
+    check_bound_guard_fallback();
     for body in [
         "let _reports = await all_settled([print_text_async('one')])",
         "let output = deliver\n    let choices = [quiet]\n    let _reports = await all_settled(if false:\n        [(guard choices.at(0) into output else quiet)('fallback')]\n    else:\n        [output('unsafe')]\n    )",
@@ -196,6 +197,28 @@ fn deadlines_follow_activated_composite_operations() {
             errors.contains("deadline reaches uninterruptible native work")
                 && errors.contains("print_text_async"),
             "{body}: {errors}"
+        );
+    }
+}
+
+fn check_bound_guard_fallback() {
+    for call in [
+        "propagate await all([chosen('one')])",
+        "propagate await race([chosen('one')])",
+        "propagate await first_success([chosen('one')])",
+        "let results = await all_settled([chosen('one')])\n    for result in results:\n        guard result else _err =>\n            continue",
+        "let results = await map_concurrent(['one'], 1, chosen)\n    for result in results:\n        guard result else _err =>\n            continue",
+    ] {
+        let check = |fallback: &str| {
+            composite_admission(&format!(
+                "let choices = [quiet]\n    let _selected = guard choices.at(9) into chosen else {fallback}\n    {call}"
+            ))
+        };
+        assert_eq!(check("quiet"), Ok(()), "{call}");
+        let errors = check("deliver").expect_err(call);
+        assert!(
+            errors.contains("deliver -> print_text_async"),
+            "{call}: {errors}"
         );
     }
 }

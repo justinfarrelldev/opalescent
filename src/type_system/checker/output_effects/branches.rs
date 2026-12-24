@@ -2,7 +2,7 @@
 //! original outgoing state from the last statement visited by the checker.
 use super::super::operation_flow::AMBIGUOUS;
 use super::{BTreeMap, BTreeSet, Edge, Graph, Output, TypeChecker};
-use crate::ast::Stmt;
+use crate::ast::{Expr, Stmt};
 use crate::type_system::{async_types, types::CoreType};
 
 /// These two tables refer to the same lexical declaration offsets. Keep the
@@ -172,6 +172,31 @@ impl TypeChecker {
                 ..
             } => Some(self.conditional_argument(then_branch, else_branch.as_deref())),
             _ => None,
+        }
+    }
+
+    /// Both the expression and its named binding publish the same value.
+    /// A statement guard instead exits on failure and binds only success.
+    pub(super) fn guard_argument(&self, subject: &Expr, fallback: Option<&Stmt>) -> Edge {
+        Edge::alternatives(
+            self.output_argument(subject)
+                .into_iter()
+                .chain(fallback.and_then(|arm| self.branch_argument(arm))),
+        )
+    }
+
+    /// Publish only after the fallback has finished reading the old name.
+    pub(in crate::type_system::checker) fn record_guard_binding(
+        &mut self,
+        span: crate::token::Span,
+        subject: &Expr,
+        fallback: Option<&Stmt>,
+        ty: &CoreType,
+    ) {
+        self.record_projected_binding(span, subject, None, ty);
+        if fallback.is_some() && Self::carries_callable(ty) {
+            let edge = self.guard_argument(subject, fallback);
+            self.context.output.aliases.insert(span.start.offset, edge);
         }
     }
 

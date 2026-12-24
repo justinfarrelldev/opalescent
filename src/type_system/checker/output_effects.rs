@@ -641,14 +641,7 @@ impl TypeChecker {
             ..
         } = expr
         {
-            return Some(Edge::alternatives(
-                [
-                    self.output_argument(subject),
-                    self.branch_argument(else_branch),
-                ]
-                .into_iter()
-                .flatten(),
-            ));
+            return Some(self.guard_argument(subject, Some(else_branch)));
         }
         if let Expr::If {
             then_branch,
