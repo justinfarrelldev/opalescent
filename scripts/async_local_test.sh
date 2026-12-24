@@ -3,6 +3,8 @@
 # not cause implicit rebuilds, overlapping native workers or Cargo cleans.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. ./scripts/test_host_path.sh
+use_test_host_path
 export OPAL_COMPILER=${OPAL_COMPILER:-$PWD/target/debug/opalescent}
 if [[ ! -x $OPAL_COMPILER ]]; then
     echo 'Build opalescent first or set OPAL_COMPILER to its absolute path.' >&2

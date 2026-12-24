@@ -92,6 +92,7 @@ script = ["cd vscode-extension && pnpm package"]
 [tasks.test-all]
 description = "Run unit/doc tests and the integration E2E suite"
 script = [
+    ". ./scripts/test_host_path.sh && use_test_host_path",
     "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} cargo test -j ${CARGO_BUILD_JOBS:-1} -- --test-threads=1",
     "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} cargo test -j ${CARGO_BUILD_JOBS:-1} --features integration --test integration_e2e -- --test-threads=1",
 ]
