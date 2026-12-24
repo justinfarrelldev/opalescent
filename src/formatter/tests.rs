@@ -1691,6 +1691,21 @@ mod formatter_tests {
         );
         let fmt = Formatter::with_defaults();
         let formatted = fmt.format_source(source).expect("should format");
+        let stream = include_str!("../../test-projects/async-stream/src/main.op");
+        assert!(
+            fmt.format_source(&stream.replace("string errors ParseError", "string, ParseError"))
+                .is_err()
+        );
+        let canonical = fmt.format_source(stream).expect("parse checked stream");
+        assert!(
+            canonical.contains("AsyncStream<string errors ParseError>"),
+            "{canonical}"
+        );
+        assert_eq!(
+            fmt.format_source(&canonical)
+                .expect("reparse checked stream"),
+            canonical
+        );
         for header in [
             "for await x in items:",
             "for await x in propagate items:",

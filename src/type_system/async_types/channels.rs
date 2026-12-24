@@ -55,20 +55,37 @@ pub fn receive_result(value: CoreType) -> CoreType {
 }
 
 /// These names denote compiler-owned nominal types, never record layouts.
-pub const ENDPOINTS: [&str; 4] = ["Sender", "Receiver", "ReplySender", "ReplyReceiver"];
+pub const ENDPOINTS: [&str; 5] = [
+    "Sender",
+    "Receiver",
+    "ReplySender",
+    "ReplyReceiver",
+    "AsyncStream",
+];
 
 /// Lexical endpoint owners cannot implicitly create more capabilities.
 pub fn is_endpoint(ty: &CoreType) -> bool {
-    matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && ENDPOINTS.contains(&name.as_str()))
+    matches!(*ty, CoreType::Generic {ref name, ref type_args} if ENDPOINTS.contains(&name.as_str()) && (type_args.len() == 1 || name == "AsyncStream" && !type_args.is_empty()))
 }
 
 /// The unique ordinary receiver is also a consuming infallible stream.
 pub fn received(ty: &CoreType) -> Option<&CoreType> {
-    match *ty {
-        CoreType::Generic {
-            ref name,
-            ref type_args,
-        } if name == "Receiver" => type_args.first(),
+    pull(ty).map(|(item, _)| item)
+}
+
+/// The first argument describes one delivered item; all remaining leaves
+/// are effects of requesting it, not effects of creating the stream.
+pub fn pull(ty: &CoreType) -> Option<(&CoreType, &[CoreType])> {
+    let CoreType::Generic {
+        ref name,
+        ref type_args,
+    } = *ty
+    else {
+        return None;
+    };
+    match name.as_str() {
+        "Receiver" if type_args.len() == 1 => type_args.split_first(),
+        "AsyncStream" => type_args.split_first(),
         _ => None,
     }
 }

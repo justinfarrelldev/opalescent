@@ -315,18 +315,12 @@ fn push_multiline_items(lines: &mut Vec<String>, items: &[String], item_indent: 
 pub(super) fn print_type(ty: &Type) -> String {
     match *ty {
         Type::Basic { ref name, .. } => name.clone(),
-        Type::Promise { .. } | Type::Function { .. } => ty.to_signature_string(),
+        Type::Promise { .. } | Type::Function { .. } | Type::Generic { .. } => {
+            ty.to_signature_string()
+        }
         Type::Array {
             ref element_type, ..
         } => format!("{}[]", print_type(element_type)),
-        Type::Generic {
-            ref name,
-            ref type_args,
-            ..
-        } => {
-            let arg_strs: Vec<String> = type_args.iter().map(print_type).collect();
-            format!("{name}<{}>", arg_strs.join(", "))
-        }
     }
 }
 

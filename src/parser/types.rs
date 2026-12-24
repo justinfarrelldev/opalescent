@@ -62,19 +62,11 @@ impl Parser {
         };
 
         // Check for generic arguments and create appropriate type
-        let current_type = if matches!(name.as_str(), "Promise" | "StartedPromise")
-            && self.check(&TokenType::Less)
+        let current_type = if name == "AsyncStream"
+            || (matches!(name.as_str(), "Promise" | "StartedPromise")
+                && self.check(&TokenType::Less))
         {
-            self.advance();
-            let success = Box::new(self.parse_type()?);
-            let errors = self.parse_type_errors()?.unwrap_or_default();
-            self.consume(&TokenType::Greater, "Expected '>' after promise outcome")?;
-            Type::Promise {
-                started: name == "StartedPromise",
-                success,
-                errors,
-                span: Span::new(start_span.start, self.previous_token().span.end),
-            }
+            self.parse_deferred_type(name, start_span)?
         } else if self.check(&TokenType::Less) {
             self.advance(); // consume '<'
 
@@ -139,6 +131,32 @@ impl Parser {
         }
 
         Ok(current_type)
+    }
+
+    /// Observation and pulling both declare one value followed by the
+    /// effects of obtaining it, not the effects of constructing the owner.
+    fn parse_deferred_type(&mut self, name: String, start: Span) -> ParseResult<Type> {
+        self.consume(&TokenType::Less, "Expected '<' before deferred value type")?;
+        let value = self.parse_type()?;
+        let errors = self.parse_type_errors()?.unwrap_or_default();
+        self.consume(&TokenType::Greater, "Expected '>' after deferred outcome")?;
+        let span = Span::new(start.start, self.previous_token().span.end);
+        if name == "AsyncStream" {
+            let mut type_args = vec![value];
+            type_args.extend(errors);
+            Ok(Type::Generic {
+                name,
+                type_args,
+                span,
+            })
+        } else {
+            Ok(Type::Promise {
+                started: name == "StartedPromise",
+                success: Box::new(value),
+                errors,
+                span,
+            })
+        }
     }
 
     /// Parse a function type: `f(param1, param2): return_type[, return_type...]`

@@ -159,6 +159,13 @@ impl TypeChecker {
             } => {
                 let mut resolved_args = Vec::new();
                 for type_arg in type_args {
+                    if name == "AsyncStream" && !resolved_args.is_empty() {
+                        resolved_args.extend(self.resolve_error_annotation_type_with_generics(
+                            type_arg,
+                            generic_bindings,
+                        )?);
+                        continue;
+                    }
                     resolved_args.push(
                         self.ast_type_to_core_type_with_generics(type_arg, generic_bindings)?,
                     );

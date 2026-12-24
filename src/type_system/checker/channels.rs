@@ -72,18 +72,27 @@ impl TypeChecker {
                 "for await requires an async function",
             ));
         }
-        let item = crate::type_system::async_types::channels::received(ty).ok_or_else(|| {
-            TypeError::InvalidOperation {
+        let (item, errors) =
+            async_types::channels::pull(ty).ok_or_else(|| TypeError::InvalidOperation {
                 operation: String::from("for await requires an asynchronous stream"),
                 type_name: ty.to_string(),
                 span: TypeError::span_from_span(span),
+            })?;
+        if errors.is_empty() {
+            if iteration == crate::ast::Iteration::Propagate {
+                return Err(invalid(
+                    span,
+                    "channel pulls are infallible; omit propagate",
+                ));
             }
-        })?;
-        if iteration == crate::ast::Iteration::Propagate {
-            return Err(super::async_effects::invalid(
-                span,
-                "channel pulls are infallible; omit propagate",
-            ));
+        } else {
+            if iteration != crate::ast::Iteration::Propagate {
+                return Err(invalid(
+                    span,
+                    "fallible pulls require `for await item in propagate stream:`",
+                ));
+            }
+            self.ensure_escaping_errors_allowed(span, errors, span)?;
         }
         if let Some(observation) = super::operation_flow::Observation::of(item) {
             self.context
@@ -108,6 +117,7 @@ impl TypeChecker {
         let mut expanded = BTreeSet::new();
         while let Some(field) = pending.pop() {
             if async_types::linear(&field)
+                || matches!(field, CoreType::Generic { ref name, .. } if name == "AsyncStream")
                 || contains_resource(core::slice::from_ref(&field))
                 || matches!(field, CoreType::Generic { ref name, .. } if self.is_affine_resource_type_name(name))
             {

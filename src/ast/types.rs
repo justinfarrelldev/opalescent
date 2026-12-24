@@ -139,7 +139,9 @@ impl Type {
                 let mut result = String::from(name_ref.as_str());
                 result.push('<');
                 for (index, arg) in type_args_ref.iter().enumerate() {
-                    if index > 0 {
+                    if index == 1 && name_ref == "AsyncStream" {
+                        result.push_str(" errors ");
+                    } else if index > 0 {
                         result.push_str(", ");
                     }
                     result.push_str(&arg.to_signature_string());

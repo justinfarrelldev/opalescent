@@ -172,7 +172,9 @@ impl fmt::Display for CoreType {
                 if !type_args.is_empty() {
                     write!(f, "<")?;
                     for (i, arg) in type_args.iter().enumerate() {
-                        if i > 0 {
+                        if i == 1 && name == "AsyncStream" {
+                            write!(f, " errors ")?;
+                        } else if i > 0 {
                             write!(f, ", ")?;
                         }
                         write!(f, "{arg}")?;

@@ -23,7 +23,29 @@ fn check_send_receiver_lifetime() {
     assert!(error.contains("already consumed"), "{error}");
 }
 
+fn check_stream() {
+    let source = include_str!("../../../../test-projects/async-stream/src/main.op");
+    super::accepted(source);
+    let plain = source.replace("string errors ParseError", "string");
+    super::accepted(&plain.replace("in propagate", "in"));
+    for invalid in [
+        plain,
+        source.replace("in propagate", "in"),
+        source.replace(
+            "errors ParseError, StdoutWriteErrors",
+            "errors StdoutWriteErrors",
+        ),
+        source.replace(
+            "    return void\n\nentry",
+            "    let _again = messages\n    return void\n\nentry",
+        ),
+    ] {
+        check(&invalid).expect_err("pull effects and ownership are checked at the loop");
+    }
+}
+
 fn check_paired_request() {
+    check_stream();
     let source = format!(
         "{}\nentry main = f(): void =>\n    return void\n",
         include_str!("../../../../test-projects/async-channel/src/request.op")
