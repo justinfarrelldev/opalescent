@@ -1,4 +1,4 @@
-import sleep_ms, yield_now, cancel_operation from standard.async
+import sleep_ms, yield_now, cancel_operation, all_settled from standard.async
 import string_to_int64 from standard
 
 let parse = async f(text: string): void errors ParseError =>
@@ -57,6 +57,22 @@ scenario nested supervised failures:
     it should retain the origin of a committed cancellation result:
         async f(): void errors InvalidDurationError =>
             let task = start propagate cancel_committed()
+            propagate await sleep_ms(60000)
+            await task
+            return void
+
+let relay_settled = async f(): void errors InvalidDurationError =>
+    let results = await all_settled([sleep_ms(-1)])
+    for item in results:
+        guard item else err =>
+            await yield_now()
+            propagate err
+    return void
+
+scenario checked settlement failures:
+    it should retain the original member when a settlement guard propagates:
+        async f(): void errors InvalidDurationError =>
+            let task = start propagate relay_settled()
             propagate await sleep_ms(60000)
             await task
             return void

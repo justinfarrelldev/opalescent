@@ -64,8 +64,12 @@ awk '
     NR==27 && /Origin: tests\/uncaught.test.op:44 — construct sleep_ms$/ {committed=1}
     NR==28 && /Supervised by: tests\/uncaught.test.op:59 — start propagate cancel_committed$/ {cancel=1}
     NR==29 && /Interrupted wait: tests\/uncaught.test.op:60 — await sleep_ms$/ {pending=1}
-    NR==30 && /^0 passed, 0 flaky, 5 failed/ {summary=1}
-    END {exit !(cases==5 && primaries==5 && origins==5 && starts==5 && waits==4 &&
+    NR==33 && /Origin: tests\/uncaught.test.op:65 — construct sleep_ms$/ {settled=1}
+    NR==34 && /Supervised by: tests\/uncaught.test.op:75 — start propagate relay_settled$/ {guarded=1}
+    NR==35 && /Interrupted wait: tests\/uncaught.test.op:76 — await sleep_ms$/ {last_wait=1}
+    NR==36 && /^0 passed, 0 flaky, 6 failed/ {summary=1}
+    END {exit !(cases==6 && primaries==6 && origins==6 && starts==6 && waits==5 &&
+        settled && guarded && last_wait &&
         inner && outer && timer && committed && cancel && pending &&
         first && ctor && direct && wait && second && parse && child && third && later &&
         relay && next_wait && summary)}
@@ -87,7 +91,8 @@ awk '
     /Origin: .*uncaught.test.op:34 — construct sleep_ms$/ {relay=1}
     /Supervised by: .*uncaught.test.op:27 — start propagate recover_then_fail$/ {start=1}
     /Interrupted wait: .*uncaught.test.op:28 — await sleep_ms$/ {wait=1}
-    END {exit !(cases==5 && ctor && relay && start && wait)}
+    /Origin: .*uncaught.test.op:65 — construct sleep_ms$/ {member=1}
+    END {exit !(cases==6 && ctor && relay && start && wait && member)}
 ' long.log || { head -20 long.log; exit 1; }
 echo 'supervision: bounded UTF-8 sites retained native paths and lines'
 

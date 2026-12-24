@@ -95,12 +95,14 @@ static void opal_settled_rebase(const void *packet, size_t bytes, uint64_t admis
 void opal_async_settled_take(OpalAsyncTask *job, void *out, uint64_t bytes, uint64_t offset, int32_t nested) {
     if (!job || job->state != OPAL_COMPLETE || job->owner || job->waiter ||
         job->cancelled || job->test_failure || bytes > offset || offset > SIZE_MAX - sizeof(char *)) abort();
-    unsigned char *packet = job->result ? opal_async_take(job) : NULL;
+    /* Snapshot the producer before retiring the member, exactly as for
+     * checked await. A guard may propagate this error after suspending. */
+    unsigned char *packet = NULL;
     const char *error = NULL;
     if (job->batch_fallible) {
-        if (!packet) abort();
+        packet = opal_std_async_take_checked(job, offset);
         memcpy(&error, packet + offset, sizeof(error));
-    }
+    } else if (job->result) packet = opal_async_take(job);
     if (error) memcpy((unsigned char *)out + offset, &error, sizeof(error));
     else if (bytes) {
         if (!packet) abort();
