@@ -20,6 +20,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A successful fallible retarget that must be followed by an infallible commit.
+#[derive(Clone)]
 pub(super) struct PendingAggregateCommit {
     /// Aggregate root binding whose same-owner layout is awaiting commit.
     aggregate_root: String,

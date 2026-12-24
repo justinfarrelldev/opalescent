@@ -19,7 +19,7 @@ use alloc::{
 
 /// Local to one callable: offsets index declarations, not names. The node
 /// identity for a producer distinguishes a call from its callee at the same byte.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Facts {
     /// Count possible suspension/exit points for conservative loop warnings.
     /// A nested lambda receives fresh facts and cannot excuse its creator.

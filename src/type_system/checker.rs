@@ -56,6 +56,7 @@ mod fallible_expressions;
 mod fs_builtins;
 /** Generic ADT and function instantiation metadata helpers. */
 mod generics;
+mod groups;
 mod helpers;
 mod hot_reload;
 /** Lambda signature inference helpers. */
@@ -176,6 +177,7 @@ pub(super) struct ErrorSetDeclarationInfo {
 }
 
 /// Core type checker responsible for Opalescent type validation and inference.
+#[derive(Clone)]
 pub struct TypeChecker {
     /// Current type environment
     environment: TypeEnvironment,
@@ -1021,10 +1023,7 @@ impl TypeChecker {
         Ok(())
     }
     /// Execute a closure inside a fresh lexical and ownership scope.
-    pub(super) fn within_new_scope<F, R>(&mut self, action: F) -> R
-    where
-        F: FnOnce(&mut Self) -> R,
-    {
+    pub(super) fn within_new_scope<R>(&mut self, action: impl FnOnce(&mut Self) -> R) -> R {
         self.symbol_table.enter_scope();
         self.enter_ownership_scope();
         let result = action(self);

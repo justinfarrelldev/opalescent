@@ -1,0 +1,140 @@
+//! Resolve heterogeneous submissions by lexical owner, not by method spelling.
+//! One speculative check of the outermost group discovers the union even for
+//! an observation before a later submission or on the other side of a branch.
+use super::{TypeChecker, TypeError, async_effects::invalid};
+use crate::ast::{AstNode, Expr, LetBinding, Stmt, Type};
+use crate::token::Span;
+use crate::type_system::{async_types, types::CoreType};
+extern crate alloc;
+use alloc::collections::BTreeMap;
+
+/// Inferred errors for the active outer group and its nested managers.
+#[derive(Clone, Default)]
+pub(super) struct Groups {
+    /// No effects, moves, diagnostics or inferred bindings from this pass escape.
+    discovering: bool,
+    /// Binding offsets distinguish nested scopes that reuse a name.
+    errors: BTreeMap<usize, Vec<CoreType>>,
+}
+
+impl TypeChecker {
+    /// Group cleanup is an implicit observation even without an explicit finish.
+    pub(super) fn check_group_scope(
+        &mut self,
+        binding: &LetBinding,
+        body: &Stmt,
+        expected: Option<&[CoreType]>,
+    ) -> Result<(), TypeError> {
+        let key = binding.span.start.offset;
+        if self.context.groups.discovering {
+            self.context.groups.errors.entry(key).or_default();
+            return self.type_check_stmt_with_return(body, expected);
+        }
+        let outer = self.context.groups.errors.is_empty();
+        if outer {
+            let mut probe = self.clone();
+            probe.context.groups.discovering = true;
+            probe.check_group_scope(binding, body, expected)?;
+            self.context.groups.errors = probe.context.groups.errors;
+        }
+        let errors = self
+            .context
+            .groups
+            .errors
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        let result = self.type_check_stmt_with_return(body, expected);
+        if outer {
+            self.context.groups.errors.clear();
+        }
+        result?;
+        if !errors.is_empty() {
+            self.ensure_escaping_errors_allowed(binding.span, &errors, binding.span)?;
+        }
+        Ok(())
+    }
+
+    /// Only a registered, directly bound manager may originate a request.
+    pub(super) fn check_group_call(
+        &mut self,
+        callee: &Expr,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<CoreType>, TypeError> {
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee.direct_callee()
+        else {
+            return Ok(None);
+        };
+        let Expr::Identifier {
+            name: ref local, ..
+        } = *object.direct_callee()
+        else {
+            return Ok(None);
+        };
+        let Some(binding) = self.symbol_table.lookup(local) else {
+            return Ok(None);
+        };
+        if !matches!(binding.core_type,CoreType::Generic {ref name, ref type_args} if name == "TaskGroup" && type_args.is_empty())
+        {
+            return Ok(None);
+        }
+        let key = binding.source_location.start.offset;
+        if !self.context.groups.errors.contains_key(&key) || generics.is_some() {
+            return Err(invalid(span, "use a scoped task group directly"));
+        }
+        self.type_check_expr(object)?;
+        match (member.as_str(), args) {
+            ("submit", &[ref job]) => {
+                let ty = self.type_check_expr(job)?;
+                let Some((&[CoreType::Unit], errors)) = async_types::outcome(&ty) else {
+                    return Err(invalid(
+                        job.span(),
+                        "group.submit requires a cold void operation",
+                    ));
+                };
+                if async_types::is_started(&ty) {
+                    return Err(invalid(
+                        job.span(),
+                        "group.submit requires cold work, not a started handle",
+                    ));
+                }
+                if self.context.groups.discovering {
+                    let union = self.context.groups.errors.entry(key).or_default();
+                    union.extend_from_slice(errors);
+                    *union = async_types::canonical_errors(core::mem::take(union));
+                }
+                self.context.batch_layouts.record(job, ty);
+                self.freeze_operand(job);
+            }
+            ("finish", &[]) => {}
+            _ => {
+                return Err(invalid(
+                    span,
+                    "expected group.submit(work()) or group.finish()",
+                ));
+            }
+        }
+        let mut errors = self
+            .context
+            .groups
+            .errors
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        if member == "submit" {
+            errors.push(CoreType::Generic {
+                name: "TaskGroupClosedError".to_owned(),
+                type_args: Vec::new(),
+            });
+        }
+        let request = async_types::promise(CoreType::Unit, errors, false);
+        self.context.batch_layouts.record(callee, request.clone());
+        Ok(Some(request))
+    }
+}

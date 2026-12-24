@@ -18,6 +18,7 @@ use alloc::{format, string::String, vec::Vec};
 
 /// A retry starts in the same lexical environment as the first check, while
 /// dependency interfaces can be replaced independently between revisions.
+#[derive(Clone)]
 pub(super) struct LexicalBaseline {
     /// Compiler-installed symbols, including any hidden by user declarations.
     symbols: crate::type_system::symbol_table::SymbolTable,

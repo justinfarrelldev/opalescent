@@ -71,7 +71,57 @@ fn check_each() {
     }
 }
 
+fn check_submissions() {
+    let jobs = include_str!("../../../../test-projects/async-task-group/src/jobs.op");
+    let source = format!("{jobs}\nentry main = f(): void =>\n    return void\n");
+    super::accepted(&source);
+    let bounded = source
+        .replace(
+            "import task_group,",
+            "import timeout, print_async, task_group,",
+        )
+        .replace(
+            "ParseError, TaskGroupClosedError",
+            "ParseError, TaskGroupClosedError, TimeoutError, StdoutWriteErrors",
+        )
+        .replace(
+            "await group.submit(sleep_ms(1))",
+            "await timeout(group.submit(sleep_ms(1)), 20)",
+        );
+    super::accepted(&bounded);
+    let output = bounded.replace(
+        "group.submit(sleep_ms(1))",
+        "group.submit(print_async(text))",
+    );
+    let error = check(&output).expect_err("a deadline must verify the admitted operation");
+    assert!(error.contains("uninterruptible"), "{error}");
+    for invalid in [
+        source.replace(
+            "InvalidDurationError, ParseError, TaskGroupClosedError",
+            "InvalidDurationError, TaskGroupClosedError",
+        ),
+        source.replace("group.submit(sleep_ms(1))", "group.submit(42)"),
+        source
+            .replace("group.submit(parse(text))", "group.submit(answer())")
+            .replace(
+                "let parse =",
+                "let answer = async f(): int64 =>\n    return 42\nlet parse =",
+            ),
+        source.replace(
+            "group.submit(parse(text))",
+            "group.submit(start independent parse(text))",
+        ),
+        source.replace(
+            "propagate await group.submit(sleep_ms(1))",
+            "await group.submit(sleep_ms(1))",
+        ),
+    ] {
+        check(&invalid).expect_err("group inputs must be cold void operations with covered errors");
+    }
+}
+
 fn check_group() {
+    check_submissions();
     let source = include_str!("../../../../test-projects/async-task-group/src/main.op");
     super::accepted(source);
     super::accepted(

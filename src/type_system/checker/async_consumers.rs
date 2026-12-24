@@ -74,7 +74,7 @@ impl TypeChecker {
         span: Span,
     ) -> Result<Option<CoreType>, TypeError> {
         let Some((name, kind)) = self.consumer(callee) else {
-            return Ok(None);
+            return self.check_group_call(callee, generics, args, span);
         };
         if matches!(kind, Consumer::Close(_)) {
             return Err(invalid(

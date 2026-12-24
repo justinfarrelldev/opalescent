@@ -7,8 +7,10 @@ use crate::type_system::types::CoreType;
 use alloc::vec::Vec;
 
 /// Ad-hoc context stacks pushed and popped while descending nested constructs.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct TypeCheckContext {
+    /// Lexical task-group admission and observation signatures.
+    pub(super) groups: super::groups::Groups,
     /// Lexical state before the first source revision shadowed any builtins.
     pub(super) baseline: Option<Box<super::module_checking::LexicalBaseline>>,
     /// Resolved synchronous effects reachable from async execution.

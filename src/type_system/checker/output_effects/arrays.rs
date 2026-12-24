@@ -99,6 +99,9 @@ impl TypeChecker {
     /// binding, which can still be used independently after the edit.
     pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {
         use crate::type_system::async_types::Consumer;
+        if self.context.batch_layouts.group_request(callee).is_some() {
+            return self.output_argument(args.first()?);
+        }
         match self.consumer(callee) {
             Some((_, Consumer::Batch(_) | Consumer::Timeout)) => {
                 return self.output_argument(args.first()?);

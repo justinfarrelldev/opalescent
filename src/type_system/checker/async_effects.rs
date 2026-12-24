@@ -6,6 +6,7 @@ use crate::token::Span;
 use crate::type_system::{async_types, types::CoreType};
 
 /// Capturing the producer does not imply its result will be inspected.
+#[derive(Clone)]
 pub(super) struct Producer {
     /// Label order at construction, before evaluating later operands.
     labels: Vec<String>,

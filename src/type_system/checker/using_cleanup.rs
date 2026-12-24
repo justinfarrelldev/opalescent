@@ -457,6 +457,9 @@ impl TypeChecker {
         self.push_using_cleanup_obligation(binding.name.clone(), registration);
         let result = self.within_new_scope(|checker| {
             checker.register_using_owner_binding(binding, binding_type.clone());
+            if registration.resource_type == "TaskGroup" {
+                return checker.check_group_scope(binding, body, expected_return);
+            }
             checker.type_check_stmt_with_return(body.as_ref(), expected_return)
         });
         let _obligation = self.context.using_cleanup_obligations.pop();
