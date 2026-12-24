@@ -65,7 +65,8 @@ fn blocking(name: &str) -> Option<Remedy> {
         "writer_write_sync" => Remedy::Factory("writer_write_async"),
         "writer_flush_sync" => Remedy::Factory("writer_flush_async"),
         "sleep_ms_sync" => Remedy::Factory("sleep_ms"),
-        "random_int32" => Remedy::Outside(
+        "random_int8" | "random_int16" | "random_int32" | "random_int64" | "random_uint8"
+        | "random_uint16" | "random_uint32" | "random_uint64" => Remedy::Outside(
             "the first call may read host entropy; choose the value outside the scheduler and pass it as an argument",
         ),
         "temporary_directory_create" | "temporary_directory_remove" => Remedy::Outside(

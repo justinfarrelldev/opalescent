@@ -3,6 +3,29 @@ use super::{TypeChecker, parse_pipeline};
 use crate::type_system::ModuleInterface;
 use crate::type_system::errors::{TypeError, capability::CapabilityError};
 
+pub(super) fn random_sources() {
+    // The signed 64-bit spelling is exported only by math, below.
+    for width in [
+        "int8", "int16", "int32", "uint8", "uint16", "uint32", "uint64",
+    ] {
+        let name = format!("random_{width}");
+        let program = format!(
+            "entry main = async f(): void =>\n    let _value = {name}(1 as {width}, 5 as {width})\n    return void\n"
+        );
+        super::accepted(&program.replace("async f", "f"));
+        let error = super::check(&program).expect_err(&name);
+        assert!(error.contains(&format!("`{name}` can block")), "{error}");
+    }
+    for export in ["random_int32", "random_int64"] {
+        let program = format!(
+            "import {export} as choose from math\nentry main = async f(): void =>\n    let _value = choose(1, 5)\n    return void\n"
+        );
+        super::accepted(&program.replace("async f", "f"));
+        let error = super::check(&program).expect_err("aliased math RNG must not block");
+        assert!(error.contains(&format!("`{export}` can block")), "{error}");
+    }
+}
+
 fn root_callback_admission() {
     let original = include_str!("../../../../test-projects/async-sync-callback/src/main.op");
     let subject = "let answer = await invoke(render, 'value {42}')";

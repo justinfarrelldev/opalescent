@@ -2,6 +2,21 @@
 use super::{CoreType, ImportOrigin, ImportedEffect, ModuleResolver, SymbolType};
 
 impl ImportOrigin {
+    /// Only these providers expose synchronous runtime operations tracked
+    /// by the scheduler's blocking-call table. Local aliases keep the export.
+    pub(super) fn scheduler_export(&self) -> Option<&str> {
+        matches!(
+            self.module.as_str(),
+            "standard"
+                | "standard.terminal"
+                | "standard.system"
+                | "standard.testing"
+                | "process"
+                | "math"
+        )
+        .then_some(self.export.as_str())
+    }
+
     /// `public let` can name either a passive function declaration or a
     /// computed callable whose factory runs when the value is first read.
     pub(super) fn is_accessor(&self, resolver: &ModuleResolver) -> bool {

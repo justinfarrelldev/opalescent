@@ -849,11 +849,7 @@ impl ModuleResolver {
     /// conventions or intrinsic lowering of the root standard module.
     pub(super) fn scheduler_effect_export(&self, module: &str, local: &str) -> Option<&str> {
         let origin = self.import_name_bindings.get(module)?.get(local)?;
-        matches!(
-            origin.module.as_str(),
-            "standard" | "standard.terminal" | "standard.system" | "standard.testing" | "process"
-        )
-        .then_some(origin.export.as_str())
+        origin.scheduler_export()
     }
 
     /// Resolve explicitly imported standard functions, including local aliases.

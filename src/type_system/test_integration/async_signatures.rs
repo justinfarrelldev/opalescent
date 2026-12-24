@@ -394,7 +394,7 @@ fn diagnostic_is_not_a_scheduler_checkpoint() {
 
 #[test]
 fn blocking_console_checks_prelude_module_alias_and_terminal() {
-    accepted("entry main = f(): void =>\n    let _n = random_int32(1, 5)\n    return void\n");
+    capability::random_sources();
     for (imports, call, export) in [
         ("", "let _n = random_int32(1, 5)", "random_int32"),
         ("", "print(42)", "print"),
