@@ -12,7 +12,20 @@ let verify = async f(text: string): void =>
     expect text to be 'message 1'
     return void
 
+let forward = f(input: Receiver<string>): Promise<void> =>
+    defer input.close()
+    return for_each_concurrent(input, 1, verify)
+
 scenario bounded handlers:
+    it should transfer close authority before a forwarding factory returns:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            let pending = forward(receiver)
+            propagate await sender.send('message {1}')
+            sender.close()
+            await pending
+            return void
+
     it should observe handler failure while the sender stays open:
         async f(): void errors ChannelErrors, SendErrors =>
             let sender, receiver = propagate channel<string>(1)
@@ -50,6 +63,7 @@ scenario bounded handlers:
         async f(): void errors ChannelErrors, SendErrors =>
             let sender, receiver = propagate channel<string>(1)
             propagate await sender.send('unexpected {2}')
+            defer receiver.close()
             discard_promise(for_each_concurrent(receiver, 1, verify))
             guard await sender.send('late') else err =>
                 expect '{err}' to be 'ReceiverClosedError'
