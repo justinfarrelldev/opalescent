@@ -28,7 +28,9 @@ void drop_prefix(void *frame) { **(int **)frame += 1; }
 #include <dlfcn.h>
 #include "../runtime/opal_async.c"
 #include "../runtime/opal_rc.h"
+#include "../runtime/opal_channel_owner.h"
 
+char *opal_string_alloc(uint64_t size);
 char *opal_string_capture(char *text);
 char *opal_string_move_to_heap(char *text);
 void *opal_rc_capture_provider(void *code);
@@ -122,6 +124,41 @@ static int32_t consume_literal(void *frame) {
     return OPAL_ASYNC_DONE;
 }
 
+/* A queued literal can outlive both the producer task and its image's
+ * original loader reference. Its drop visitor lives in a different image. */
+static void channel_literal(const char *path) {
+    void *library = dlopen(path, RTLD_NOW);
+    assert(library);
+    char *(*literal)(void) = dlsym(library, "foreign_argument");
+    assert(literal);
+    OpalChannelPair pair;
+    opal_std_channel_create(&pair, 1, 0);
+    assert(!pair.error);
+    char *padded = opal_string_alloc(1024);
+    assert(padded);
+    strcpy(padded, "hi");
+    OpalAsyncTask *cold = opal_std_channel_offer_string(pair.sender, padded);
+    OpalChannelWait *pending = opal_async_frame(cold);
+    assert(pending->packet && pending->packet->charge == 1024 + sizeof(padded));
+    opal_async_drop_cold(cold);
+    OpalAsyncTask *send = opal_std_channel_offer_string(pair.sender, literal());
+    dlclose(library);
+    assert(loaded(path));
+    OpalAsyncQueue queue = {0};
+    opal_async_schedule(&queue, send);
+    opal_async_drain(&queue);
+    assert(!((OpalAsyncVoidResult *)opal_async_take(send))->error);
+    opal_async_release(send);
+    opal_rc_dec(pair.sender);
+    assert(loaded(path));
+    OpalChannelPacket *message = NULL;
+    assert(opal_channel_pop(pair.receiver->endpoint, &message) == OPAL_CHANNEL_OK);
+    assert(!strcmp(*(char **)opal_std_channel_payload(message), "cold input"));
+    opal_std_channel_dispose(message);
+    assert(!loaded(path));
+    opal_rc_dec(pair.receiver);
+}
+
 static void channel_provider(const char *path) {
     void *library = dlopen(path, RTLD_NOW);
     assert(library);
@@ -143,6 +180,7 @@ static void channel_provider(const char *path) {
 int main(int argc, char **argv) {
     assert(argc == 3);
     channel_provider(argv[2]);
+    channel_literal(argv[1]);
     void *code = dlopen(argv[1], RTLD_NOW);
     void *cleanup = dlopen(argv[2], RTLD_NOW);
     assert(code && cleanup);

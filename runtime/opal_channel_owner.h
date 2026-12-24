@@ -59,6 +59,25 @@ OpalAsyncTask *opal_std_channel_offer(OpalChannelOwner *owner, void *value,
     return task;
 }
 
+size_t opal_string_capacity(const char *value);
+void opal_string_release(char *value);
+
+static void opal_channel_drop_string(void *slot) {
+    opal_string_release(*(char **)slot);
+}
+
+/* Charge the entire retained allocation, not just the visible prefix. A
+ * static literal has no heap allocation but needs its own image reference. */
+OpalAsyncTask *opal_std_channel_offer_string(OpalChannelOwner *owner, char *text) {
+    size_t bytes = opal_string_capacity(text);
+    size_t retained = bytes > SIZE_MAX - sizeof(text) ? SIZE_MAX : bytes + sizeof(text);
+    OpalAsyncTask *task = opal_std_channel_offer(owner, &text, sizeof(text), retained,
+                                                opal_channel_drop_string);
+    OpalChannelWait *wait = opal_async_frame(task);
+    if (wait->packet && !bytes) wait->packet->data_module = opal_pin_string_image(text);
+    return task;
+}
+
 OpalChannelOwner *opal_std_channel_clone(OpalChannelOwner *owner) {
     return opal_channel_wrap(opal_std_channel_clone_sender(owner->endpoint));
 }

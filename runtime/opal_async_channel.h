@@ -13,7 +13,7 @@ typedef struct OpalChannelPacket {
     struct OpalChannelPacket *next;
     size_t charge;
     void (*drop)(void *);
-    void *module;
+    void *module, *data_module;
     max_align_t payload[];
 } OpalChannelPacket;
 
@@ -44,6 +44,7 @@ OpalChannelPacket *opal_std_channel_packet(size_t size, size_t retained, void (*
     packet->charge = retained < size ? size : retained;
     packet->drop = drop;
     packet->module = opal_pin_address((uintptr_t)drop);
+    packet->data_module = NULL;
     return packet;
 }
 
@@ -51,6 +52,7 @@ void *opal_std_channel_payload(OpalChannelPacket *packet) { return packet->paylo
 
 void opal_std_channel_dispose(OpalChannelPacket *packet) {
     if (packet->drop) packet->drop(packet->payload);
+    opal_unpin_address(packet->data_module);
     opal_unpin_address(packet->module);
     free(packet);
 }
