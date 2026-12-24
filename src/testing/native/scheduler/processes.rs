@@ -202,6 +202,8 @@ impl Coordinator<'_> {
             let identity = serde_json::to_string(&self.cases[pending.index].identity)
                 .map_err(std::io::Error::other)?;
             let mut command = Command::new(&self.executable);
+            #[cfg(target_os = "linux")]
+            isolate_descriptors(&mut command);
             if let Some(ref executable) = self.options.application_executable {
                 command.env("OPAL_TEST_APPLICATION_EXECUTABLE", executable);
             } else {
@@ -286,6 +288,39 @@ impl Coordinator<'_> {
                 exclusion_wait: Duration::ZERO,
             });
         }
+    }
+}
+
+/// The offline socket policy cannot revoke a connected descriptor. Only
+/// pass the worker its redirected standard streams. Mark, rather than close,
+/// so Rust can still report a failed exec through its private error pipe.
+#[cfg(target_os = "linux")]
+fn isolate_descriptors(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: The child hook performs one allocation-free kernel call and
+    // snapshots errno on failure. It touches no shared process state.
+    unsafe {
+        command.pre_exec(mark_private_descriptors);
+    }
+}
+
+/// Fail launch rather than running the attempt with unknown capabilities.
+#[cfg(target_os = "linux")]
+fn mark_private_descriptors() -> std::io::Result<()> {
+    // SAFETY: close_range takes three unsigned integers and no pointers.
+    // This function runs only in the forked child, after stdio redirection.
+    let status = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            3_u32,
+            u32::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
     }
 }
 

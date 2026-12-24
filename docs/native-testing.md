@@ -280,6 +280,8 @@ include progress frames or terminal styling.
 
 Example for CI: `opal test --kind integration --reporter junit --output report.xml`.
 Cases in the same file, scenario, or World are eligible to run concurrently.
+On Linux, offline workers inherit only their redirected standard streams. The launcher requires `close_range` with `CLOSE_RANGE_CLOEXEC` (Linux 5.11 or a backport), and the worker requires seccomp filtering. If either isolation step fails, the attempt fails before setup. The filter denies socket creation, including loopback, independently of request doubles. These restrictions apply to the worker and its descendants, not to ordinary application launches.
+
 Exclusion keys remain held until the attempt's worker terminates. Retries retain
 all failed attempts; a later pass is reported as flaky. [Reports](native-testing-reports.md)
 keep one record per case, with function and World views and the last observed
