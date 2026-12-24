@@ -56,6 +56,7 @@ typedef struct OpalErrorMeta {
     /* Rendering context is not a cause and does not alter variant matching.
      * Copy the text before retiring the producer's code image. */
     char *supervision;
+    char *observed_origin;
 } OpalErrorMeta;
 
 static OpalErrorTruncation opal_error_empty_truncation = {0, 0, 0};
@@ -84,6 +85,7 @@ static void drop_error_metadata(void *data, void ***stack, size_t *top, size_t *
         free(meta->pending);
     }
     free(meta->supervision);
+    free(meta->observed_origin);
     free(meta);
 }
 
@@ -110,6 +112,12 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
         meta->suppressed[index] = opal_string_retain((char*)source->suppressed[index]);
     }
     meta->truncation = source->truncation;
+    if (source->observed_origin) {
+        size_t length = strlen(source->observed_origin) + 1;
+        meta->observed_origin = malloc(length);
+        if (!meta->observed_origin) opal_runtime_error("out of memory copying failure origin");
+        memcpy(meta->observed_origin, source->observed_origin, length);
+    }
     if (source->supervision) {
         size_t length = strlen(source->supervision) + 1;
         meta->supervision = malloc(length);
@@ -187,6 +195,7 @@ static size_t opal_error_graph_bytes_depth(const char* error, int depth) {
     size_t total = strlen(error) + 1u + sizeof(OpalErrorMeta);
     OpalErrorMeta* meta = opal_error_find_meta(error);
     if (meta && meta->supervision) total += strlen(meta->supervision) + 1;
+    if (meta && meta->observed_origin) total += strlen(meta->observed_origin) + 1;
     if (meta == NULL) {
         return total;
     }
@@ -423,6 +432,22 @@ size_t opal_error_report_cleanup(const char *error, void (*report)(const char *)
     return meta->pending->omitted;
 }
 
+/* Only the observed share receives provenance. A guard can recover, pass
+ * the error elsewhere or later propagate it; no sticky task label should
+ * affect another error. Further relay hops reuse the first snapshot. */
+char *opal_std_error_observed(char *error, const char *origin) {
+    if (!error || !origin) return error;
+    OpalErrorMeta *meta = opal_error_find_meta(error);
+    if (meta && (meta->observed_origin || meta->supervision)) return error;
+    char *owned = opal_error_clone_identity(error, &meta);
+    if (!owned) opal_runtime_error("out of memory preserving failure origin");
+    meta->observed_origin = malloc(449);
+    if (!meta->observed_origin) opal_runtime_error("out of memory recording failure origin");
+    snprintf(meta->observed_origin, 449, "%.448s", origin);
+    opal_string_release(error);
+    return owned;
+}
+
 /* Consume the application's original error share and return a private
  * identity with the same variant, cause and bounded suppression metadata. */
 char *opal_error_supervised(char *error, const char *origin, const char *site, const char *wait) {
@@ -431,6 +456,7 @@ char *opal_error_supervised(char *error, const char *origin, const char *site, c
     if (!owned) opal_runtime_error("out of memory annotating supervised error");
     opal_string_release(error);
     if (!meta->supervision) {
+        if (meta->observed_origin) origin = meta->observed_origin;
         meta->supervision = malloc(1536);
         if (!meta->supervision) opal_runtime_error("out of memory recording failure context");
         snprintf(meta->supervision, 1536, "  Origin: %.448s\n  Supervised by: %.448s%s%.448s\n",

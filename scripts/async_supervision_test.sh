@@ -54,21 +54,26 @@ awk '
     NR==9 && /: invalid digit .z. in input$/ {second=1}
     NR==10 && /Origin: tests\/uncaught.test.op:5 — parse$/ {parse=1}
     NR==11 && /Supervised by: tests\/uncaught.test.op:20 — start propagate parse$/ {child=1}
-    NR==12 && /^0 passed, 0 flaky, 2 failed/ {summary=1}
-    END {exit !(cases==2 && primaries==2 && origins==2 && starts==2 && waits==1 &&
-        first && ctor && direct && wait && second && parse && child && summary)}
+    NR==14 && /: InvalidDurationError$/ {third=1}
+    NR==15 && /Origin: tests\/uncaught.test.op:34 — construct sleep_ms$/ {later=1}
+    NR==16 && /Supervised by: tests\/uncaught.test.op:27 — start propagate recover_then_fail$/ {relay=1}
+    NR==17 && /Interrupted wait: tests\/uncaught.test.op:28 — await sleep_ms$/ {next_wait=1}
+    NR==18 && /^0 passed, 0 flaky, 3 failed/ {summary=1}
+    END {exit !(cases==3 && primaries==3 && origins==3 && starts==3 && waits==2 &&
+        first && ctor && direct && wait && second && parse && child && third && later &&
+        relay && next_wait && summary)}
 ' native.log || { head -20 native.log; exit 1; }
 echo 'supervision: native workers captured one primary and only live wait sites'
 
 run_report supervision-forward 1
 awk '
     NR==1 && /InvalidDurationError/ {primary=1}
-    NR==2 && /Origin: main.op:7 .*sleep_ms/ {origin=1}
-    NR==3 && /Supervised by: main.op:11 .*start propagate moved/ {site=1}
-    NR==4 && /Interrupted wait: main.op:12 .*await sleep_ms/ {wait=1}
+    NR==2 && /Origin: main.op:11 .*sleep_ms/ {origin=1}
+    NR==3 && /Supervised by: main.op:15 .*start propagate moved/ {site=1}
+    NR==4 && /Interrupted wait: main.op:16 .*await sleep_ms/ {wait=1}
     END {exit !(NR==4 && primary && origin && site && wait)}
 ' report || { head -20 report; exit 1; }
-echo 'supervision: deadline and race forwarded the original failing operation'
+echo 'supervision: deadline, race and ordinary relays preserved the original failing operation'
 
 run_report supervision-order 1
 # An earlier timer has already been consumed. Its location must not appear.

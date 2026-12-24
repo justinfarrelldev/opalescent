@@ -190,13 +190,8 @@ pub(super) fn observe<'ctx>(
     let result = if cancellation.is_some() {
         cancel_result(cg, task, success, errors, fallible)?
     } else if let Some(output) = output {
-        let take = declare(
-            &cg.module,
-            "opal_async_take",
-            raw.fn_type(&[raw.into()], false),
-        );
-        let slot = b
-            .build_call(take, &[task.into()], "outcome")?
+        let taken = take_observed(cg, task, success, errors)?;
+        let slot = taken
             .try_as_basic_value()
             .basic()
             .ok_or_else(|| CodegenError::new("missing completed outcome"))?
@@ -216,6 +211,37 @@ pub(super) fn observe<'ctx>(
     let release = declare(&cg.module, "opal_async_release", action);
     b.build_call(release, &[task.into()], "")?;
     Ok(result)
+}
+
+/// Transfer the provider pins and preserve provenance on the error share
+/// before the producing frame is retired. Infallible packets have no tag.
+fn take_observed<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    task: BasicValueEnum<'ctx>,
+    success: &[CoreType],
+    errors: &[CoreType],
+) -> Result<inkwell::values::CallSiteValue<'ctx>, CodegenError> {
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    if errors.is_empty() {
+        let take = declare(
+            &cg.module,
+            "opal_async_take",
+            raw.fn_type(&[raw.into()], false),
+        );
+        return Ok(cg.builder.build_call(take, &[task.into()], "outcome")?);
+    }
+    let offset = super::supervision::error_offset(cg, success, errors)?;
+    let word = cg.context.i64_type();
+    let take = declare(
+        &cg.module,
+        "opal_std_async_take_checked",
+        raw.fn_type(&[raw.into(), word.into()], false),
+    );
+    Ok(cg.builder.build_call(
+        take,
+        &[task.into(), word.const_int(offset, false).into()],
+        "outcome",
+    )?)
 }
 
 /// The sentinel offset belongs to the original packet. The observer can

@@ -21,3 +21,16 @@ scenario uncaught supervised failures:
             await yield_now()
             await task
             return void
+
+    it should keep a recovered error separate from a later relay:
+        async f(): void errors ParseError, InvalidDurationError =>
+            let task = start propagate recover_then_fail()
+            propagate await sleep_ms(60000)
+            await task
+            return void
+
+let recover_then_fail = async f(): void errors ParseError, InvalidDurationError =>
+    guard await parse('early') else _err =>
+        propagate await sleep_ms(-1)
+        return void
+    return void

@@ -591,6 +591,24 @@ void *opal_async_take(OpalAsyncTask *task) {
     return value;
 }
 
+/* Only the typed observer knows the sentinel offset. Never read the
+ * unused success prefix of a failure, or mutate a shared error identity. */
+void *opal_std_async_take_checked(OpalAsyncTask *task, uint64_t offset) {
+    void *packet = opal_async_take(task);
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+    char *error;
+    unsigned char *field = (unsigned char *)packet + offset;
+    memcpy(&error, field, sizeof(error));
+    if (error) {
+        error = opal_std_error_observed(error, task->origin);
+        memcpy(field, &error, sizeof(error));
+    }
+#else
+    (void)offset;
+#endif
+    return packet;
+}
+
 /* A wrapper forwarding a checked failure must forward the source as well.
  * Take transfers the image pins before the joined child is released. */
 static void *opal_async_take_forwarded(OpalAsyncTask *job, int failed) {

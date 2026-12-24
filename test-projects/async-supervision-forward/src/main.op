@@ -1,13 +1,17 @@
 import sleep_ms, timeout, race from standard.async
 
+let relay = async f(work: Promise<void errors InvalidDurationError, TimeoutError>): void errors InvalidDurationError, TimeoutError =>
+    propagate await work
+    return void
+
 ##
-  Description: Forward the failing operation site through two wrappers.
+  Description: Preserve the original failure through wrappers and ordinary relays.
 ##
 entry main = async f(): void errors InvalidDurationError, TimeoutError =>
     let pending = sleep_ms(-1)
     let timed = timeout(pending, 60000)
     let group = race([timed, sleep_ms(60000)])
-    let moved = group
+    let moved = relay(relay(group))
     let running = start propagate moved
     propagate await sleep_ms(60000)
     await running
