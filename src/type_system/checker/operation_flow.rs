@@ -292,6 +292,24 @@ fn executable_end(stmt: &Stmt) -> Span {
         | Stmt::Guard {
             else_body: body, ..
         } => executable_end(body),
+        Stmt::Let {
+            initializer: Some(expr),
+            ..
+        }
+        | Stmt::LetDestructure {
+            initializer: expr, ..
+        }
+        | Stmt::Expression { expr, .. }
+        | Stmt::Assignment { value: expr, .. } => match ungroup(expr) {
+            Expr::If {
+                then_branch,
+                else_branch,
+                ..
+            } => executable_end(else_branch.as_deref().unwrap_or(then_branch)),
+            Expr::Loop { body, .. } => executable_end(body),
+            Expr::Guard { else_branch, .. } => executable_end(else_branch),
+            _ => Span::single(stmt.span().end),
+        },
         _ => Span::single(stmt.span().end),
     }
 }
