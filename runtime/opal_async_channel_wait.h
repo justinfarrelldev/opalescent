@@ -92,13 +92,24 @@ static void opal_channel_closed(OpalChannelEndpoint *endpoint) {
     opal_channel_progress(channel);
 }
 
+/* The peer may have deposited a response before first dispatch or at our
+ * deadline. Close now, but move that packet to the stopped frame for
+ * disposal on its next turn. Dropping a nested sender inside a stop walk
+ * could re-enter a sibling under the same already-disarmed alarm. */
+static void opal_reply_stop(void *data) {
+    OpalChannelWait *wait = data;
+    if (wait->endpoint->channel->head &&
+        opal_channel_pop(wait->endpoint, &wait->packet) != OPAL_CHANNEL_OK) abort();
+    opal_std_channel_close(wait->endpoint);
+}
+
 static void opal_channel_cancel(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     OpalChannelWait *wait = opal_async_frame(task);
     if (wait->queue != queue || !task->stop_requested) abort();
     /* A recursive stop walks siblings synchronously. Do not promote a later
      * sibling in the middle of disarming the same subtree. */
     opal_channel_wake(wait, OPAL_CHANNEL_PENDING);
-    if (wait->endpoint->channel->reply) opal_std_channel_close(wait->endpoint);
+    if (wait->endpoint->channel->reply) opal_reply_stop(wait);
 }
 
 static void opal_channel_retire(void *data) {
@@ -198,12 +209,6 @@ const char *opal_std_send_reply(OpalChannelEndpoint *sender, OpalChannelPacket *
     opal_std_channel_release(sender);
     if (packet) opal_std_channel_dispose(packet);
     return status == OPAL_CHANNEL_OK ? NULL : "ReceiverClosedError";
-}
-
-/* Close synchronously but keep the share for the ordinary cold drop. */
-static void opal_reply_stop(void *data) {
-    OpalChannelWait *wait = data;
-    opal_std_channel_close(wait->endpoint);
 }
 
 OpalAsyncTask *opal_std_receive_reply(OpalChannelEndpoint *receiver) {

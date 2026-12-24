@@ -69,7 +69,48 @@ static void run(OpalAsyncResume action) {
     opal_async_release(client);
     opal_async_release(peer);
 }
+static OpalChannelEndpoint *nested;
+static int nested_drops;
+static void drop_nested(void *data) {
+    ++nested_drops;
+    drop_request(data);
+}
+static void unexpected_packet(void *data) {
+    (void)data;
+    abort();
+}
+static int32_t at_deadline(void *data) {
+    int *turns = data;
+    if ((*turns)++ < 2) return OPAL_ASYNC_YIELD;
+    assert(opal_running_queue->registrations.live == 3);
+    opal_running_queue->virtual_ms = 5;
+    OpalChannelPacket *packet = opal_std_channel_packet(sizeof(nested), 64, drop_nested);
+    *(OpalChannelEndpoint **)opal_std_channel_payload(packet) = nested;
+    (void)opal_std_send_reply(sender, packet);
+    assert(!nested_drops && !opal_running_queue->registrations.live);
+    return OPAL_ASYNC_DONE;
+}
+static void nested_deadline(void) {
+    OpalAsyncQueue queue = { .virtual_time = 1 };
+    pair();
+    OpalChannelEndpoint *other;
+    assert(opal_std_reply_open(&nested, &other));
+    OpalAsyncTask *race = opal_std_async_choose(2, OPAL_BATCH_RACE, sizeof(void *), offsetof(OpalAsyncVoidResult, error), 1, 0);
+    opal_async_batch_push(race, client, unexpected_packet, 1);
+    opal_async_batch_push(race, opal_std_receive_reply(other), unexpected_packet, 1);
+    OpalAsyncTask *root = opal_async_timeout(race, 5, sizeof(void *), offsetof(OpalAsyncVoidResult, error), 1, unexpected_packet);
+    OpalAsyncTask *peer = opal_async_new(sizeof(int), at_deadline);
+    opal_async_schedule(&queue, root);
+    opal_async_schedule(&queue, peer);
+    opal_async_drain(&queue);
+    OpalAsyncVoidResult *result = opal_async_take(root);
+    assert(result->error && !strcmp(result->error, "TimeoutError"));
+    assert(nested_drops == 1 && !queue.registrations.live && !queue.timer_count);
+    opal_async_release(root);
+    opal_async_release(peer);
+}
 int main(void) {
+    nested_deadline();
     run(abandon);
     assert(!drops);
     run(cancel_first);
@@ -93,6 +134,14 @@ int main(void) {
     assert(drops == 5);
     opal_async_drain(&q);
     assert(client->cancelled && !client->result);
+    opal_async_release(client);
+    pair();
+    opal_async_schedule(&q, client);
+    assert(!opal_std_send_reply(sender, response()));
+    opal_async_request_stop(client);
+    assert(drops == 5);
+    opal_async_drain(&q);
+    assert(client->cancelled && !client->result && drops == 6);
     opal_async_release(client);
     return 0;
 }
