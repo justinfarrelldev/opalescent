@@ -91,6 +91,8 @@ const RUNTIME_SOURCE: &str = concat!(
     "#define OPAL_ASYNC_OUTPUT\n",
     include_str!("../runtime/opal_async.c"),
     "\n",
+    include_str!("../runtime/opal_channel_owner.h"),
+    "\n",
     include_str!("../runtime/opal_async_output.c"),
 );
 
