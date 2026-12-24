@@ -126,7 +126,7 @@ static int32_t consume_literal(void *frame) {
 
 /* A queued literal can outlive both the producer task and its image's
  * original loader reference. Its drop visitor lives in a different image. */
-static void channel_literal(const char *path) {
+static OpalChannelOwner *queued_literal(const char *path) {
     void *library = dlopen(path, RTLD_NOW);
     assert(library);
     char *(*literal)(void) = dlsym(library, "foreign_argument");
@@ -151,12 +151,48 @@ static void channel_literal(const char *path) {
     opal_async_release(send);
     opal_rc_dec(pair.sender);
     assert(loaded(path));
+    return pair.receiver;
+}
+
+static void channel_literal(const char *path) {
+    OpalChannelOwner *receiver = queued_literal(path);
     OpalChannelPacket *message = NULL;
-    assert(opal_channel_pop(pair.receiver->endpoint, &message) == OPAL_CHANNEL_OK);
+    assert(opal_channel_pop(receiver->endpoint, &message) == OPAL_CHANNEL_OK);
     assert(!strcmp(*(char **)opal_std_channel_payload(message), "cold input"));
     opal_std_channel_dispose(message);
     assert(!loaded(path));
-    opal_rc_dec(pair.receiver);
+    opal_rc_dec(receiver);
+}
+
+typedef struct { OpalChannelOwner *receiver; OpalAsyncTask *pull; char *item; int pc; } Iterate;
+static int32_t pull_literal(void *data) {
+    Iterate *frame = data;
+    if (frame->pc == 1) {
+        frame->pc = 2;
+        assert(opal_std_channel_take_item(frame->pull, &frame->item, sizeof(frame->item)));
+        return OPAL_ASYNC_YIELD;
+    }
+    if (frame->pc == 3) {
+        assert(!opal_std_channel_take_item(frame->pull, &frame->item, sizeof(frame->item)));
+        assert(!strcmp(frame->item, "cold input"));
+        opal_string_release(frame->item);
+        return OPAL_ASYNC_DONE;
+    }
+    ++frame->pc;
+    frame->pull = opal_std_channel_pull(frame->receiver);
+    opal_async_wait(data, frame->pull);
+    return OPAL_ASYNC_WAIT;
+}
+
+static void receive_literal(const char *path) {
+    OpalChannelOwner *receiver = queued_literal(path);
+    OpalAsyncTask *reader = opal_async_new(sizeof(Iterate), pull_literal);
+    ((Iterate *)opal_async_frame(reader))->receiver = receiver;
+    opal_async_run(reader);
+    opal_rc_dec(receiver);
+    assert(loaded(path));
+    opal_async_release(reader);
+    assert(!loaded(path));
 }
 
 static void channel_provider(const char *path) {
@@ -181,6 +217,7 @@ int main(int argc, char **argv) {
     assert(argc == 3);
     channel_provider(argv[2]);
     channel_literal(argv[1]);
+    receive_literal(argv[1]);
     void *code = dlopen(argv[1], RTLD_NOW);
     void *cleanup = dlopen(argv[2], RTLD_NOW);
     assert(code && cleanup);

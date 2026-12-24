@@ -78,6 +78,29 @@ OpalAsyncTask *opal_std_channel_offer_string(OpalChannelOwner *owner, char *text
     return task;
 }
 
+OpalAsyncTask *opal_std_channel_pull(OpalChannelOwner *receiver) {
+    return opal_std_channel_next(receiver->endpoint);
+}
+
+/* Only reached after the child cancellation check. On EOF leave the
+ * destination untouched. Otherwise transfer the full initialized value and
+ * any provider needed after the pull frame and queue have both retired. */
+int32_t opal_std_channel_take_item(OpalAsyncTask *pull, void *destination, size_t size) {
+    OpalAsyncVoidResult *result = opal_async_take(pull);
+    if (result->error || !opal_current_task) abort();
+    OpalChannelPacket *packet = result->value;
+    result->value = NULL;
+    opal_async_release(pull);
+    if (!packet) return 0;
+    if (packet->size != size) abort();
+    if (size) memcpy(destination, packet->payload, size);
+    opal_async_adopt_provider(opal_current_task, packet->data_module);
+    packet->data_module = NULL;
+    packet->drop = NULL;
+    opal_std_channel_dispose(packet);
+    return 1;
+}
+
 OpalChannelOwner *opal_std_channel_clone(OpalChannelOwner *owner) {
     return opal_channel_wrap(opal_std_channel_clone_sender(owner->endpoint));
 }

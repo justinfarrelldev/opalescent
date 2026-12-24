@@ -11,7 +11,7 @@ typedef enum {
 
 typedef struct OpalChannelPacket {
     struct OpalChannelPacket *next;
-    size_t charge;
+    size_t size, charge;
     void (*drop)(void *);
     void *module, *data_module;
     max_align_t payload[];
@@ -41,6 +41,7 @@ OpalChannelPacket *opal_std_channel_packet(size_t size, size_t retained, void (*
     OpalChannelPacket *packet = malloc(sizeof(*packet) + size);
     if (!packet) return NULL;
     packet->next = NULL;
+    packet->size = size;
     packet->charge = retained < size ? size : retained;
     packet->drop = drop;
     packet->module = opal_pin_address((uintptr_t)drop);
