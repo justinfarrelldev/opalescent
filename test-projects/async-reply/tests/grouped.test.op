@@ -1,6 +1,21 @@
 import reply_channel, send_reply as answer, receive_reply as take from standard.async
 
+let reply = f<T>(sender: ReplySender<T>, value: T): void errors AllocationFailureError, ReceiverClosedError =>
+    propagate answer(sender, value)
+    return void
+
+let read = async f<T>(receiver: ReplyReceiver<T>): T errors ReplyMissingError =>
+    return propagate await take(receiver)
+
 scenario grouped reply imports:
+    it should specialize a generic response at both ends:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+            let sender, receiver = propagate reply_channel<string>()
+            propagate reply(sender, 'ready {7}')
+            let text = propagate await read(receiver)
+            expect text to be 'ready 7'
+            return void
+
     it should use the direct packet ABI after renaming and grouping:
         async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
             let sender, receiver = propagate reply_channel<string>()

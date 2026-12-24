@@ -65,6 +65,16 @@ fn check_reply() {
             "{diagnostic}"
         );
     }
+    let generic = "import send_reply from standard.async\nlet answer = f<T>(sender: ReplySender<T>, value: T): void errors AllocationFailureError, ReceiverClosedError =>\n    propagate send_reply(sender, value)\n    return void\nentry main = f(): void =>\n    return void\n";
+    super::accepted(generic);
+    check(&generic.replace("sender, value)", "sender, 42)"))
+        .expect_err("an enclosing generic is not a new inference variable");
+    let float = program
+        .replace("<string>", "<float32>")
+        .replace("'ready {42}'", "1.25");
+    super::accepted(&float);
+    check(&float.replace("1.25", "1.25 as float64"))
+        .expect_err("a typed wider float is not a contextual literal");
     let numeric = program
         .replace("<string>", "<int32>")
         .replace("'ready {42}'", "42 as int32");
