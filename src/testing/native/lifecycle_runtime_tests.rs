@@ -62,6 +62,10 @@ static size_t log_count;
 static int scenario;
 static int token;
 static int dropped_values, released_errors;
+const char *opal_std_error_supervision_context(const char *error) {
+    (void)error;
+    return NULL;
+}
 void opal_error_visit_cleanup_notes(uint64_t origin, const char *error,
     void (*record)(uint64_t, const char *)) {
     if (scenario == 7 && !strcmp(error, "ApplicationError")) record(origin, "secondary");

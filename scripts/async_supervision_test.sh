@@ -36,6 +36,30 @@ awk '
 ' report || { head -20 report; exit 1; }
 echo 'supervision: native failure retained its constructor site through moves'
 
+# Exercise the native callback protocol, not just the application reporter.
+cp -r "$root/test-projects/async-supervision-native/tests" .
+status=0
+timeout 30 "$compiler" test >native.log 2>&1 || status=$?
+[[ $status == 1 ]] || { head -20 native.log; exit 1; }
+awk '
+    /^application_error:/ {cases++}
+    /^  attempt 1 phase / {primaries++}
+    /Origin:/ {origins++}
+    /Supervised by:/ {starts++}
+    /Interrupted wait:/ {waits++}
+    NR==3 && /: InvalidDurationError$/ {first=1}
+    NR==4 && /Origin: tests\/uncaught.test.op:11 — construct sleep_ms$/ {ctor=1}
+    NR==5 && /Supervised by: tests\/uncaught.test.op:12 — start propagate work$/ {direct=1}
+    NR==6 && /Interrupted wait: tests\/uncaught.test.op:13 — await sleep_ms$/ {wait=1}
+    NR==9 && /: invalid digit .z. in input$/ {second=1}
+    NR==10 && /Origin: tests\/uncaught.test.op:5 — parse$/ {parse=1}
+    NR==11 && /Supervised by: tests\/uncaught.test.op:20 — start propagate parse$/ {child=1}
+    NR==12 && /^0 passed, 0 flaky, 2 failed/ {summary=1}
+    END {exit !(cases==2 && primaries==2 && origins==2 && starts==2 && waits==1 &&
+        first && ctor && direct && wait && second && parse && child && summary)}
+' native.log || { head -20 native.log; exit 1; }
+echo 'supervision: native workers captured one primary and only live wait sites'
+
 run_report supervision-forward 1
 awk '
     NR==1 && /InvalidDurationError/ {primary=1}

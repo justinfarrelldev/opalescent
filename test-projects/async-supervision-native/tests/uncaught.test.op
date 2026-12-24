@@ -1,0 +1,23 @@
+import sleep_ms, yield_now from standard.async
+import string_to_int64 from standard
+
+let parse = async f(text: string): void errors ParseError =>
+    let _value = propagate string_to_int64(text)
+    return void
+
+scenario uncaught supervised failures:
+    it should identify an interrupted wait:
+        async f(): void errors InvalidDurationError =>
+            let work = sleep_ms(-1)
+            let task = start propagate work
+            propagate await sleep_ms(60000)
+            await task
+            return void
+
+    it should omit a completed wait:
+        async f(): void errors InvalidDurationError, ParseError =>
+            propagate await sleep_ms(0)
+            let task = start propagate parse('zero')
+            await yield_now()
+            await task
+            return void

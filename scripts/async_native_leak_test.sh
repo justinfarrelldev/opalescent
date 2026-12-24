@@ -60,7 +60,7 @@ for kind in child registration queue retry alarm shield; do
     run_native_fixture "$tmp" 30 "$compiler" "$project" >"$tmp/log" 2>&1 || status=$?
     output=$(<"$tmp/log")
     if [[ $status != 2 || $output != *infrastructure_failed* || $output != *"live $expected"* ||
-          $output != *'owner task #'[1-9]* || $output != *"created at $site"* ||
+          $output != *'owner task #'[1-9]* || $output != *"created at tests/$site"* ||
           $output == *worker_crashed* || $output == *'secret argument'* ]]; then
         printf '%s\n' "$output" >&2
         exit 1

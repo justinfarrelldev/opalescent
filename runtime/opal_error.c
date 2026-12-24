@@ -440,6 +440,11 @@ char *opal_error_supervised(char *error, const char *origin, const char *site, c
     return owned;
 }
 
+const char *opal_std_error_supervision_context(const char *error) {
+    const OpalErrorMeta *meta = opal_error_find_meta(error);
+    return meta ? meta->supervision : NULL;
+}
+
 void opal_runtime_error(const char* message) {
     fprintf(stderr, "%s\n", message != NULL ? message : "Runtime error");
     OpalErrorMeta *meta = message ? opal_error_find_meta(message) : NULL;

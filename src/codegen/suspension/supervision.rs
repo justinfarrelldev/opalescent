@@ -172,7 +172,9 @@ pub(super) fn site<'ctx>(
     let description = if action.is_empty() {
         let function = current_function(cg)?;
         let name = function.get_name().to_string_lossy();
-        name.strip_prefix(cold::BODY).unwrap_or(&name).to_owned()
+        env.native_source_label
+            .clone()
+            .unwrap_or_else(|| name.strip_prefix(cold::BODY).unwrap_or(&name).to_owned())
     } else {
         let target = match *expr {
             Expr::Call { ref callee, .. } => callee.as_ref(),
@@ -204,10 +206,14 @@ pub(super) fn location<'ctx>(
     span: crate::token::Span,
     description: &str,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
-    let file = std::path::Path::new(&env.current_source_path)
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("<source>");
+    let path = std::path::Path::new(&env.current_source_path);
+    let file = if path.is_relative() && !env.current_source_path.is_empty() {
+        &env.current_source_path
+    } else {
+        path.file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("<source>")
+    };
     let line = span.start.line;
     let text = format!("{file}:{line} — {description}");
     Ok(cg

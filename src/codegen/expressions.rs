@@ -99,6 +99,8 @@ pub struct CodegenEnv<'context> {
     pub owned_string_functions: BTreeMap<String, bool>,
     /// Normalized source path for the module currently being lowered.
     pub current_source_path: String,
+    /// Original native declaration name before test-worker symbol mangling.
+    pub native_source_label: Option<String>,
     /// Tab-normalized source text for the module currently being lowered.
     pub current_source_text: String,
     pub adt_field_indices: BTreeMap<String, BTreeMap<String, u32>>,
@@ -153,6 +155,7 @@ impl<'context> CodegenEnv<'context> {
             source_borrow_modes: BTreeMap::new(),
             owned_string_functions: BTreeMap::new(),
             current_source_path: String::new(),
+            native_source_label: None,
             current_source_text: String::new(),
             adt_field_indices: BTreeMap::new(),
             adt_field_layouts: BTreeMap::new(),

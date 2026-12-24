@@ -72,6 +72,7 @@ pub fn emit_checked_project<'context>(
             module_values::emit(codegen, &mut env, function)?;
             continue;
         }
+        env.native_source_label = Some(function.identity.name.clone());
         super::native_declarations::emit_source_function(
             codegen,
             &mut env,
@@ -114,6 +115,7 @@ pub fn emit_checked_project<'context>(
             super::suspension::mark_root(codegen, root);
         }
         let body = source::lambda_body(body, definition.callback.function.span());
+        env.native_source_label = Some("test callback".to_owned());
         let function = super::native_declarations::emit_source_function(
             codegen,
             &mut env,
@@ -180,6 +182,7 @@ fn emit_specializations(
                 .ok_or_else(|| CodegenError::new("missing native helper specialization"))?;
             super::suspension::mark_helper(codegen, declared);
         }
+        env.native_source_label = Some(source.identity.name.clone());
         super::native_declarations::emit_source_function(
             codegen,
             &mut env,

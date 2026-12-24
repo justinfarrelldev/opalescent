@@ -356,6 +356,8 @@ typedef struct OpalErrorTruncation {
 char* opal_error_new(const char* variant_name);
 char* opal_error_attach_cause(const char* primary, const char* cause);
 /* Borrow direct suppressed identities until the diagnostic callback returns. */
+/* Borrowed until the original error is released. */
+const char *opal_std_error_supervision_context(const char *error);
 void opal_error_visit_cleanup_notes(uint64_t origin, const char *primary,
     void (*record)(uint64_t, const char *));
 FsStringResult error_cause(const char* error_value);

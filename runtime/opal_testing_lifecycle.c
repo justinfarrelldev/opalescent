@@ -26,6 +26,29 @@ static const OpalTestFailure *lookup_failure(uint64_t identity) {
     return NULL;
 }
 
+/* The reporter owns one primary message; metadata and cleanup identities
+ * still belong to the original application error until the visit ends. */
+static uint64_t record_application_failure(const OpalTestCallback *callback, const char *error) {
+    const char *context = opal_std_error_supervision_context(error);
+    char *report = NULL;
+    if (context) {
+        size_t length = strlen(error), extra = strlen(context);
+        if (extra > SIZE_MAX - 2 || length > SIZE_MAX - extra - 2 ||
+            !(report = malloc(length + extra + 2))) {
+            infrastructure_failure("cannot copy supervised application failure");
+            return 0;
+        }
+        memcpy(report, error, length);
+        report[length] = '\n';
+        memcpy(report + length + 1, context, extra + 1);
+        if (extra && report[length + extra] == '\n') report[length + extra] = 0;
+    }
+    uint64_t origin = opal_test_record_failure(OPAL_TEST_FAILURE_APPLICATION_ERROR,
+        report ? report : error, callback->file, callback->offset, callback->length);
+    free(report);
+    return origin;
+}
+
 static int invoke_inner(const OpalTestCallback *callback,
     void **worlds, const void *example, void **created) {
     if (!callback->invoke) return infrastructure_failure("missing native callback wrapper");
@@ -39,9 +62,8 @@ static int invoke_inner(const OpalTestCallback *callback,
     }
     if (status == OPAL_TEST_CALLBACK_APPLICATION_ERROR) {
         if (!error || failure) return infrastructure_failure("invalid completed application error callback result");
-        uint64_t origin = opal_test_record_failure(OPAL_TEST_FAILURE_APPLICATION_ERROR, error,
-            callback->file, callback->offset, callback->length);
-        opal_error_visit_cleanup_notes(origin, error, opal_test_record_secondary_application_error);
+        uint64_t origin = record_application_failure(callback, error);
+        if (origin) opal_error_visit_cleanup_notes(origin, error, opal_test_record_secondary_application_error);
         opal_string_release((char *)error);
         return 0;
     }
