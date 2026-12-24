@@ -3,7 +3,7 @@
 extern crate alloc;
 
 use crate::ast::{ConstructorField, Expr};
-use crate::codegen::binding_store::value_expr_is_borrowed;
+use crate::codegen::binding_store::{Ownership, result_ownership};
 use crate::codegen::binding_store::{binding_requires_rc_cleanup, initialize_binding_value};
 use crate::codegen::context::CodegenContext;
 use crate::codegen::error::CodegenError;
@@ -63,6 +63,51 @@ pub(super) fn pair<'ctx>(
     Ok(pair.into_struct_value().into())
 }
 
+/// Plain projections borrow from the intact request. Taking an endpoint
+/// field moves the whole binding and retires its sibling immediately.
+pub(super) fn project_request<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    binding: &VariableBinding<'ctx>,
+    member: &str,
+) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    use crate::type_system::async_types::channels::affine_value;
+    let CoreType::Generic {
+        ref name,
+        ref type_args,
+    } = binding.core_type
+    else {
+        return Ok(None);
+    };
+    if name != "Pair" || !affine_value(&binding.core_type) {
+        return Ok(None);
+    }
+    let [ref first, ref second] = *type_args.as_slice() else {
+        return Err(CodegenError::new("invalid request layout"));
+    };
+    let (index, selected, other) = match member {
+        "first" => (0, first, second),
+        "second" => (1, second, first),
+        _ => return Ok(None),
+    };
+    let b = &cg.builder;
+    let pair = if affine_value(selected) {
+        let pair = crate::codegen::suspension::captures::take(cg, binding.alloca, "request.take")?
+            .into_struct_value();
+        let sibling = b.build_extract_value(pair, index ^ 1, "request.sibling")?;
+        crate::codegen::binding_store::release_binding_value_if_needed(
+            cg,
+            other,
+            sibling,
+            "request.sibling",
+        )?;
+        pair
+    } else {
+        b.build_load(binding.alloca, "request.borrow")?
+            .into_struct_value()
+    };
+    Ok(Some(b.build_extract_value(pair, index, "request.field")?))
+}
+
 /// Evaluate fields in layout order. Hold managed references in a provisional
 /// scope until all initializers succeed, then transfer them to the product.
 /// A return or native-abort edge in a later initializer cleans up that scope.
@@ -106,7 +151,7 @@ pub(super) fn own_managed_field<'context>(
     expr: &Expr,
     value: BasicValueEnum<'context>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
-    if value_expr_is_borrowed(env, expr) {
+    if result_ownership(context, env, expr, field_type) == Ownership::Borrowed {
         crate::codegen::binding_store::retain_new_binding_value_if_needed(
             context, field_type, value,
         )?;

@@ -351,7 +351,7 @@ pub(crate) fn result_ownership(
     expr: &crate::ast::Expr,
     core: &CoreType,
 ) -> Ownership {
-    if crate::type_system::async_types::channels::is_endpoint(core) {
+    if crate::type_system::async_types::channels::affine_value(core) {
         // Ordinary endpoint reads take and clear their slot. Only method
         // receiver loads bypass that move, including a deferred close.
         return Ownership::Owned;

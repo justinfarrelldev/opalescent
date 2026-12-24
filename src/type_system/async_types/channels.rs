@@ -133,6 +133,13 @@ pub fn contains_endpoint(ty: &CoreType) -> bool {
     }
 }
 
+/// Inline products inherit the single-use status of their stored endpoints.
+/// An operation carrying such a result still follows the operation rules.
+pub fn affine_value(ty: &CoreType) -> bool {
+    is_endpoint(ty)
+        || matches!(*ty, CoreType::Generic { ref name, ref type_args } if name == "Pair" && type_args.iter().any(affine_value))
+}
+
 /// Two separately owned capabilities, not a copyable pair value.
 pub(super) fn factory(reply: bool) -> CoreType {
     let variable = TypeVar::new(0, PAYLOAD.to_owned());

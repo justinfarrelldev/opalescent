@@ -23,7 +23,22 @@ fn check_send_receiver_lifetime() {
     assert!(error.contains("already consumed"), "{error}");
 }
 
+fn check_paired_request() {
+    let source = format!(
+        "{}\nentry main = f(): void =>\n    return void\n",
+        include_str!("../../../../test-projects/async-channel/src/request.op")
+    );
+    super::accepted(&source);
+    let answer = "propagate send_reply(item.second, 'Hello {text}')";
+    for suffix in [answer, "let _copy = item", "let _moved = item.second"] {
+        let duplicate = source.replace(answer, &format!("{answer}\n        {suffix}"));
+        let error = check(&duplicate).expect_err("moving a reply field consumes the request");
+        assert!(error.contains("already consumed"), "{error}");
+    }
+}
+
 fn check_request_move() {
+    check_paired_request();
     let source = "import channel, reply_channel, send_reply from standard.async\nentry main = async f(): void errors ChannelErrors, SendErrors =>\n    let sender, receiver = propagate channel<ReplySender<string>>(1)\n    let sender: answer, receiver: _pending = propagate reply_channel<string>()\n    propagate await sender.send(answer)\n    sender.close()\n    for await item in receiver:\n        propagate send_reply(item, 'ok')\n    return void\n";
     super::accepted(source);
     for statement in [

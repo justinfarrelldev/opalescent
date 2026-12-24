@@ -214,10 +214,13 @@ pub fn codegen_field_access_expression<'context>(
     if let Expr::Identifier {
         name: ref effective_receiver_name,
         ..
-    } = **object
+    } = *object.direct_callee()
     {
         let effective_member_name = member.as_str();
         if let Some(binding) = env.variables.get(effective_receiver_name.as_str()).cloned() {
+            if let Some(value) = adts_fields::project_request(codegen_context, &binding, member)? {
+                return Ok(value);
+            }
             if let Some(lowered) = codegen_intrinsic_member_access(
                 codegen_context,
                 env,

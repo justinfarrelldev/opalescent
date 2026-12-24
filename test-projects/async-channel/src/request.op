@@ -1,0 +1,15 @@
+import send_reply, yield_now from standard.async
+
+## Description: Move one response capability into a labeled request. ##
+public let request = f(text: string, response: ReplySender<string>): Pair<string, ReplySender<string>> =>
+    return new Pair:
+        first: text
+        second: response
+
+## Description: Read the request, then consume its only reply authority. ##
+public let handle = async f(messages: Receiver<Pair<string, ReplySender<string>>>): void errors AllocationFailureError, ReceiverClosedError =>
+    for await item in messages:
+        let text = item.first
+        await yield_now()
+        propagate send_reply(item.second, 'Hello {text}')
+    return void

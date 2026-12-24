@@ -50,7 +50,7 @@ pub fn linear(ty: &CoreType) -> bool {
 /// A normal read clears the source slot. Unlike linear task handles,
 /// endpoints still use ordinary Perceus retirement for their owner object.
 pub fn moves_on_read(ty: &CoreType) -> bool {
-    linear(ty) || channels::is_endpoint(ty)
+    linear(ty) || channels::affine_value(ty)
 }
 
 /// Iteration projects the result signature without exposing a reusable callback.

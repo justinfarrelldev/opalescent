@@ -67,7 +67,7 @@ pub(super) struct Observation {
 impl Observation {
     /// Keep only diagnostic facts, not a copy of the full structural type.
     pub(super) fn of(ty: &crate::type_system::types::CoreType) -> Option<Self> {
-        if async_types::channels::is_endpoint(ty) {
+        if async_types::channels::affine_value(ty) {
             return Some(Self {
                 endpoint: true,
                 settled: None,
@@ -951,13 +951,14 @@ impl Flow<'_> {
                 self.expression(object, false)?;
                 self.expression(index, false)?;
             }
-            Expr::Constructor { callee, fields, .. }
-            | Expr::RecordUpdate {
-                receiver: callee,
-                fields,
-                ..
+            Expr::Constructor { callee, fields, .. } => {
+                channels::construct(self, expr, callee, fields)?;
+            }
+            Expr::Member { object, .. } => channels::project(self, expr, object)?,
+            Expr::RecordUpdate {
+                receiver, fields, ..
             } => {
-                self.expression(callee, false)?;
+                self.expression(receiver, false)?;
                 for field in fields {
                     self.expression(&field.value, false)?;
                 }
@@ -971,7 +972,6 @@ impl Flow<'_> {
             }
             Expr::Cast { expr, .. }
             | Expr::Constrain { value: expr, .. }
-            | Expr::Member { object: expr, .. }
             | Expr::BorrowArgument { target: expr, .. }
             | Expr::TypeOf { expr, .. } => self.expression(expr, false)?,
             Expr::Match { .. } => {
