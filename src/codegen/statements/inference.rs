@@ -96,6 +96,12 @@ pub(super) fn lower_let_annotation(
     }
 }
 
+/// Resolve a checked member or mapper in its defining specialization.
+pub(in crate::codegen) fn batch_operand(env: &CodegenEnv<'_>, item: &Expr) -> Option<CoreType> {
+    let ty = env.batch_layouts.member(item)?;
+    Some(crate::codegen::native_generics::resolve(env, ty.clone()))
+}
+
 /// Guard-bound callables may exist only between two member evaluations.
 /// Resolve the checked producer type in the current concrete specialization,
 /// never by consulting the outer variables before lowering the arm.
@@ -105,10 +111,7 @@ pub(in crate::codegen) fn batch_members(
 ) -> Option<Vec<CoreType>> {
     input
         .members()
-        .map(|item| {
-            let ty = env.batch_layouts.member(item)?;
-            Some(crate::codegen::native_generics::resolve(env, ty.clone()))
-        })
+        .map(|item| batch_operand(env, item))
         .collect()
 }
 
@@ -435,7 +438,7 @@ pub(super) fn producer_types<'ctx>(
                 let [_, limit, mapper] = args.as_slice() else {
                     return None;
                 };
-                let signature = infer_core_type_from_expr(cg, env, mapper);
+                let signature = batch_operand(env, mapper)?;
                 return Some(vec![crate::type_system::async_types::mapped(
                     &signature, limit,
                 )?]);

@@ -141,7 +141,8 @@ pub(in crate::codegen) fn emit<'ctx>(
     let [ref source, ref limit, ref mapper] = *args else {
         return Err(CodegenError::new("invalid bounded mapping"));
     };
-    let callback = inference::infer_core_type_from_expr(cg, env, mapper);
+    let callback = inference::batch_operand(env, mapper)
+        .ok_or_else(|| CodegenError::new("missing checked mapper signature"))?;
     let CoreType::Function {
         parameters,
         return_types,

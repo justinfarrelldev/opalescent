@@ -223,6 +223,8 @@ impl TypeChecker {
                 "resource acquisition requires a scoped close, not a batch",
             ));
         }
+        // Evaluating the input or limit can introduce the callback itself.
+        self.context.batch_layouts.record(mapper, callback.clone());
         self.record_output_call(mapper, &[])?;
         self.finish_output_call(mapper, &[], inputs);
         async_types::mapped(&callback, limit).ok_or_else(|| {

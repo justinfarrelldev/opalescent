@@ -33,7 +33,25 @@ let numbered = async f(index: int64): string errors InvalidDurationError =>
         propagate await sleep_ms(20)
     return 'reply {index}'
 
+let increment = async f(index: int64): int64 =>
+    await yield_now()
+    return index + 1
+
 scenario bounded mapping:
+    it should select a mapper introduced while evaluating the input array:
+        async f(): void =>
+            let callbacks = [increment]
+            let replies = await map_concurrent([await (guard callbacks.at(0) into chosen else increment)(42)], 1, chosen)
+            let mutable count = 0
+            for reply in replies:
+                guard reply into value else err =>
+                    expect false to be true
+                    continue
+                expect value to be 44
+                count = count + 1
+            expect count to be 1
+            return void
+
     it should return one hundred managed results in order across eight permits:
         async f(): void =>
             let mutable inputs: int64[] = [0]
