@@ -122,6 +122,8 @@ struct OpalAsyncQueue {
     int virtual_time, shutdown_subscribed;
     int64_t virtual_ms;
     struct OpalOutputService *output;
+    struct OpalHttpPool *http;
+    void (*finish_http)(struct OpalHttpPool *);
 #ifdef OPAL_ASYNC_OUTPUT
     struct {
         uint64_t generation, dropped;
@@ -699,6 +701,7 @@ typedef struct {
     uint64_t order;
     size_t heap_index;
     OpalAsyncTask *deadline_owner; /* Borrowed while the alarm is armed. */
+    int drain_on_stop; /* A worker may still own the packet until the next poll. */
 } OpalAsyncTimer;
 
 #include "opal_async_shutdown.h"
@@ -772,7 +775,7 @@ static void opal_timer_park(OpalAsyncQueue *q, OpalAsyncTask *task) {
     timer->deadline = now > INT64_MAX - timer->duration ? INT64_MAX : now + timer->duration;
     timer->order = q->next_order++;
     opal_async_arm(q, task);
-    task->cancel_wait = opal_timer_cancel;
+    task->cancel_wait = timer->drain_on_stop ? NULL : opal_timer_cancel;
     if (q->timer_count == q->timer_capacity) {
         if (q->timer_capacity > SIZE_MAX / sizeof(*q->timers) / 2) abort();
         q->timer_capacity = q->timer_capacity ? q->timer_capacity * 2 : 16;
@@ -993,6 +996,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         }
     }
     opal_output_finish(queue);
+    if (queue->http) queue->finish_http(queue->http);
     opal_running_queue = previous;
 #ifdef OPAL_ASYNC_OUTPUT
     if (!previous) opal_terminal_output_barrier = NULL;

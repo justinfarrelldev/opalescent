@@ -1,0 +1,17 @@
+import get, timeout, print_text_async from standard.async
+import bytes_length from standard
+import type StdoutWriteErrors from standard.errors
+
+## Description: Inspect buffered loopback responses and recover from a stalled exchange. ##
+entry main = async f(args: string[]): void errors StdoutWriteErrors =>
+    let base = guard args.at(1) into uri: string else ''
+    for path in ['rain', 'missing', 'slow', 'again']:
+        let mutable budget: int32 = 3000
+        if path is 'slow':
+            budget = 100
+        guard await timeout(get('{base}/{path}'), budget) into reply else err =>
+            propagate await print_text_async('{err}\n')
+            continue
+        let body = reply.body
+        propagate await print_text_async('{reply.status}: {bytes_length(body)}\n')
+    return void

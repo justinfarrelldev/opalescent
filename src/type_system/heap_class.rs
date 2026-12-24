@@ -36,6 +36,8 @@ pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
         "$provider"
         | "ErrorAttachmentTruncation"
         | "Bytes"
+        | "HttpResponse"
+        | "HttpHeaders"
         | "FilesystemPath"
         | "FileMetadata"
         | "FilePermissions"

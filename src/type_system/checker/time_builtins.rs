@@ -23,6 +23,16 @@ const FRAME_CLOCK_TYPE_NAME: &str = "FrameClock";
 impl TypeChecker {
     /// Register additive time built-ins and their nominal error types.
     pub(super) fn register_time_builtins(&mut self) {
+        self.register_adt_fields(
+            "HttpResponse".to_owned(),
+            crate::type_system::async_types::response_fields()
+                .into_iter()
+                .collect(),
+        );
+        for &name in crate::type_system::async_types::HTTP_ERRORS {
+            self.environment
+                .register_type(name.to_owned(), stdlib_error_core_type(name));
+        }
         for name in [
             "TaskGroupClosedError",
             "TaskGroupReentryError",

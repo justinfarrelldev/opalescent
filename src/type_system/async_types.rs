@@ -126,6 +126,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "timeout",
     "sleep_ms",
     "wait_for_shutdown",
+    "get",
     "print_async",
     "diagnostic",
     "println_async",
@@ -293,8 +294,42 @@ impl Consumer {
     }
 }
 
+/// Ordered runtime response layout, shared by checking and both lowering paths.
+pub fn response_fields() -> Vec<(String, CoreType)> {
+    vec![
+        ("status".to_owned(), CoreType::Int32),
+        ("headers".to_owned(), nominal("HttpHeaders")),
+        ("body".to_owned(), nominal("Bytes")),
+    ]
+}
+
+/// Recoverable transport outcomes; HTTP status codes remain successes.
+pub const HTTP_ERRORS: &[&str] = &[
+    "InvalidUriError",
+    "HttpResolutionError",
+    "HttpConnectionError",
+    "HttpTlsError",
+    "HttpDeadlineError",
+    "HttpProtocolError",
+    "HttpRedirectError",
+    "HttpResponseSizeError",
+    "HttpPoolFullError",
+    "AllocationFailureError",
+];
+
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
+    if name == "get" {
+        return callable(
+            CoreType::Function {
+                generic_params: Vec::new(),
+                parameters: vec![CoreType::String],
+                return_types: vec![nominal("HttpResponse")],
+                error_types: HTTP_ERRORS.iter().map(|error| nominal(error)).collect(),
+            },
+            true,
+        );
+    }
     if matches!(name, "send_reply" | "receive_reply") {
         return channels::reply(name == "send_reply");
     }
