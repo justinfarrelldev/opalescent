@@ -103,4 +103,5 @@ int main(void) {
     assert(!finish_output(fresh));
     assert(read(sink[0], data, sizeof(data)) == 6 && !memcmp(data, "fresh\n", 6));
     close(sink[0]);
+    return 0;
 }

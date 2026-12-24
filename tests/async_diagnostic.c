@@ -70,4 +70,5 @@ int main(void) {
     assert(strstr(output, "\\xFF\\xED\\xA0\\x80\\xF4\\x90\\x80\\x80\\xE0\\x80\\x80\xF0\x9F\x8C\xA5\n"));
     assert(strstr(output, "...[truncated]"));
     close(sink[0]);
+    return 0;
 }

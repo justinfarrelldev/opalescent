@@ -23,12 +23,24 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     printf '\nint main(void) { return 0; }\n' >"$tmp/entry.c"
     x86_64-w64-mingw32-gcc -std=gnu11 -I runtime "$tmp/runtime.c" "$tmp/entry.c" -lbcrypt -luserenv -lws2_32 -ladvapi32 -lntdll -o "$tmp/runtime.exe"
 fi
-if [[ $# == 0 ]]; then set -- output output_partial output_cancel diagnostic transition ready registration_drop worker_signals; fi
+sanitizers=(-std=gnu11 -pthread -fsanitize=address,undefined -no-pie -I runtime)
+if [[ $# == 0 ]]; then
+    set -- output output_partial output_cancel diagnostic transition ready registration_drop worker_signals
+    # Each probe needs the runtime's private static definitions. Compile
+    # the unwrapped profile once; keep the transition wrappers isolated.
+    printf '#include "runtime.c"\n#include "async_output_cases.c"\n' >"$tmp/cases.c"
+    cc "${sanitizers[@]}" -Werror=return-type -I tests -c "$tmp/cases.c" -o "$tmp/cases.o"
+fi
 for case in "$@"; do
     flags=()
     if [[ $case == transition ]]; then flags+=(-Wl,--wrap=isatty -Wl,--wrap=tcgetattr); fi
     echo "async-$case"
-    printf '#include "runtime.c"\n#include "%s/tests/async_%s.c"\n' "$PWD" "$case" >"$tmp/output.c"
-    cc -std=gnu11 -pthread "${flags[@]}" -fsanitize=address,undefined -no-pie -I runtime "$tmp/output.c" -o "$tmp/test" -ldl -lm
+    if [[ -f $tmp/cases.o && $case != transition ]]; then
+        printf 'int test_%s(void);\nint main(void) { return test_%s(); }\n' "$case" "$case" >"$tmp/output.c"
+        flags+=("$tmp/cases.o")
+    else
+        printf '#include "runtime.c"\n#include "%s/tests/async_%s.c"\n' "$PWD" "$case" >"$tmp/output.c"
+    fi
+    cc "${sanitizers[@]}" "${flags[@]}" "$tmp/output.c" -o "$tmp/test" -ldl -lm
     timeout 12 "$tmp/test"
 done

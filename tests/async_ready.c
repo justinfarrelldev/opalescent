@@ -62,4 +62,5 @@ int main(void) {
     opal_async_release(output);
     opal_async_release(busy);
     opal_async_release(other);
+    return 0;
 }

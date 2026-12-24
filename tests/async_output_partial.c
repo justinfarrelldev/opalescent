@@ -44,4 +44,5 @@ int main(void) {
     opal_async_release(writer);
     opal_async_release(reader);
     close(sink[0]);
+    return 0;
 }

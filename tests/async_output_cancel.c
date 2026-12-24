@@ -62,4 +62,5 @@ int main(void) {
     char text[24];
     assert(read(sink[0], text, sizeof(text)) == 8 && !memcmp(text, "sentkept", 8));
     close(sink[0]);
+    return 0;
 }
