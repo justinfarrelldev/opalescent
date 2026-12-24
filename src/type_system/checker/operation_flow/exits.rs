@@ -1,5 +1,5 @@
 //! Locate the source exit of an affine obligation, even under a dedent.
-use super::{Expr, Span, Stmt, ungroup};
+use super::{Expr, Span, Stmt};
 use crate::ast::AstNode;
 
 /// The first source position after the final executable statement, not
@@ -39,7 +39,8 @@ pub(super) fn executable_end(stmt: &Stmt) -> Span {
         }
         | Stmt::Expression { expr, .. }
         | Stmt::Assignment { value: expr, .. } => {
-            let mut tail = ungroup(expr);
+            // Parentheses are real end tokens, unlike a synthetic dedent.
+            let mut tail = expr;
             // Follow the syntactically last operand through wrappers, not
             // just the outer await. An explicit cause follows the call.
             while let Expr::Unary { operand, .. }
@@ -54,7 +55,7 @@ pub(super) fn executable_end(stmt: &Stmt) -> Span {
                 ..
             } = tail
             {
-                tail = ungroup(operand);
+                tail = operand;
             }
             expression_end(tail, stmt)
         }

@@ -1,0 +1,19 @@
+import yield_now, sleep_ms from standard.async
+
+##
+  Description: Identify the last statement of an unobserved lexical scope.
+##
+entry main = async f(): void errors InvalidDurationError =>
+    if true:
+        let work = yield_now()
+        let moved = work
+        if false:
+            await yield_now()
+        else:
+            let _result = propagate await (if true:
+                sleep_ms(0)
+            else:
+                sleep_ms(0)
+            )
+            # The next dedent is not the unobserved exit.
+    return void
