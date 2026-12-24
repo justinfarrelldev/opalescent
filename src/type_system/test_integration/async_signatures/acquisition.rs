@@ -1,6 +1,38 @@
 //! A registered resource needs a lexical close owner, not a transferable job.
 use super::{accepted, check};
 
+fn channel_payloads_require_safe_disposal() {
+    let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
+    for factory in [
+        source.to_owned(),
+        source
+            .replace("channel", "reply_channel")
+            .replace("(1)", "()"),
+    ] {
+        for payload in [
+            "Promise<void>",
+            "StartedPromise<void>",
+            "CancellationSource[]",
+        ] {
+            let program = factory.replace("Promise<void>", payload);
+            let error = check(&program).expect_err("unsafe nested channel payload");
+            assert!(error.contains("safe to drop"), "{error}");
+        }
+        accepted(&factory.replace("Promise<void>", "int32"));
+        let omitted = factory.replace("<Pair<string, Promise<void>>>", "");
+        let error = check(&omitted).expect_err("payload cannot be inferred from capacity");
+        assert!(error.contains("payload type"), "{error}");
+        let wrong = factory
+            .replace("Promise<void>", "int32")
+            .replace("sender, receiver", "receiver, sender");
+        assert!(
+            check(&wrong)
+                .expect_err("labels")
+                .contains("ReturnLabelMismatch")
+        );
+    }
+}
+
 fn nested_promises_cannot_launder_acquisition_authority() {
     let source = include_str!("../../../../test-projects/async-using-nested/src/main.op");
     for program in [
@@ -263,6 +295,7 @@ fn resource_acquisitions_cannot_arrive_as_operation_parameters() {
         );
     }
     nested_promises_cannot_launder_acquisition_authority();
+    channel_payloads_require_safe_disposal();
     for body in [
         "discard_promise(pending)",
         "propagate await pending",

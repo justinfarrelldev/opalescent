@@ -57,6 +57,12 @@ fn register_standard_modules(resolver: &mut ModuleResolver) {
 fn register_async_module(resolver: &mut ModuleResolver) {
     use crate::type_system::async_types::{MANUAL_CLOSES, SCHEDULER_FUNCTIONS};
     let mut interface = ModuleInterface::new(String::from("standard.async"));
+    for factory in ["channel", "reply_channel"] {
+        interface.function_return_labels.insert(
+            factory.to_owned(),
+            vec!["sender".to_owned(), "receiver".to_owned()],
+        );
+    }
     for &name in SCHEDULER_FUNCTIONS.iter().chain(MANUAL_CLOSES) {
         let symbol = ModuleResolver::module_symbol(
             name.to_owned(),

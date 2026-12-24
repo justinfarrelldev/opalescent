@@ -1,0 +1,8 @@
+import channel from standard.async
+
+##
+  Description: An unread request cannot silently abandon checked work.
+##
+entry main = async f(): void errors ChannelErrors =>
+    let sender, receiver = propagate channel<Pair<string, Promise<void>>>(1)
+    return void

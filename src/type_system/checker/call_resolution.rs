@@ -750,6 +750,12 @@ impl TypeChecker {
     ) -> Result<Vec<(usize, CoreType)>, TypeError> {
         let mut instantiated = Vec::with_capacity(generic_params.len());
         for parameter in generic_params {
+            if !explicit && parameter.name == crate::type_system::async_types::channels::PAYLOAD {
+                return Err(super::async_effects::invalid(
+                    span,
+                    "specify the payload type with `channel<T>(capacity)` or `reply_channel<T>()`",
+                ));
+            }
             let id = parameter.type_var.id;
             let ty = match type_var_instantiations.get(&id) {
                 Some(ty) => ty.clone(),
@@ -793,6 +799,9 @@ impl TypeChecker {
             generic_params.iter().zip(explicit_generic_args.iter())
         {
             let explicit_core_type = self.native_annotation_type(explicit_ast_type)?;
+            if declared_generic.name == crate::type_system::async_types::channels::PAYLOAD {
+                self.check_channel_payload(&explicit_core_type, explicit_ast_type.span())?;
+            }
             let target_generic_type = Self::instantiated_type_for_generic(
                 declared_generic.type_var.id,
                 instantiated_generic_variables,

@@ -24,6 +24,10 @@ impl TypeChecker {
     /// Register additive time built-ins and their nominal error types.
     pub(super) fn register_time_builtins(&mut self) {
         for name in [
+            "InvalidChannelCapacityError",
+            "ReceiverClosedError",
+            "ChannelMessageTooLargeError",
+            "ReplyMissingError",
             "CivilTimeUnavailableError",
             "LocalityDeniedError",
             "LocalityUnsupportedError",

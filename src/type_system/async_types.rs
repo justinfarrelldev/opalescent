@@ -14,6 +14,8 @@ use alloc::vec::Vec;
 /// The result marker distinguishes async functions from synchronous factories
 /// with an otherwise identical public result. Resolve it once, at the call.
 const ASYNC_RESULT: &str = "$async_result";
+
+pub mod channels;
 /// Owned handle produced by an async call.
 const COLD: &str = "$promise";
 /// A single-use observation right owned by the admitting scope.
@@ -102,6 +104,8 @@ pub const MANUAL_CLOSES: &[&str] = &[
 /// Builtins shared by type resolution and standalone code generation.
 pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
+    "channel",
+    "reply_channel",
     "discard_promise",
     "all",
     "all_settled",
@@ -274,6 +278,9 @@ impl Consumer {
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
+    if matches!(name, "channel" | "reply_channel") {
+        return channels::factory(name == "reply_channel");
+    }
     if MANUAL_CLOSES.contains(&name)
         || matches!(
             name,

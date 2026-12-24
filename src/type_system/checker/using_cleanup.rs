@@ -193,7 +193,7 @@ pub(super) fn hides_acquisition(declared: &CoreType, actual: &CoreType) -> bool 
 
 /// Follow only constructed operations. A factory is a callable, not an
 /// outstanding acquisition, even when its result needs a registered close.
-fn contains_resource(fields: &[CoreType]) -> bool {
+pub(super) fn contains_resource(fields: &[CoreType]) -> bool {
     fields.iter().any(|ty| {
         direct_resource_type_name(ty)
             .and_then(cleanup_registration)

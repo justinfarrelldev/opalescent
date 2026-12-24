@@ -83,6 +83,7 @@ reject start-policy build 'requires a policy' 'start independent' 'start propaga
 reject start-uncovered build 'outside a function that declares errors'
 reject start-twice build 'already started handle'
 reject start-escape build 'cannot escape its lexical scope'
+reject channel-unsafe build 'channel payload must be safe to drop'
 reject stream-array build 'for await requires an asynchronous stream'
 reject start-expression build 'cannot escape its lexical scope'
 reject start-nested build 'cannot leave its admitting scope'

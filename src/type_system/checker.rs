@@ -35,6 +35,7 @@ mod async_effects;
 /** Bytes stdlib built-in signature registration. */
 mod bytes_builtins;
 mod call_resolution;
+mod channels;
 mod collections;
 /** ADT constructor expression and schema validation helpers. */
 mod constructors;

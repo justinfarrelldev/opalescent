@@ -32,6 +32,8 @@ pub(super) const STDLIB_ERROR_FAMILIES: &[StdlibErrorFamily] = &[
     StdlibErrorFamily { name: "RenderSetupErrors", members: &["StandardOutputHandleError", "StandardOutputCapabilityError"], warning_eligible: true, specificity_rank: 0 },
     StdlibErrorFamily { name: "AnsiRenderErrors", members: &["StandardOutputHandleError", "StandardOutputCapabilityError", "WriteFailureError", "FlushFailureError", "TerminalWriteFailureError", "InvalidCursorPositionError", "SinkClosedError",], warning_eligible: true, specificity_rank: 2 },
     StdlibErrorFamily { name: "ConsoleIoErrors", members: &["StandardInputReadError", "StandardOutputHandleError", "StandardOutputCapabilityError", "WriteFailureError", "FlushFailureError", "TerminalWriteFailureError", "InvalidCursorPositionError", "SinkClosedError",], warning_eligible: false, specificity_rank: 3 },
+    StdlibErrorFamily { name: "ChannelErrors", members: &["AllocationFailureError", "InvalidChannelCapacityError"], warning_eligible: false, specificity_rank: 0 },
+    StdlibErrorFamily { name: "SendErrors", members: &["ReceiverClosedError", "ChannelMessageTooLargeError", "AllocationFailureError"], warning_eligible: false, specificity_rank: 0 },
     StdlibErrorFamily { name: "SleepErrors", members: &["InvalidDurationError"], warning_eligible: false, specificity_rank: 0 },
     StdlibErrorFamily { name: "FrameClockErrors", members: &["InvalidFrameRateError"], warning_eligible: false, specificity_rank: 0 },
     StdlibErrorFamily { name: "TimeErrors", members: &["InvalidDurationError", "InvalidFrameRateError"], warning_eligible: true, specificity_rank: 0 },
