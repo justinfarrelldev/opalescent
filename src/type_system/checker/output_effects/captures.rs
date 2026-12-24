@@ -197,7 +197,7 @@ struct Origins {
     reachable: Vec<Slots>,
     /// Full closure values for each ID. Merge nested alternatives rather than
     /// dropping provider provenance when two abstract environments coincide.
-    captures: Vec<Slots>,
+    captures: Vec<Bindings>,
     /// Bodies reached with these exact arguments.
     invocations: BTreeSet<(usize, Bindings)>,
     /// New equation, invocation, or leaf discovered on this pass.
@@ -309,17 +309,29 @@ impl Origins {
             .entry((direct, nested))
             .or_insert_with(|| {
                 let next = self.captures.len();
-                self.captures.push(Slots::new());
+                self.captures.push(Bindings {
+                    site: bindings.site,
+                    ..Bindings::default()
+                });
                 self.reachable.push(reachable);
                 next
             });
         for (&slot, values) in &bindings.slots {
-            let known = self.captures[id].entry(slot).or_default();
+            let known = self.captures[id].slots.entry(slot).or_default();
             let previous = known.len();
             known.extend(values);
             self.changed |= previous != known.len();
         }
         id
+    }
+
+    /// Project from the producer's lexical slots and recursive factory path,
+    /// retaining only the observer's local diagnostic attribution.
+    fn restore(&self, context: usize, observer: &Bindings) -> Bindings {
+        Bindings {
+            local: observer.local,
+            ..self.captures[context].clone()
+        }
     }
 
     /// Read the current solution and schedule unseen projections.
@@ -364,7 +376,7 @@ impl Origins {
             let mut next = if graph.captures.module_bodies.contains(&body) {
                 Slots::new()
             } else {
-                self.captures[context].clone()
+                self.captures[context].slots.clone()
             };
             let local = graph
                 .captures
@@ -418,10 +430,7 @@ impl Origins {
                         }
                     } else if let Origin::Pair(id, context) = value {
                         let field = self.pairs[id][*index].clone();
-                        let captured = Bindings {
-                            slots: self.captures[context].clone(),
-                            ..*bindings
-                        };
+                        let captured = self.restore(context, bindings);
                         result.extend(self.demand(&captured, &field));
                     }
                 }
@@ -429,10 +438,7 @@ impl Origins {
             Edge::ResultOf(operation, _, super::Output::Awaited(field)) => {
                 for value in self.demand(bindings, operation) {
                     if let Origin::Cold(body, context) = value {
-                        let captured = Bindings {
-                            slots: self.captures[context].clone(),
-                            ..*bindings
-                        };
+                        let captured = self.restore(context, bindings);
                         let key = (body, super::Output::Result(*field));
                         for returned in graph.returned.get(&key).into_iter().flatten() {
                             result.extend(self.demand(&captured, returned));
