@@ -17,8 +17,9 @@ __attribute__((destructor)) static void check_entry_teardown(void) {
 }
 
 int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
-    /* Two initialized packets and EOF. Stop between the completed pull and
-     * the transfer into the iteration binding, with the producer still owned. */
+    /* Request parent stop after each committed pull (two items and EOF).
+     * The child remains successful: transfer into the iteration binding
+     * precedes stop delivery, so these cases audit post-transfer cleanup. */
     if (getenv("OPAL_TEST_PULL") && opal_current_task == selected_root && child->resume == opal_channel_step) {
         assert(child->state == OPAL_COMPLETE && !child->waiter && child->result);
         OpalAsyncVoidResult *item = child->result;

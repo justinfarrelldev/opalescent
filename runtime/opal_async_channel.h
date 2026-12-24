@@ -127,7 +127,9 @@ static inline OpalChannelStatus opal_channel_push(OpalChannelEndpoint *sender, O
 static inline OpalChannelStatus opal_channel_pop(OpalChannelEndpoint *receiver, OpalChannelPacket **out) {
     OpalChannel *channel = receiver->channel;
     if (receiver->sender || *out) abort();
-    if (receiver->closed) return OPAL_CHANNEL_CLOSED;
+    /* Closing discards unread items. The ordinary stream is now exhausted;
+     * ReceiverClosedError belongs to the producer, not an infallible pull. */
+    if (receiver->closed) return channel->reply ? OPAL_CHANNEL_CLOSED : OPAL_CHANNEL_END;
     OpalChannelPacket *packet = channel->head;
     if (!packet) return channel->senders ? OPAL_CHANNEL_PENDING : OPAL_CHANNEL_END;
     channel->head = packet->next;

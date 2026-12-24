@@ -19,6 +19,16 @@ scenario bounded iteration:
             expect names to be 'Ada 1Grace 2'
             return void
 
+    it should reach EOF immediately on a closed receiver:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('retired {1}')
+            receiver.close()
+            for await name in receiver:
+                expect name to be 'unreachable'
+                expect true to be false
+            return void
+
     it should wake a blocked sender on break:
         async f(): void errors ChannelErrors, SendErrors =>
             let sender, receiver = propagate channel<string>(1)
