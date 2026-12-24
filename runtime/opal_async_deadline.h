@@ -42,6 +42,15 @@ static void opal_deadline_poll(OpalAsyncTask *task) {
     opal_deadline_fire(owner);
 }
 
+/* A channel transfer or group admission decides its direct wrapper at
+ * commit. An enclosing deadline still covers later work and cleanup. */
+static void opal_deadline_commit(OpalAsyncTask *task) {
+    if (task->waiter && task->waiter->resume == opal_deadline_step) {
+        OpalDeadline *wrapper = opal_async_frame(task->waiter);
+        opal_timer_cancel(opal_running_queue, wrapper->alarm);
+    }
+}
+
 /* Called at publication, not on the later resumption of the wrapper. The
  * clock comparison also covers a result posted before a delayed timer poll. */
 static void opal_deadline_decide(OpalAsyncQueue *queue, OpalAsyncTask *owner) {

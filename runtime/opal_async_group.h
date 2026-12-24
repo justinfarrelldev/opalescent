@@ -116,6 +116,18 @@ static int32_t opal_group_step(void *data) {
         --budget;
         OpalGroupRequest *request = group->first;
         if (!request->work) abort();
+        OpalAsyncTask *submit = opal_async_owner(request);
+        if (submit->deadline_owner) {
+            /* Expiry unlinks the parked request synchronously and can also
+             * stop this manager when the enclosing deadline is shared. */
+            opal_deadline_poll(submit);
+            if (opal_current_task->stop_requested) {
+                opal_each_seal(jobs);
+                break;
+            }
+            if (!request->waiting) continue;
+        }
+        opal_deadline_commit(submit);
         ++jobs->reserved;
         opal_async_start_owned(request->work, request->dispose);
         request->work = NULL;
@@ -145,7 +157,7 @@ static int opal_group_reentrant(OpalAsyncTask *owner, OpalGroupRequest *request)
 static int32_t opal_group_request(void *data) {
     OpalGroupRequest *request = data;
     OpalAsyncTask *owner = request->lease->owner;
-    if (opal_async_loop_stop()) {
+    if (!request->submitted && opal_async_loop_stop()) {
         opal_group_drop(data);
         return OPAL_ASYNC_CANCELLED;
     }

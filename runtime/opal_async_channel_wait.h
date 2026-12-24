@@ -61,15 +61,6 @@ static void opal_channel_wake(OpalChannelWait *wait, OpalChannelStatus status) {
     opal_async_schedule(q, task);
 }
 
-/* Only a direct wrapper is decided by this transfer. A deadline on
- * enclosing user code still covers subsequent work and cleanup. */
-static void opal_channel_commit(OpalAsyncTask *task) {
-    if (task->waiter && task->waiter->resume == opal_deadline_step) {
-        OpalDeadline *wrapper = opal_async_frame(task->waiter);
-        opal_timer_cancel(opal_running_queue, wrapper->alarm);
-    }
-}
-
 /* A peer can make a transfer possible before the executor polls timers.
  * Sample the inherited deadline at the transfer, not on the next turn.
  * Firing it synchronously disarms this wait and possibly its siblings. */
@@ -86,7 +77,7 @@ static void opal_channel_transfer(OpalChannelWait *wait) {
         ? opal_channel_push(wait->endpoint, &wait->packet)
         : opal_channel_pop(wait->endpoint, &wait->packet);
     if (status == OPAL_CHANNEL_PENDING) return;
-    opal_channel_commit(task);
+    opal_deadline_commit(task);
     opal_channel_wake(wait, status);
 }
 
@@ -162,7 +153,7 @@ static int32_t opal_channel_step(void *data) {
             wait->status = opal_channel_push(endpoint, &wait->packet);
         }
         if (wait->status == OPAL_CHANNEL_PENDING) return OPAL_ASYNC_CHANNEL_WAIT;
-        opal_channel_commit(opal_current_task);
+        opal_deadline_commit(opal_current_task);
     }
     if (wait->status == OPAL_CHANNEL_OK && !endpoint->sender) {
         wait->result.value = wait->packet;
