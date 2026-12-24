@@ -37,22 +37,43 @@ static void opal_channel_wake(OpalChannelWait *wait, OpalChannelStatus status) {
     opal_async_schedule(q, task);
 }
 
+/* Only a direct wrapper is decided by this transfer. A deadline on
+ * enclosing user code still covers subsequent work and cleanup. */
+static void opal_channel_commit(OpalAsyncTask *task) {
+    if (task->waiter && task->waiter->resume == opal_deadline_step) {
+        OpalDeadline *wrapper = opal_async_frame(task->waiter);
+        opal_timer_cancel(opal_running_queue, wrapper->alarm);
+    }
+}
+
+/* A peer can make a transfer possible before the executor polls timers.
+ * Sample the inherited deadline at the transfer, not on the next turn.
+ * Firing it synchronously disarms this wait and possibly its siblings. */
+static void opal_channel_transfer(OpalChannelWait *wait) {
+    OpalAsyncRegistration *slot = opal_async_lookup(wait->queue, wait->ticket);
+    if (!slot || slot->decision != OPAL_EVENT_PENDING) abort();
+    OpalAsyncTask *task = slot->owner;
+    if (task->deadline_owner) {
+        if (opal_running_queue != wait->queue) abort();
+        opal_deadline_poll(task);
+        if (!wait->queue) return;
+    }
+    OpalChannelStatus status = wait->endpoint->sender
+        ? opal_channel_push(wait->endpoint, &wait->packet)
+        : opal_channel_pop(wait->endpoint, &wait->packet);
+    if (status == OPAL_CHANNEL_PENDING) return;
+    opal_channel_commit(task);
+    opal_channel_wake(wait, status);
+}
+
 /* A byte reservation can release more than one slot. Admit the oldest
  * writer now; its next turn can promote another, avoiding an unbounded
  * synchronous cascade. Neither smaller nor newer packets jump the queue. */
 static void opal_channel_progress(OpalChannel *channel) {
     if (channel->pumping) return;
     channel->pumping = 1;
-    OpalChannelWait *reader = channel->reader;
-    if (reader) {
-        OpalChannelStatus status = opal_channel_pop(reader->endpoint, &reader->packet);
-        if (status != OPAL_CHANNEL_PENDING) opal_channel_wake(reader, status);
-    }
-    OpalChannelWait *writer = channel->first;
-    if (writer) {
-        OpalChannelStatus status = opal_channel_push(writer->endpoint, &writer->packet);
-        if (status != OPAL_CHANNEL_PENDING) opal_channel_wake(writer, status);
-    }
+    if (channel->reader) opal_channel_transfer(channel->reader);
+    if (channel->first) opal_channel_transfer(channel->first);
     channel->pumping = 0;
 }
 
@@ -63,7 +84,10 @@ static void opal_channel_closed(OpalChannelEndpoint *endpoint) {
     OpalChannelWait *first = endpoint->sender && !endpoint->blocked ? NULL : channel->first;
     for (OpalChannelWait *wait = first, *next; wait; wait = next) {
         next = wait->next;
-        if (!endpoint->sender || endpoint == wait->endpoint) opal_channel_wake(wait, OPAL_CHANNEL_CLOSED);
+        if (!endpoint->sender || endpoint == wait->endpoint) opal_channel_transfer(wait);
+        /* Deadline delivery may also disarm the saved sibling. A ready
+         * frame stays alive, but its former queue links are no longer valid. */
+        if (next && !next->queue) next = channel->first;
     }
     opal_channel_progress(channel);
 }
@@ -103,6 +127,7 @@ static int32_t opal_channel_step(void *data) {
             wait->status = opal_channel_push(endpoint, &wait->packet);
         }
         if (wait->status == OPAL_CHANNEL_PENDING) return OPAL_ASYNC_CHANNEL_WAIT;
+        opal_channel_commit(opal_current_task);
     }
     if (wait->status == OPAL_CHANNEL_OK && !endpoint->sender) {
         wait->result.value = wait->packet;
