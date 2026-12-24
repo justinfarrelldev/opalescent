@@ -62,12 +62,12 @@ const TEXT_ADAPTERS: [(&str, Scan); 9] = [
 
 /// Signed and unsigned parser thunks are distinct even when the LLVM
 /// result widths coincide. Do not select them by the result ABI alone.
-const INTEGERS: [(&str, Scan); 8] = {
+const NUMBER_PARSERS: [(&str, Scan); 10] = {
     macro_rules! decimal {
         ($name:literal, $ty:ident) => {
             (
                 $name,
-                Scan::Integer(concat!("opal_std_", $name, "_chunked"), &CoreType::$ty),
+                Scan::Number(concat!("opal_std_", $name, "_chunked"), &CoreType::$ty),
             )
         };
     }
@@ -80,6 +80,8 @@ const INTEGERS: [(&str, Scan); 8] = {
         decimal!("string_to_uint16", UInt16),
         decimal!("string_to_uint32", UInt32),
         decimal!("string_to_uint64", UInt64),
+        decimal!("string_to_float32", Float32),
+        decimal!("string_to_float64", Float64),
     ]
 };
 
@@ -88,8 +90,8 @@ const INTEGERS: [(&str, Scan); 8] = {
 pub(in crate::codegen) enum Scan {
     /// Borrowed buffer predicate, count or search.
     Primitive(&'static str),
-    /// Base-ten conversion with the original signedness and packet width.
-    Integer(&'static str, &'static CoreType),
+    /// Numeric conversion with the original signedness and packet width.
+    Number(&'static str, &'static CoreType),
     /// Last matching scalar index or a declared search error.
     FindLast,
     /// Encode one component without interpreting URI delimiters.
@@ -142,7 +144,7 @@ impl Scan {
             return false;
         };
         let expected: &[CoreType] = match self {
-            Self::Integer(_, result) => {
+            Self::Number(_, result) => {
                 return *parameters == [Text]
                     && return_types == core::slice::from_ref(result)
                     && !error_types.is_empty();
@@ -239,7 +241,7 @@ impl Scan {
                 let symbol = function.get_name().to_str().ok()?;
                 TEXT_ADAPTERS
                     .iter()
-                    .chain(&INTEGERS)
+                    .chain(&NUMBER_PARSERS)
                     .find_map(|&(entry, scan)| (entry == symbol).then_some(scan))
                     .or_else(|| primitive::binding(symbol).map(Self::Primitive))
             }
@@ -264,7 +266,7 @@ impl Scan {
             Self::SplitLines => Some("opal_std_string_split_lines_chunked"),
             Self::SplitWords => Some("opal_std_string_split_whitespace_chunked"),
             Self::Join => Some("opal_std_string_join_chunked"),
-            Self::Integer(symbol, _)
+            Self::Number(symbol, _)
             | Self::Strip(symbol)
             | Self::UnaryText(symbol)
             | Self::Take(symbol) => Some(symbol),
@@ -334,7 +336,7 @@ impl Scan {
             return Ok(ctx.builder.build_load(out, "search.result")?);
         }
         let success = match self {
-            Self::Integer(_, result) => {
+            Self::Number(_, result) => {
                 crate::codegen::types::core_type_to_llvm(ctx.context, result)
             }
             _ => raw.into(),
@@ -496,7 +498,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
     ]
     .into_iter()
     .chain(TEXT_ADAPTERS.map(|(_, scan)| scan))
-    .chain(INTEGERS.map(|(_, scan)| scan))
+    .chain(NUMBER_PARSERS.map(|(_, scan)| scan))
     .chain(primitive::NAMES.map(Scan::Primitive))
     {
         if scan.matches(signature) {

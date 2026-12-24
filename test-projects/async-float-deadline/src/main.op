@@ -1,0 +1,14 @@
+import string_to_float32, string_to_float64 from standard
+import timeout from standard.async
+
+let parse = async f(text: string): float64 errors ParseError =>
+    let read = string_to_float64
+    let _small = propagate string_to_float32(text)
+    return propagate read(text)
+
+##
+  Description: Stop either decimal mantissa scan before publishing a numeric result.
+##
+entry main = async f(): void errors ParseError, TimeoutError, InvalidDurationError =>
+    let _answer = propagate await timeout(parse('1.2500000000000000000000000000000000000000000000000000000000000000'), 1000)
+    return void
