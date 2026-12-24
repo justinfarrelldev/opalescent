@@ -10,6 +10,8 @@ struct OpalChannelWait {
     OpalAsyncTicket ticket;
     OpalChannelStatus status;
     OpalAsyncVoidResult result;
+    /* A zero-sized product has a valid error field at offset zero. */
+    int typed_response;
     size_t response_size, response_error;
     max_align_t response[];
 };
@@ -165,7 +167,7 @@ static int32_t opal_channel_step(void *data) {
     else if (wait->status == OPAL_CHANNEL_OVERSIZE) wait->result.error = "ChannelMessageTooLargeError";
     else if (wait->status == OPAL_CHANNEL_ALLOCATION_FAILED) wait->result.error = "AllocationFailureError";
     void *outcome = &wait->result;
-    if (wait->response_error) {
+    if (wait->typed_response) {
         outcome = wait->response;
         if (!wait->result.error) {
             opal_channel_unpack(wait->result.value, outcome, wait->response_size);

@@ -177,9 +177,10 @@ int32_t opal_std_channel_take_item(OpalAsyncTask *pull, void *destination, size_
  * observations all use the same typed result visitor as an ordinary await. */
 OpalAsyncTask *opal_std_channel_response(OpalChannelOwner *owner, size_t size, uint64_t offset) {
     OpalChannelEndpoint *receiver = opal_std_channel_move(owner);
-    if (receiver->sender || !offset || offset < size || offset > SIZE_MAX - sizeof(void *)) abort();
+    if (receiver->sender || offset < size || offset > SIZE_MAX - sizeof(void *)) abort();
     OpalAsyncTask *task = opal_channel_frame(receiver, NULL, (size_t)offset + sizeof(void *));
     OpalChannelWait *wait = opal_async_frame(task);
+    wait->typed_response = 1;
     wait->response_size = size;
     wait->response_error = (size_t)offset;
     task->stop_before_dispatch = opal_reply_stop;

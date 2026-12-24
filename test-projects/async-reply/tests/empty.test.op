@@ -1,0 +1,27 @@
+import reply_channel, send_reply, receive_reply from standard.async
+
+let abandon = f(sender: ReplySender<Pair<void, void>>): void =>
+    return void
+
+scenario zero sized response:
+    it should deliver a checked pair with an empty success prefix:
+        async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError, IndexOutOfBoundsError =>
+            let sender, receiver = propagate reply_channel<Pair<void, void>>()
+            let units = [void]
+            let pairs = units.zip(units)
+            let pair = propagate pairs.at(0)
+            propagate send_reply(sender, pair)
+            let value = propagate await receive_reply(receiver)
+            let items = [value]
+            expect items.length to be 1
+            return void
+
+    it should report abandonment through the error field at offset zero:
+        async f(): void errors AllocationFailureError =>
+            let sender, receiver = propagate reply_channel<Pair<void, void>>()
+            abandon(sender)
+            guard await receive_reply(receiver) into _pair else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect true to be false
+            return void
