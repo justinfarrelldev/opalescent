@@ -1,8 +1,26 @@
 //! Inline products use target-derived offsets, never a host Rust layout.
-//! Only statically sized scalar and string leaves use this adapter.
+//! Managed leaves carry a runtime disposal kind alongside their offset.
 use super::{BasicValueEnum, CodegenContext, CodegenError, CoreType, declare};
 use crate::codegen::types::core_type_to_llvm;
 use inkwell::{AddressSpace, targets::TargetData, types::BasicType};
+
+/// Mirrors the leaf tags in `opal_channel_owner.h`.
+enum Leaf {
+    /// One retained string share or a pinned literal.
+    Text,
+    /// The only response capability for an outstanding request.
+    Reply,
+}
+
+impl Leaf {
+    /// Encode the runtime tag independently of Rust's enum layout.
+    const fn tag(self) -> u64 {
+        match self {
+            Self::Text => 0,
+            Self::Reply => 1,
+        }
+    }
+}
 
 /// Walk semantic and physical fields together. The runtime copies these
 /// offsets before publishing the packet; it never borrows a frame address.
@@ -11,10 +29,10 @@ fn fields(
     target: &TargetData,
     ty: &CoreType,
     base: u64,
-    offsets: &mut Vec<u64>,
+    offsets: &mut Vec<(u64, Leaf)>,
 ) -> Result<(), CodegenError> {
     if *ty == CoreType::String {
-        offsets.push(base);
+        offsets.push((base, Leaf::Text));
         return Ok(());
     }
     let layout = core_type_to_llvm(cg.context, ty);
@@ -26,6 +44,10 @@ fn fields(
         ref type_args,
     } = *ty
     {
+        if name == "ReplySender" && type_args.len() == 1 {
+            offsets.push((base, Leaf::Reply));
+            return Ok(());
+        }
         if name == "Pair" && type_args.len() == 2 {
             for (index, field) in (0_u32..2).zip(type_args) {
                 let offset = target
@@ -70,15 +92,24 @@ pub(super) fn emit<'ctx>(
         .size_of()
         .ok_or_else(|| CodegenError::new("unsized product message"))?;
     let word = size.get_type();
+    let count = word.const_int(
+        u64::try_from(offsets.len())
+            .map_err(|_overflow| CodegenError::new("too many channel fields"))?,
+        false,
+    );
     let entries = offsets
         .into_iter()
-        .map(|offset| word.const_int(offset, false))
+        .flat_map(|(offset, kind)| {
+            [
+                word.const_int(offset, false),
+                word.const_int(kind.tag(), false),
+            ]
+        })
         .collect::<Vec<_>>();
     let table = word.const_array(&entries);
     let storage = b.build_alloca(table.get_type(), "product.fields")?;
     b.build_store(storage, table)?;
     let pointer = b.build_pointer_cast(storage, raw, "product.offsets")?;
-    let count = word.const_int(u64::from(table.get_type().len()), false);
     let signature = raw.fn_type(
         &[raw.into(), raw.into(), word.into(), raw.into(), word.into()],
         false,

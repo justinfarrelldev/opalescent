@@ -1,5 +1,5 @@
-import request from ../src/request
-import reply_channel, send_reply, receive_reply, yield_now from standard.async
+import request, handle from ../src/request
+import channel, reply_channel, send_reply, receive_reply, yield_now from standard.async
 
 let answer = async f(item: Pair<string, ReplySender<string>>): void errors AllocationFailureError, ReceiverClosedError =>
     let name = item.first
@@ -13,6 +13,32 @@ let retire = async f(item: Pair<string, ReplySender<string>>): void =>
     return void
 
 scenario request ownership:
+    it should serve a queued request with a moved reply and owned text:
+        async f(): void errors ChannelErrors, SendErrors, ReplyMissingError =>
+            let sender, receiver = propagate channel<Pair<string, ReplySender<string>>>(1)
+            let sender: respond, receiver: response = propagate reply_channel<string>()
+            let owner = start propagate handle(receiver)
+            let item = request('Ada {42}', respond)
+            propagate await sender.send(item)
+            sender.close()
+            let text = propagate await receive_reply(response)
+            await owner
+            expect text to be 'Hello Ada 42'
+            return void
+
+    it should retire both fields when a queued request is never read:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<Pair<string, ReplySender<string>>>(1)
+            let sender: respond, receiver: response = propagate reply_channel<string>()
+            propagate await sender.send(request('Grace {42}', respond))
+            receiver.close()
+            guard await receive_reply(response) into text else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect text to be 'unreachable'
+            expect true to be false
+            return void
+
     it should move the response field after reading the name:
         async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
             let sender, receiver = propagate reply_channel<string>()

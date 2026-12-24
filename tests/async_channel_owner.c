@@ -118,7 +118,7 @@ static void product_rollback(void) {
         char *words[] = {opal_string_alloc(64), opal_string_alloc(128)};
         assert(words[0] && words[1] && words[0] != words[1]);
         memcpy(live_fields, words, sizeof(words));
-        size_t offsets[] = {0, sizeof(char *)};
+        size_t offsets[] = {0, OPAL_FIELD_TEXT, sizeof(char *), OPAL_FIELD_TEXT};
         if (!attempt) product_failure = sizeof(OpalChannelPacket) + sizeof(words);
         if (attempt == 1) product_failure = 2 * sizeof(OpalChannelLeaf);
         if (attempt == 2) pair.sender->endpoint->channel->byte_limit = 128;

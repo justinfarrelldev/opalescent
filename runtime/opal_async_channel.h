@@ -12,7 +12,7 @@ typedef enum {
 /* Composite leaves keep their own data images, independently of the
  * destructor's code image. Offsets are relative to the inline payload. */
 typedef struct {
-    size_t offset;
+    size_t offset, kind;
     void *module;
 } OpalChannelLeaf;
 

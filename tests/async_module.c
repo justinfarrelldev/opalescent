@@ -231,7 +231,8 @@ static void product_literals(const char *a, const char *b, int reply) {
     Words words = { (char *)left(), -1, (char *)right(), opal_string_alloc(1024) };
     assert(words.owned);
     strcpy(words.owned, "answer");
-    size_t offsets[] = {offsetof(Words, left), offsetof(Words, right), offsetof(Words, owned)};
+    size_t offsets[] = {offsetof(Words, left), OPAL_FIELD_TEXT, offsetof(Words, right), OPAL_FIELD_TEXT,
+                        offsetof(Words, owned), OPAL_FIELD_TEXT};
     OpalChannelPair pair;
     opal_std_channel_create(&pair, 1, reply);
     assert(!pair.error);

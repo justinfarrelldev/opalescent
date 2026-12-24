@@ -67,19 +67,34 @@ OpalAsyncTask *opal_std_channel_offer(OpalChannelOwner *owner, void *value,
 size_t opal_string_capacity(const char *value);
 void opal_string_release(char *value);
 
-static char *opal_channel_text_at(void *value, size_t offset) {
-    char *text;
-    memcpy(&text, (unsigned char *)value + offset, sizeof(text));
-    return text;
+/* Compiler layout table: pairs of target words (byte offset, kind). */
+enum { OPAL_FIELD_TEXT, OPAL_FIELD_REPLY };
+
+static void *opal_channel_leaf_at(void *value, size_t offset) {
+    void *pointer;
+    memcpy(&pointer, (unsigned char *)value + offset, sizeof(pointer));
+    return pointer;
+}
+
+static size_t opal_channel_reply_charge(OpalChannelOwner *answer) {
+    if (!answer->endpoint || !answer->endpoint->sender || !answer->endpoint->channel->reply) abort();
+    return sizeof(*answer) + sizeof(*answer->endpoint) + sizeof(OpalChannel);
+}
+
+static void opal_channel_drop_leaf(void *value, size_t offset, size_t kind) {
+    void *pointer = opal_channel_leaf_at(value, offset);
+    if (kind == OPAL_FIELD_TEXT) opal_string_release(pointer);
+    else if (kind == OPAL_FIELD_REPLY) opal_rc_dec(pointer);
+    else abort();
 }
 
 static void opal_channel_drop_product(void *value) {
     OpalChannelPacket *packet = (OpalChannelPacket *)((unsigned char *)value - offsetof(OpalChannelPacket, payload));
     for (size_t i = packet->leaf_count; i; --i)
-        opal_string_release(opal_channel_text_at(value, packet->leaves[i-1].offset));
+        opal_channel_drop_leaf(value, packet->leaves[i-1].offset, packet->leaves[i-1].kind);
 }
 
-/* Offsets describe the statically bounded string leaves of an inline
+/* Offsets describe the statically bounded managed leaves of an inline
  * product. No caller-owned layout pointer survives this call. Count every
  * retained share conservatively, even if two fields alias the same text. */
 void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size,
@@ -93,8 +108,10 @@ void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size
     int oversized = size > limit || count > (limit - size) / sizeof(OpalChannelLeaf);
     size_t charge = oversized ? 0 : size + count * sizeof(OpalChannelLeaf);
     for (size_t i = 0; i < count; ++i) {
-        if (offsets[i] > size - sizeof(char *)) abort();
-        size_t bytes = opal_string_capacity(opal_channel_text_at(value, offsets[i]));
+        size_t offset = offsets[2*i], kind = offsets[2*i + 1];
+        if (offset > size - sizeof(void *) || kind > OPAL_FIELD_REPLY) abort();
+        void *pointer = opal_channel_leaf_at(value, offset);
+        size_t bytes = kind == OPAL_FIELD_REPLY ? opal_channel_reply_charge(pointer) : opal_string_capacity(pointer);
         if (bytes > limit - charge) oversized = 1;
         else charge += bytes;
     }
@@ -108,7 +125,7 @@ void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size
         }
     }
     if (!packet) {
-        for (size_t i = count; i; --i) opal_string_release(opal_channel_text_at(value, offsets[i-1]));
+        for (size_t i = count; i; --i) opal_channel_drop_leaf(value, offsets[2*i-2], offsets[2*i-1]);
         if (reply) {
             opal_std_channel_release(sender);
             return closed ? "ReceiverClosedError" : "AllocationFailureError";
@@ -117,8 +134,13 @@ void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size
     }
     if (size) memcpy(packet->payload, value, size);
     for (size_t i = 0; i < count; ++i) {
-        char *text = opal_channel_text_at(value, offsets[i]);
-        packet->leaves[i] = (OpalChannelLeaf){offsets[i], opal_string_capacity(text) ? NULL : opal_pin_string_image(text)};
+        size_t offset = offsets[2*i], kind = offsets[2*i + 1];
+        void *module = NULL;
+        if (kind == OPAL_FIELD_TEXT) {
+            char *text = opal_channel_leaf_at(value, offset);
+            if (!opal_string_capacity(text)) module = opal_pin_string_image(text);
+        }
+        packet->leaves[i] = (OpalChannelLeaf){offset, kind, module};
     }
     packet->leaf_count = count;
     if (reply) return (void *)opal_std_send_reply(sender, packet);
@@ -134,8 +156,7 @@ static void opal_channel_drop_reply_sender(void *value) {
 }
 
 OpalAsyncTask *opal_std_channel_offer_request(OpalChannelOwner *owner, OpalChannelOwner *answer) {
-    if (!answer->endpoint || !answer->endpoint->sender || !answer->endpoint->channel->reply) abort();
-    size_t charge = sizeof(answer) + sizeof(*answer) + sizeof(*answer->endpoint) + sizeof(OpalChannel);
+    size_t charge = sizeof(answer) + opal_channel_reply_charge(answer);
     return opal_std_channel_offer(owner, &answer, sizeof(answer), charge, opal_channel_drop_reply_sender);
 }
 
