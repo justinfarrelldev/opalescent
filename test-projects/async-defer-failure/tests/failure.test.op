@@ -1,4 +1,4 @@
-import yield_now, timeout, sleep_ms, cancel_operation from standard.async
+import yield_now, timeout, sleep_ms, cancel_operation, first_success from standard.async
 import string_to_int64, error_cause, error_suppressed_length, error_suppressed_at from standard
 
 let close = async f(input: string): void errors ParseError =>
@@ -176,7 +176,33 @@ let competing = async f(): void errors ParseError =>
     await second
     return void
 
+let cleanup_batch = async f(flag: boolean): void errors ParseError, EmptyBatchError =>
+    let mutable message = 'alpha {1}'
+    defer propagate await first_success(if flag:
+        [close(message), close('beta')]
+    else:
+        []
+    )
+    message = 'changed'
+    await yield_now()
+    return void
+
 scenario checked cleanup:
+    it should preserve conditional cleanup batch arguments and ordered errors:
+        async f(): void errors IndexOutOfBoundsError =>
+            guard await cleanup_batch(true) else err =>
+                expect '{err}' to be 'invalid digit \'a\' in input'
+                expect error_suppressed_length(err) to be 1
+                let other = propagate error_suppressed_at(err, 0)
+                expect '{other}' to be 'invalid digit \'b\' in input'
+                guard await cleanup_batch(false) else empty =>
+                    expect '{empty}' to be 'EmptyBatchError'
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
     it should not read the managed success field of a losing failure:
         async f(): void errors IndexOutOfBoundsError =>
             guard await competing_value() else err =>

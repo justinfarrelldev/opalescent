@@ -127,7 +127,7 @@ for project in "$@"; do
         defer-cold) printf 'target/program\nexpired\nexpired\nregistered 7\ncaught\n' | cmp - output.log ;;
         defer-callee) printf 'target/program\nactual\nfactory\nbody\nsaved 1: message 2\n' | cmp - output.log ;;
         defer-generic) printf 'target/program\nbody\nreceive\nreceive\n' | cmp - output.log ;;
-        defer-await) printf 'target/program\nnew 7\nold 42\njoined\nroot\n' | cmp - output.log ;;
+        defer-await) printf 'target/program\nnew 7\nbatch old 42\nold 42\njoined\nroot\n' | cmp - output.log ;;
         defer-stop) printf 'target/program\nnext 2\nsaved 1\njoined\n' | cmp - output.log ;;
         propagate-suppression)
             printf "target/program\ninvalid digit 'z' in input: 2\ninvalid digit 'a' in input; invalid digit 'b' in input\n" | cmp - output.log

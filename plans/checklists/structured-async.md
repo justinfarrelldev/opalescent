@@ -316,7 +316,7 @@
 - [x] Report successful-choice loser failures separately from later application errors (afa3597a).
 - [x] Rebase winning settlement collections to the choice admission ordinal (afa3597a).
 - [x] Report shielded cleanup leaks before enforcing the terminal shield invariant (7cb389d8).
-- [ ] Implement all, race and first_success including empty inputs, loser joins and suppression (a489052e).
+- [x] Implement all, race and first_success including empty inputs, loser joins and suppression (a489052e).
 - [x] Preserve callback effects through weak upgrades (a8e5eb8e).
 - [x] Bound ASCII transforms, trimming, splitting and prefix/suffix extraction (a8e5eb8e).
 - [x] Attribute retry timers and deadline alarm registration leaks to their source sites (d875332a).
