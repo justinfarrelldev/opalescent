@@ -4,6 +4,7 @@ use super::{accepted, check};
 fn channel_payloads_require_safe_disposal() {
     check_generic_send();
     check_channel_callback();
+    check_reply();
     check_send_receiver_lifetime();
     check_endpoint_moves();
     check_send();
@@ -20,6 +21,33 @@ fn check_send_receiver_lifetime() {
     ));
     let error = check(source).expect_err("a send must not move its receiver into its own argument");
     assert!(error.contains("already consumed"), "{error}");
+}
+
+fn check_reply() {
+    let program = include_str!("../../../../test-projects/async-reply/src/main.op");
+    super::accepted(program);
+    let numeric = program
+        .replace("<string>", "<int32>")
+        .replace("'ready {42}'", "42 as int32");
+    super::accepted(&numeric);
+    super::accepted(&numeric.replace("42 as int32", "42"));
+    check(&numeric.replace("42 as int32", "4294967297 as int64"))
+        .expect_err("the reply width is fixed by its endpoint");
+    for bad in [
+        program.replace("'ready {42}'", "42"),
+        program.replace(
+            "    await child",
+            "    let _again = propagate await receive_reply(receiver)\n    await child",
+        ),
+        program.replace(
+            "    await child",
+            "    propagate send_reply(sender, 'again')\n    await child",
+        ),
+        program.replace("propagate send_reply", "send_reply"),
+        program.replace("propagate await receive_reply", "await receive_reply"),
+    ] {
+        check(&bad).expect_err("a reply is typed, checked, and consumed once");
+    }
 }
 
 fn check_channel_callback() {

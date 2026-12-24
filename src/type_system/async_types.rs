@@ -112,6 +112,8 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "yield_now",
     "channel",
     "reply_channel",
+    "send_reply",
+    "receive_reply",
     "discard_promise",
     "all",
     "all_settled",
@@ -284,6 +286,9 @@ impl Consumer {
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
+    if matches!(name, "send_reply" | "receive_reply") {
+        return channels::reply(name == "send_reply");
+    }
     if matches!(name, "channel" | "reply_channel") {
         return channels::factory(name == "reply_channel");
     }

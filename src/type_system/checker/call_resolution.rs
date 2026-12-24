@@ -430,11 +430,9 @@ impl TypeChecker {
                 let mut local_inference = Substitution::empty();
                 // `send` borrows its type variables from the enclosing sender,
                 // not a new method specialization chosen by the message.
-                let message = self
-                    .context
-                    .batch_layouts
-                    .member(callee)
-                    .is_some_and(crate::type_system::async_types::channels::is_endpoint);
+                let layout = self.context.batch_layouts.member(callee);
+                let message =
+                    layout.is_some_and(crate::type_system::async_types::channels::is_endpoint);
                 let instantiated_parameters = parameters
                     .iter()
                     .map(|parameter_type| {
@@ -516,7 +514,12 @@ impl TypeChecker {
                 let mut generic_arguments = Vec::new();
                 for (index, arg_expr) in args.iter().enumerate() {
                     self.snapshot_input(&mut inputs, index, arg_expr);
-                    let param_type = instantiated_parameters[index].clone();
+                    let (param_type, response) = Self::reply_argument(
+                        &generic_params,
+                        index,
+                        &instantiated_parameters[index],
+                        &local_inference,
+                    );
                     let arg_type = self.type_check_call_argument_for_param(
                         callee,
                         index,
@@ -541,7 +544,7 @@ impl TypeChecker {
                     )?;
                     Self::check_channel_argument(
                         &generic_params,
-                        message,
+                        message || response,
                         &param_type,
                         &arg_type,
                         arg_expr,

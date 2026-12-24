@@ -1,0 +1,15 @@
+import reply_channel, send_reply, receive_reply, yield_now from standard.async
+
+## Description: Answer without waiting for the recipient to resume. ##
+let respond = async f(sender: ReplySender<string>): void errors AllocationFailureError, ReceiverClosedError =>
+    await yield_now()
+    propagate send_reply(sender, 'ready {42}')
+    return void
+
+## Description: Transfer a single checked reply between two tasks. ##
+entry main = async f(): void errors AllocationFailureError, ReceiverClosedError, ReplyMissingError =>
+    let sender, receiver = propagate reply_channel<string>()
+    let child = start propagate respond(sender)
+    let _answer = propagate await receive_reply(receiver)
+    await child
+    return void

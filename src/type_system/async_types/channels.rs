@@ -7,6 +7,48 @@ use crate::type_system::types::{GenericTypeParameter, TypeVar};
 /// Only compiler-owned declarations may bind this type parameter.
 pub const PAYLOAD: &str = "$channel_payload";
 
+/// The response type is inferred from the one-shot capability.
+pub const RESPONSE: &str = "$reply_response";
+
+/// Sending commits synchronously; receiving transfers the unique receiver
+/// into a cold, fallible pull. Neither operation can be invoked twice.
+pub(super) fn reply(send: bool) -> CoreType {
+    let variable = TypeVar::new(0, RESPONSE.to_owned());
+    let value = CoreType::Variable(variable.clone());
+    let endpoint = CoreType::Generic {
+        name: if send { "ReplySender" } else { "ReplyReceiver" }.to_owned(),
+        type_args: vec![value.clone()],
+    };
+    let mut parameters = vec![endpoint];
+    let (result, error_types) = if send {
+        parameters.push(value);
+        (
+            CoreType::Unit,
+            vec![
+                nominal("ReceiverClosedError"),
+                nominal("AllocationFailureError"),
+            ],
+        )
+    } else {
+        (receive_result(value), Vec::new())
+    };
+    CoreType::Function {
+        generic_params: vec![GenericTypeParameter {
+            name: RESPONSE.to_owned(),
+            type_var: variable,
+            constraints: Vec::new(),
+        }],
+        parameters,
+        return_types: vec![result],
+        error_types,
+    }
+}
+
+/// A dropped sender is a checked missing response, never ordinary EOF.
+pub fn receive_result(value: CoreType) -> CoreType {
+    super::promise(value, vec![nominal("ReplyMissingError")], false)
+}
+
 /// These names denote compiler-owned nominal types, never record layouts.
 pub const ENDPOINTS: [&str; 4] = ["Sender", "Receiver", "ReplySender", "ReplyReceiver"];
 

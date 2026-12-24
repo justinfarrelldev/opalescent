@@ -6,6 +6,25 @@ use crate::type_system::{async_types, types::CoreType};
 use alloc::collections::BTreeSet;
 
 impl TypeChecker {
+    /// `send_reply` has already inferred its second parameter from the
+    /// sender. Use that exact type for contextual literal typing and width.
+    pub(super) fn reply_argument(
+        generics: &[crate::type_system::types::GenericTypeParameter],
+        index: usize,
+        declared: &CoreType,
+        inference: &crate::type_system::substitution::Substitution,
+    ) -> (CoreType, bool) {
+        if index == 1
+            && generics
+                .first()
+                .is_some_and(|param| param.name == async_types::channels::RESPONSE)
+        {
+            (inference.apply(declared), true)
+        } else {
+            (declared.clone(), false)
+        }
+    }
+
     /// Generic payloads refer to the enclosing declaration on both sides.
     /// A concrete integer literal may adopt a slot width only when it fits.
     pub(super) fn check_channel_argument(
