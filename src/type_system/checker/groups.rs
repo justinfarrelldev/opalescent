@@ -22,6 +22,7 @@ impl TypeChecker {
     pub(super) fn check_group_scope(
         &mut self,
         binding: &LetBinding,
+        acquisition: &Expr,
         body: &Stmt,
         expected: Option<&[CoreType]>,
     ) -> Result<(), TypeError> {
@@ -34,7 +35,7 @@ impl TypeChecker {
         if outer {
             let mut probe = self.clone();
             probe.context.groups.discovering = true;
-            probe.check_group_scope(binding, body, expected)?;
+            probe.check_group_scope(binding, acquisition, body, expected)?;
             self.context.groups.errors = probe.context.groups.errors;
         }
         let errors = self
@@ -52,6 +53,12 @@ impl TypeChecker {
         if !errors.is_empty() {
             self.ensure_escaping_errors_allowed(binding.span, &errors, binding.span)?;
         }
+        // The outer propagate expression identifies the lexical registration,
+        // distinct from the constructor's own limit-validation signature.
+        self.context.batch_layouts.record(
+            acquisition,
+            async_types::promise(CoreType::Unit, errors, false),
+        );
         Ok(())
     }
 

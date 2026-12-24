@@ -457,6 +457,9 @@ pub(super) fn producer_types<'ctx>(
                 ));
             }
             let consumer = crate::codegen::suspension::consumer(env, callee);
+            if let Some(request) = env.batch_layouts.group_request(callee) {
+                return Some(vec![request.clone()]);
+            }
             if consumer == Some(crate::type_system::async_types::Consumer::Group) {
                 return Some(vec![crate::type_system::async_types::group(args.first()?)]);
             }

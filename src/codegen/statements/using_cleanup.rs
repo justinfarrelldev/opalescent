@@ -28,7 +28,13 @@ pub(super) fn codegen_using_statement<'context>(
         Some(acquisition),
         crate::type_system::rc_analysis::ReuseSources::default(),
     )?;
-    register_using_cleanup_obligation(codegen_context, env, &binding.name, None)?;
+    register_using_cleanup_obligation(
+        codegen_context,
+        env,
+        &binding.name,
+        None,
+        Some(acquisition),
+    )?;
     super::codegen_statement(codegen_context, env, body)?;
     if let Some(current_block) = codegen_context.builder.get_insert_block() {
         if current_block.get_terminator().is_none() {
@@ -237,7 +243,7 @@ pub(super) fn register_defer<'ctx>(
             let [Expr::Identifier { ref name, .. }] = args[..] else {
                 return Err(CodegenError::new("manual close requires a direct owner"));
             };
-            return register_using_cleanup_obligation(cg, env, name, Some(operation));
+            return register_using_cleanup_obligation(cg, env, name, Some(operation), None);
         }
     }
     env.register_defer(cg, expr)
@@ -248,6 +254,7 @@ fn register_using_cleanup_obligation<'context>(
     env: &mut CodegenEnv<'context>,
     binding: &str,
     manual: Option<&str>,
+    acquisition: Option<&Expr>,
 ) -> Result<(), CodegenError> {
     let Some(binding_info) = env.variables.get(binding) else {
         return Err(CodegenError::new(format!(
@@ -278,13 +285,24 @@ fn register_using_cleanup_obligation<'context>(
     // Registration is a compile-time association with the initialized owner
     // slot, not a fallible runtime allocation. Only after this association
     // can a pending stop unwind without either leaking or double closing.
-    if name == "TaskGroup" {
+    let group_errors;
+    let names;
+    let cleanup_errors = if name == "TaskGroup" {
+        let (_, errors) = acquisition
+            .and_then(|expr| env.batch_layouts.member(expr))
+            .and_then(crate::type_system::async_types::outcome)
+            .ok_or_else(|| CodegenError::new("missing checked task group close signature"))?;
+        group_errors = errors.iter().map(ToString::to_string).collect::<Vec<_>>();
+        names = group_errors.iter().map(String::as_str).collect::<Vec<_>>();
         let handle = cg
             .builder
             .build_load(binding_info.alloca, "group.manager")?
             .into_pointer_value();
         crate::codegen::suspension::group::transfer(cg, handle, true)?;
-    }
+        names.as_slice()
+    } else {
+        cleanup_errors
+    };
     env.register_using_cleanup_obligation(binding, cleanup_operation, cleanup_errors, transfer);
     if transfer.is_some() {
         env.close_authority(cg, binding)?;

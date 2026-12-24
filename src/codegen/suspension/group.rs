@@ -9,6 +9,54 @@ use inkwell::{
     values::{BasicValueEnum, PointerValue},
 };
 
+/// Borrow the manager before evaluating the job. The job remains a single
+/// cold owner until the runtime request assumes its drop obligation.
+pub(in crate::codegen) fn request<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let Expr::Member { ref object, .. } = *callee.direct_callee() else {
+        return Err(CodegenError::new("expected a scoped group method"));
+    };
+    let owner = super::channel::borrow(cg, env, object)?;
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    let call = match *args {
+        [ref job] => {
+            let ty = crate::codegen::statements::inference::batch_operand(env, job)
+                .ok_or_else(|| CodegenError::new("missing submitted operation signature"))?;
+            let (fields, errors) = async_types::outcome(&ty)
+                .ok_or_else(|| CodegenError::new("missing submitted result layout"))?;
+            let drop = super::start::visitor(cg, fields, errors)?;
+            let submit = declare(
+                &cg.module,
+                "opal_std_group_submit",
+                raw.fn_type(&[raw.into(), raw.into(), drop.get_type().into()], false),
+            );
+            let work = expressions::codegen_expression(cg, env, job, Some(&ty))?;
+            cg.builder.build_call(
+                submit,
+                &[owner.into(), work.into(), drop.into()],
+                "group.submit",
+            )?
+        }
+        [] => {
+            let finish = declare(
+                &cg.module,
+                "opal_std_group_finish",
+                raw.fn_type(&[raw.into()], false),
+            );
+            cg.builder
+                .build_call(finish, &[owner.into()], "group.finish")?
+        }
+        _ => return Err(CodegenError::new("invalid task group request")),
+    };
+    call.try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing task group request"))
+}
+
 /// Evaluate the limit once. A literal validated by the checker uses the
 /// same runtime packet, with an infallible pointer prefix.
 pub(in crate::codegen) fn acquire<'ctx>(

@@ -458,7 +458,7 @@ impl TypeChecker {
         let result = self.within_new_scope(|checker| {
             checker.register_using_owner_binding(binding, binding_type.clone());
             if registration.resource_type == "TaskGroup" {
-                return checker.check_group_scope(binding, body, expected_return);
+                return checker.check_group_scope(binding, acquisition, body, expected_return);
             }
             checker.type_check_stmt_with_return(body.as_ref(), expected_return)
         });

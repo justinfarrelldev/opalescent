@@ -1,0 +1,38 @@
+import submit_jobs from ../src/jobs
+import task_group, yield_now, sleep_ms from standard.async
+import string_to_int64 from standard
+
+let reject = async f(text: string): void errors ParseError =>
+    await yield_now()
+    let _value = propagate string_to_int64(text)
+    return void
+
+let implicit = async f(): void errors TaskGroupClosedError, ParseError =>
+    using group = propagate await task_group(1)
+    propagate await group.submit(reject('bad {8}'))
+    return void
+
+scenario heterogeneous tasks:
+    it should finish both distinct operations:
+        async f(): void errors TaskGroupClosedError, InvalidDurationError, ParseError =>
+            propagate await submit_jobs('42')
+            return void
+
+    it should surface an unobserved failure at implicit close:
+        async f(): void =>
+            guard await implicit() else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should surface a failure at finish only once:
+        async f(): void errors TaskGroupClosedError, ParseError =>
+            using group = propagate await task_group(2)
+            propagate await group.submit(reject('bad {1}'))
+            guard await group.finish() else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                propagate await group.finish()
+                return void
+            expect false to be true
+            return void
