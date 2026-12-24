@@ -146,6 +146,35 @@ impl TypeChecker {
         }
     }
 
+    /// Expression `if` and nested statement-shaped `else if` nodes select
+    /// from the same frozen leaf results, never from exiting arms.
+    pub(super) fn conditional_argument(&self, taken: &Stmt, other: Option<&Stmt>) -> Edge {
+        Edge::alternatives(
+            core::iter::once(taken)
+                .chain(other)
+                .filter(|arm| !Self::branch_exits(arm))
+                .filter_map(|arm| self.branch_argument(arm)),
+        )
+    }
+
+    /// Ignore trailing comments when selecting the arm's final value.
+    pub(super) fn branch_argument(&self, arm: &Stmt) -> Option<Edge> {
+        match arm {
+            Stmt::Expression { expr, .. } => self.output_argument(expr),
+            Stmt::Block { statements, .. } => self.branch_argument(
+                statements
+                    .iter()
+                    .rfind(|item| !matches!(item, Stmt::Comment { .. }))?,
+            ),
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => Some(self.conditional_argument(then_branch, else_branch.as_deref())),
+            _ => None,
+        }
+    }
+
     /// Check the alternate path starting at the same predecessor.
     pub(in crate::type_system::checker) fn swap_bindings(&mut self, incoming: State) -> State {
         State {

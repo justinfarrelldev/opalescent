@@ -556,20 +556,6 @@ impl TypeChecker {
         }
     }
 
-    /// A conditional expression has statement-shaped arms.
-    fn branch_argument(&self, arm: &crate::ast::Stmt) -> Option<Edge> {
-        use crate::ast::Stmt;
-        match arm {
-            Stmt::Expression { expr, .. } => self.output_argument(expr),
-            Stmt::Block { statements, .. } => self.branch_argument(
-                statements
-                    .iter()
-                    .rfind(|item| !matches!(item, Stmt::Comment { .. }))?,
-            ),
-            _ => None,
-        }
-    }
-
     /// Snapshot each break operand before subsequent operands can mutate it.
     pub(super) fn record_break_result(&mut self, position: usize, expr: &Expr) {
         if let (Some(&site), Some(edge)) = (
@@ -670,13 +656,7 @@ impl TypeChecker {
             ..
         } = expr
         {
-            let candidates = [
-                self.branch_argument(then_branch),
-                else_branch
-                    .as_deref()
-                    .and_then(|other| self.branch_argument(other)),
-            ];
-            return Some(Edge::alternatives(candidates.into_iter().flatten()));
+            return Some(self.conditional_argument(then_branch, else_branch.as_deref()));
         }
         if let Some(field) = self.pair_field(expr) {
             return Some(field);

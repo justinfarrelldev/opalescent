@@ -72,11 +72,12 @@ impl TypeChecker {
             checker.infer_stmt_value_type(then_branch)
         })?;
 
+        let selected = self.swap_bindings(before);
+        let exits = Self::branch_exits(then_branch);
         if let Some(else_stmt) = else_branch {
-            let selected = self.swap_bindings(before);
             let else_type =
                 self.within_new_scope(|checker| checker.infer_stmt_value_type(else_stmt))?;
-            self.join_bindings(selected);
+            self.merge_continuing_bindings(selected, exits, Self::branch_exits(else_stmt));
 
             self.add_constraint(TypeConstraint::equality(
                 then_type.clone(),
@@ -106,7 +107,7 @@ impl TypeChecker {
                     });
                 }
             }
-            self.join_bindings(before);
+            self.merge_continuing_bindings(selected, exits, false);
             let unit = CoreType::Unit;
             self.add_constraint(TypeConstraint::equality(
                 unit.clone(),

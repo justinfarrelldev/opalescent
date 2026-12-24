@@ -9,6 +9,22 @@ fn branch_writebacks() {
     let error = check(&branches).expect_err("preserve either arm's writeback");
     assert!(error.contains("main -> display -> print"), "{error}");
     accepted(&branches.replace("render = display", "render = silent"));
+    let (prefix, _) = branches
+        .split_once("    let ignored")
+        .expect("branch fixture");
+    let exits = format!(
+        "{prefix}    loop =>
+        let _ignored = if true:
+            render = display
+            break
+        else:
+            render = silent
+        render('safe')
+        break
+    return void
+"
+    );
+    accepted(&exits);
 }
 
 pub(super) fn nested_discard() {
@@ -33,6 +49,9 @@ pub(super) fn nested_discard() {
             "{body}: {error}"
         );
     }
+    let nested_arm = source("let selected = if false:\n        forward\n    else if true:\n        prepare\n    else:\n        forward\n    discard_promise(selected(work))").replace("entry main", "let forward = f(job: Promise<void>): Promise<void> =>\n    return job\n\nentry main");
+    let error = check(&nested_arm).expect_err("nested conditional retains every factory");
+    assert!(error.contains("cannot erase a nested promise"), "{error}");
     accepted(&source("await prepare(work)\n    abandon(yield_now())"));
     accepted(&source("discard_promise(all([work]))"));
     let initializer = source("discard_promise(work)").replace(
