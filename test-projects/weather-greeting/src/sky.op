@@ -1,0 +1,90 @@
+# Coordinates are relative to the cloud's upper-left corner.
+let sunlight = f(x: int64, y: int64, phase: int64): string =>
+    if y is -3 and (x is 8 or x is 12):
+        if phase % 2 is 0:
+            return '*'
+        return '+'
+    if y is -2 and x is 10:
+        return '|'
+    if y is -1 and x >= 9 and x <= 11:
+        return '_'
+    if y is 0:
+        if x is 8:
+            return '('
+        if x is 12:
+            return ')'
+        if x is 6 or x is 14:
+            return '-'
+    if y is 1 and x >= 9 and x <= 11:
+        return '~'
+    if y is 2 and x is 10:
+        return '|'
+    return ' '
+
+let wisps = f(x: int64, y: int64, phase: int64): string =>
+    let step = (x + 2000 + phase / 2 + y * 3) % 19
+    if step >= 3 and step <= 6:
+        return '_'
+    if step is 7:
+        return ')'
+    if step is 2:
+        return '('
+    if step is 1 or step is 8:
+        return '.'
+    return ' '
+
+## Description: Hand-drawn sky details, sampled only inside the expanding reveal. ##
+public let sky = f(scene: string, x: int64, y: int64, tick: int64, reveal: int64): string =>
+    let drift = x + 2000 + tick
+    # Grow two lobes from the original silhouette. Sunlight parts them
+    # again on the right; wet skies keep the wider bank overhead.
+    let mutable wing = reveal
+    if wing > 4:
+        wing = 4
+    if scene is 'clear' or scene is 'partly cloudy':
+        if x > 6 or scene is 'clear':
+            wing = 8 - reveal
+    let mutable distance = x - 6
+    if x < 0:
+        distance = 0 - x
+    if wing > 1 and distance > 0 and distance <= wing:
+        if y is 2 and distance < wing:
+            return '_'
+        if y is 1 and distance is wing:
+            if x < 0:
+                return '('
+            return ')'
+        if y is 0 and distance <= 3:
+            if distance is 2:
+                return '-'
+            return '.'
+    if scene is 'clear' or scene is 'partly cloudy':
+        let sun = sunlight(x, y, tick)
+        if sun is not ' ':
+            return sun
+        if scene is 'partly cloudy' and y is not 0 and y % 4 is 0:
+            return wisps(x, y, tick)
+        if (drift + y * 7) % 37 is 0:
+            return '.'
+    if scene is 'overcast' and y is not 0 and y % 3 is 0:
+        return wisps(x, y, tick)
+    if scene is 'fog' and y % 2 is 0 and (drift + y) % 13 < 8:
+        return '~'
+    if scene is 'thunder' and tick % 6 < 3:
+        if (y is 3 and x is 4) or (y is 5 and x is 3):
+            return '/'
+        if y is 4 and (x is 3 or x is 4):
+            return '_'
+    if scene is 'rain' or scene is 'thunder':
+        if y >= 3 and (y > 3 or (x >= 0 and x <= 8)) and (drift + y) % 3 is 2:
+            return '/'
+        if y < 0 and y % 3 is 0:
+            return wisps(x, y, tick)
+    if scene is 'snow':
+        if (x * 3 + 2000 + y - tick) % 11 is 0:
+            return '*'
+        if (drift + y * 2) % 17 is 0:
+            return '.'
+    if scene is 'neutral' and (drift + y * 3) % 23 is 0:
+        return '.'
+    return ' '

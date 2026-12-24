@@ -1,0 +1,60 @@
+import string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
+import print_text_async, println_async, flush_standard_output_async, sleep_ms from standard.async
+import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
+import current_greeting from ./civil_time
+import condition_scene from ./condition
+import weather_uri from ./request
+import animate from ./animation
+import summary, frame from ./scene
+
+let escape = f(): string =>
+    let bytes = guard bytes_from_hex('1b') into control else new Bytes
+    let code = loop =>
+        guard bytes_decode_utf8(bytes) into decoded else _err =>
+            break result: ''
+        break result: decoded
+    return code
+
+let display = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushErrors =>
+    let esc = escape()
+    propagate await print_text_async('{esc}[H{grid}')
+    propagate await flush_standard_output_async()
+    return void
+
+let restore = async f(): void errors StdoutWriteErrors, StdoutFlushErrors =>
+    let esc = escape()
+    propagate await print_text_async('{esc}[?1049l')
+    propagate await flush_standard_output_async()
+    return void
+
+let show = async f(scene: string, greeting: string, place: string, reduced: boolean): void errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+    let lookup = async f(): string =>
+        guard await sleep_ms(540) else _err =>
+            return 'neutral'
+        return scene
+    let esc = escape()
+    defer propagate await restore()
+    propagate await print_text_async('{esc}[?1049h')
+    let _frames = propagate await animate(lookup, stdout_columns, stdout_rows, display, greeting, place, reduced)
+    if reduced:
+        guard await sleep_ms(1200) else _err =>
+            return void
+    return void
+
+## Description: Preview a sky locally without sending the user's location anywhere. ##
+entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+    let greeting = guard current_greeting() into local else 'Hello'
+    let response: string = guard args.at(1) into choice: string else 'partly cloudy'
+    let city: string = guard args.at(2) into override: string else ''
+    let mutable place = ''
+    if weather_uri(city) is not '':
+        place = city
+    let scene = condition_scene(response)
+    if string_array_contains(args, '--snapshot'):
+        let grid = frame(54, 15, 8, 8, scene, greeting, place, false)
+        propagate await print_text_async('{grid}\n')
+    else if stdout_columns() > 0 and stdout_rows() > 0 and not string_array_contains(args, '--plain'):
+        propagate await show(scene, greeting, place, string_array_contains(args, '--reduced-motion'))
+    else:
+        propagate await println_async(summary(greeting, place, scene))
+    return void

@@ -1,0 +1,64 @@
+import channel, sleep_ms, cancel_operation from standard.async
+import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
+import frame from ./scene
+
+# Only the renderer owns the sink. A full mailbox parks the producer rather
+# than accumulating overdue frames while the last write is still in flight.
+let ticks = async f(out: Sender<string>): void =>
+    while true:
+        guard await sleep_ms(80) else _timer_error =>
+            return void
+        guard await out.send('') else _closed =>
+            return void
+    return void
+
+let forecast = async f(out: Sender<string>, lookup: async f(): string): void errors SendErrors =>
+    let result = await lookup()
+    if result is '':
+        propagate await out.send('neutral')
+    else:
+        propagate await out.send(result)
+    return void
+
+## Description: Paint before starting either producer. Preserve the tick across
+    the reveal and join both producers before returning to the terminal owner. ##
+public let animate = async f(lookup: async f(): string, width: f(): int64, height: f(): int64, sink: async f(string): void errors StdoutWriteErrors, StdoutFlushErrors, greeting: string, place: string, reduced: boolean): int64 errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+    let mutable columns = width()
+    let mutable rows = height()
+    let mutable painted: int64 = 1
+    let first = frame(columns, rows, 0, 0, '', greeting, '', reduced)
+    propagate await sink(first)
+    let sender, receiver = propagate channel<string>(1)
+    let clock = propagate sender.clone_sender()
+    let timer = start ticks(clock)
+    let weather = start independent forecast(sender, lookup)
+    let mutable scene = ''
+    let mutable tick: int64 = 0
+    let mutable reveal: int64 = 0
+    for await message in receiver:
+        if message is not '':
+            scene = message
+            continue
+        let next_width = width()
+        let next_height = height()
+        if next_width is not columns or next_height is not rows:
+            columns = next_width
+            rows = next_height
+            let resized = frame(columns, rows, tick, reveal, scene, greeting, place, reduced)
+            propagate await sink(resized)
+            painted = painted + 1
+        tick = tick + 1
+        if tick > 5 and scene is not '':
+            reveal = reveal + 1
+            if reduced:
+                reveal = 8
+        if reduced and reveal is 0:
+            continue
+        let grid = frame(columns, rows, tick, reveal, scene, greeting, place, reduced)
+        propagate await sink(grid)
+        painted = painted + 1
+        if reveal >= 19 or (reduced and reveal >= 8):
+            break
+    await cancel_operation(timer)
+    propagate await weather
+    return painted

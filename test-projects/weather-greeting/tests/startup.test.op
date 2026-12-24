@@ -1,0 +1,91 @@
+import frame, title, summary from ../src/scene
+import animate from ../src/animation
+import sleep_ms, cancel_operation from standard.async
+import fetch_scene from ../src/lookup
+import type WeatherReply from ../src/request.types
+import bytes_from_hex from standard
+import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
+
+let delayed = async f(): string =>
+    guard await sleep_ms(700) else _err =>
+        return 'neutral'
+    return 'rain'
+
+let instant = async f(): string =>
+    return 'snow'
+
+let width = f(): int64 =>
+    return 21
+
+let height = f(): int64 =>
+    return 9
+
+let capture = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushErrors =>
+    expect grid.length to be 197
+    return void
+
+let scripted = async f(uri: string, limit: int32): WeatherReply =>
+    expect uri to be 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en'
+    expect limit to be 256
+    let data = guard bytes_from_hex('5261696e') into body else new Bytes
+    let reply: WeatherReply = new WeatherReply:
+        status: 200
+        body: data
+    return reply
+
+let mapped = async f(): string =>
+    return await fetch_scene('Orlando,FL', scripted, 100)
+
+scenario startup from loading to weather:
+    it should unfold the same cloud in the middle of the reveal:
+        f(): void =>
+            let half = frame(17, 5, 8, 4, 'rain', '', '', false)
+            expect half to be '                 \n  .-.  .-.  .-.  \n (    (   ).   ) \n  ___(___._)___  \n      /  /  /    '
+            return void
+
+    it should keep wide labels aligned and the smallest view readable:
+        f(): void =>
+            expect title(12, 'Hello', '東京') to be 'Hello   東京'
+            expect frame(3, 1, 12, 8, 'snow', 'Hello', '', false) to be 'Hel'
+            expect frame(1, 1, 0, 0, '', '', '', false) to be '.'
+            return void
+
+    it should show a static result through the same bounded request pipeline:
+        async f(): void errors inferred =>
+            let frames = propagate await animate(mapped, width, height, capture, 'Hello', 'Orlando FL', true)
+            expect frames to be 2
+            return void
+
+    it should cancel a pending lookup and timer before returning:
+        async f(): void errors inferred =>
+            let work = start independent animate(delayed, width, height, capture, 'Hello', '', false)
+            propagate await sleep_ms(170)
+            propagate await cancel_operation(work)
+            return void
+
+    it should show an anchored cloud before revealing the scene:
+        f(): void =>
+            let first = frame(11, 5, 0, 0, 'rain', '', '', false)
+            expect first to be '           \n    .-.    \n   (   ).  \n  (___._)  \n           '
+            let final = frame(11, 5, 8, 8, 'rain', '', '', false)
+            expect final to be '           \n    .-.    \n   (   ).  \n  (___._)  \n   /  /  / '
+            return void
+
+    it should prioritize the greeting and right align a trusted place:
+        f(): void =>
+            expect title(8, 'Good night', 'Tokyo') to be 'Good nig'
+            expect title(18, 'Good night', 'Tokyo') to be 'Good night   Tokyo'
+            expect summary('Good night', '', 'neutral') to be 'Good night. Have a lovely evening!'
+            return void
+
+    it should keep a loading beat even for an instant response:
+        async f(): void errors inferred =>
+            let frames = propagate await animate(instant, width, height, capture, 'Hello', '', false)
+            expect frames to be 25
+            return void
+
+    it should keep painting while a slower forecast resolves:
+        async f(): void errors inferred =>
+            let frames = propagate await animate(delayed, width, height, capture, 'Hello', '', false)
+            expect frames > 25 to be true
+            return void
