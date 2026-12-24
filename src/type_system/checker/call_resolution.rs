@@ -323,9 +323,9 @@ impl TypeChecker {
         Ok(())
     }
 
-    /// A callback can introduce T solely through an operation result.
-    /// Recheck it after inference, including explicit T.
-    fn validate_acquisition_arguments(
+    /// A callback can introduce T through an endpoint parameter or an
+    /// operation result. Recheck it after inference, including explicit T.
+    fn validate_specialized_arguments(
         parameters: &[CoreType],
         instantiated: &[CoreType],
         supplied: &[(usize, CoreType)],
@@ -339,13 +339,13 @@ impl TypeChecker {
             .iter()
             .map(|&(index, ref original)| (original, &instantiated[index]));
         for (declared, concrete) in parameters.iter().zip(instantiated).chain(consumers) {
-            if Self::core_type_contains_variable(declared)
-                && super::using_cleanup::hides_acquisition(declared, &inference.apply(concrete))
+            if !Self::core_type_contains_variable(declared) {
+                continue;
+            }
+            if let Some(reason) =
+                super::using_cleanup::hidden_authority(declared, &inference.apply(concrete))
             {
-                return Err(super::async_effects::invalid(
-                    span,
-                    "a generic callback cannot hide a resource acquisition; use a concrete factory and `using source = propagate await open(...)` directly",
-                ));
+                return Err(super::async_effects::invalid(span, reason));
             }
         }
         Ok(())
@@ -678,7 +678,7 @@ impl TypeChecker {
                 if resolved_return_types.iter().any(|ty| matches!(*ty, CoreType::Array(ref item) if crate::type_system::async_types::contains_operation(item))) {
                     return Err(super::async_effects::invalid(span, "a copyable array cannot contain a single-use promise"));
                 }
-                Self::validate_acquisition_arguments(
+                Self::validate_specialized_arguments(
                     &parameters,
                     &instantiated_parameters,
                     &generic_arguments,

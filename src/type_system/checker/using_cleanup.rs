@@ -150,7 +150,7 @@ pub(super) fn acquisition_operation(ty: &CoreType) -> bool {
 /// Compare each specialized operation with the authority visible at its
 /// declaration. A generic input unrelated to a concrete resource result
 /// does not prevent the body from registering its known close action.
-pub(super) fn hides_acquisition(declared: &CoreType, actual: &CoreType) -> bool {
+pub(super) fn hidden_authority(declared: &CoreType, actual: &CoreType) -> Option<&'static str> {
     use crate::type_system::async_types;
     match (declared, actual) {
         (
@@ -173,10 +173,15 @@ pub(super) fn hides_acquisition(declared: &CoreType, actual: &CoreType) -> bool 
                 .iter()
                 .zip(parameters)
                 .chain(before.iter().zip(&after))
-                .any(|(left, right)| hides_acquisition(left, right))
+                .find_map(|(left, right)| hidden_authority(left, right))
         }
-        _ if acquisition_operation(actual) => !acquisition_operation(declared),
-        (&CoreType::Array(ref left), &CoreType::Array(ref right)) => hides_acquisition(left, right),
+        _ if acquisition_operation(actual) && !acquisition_operation(declared) => Some(
+            "a generic callback cannot hide a resource acquisition; use a concrete factory and `using source = propagate await open(...)` directly",
+        ),
+        (&CoreType::Variable(_), _) if async_types::channels::contains_endpoint(actual) => Some(
+            "a generic callback cannot copy a channel endpoint; declare its full endpoint type",
+        ),
+        (&CoreType::Array(ref left), &CoreType::Array(ref right)) => hidden_authority(left, right),
         (
             &CoreType::Generic {
                 type_args: ref left,
@@ -186,8 +191,11 @@ pub(super) fn hides_acquisition(declared: &CoreType, actual: &CoreType) -> bool 
                 type_args: ref right,
                 ..
             },
-        ) => left.iter().zip(right).any(|(a, b)| hides_acquisition(a, b)),
-        _ => false,
+        ) => left
+            .iter()
+            .zip(right)
+            .find_map(|(a, b)| hidden_authority(a, b)),
+        _ => None,
     }
 }
 

@@ -3,11 +3,23 @@ use super::{accepted, check};
 
 fn channel_payloads_require_safe_disposal() {
     check_generic_send();
+    check_channel_callback();
     check_endpoint_moves();
     check_send();
     check_receive();
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
     check_payloads(source);
+}
+
+fn check_channel_callback() {
+    let program = "import channel from standard.async\nlet duplicate = f<T>(value: T): void =>\n    let _first = value\n    let _second = value\n    return void\nlet apply = f(action: f(Sender<string>): void, sender: Sender<string>): void =>\n    action(sender)\n    return void\nentry main = f(): void errors ChannelErrors =>\n    let sender, receiver = propagate channel<string>(1)\n    apply(duplicate, sender)\n    return void\n";
+    super::accepted(
+        &program
+            .replace("f<T>(value: T)", "f(value: Sender<string>)")
+            .replace("let _second = value", "_first.close()"),
+    );
+    let err = check(program).expect_err("a callback cannot duplicate the caller's sender");
+    assert!(err.contains("channel endpoint"), "{err}");
 }
 
 fn check_generic_send() {
