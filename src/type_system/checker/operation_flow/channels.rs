@@ -1,6 +1,25 @@
 //! An endpoint method borrows a named lexical owner through dispatch.
 use super::{AstNode, Expr, Facts, Span, TypeError, invalid, ungroup};
 
+/// The header owns the receiver, not an item. Introduce the transferred
+/// capability only on the successful pull edge of each iteration.
+pub(super) fn bind_item(
+    slots: &mut super::Slots,
+    name: &str,
+    span: Span,
+    observation: super::Observation,
+) {
+    slots.insert(
+        span.start.offset,
+        super::Obligation {
+            name: name.to_owned(),
+            origins: super::Origins::new(span),
+            observation,
+            consumed: None,
+        },
+    );
+}
+
 /// Preserve the resolved identity even if an argument shadows the name.
 pub(super) fn receiver(facts: &Facts, callee: &Expr) -> Result<Option<Span>, TypeError> {
     let Expr::Member {

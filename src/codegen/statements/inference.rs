@@ -446,7 +446,11 @@ pub(super) fn producer_types<'ctx>(
                 )?]);
             }
             if let Some(reply) = crate::codegen::suspension::channel::factory(env, callee) {
-                let element = lower_let_annotation(env, generic_args.as_ref()?.first()?).ok()?;
+                let element = crate::codegen::native_generics::annotation(
+                    env,
+                    generic_args.as_ref()?.first()?,
+                )
+                .ok()?;
                 return Some(crate::type_system::async_types::channels::endpoints(
                     &element, reply,
                 ));

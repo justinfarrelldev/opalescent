@@ -42,7 +42,7 @@ pub(super) struct Facts {
     /// Ordered reads of labeled operations. A backedge may change the
     /// shape seen at a use which was checked against the first iteration.
     pub(super) label_reads: Vec<super::output_effects::branches::LabelRead>,
-    /// Individual promise-valued fields of a labeled production.
+    /// Affine fields projected by labeled bindings and stream pulls.
     pub(super) destructured: BTreeMap<usize, Observation>,
     /// Checked result requirements, keyed by producer node, including moves.
     pub(super) producers: BTreeMap<usize, Observation>,
@@ -478,7 +478,7 @@ impl Flow<'_> {
     fn loop_body(
         &mut self,
         body: &Stmt,
-        batch: Option<(&str, Span, &Expr)>,
+        iteration: Option<(&str, Span, &Expr)>,
         conditional_header: Option<Slots>,
     ) -> Result<(), TypeError> {
         let exit = core::cell::OnceCell::new();
@@ -491,8 +491,12 @@ impl Flow<'_> {
         });
         let mut repeated = self.clone();
         repeated.loops.push(Rc::clone(&edges));
-        if let Some((name, span, iterable)) = batch {
-            repeated.enter_batch(name, span, iterable);
+        if let Some((name, span, iterable)) = iteration {
+            if let Some(&item) = self.facts.destructured.get(&span.start.offset) {
+                channels::bind_item(&mut repeated.slots, name, span, item);
+            } else {
+                repeated.enter_batch(name, span, iterable);
+            }
         }
         repeated.statement(body)?;
         if repeated.reachable {
@@ -629,7 +633,8 @@ impl Flow<'_> {
         self.expression(iterable, checked || pulling)?;
         self.loop_body(
             body,
-            checked.then_some((variable, *span, iterable)),
+            (checked || self.facts.destructured.contains_key(&span.start.offset))
+                .then_some((variable, *span, iterable)),
             Some(self.slots.clone()),
         )
     }

@@ -85,6 +85,12 @@ impl TypeChecker {
                 "channel pulls are infallible; omit propagate",
             ));
         }
+        if let Some(observation) = super::operation_flow::Observation::of(item) {
+            self.context
+                .operations
+                .destructured
+                .insert(span.start.offset, observation);
+        }
         self.note_progress();
         Ok(item.clone())
     }

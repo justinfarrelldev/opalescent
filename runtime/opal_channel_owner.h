@@ -62,6 +62,20 @@ OpalAsyncTask *opal_std_channel_offer(OpalChannelOwner *owner, void *value,
 size_t opal_string_capacity(const char *value);
 void opal_string_release(char *value);
 
+/* A queued request owns the only reply producer. If never dispatched,
+ * releasing that wrapper closes the one-shot sender and wakes its peer. */
+static void opal_channel_drop_reply_sender(void *value) {
+    OpalChannelOwner *answer;
+    memcpy(&answer, value, sizeof(answer));
+    opal_rc_dec(answer);
+}
+
+OpalAsyncTask *opal_std_channel_offer_request(OpalChannelOwner *owner, OpalChannelOwner *answer) {
+    if (!answer->endpoint || !answer->endpoint->sender || !answer->endpoint->channel->reply) abort();
+    size_t charge = sizeof(answer) + sizeof(*answer) + sizeof(*answer->endpoint) + sizeof(OpalChannel);
+    return opal_std_channel_offer(owner, &answer, sizeof(answer), charge, opal_channel_drop_reply_sender);
+}
+
 static void opal_channel_drop_string(void *slot) {
     opal_string_release(*(char **)slot);
 }

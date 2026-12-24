@@ -1,0 +1,45 @@
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+
+let serve = async f(requests: Receiver<ReplySender<string>>): void errors ReceiverClosedError, AllocationFailureError =>
+    for await response in requests:
+        await yield_now()
+        propagate send_reply(response, 'served {42}')
+    return void
+
+scenario moved request capability:
+    it should transfer the one producer into the consumer scope:
+        async f(): void errors ChannelErrors, SendErrors, ReplyMissingError =>
+            let sender, receiver = propagate channel<ReplySender<string>>(1)
+            let sender: answer, receiver: response = propagate reply_channel<string>()
+            let owner = start propagate serve(receiver)
+            propagate await sender.send(answer)
+            sender.close()
+            let text = propagate await receive_reply(response)
+            await owner
+            expect text to be 'served 42'
+            return void
+
+    it should signal a missing response when the queue drops a request:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<ReplySender<string>>(1)
+            let sender: answer, receiver: response = propagate reply_channel<string>()
+            propagate await sender.send(answer)
+            receiver.close()
+            guard await receive_reply(response) into text else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect text to be 'unreachable'
+            expect true to be false
+            return void
+
+    it should signal a missing response when cold admission is discarded:
+        async f(): void errors ChannelErrors =>
+            let sender, receiver = propagate channel<ReplySender<string>>(1)
+            let sender: answer, receiver: response = propagate reply_channel<string>()
+            discard_promise(sender.send(answer))
+            guard await receive_reply(response) into text else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect text to be 'unreachable'
+            expect true to be false
+            return void

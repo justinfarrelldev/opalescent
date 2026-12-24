@@ -57,7 +57,9 @@ fn deliver<'ctx>(
     {
         binding_store::retain_new_binding_value_if_needed(cg, payload, value)?;
     }
-    if *payload != CoreType::String {
+    let request =
+        !reply && matches!(*payload, CoreType::Generic { ref name, .. } if name == "ReplySender");
+    if !request && *payload != CoreType::String {
         return offer_scalar(cg, owner, value, payload, reply);
     }
     let raw = cg
@@ -65,7 +67,9 @@ fn deliver<'ctx>(
         .i8_type()
         .ptr_type(inkwell::AddressSpace::default());
     let signature = raw.fn_type(&[raw.into(), raw.into()], false);
-    let symbol = if reply {
+    let symbol = if request {
+        "opal_std_channel_offer_request"
+    } else if reply {
         "opal_std_channel_answer_string"
     } else {
         "opal_std_channel_offer_string"

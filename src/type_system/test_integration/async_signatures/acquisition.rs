@@ -23,7 +23,26 @@ fn check_send_receiver_lifetime() {
     assert!(error.contains("already consumed"), "{error}");
 }
 
+fn check_request_move() {
+    let source = "import channel, reply_channel, send_reply from standard.async\nentry main = async f(): void errors ChannelErrors, SendErrors =>\n    let sender, receiver = propagate channel<ReplySender<string>>(1)\n    let sender: answer, receiver: _pending = propagate reply_channel<string>()\n    propagate await sender.send(answer)\n    sender.close()\n    for await item in receiver:\n        propagate send_reply(item, 'ok')\n    return void\n";
+    super::accepted(source);
+    for statement in [
+        "propagate await sender.send(answer)",
+        "propagate send_reply(item, 'ok')",
+    ] {
+        let indent = if statement.contains("await") {
+            "    "
+        } else {
+            "        "
+        };
+        let duplicate = source.replace(statement, &format!("{statement}\n{indent}{statement}"));
+        let error = check(&duplicate).expect_err("a request has one reply authority");
+        assert!(error.contains("already consumed"), "{error}");
+    }
+}
+
 fn check_reply() {
+    check_request_move();
     let program = include_str!("../../../../test-projects/async-reply/src/main.op");
     super::accepted(program);
     for intrinsic in ["send_reply", "receive_reply", "reply_channel"] {
