@@ -90,6 +90,33 @@ pub fn pull(ty: &CoreType) -> Option<(&CoreType, &[CoreType])> {
     }
 }
 
+/// An unbounded input cannot retain a result per callback. Publish one
+/// checked void operation with the union of pull, handler and limit errors.
+pub fn each(source: &CoreType, callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType> {
+    let (_, errors) = pull(source)?;
+    let CoreType::Function {
+        ref return_types, ..
+    } = *callback
+    else {
+        return None;
+    };
+    if !super::is_async_callable(callback) {
+        return None;
+    }
+    let mut jobs = return_types.clone();
+    super::construct(&mut jobs);
+    let (success, handler_errors) = super::outcome(jobs.first()?)?;
+    if success != [CoreType::Unit] {
+        return None;
+    }
+    let mut leaves = errors.to_vec();
+    leaves.extend_from_slice(handler_errors);
+    if super::limits::constant_limit(limit).is_none() {
+        leaves.push(nominal("InvalidConcurrencyLimitError"));
+    }
+    Some(super::promise(CoreType::Unit, leaves, false))
+}
+
 /// Cloning is an explicit, fallible creation of a new producer, not a
 /// language-level copy. A closed sender can never reopen a stream.
 pub fn clone_sender(ty: &CoreType, member: &str) -> Option<CoreType> {

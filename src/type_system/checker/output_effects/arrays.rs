@@ -103,7 +103,7 @@ impl TypeChecker {
             Some((_, Consumer::Batch(_) | Consumer::Timeout)) => {
                 return self.output_argument(args.first()?);
             }
-            Some((_, Consumer::Map)) => {
+            Some((_, Consumer::Map | Consumer::Each)) => {
                 let mapper = args.get(2)?;
                 return Some(Edge::ResultOf(
                     Box::new(self.output_argument(mapper)?),

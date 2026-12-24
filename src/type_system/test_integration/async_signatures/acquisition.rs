@@ -23,7 +23,56 @@ fn check_send_receiver_lifetime() {
     assert!(error.contains("already consumed"), "{error}");
 }
 
+fn check_each() {
+    let source = include_str!("../../../../test-projects/async-each/src/main.op");
+    super::accepted(source);
+    let gated = source
+        .replace("import channel,", "import timeout, channel,")
+        .replace(
+            "SendErrors, StdoutWriteErrors =>",
+            "SendErrors, StdoutWriteErrors, TimeoutError, InvalidDurationError =>",
+        )
+        .replace(
+            "await for_each_concurrent(receiver, 1, display)",
+            "await timeout(for_each_concurrent(receiver, 1, display), 5)",
+        );
+    super::accepted(&gated.replace("propagate await print_async(text)", "await yield_now()"));
+    let error = check(&gated).expect_err("a deadline must check the invoked stream handler");
+    assert!(error.contains("uninterruptible"), "{error}");
+    let dynamic = source
+        .replace(
+            "    sender.close()",
+            "    sender.close()\n    let limit = 2 as int32",
+        )
+        .replace("receiver, 1,", "receiver, limit,");
+    super::accepted(&dynamic.replace(
+        "SendErrors, StdoutWriteErrors",
+        "SendErrors, StdoutWriteErrors, InvalidConcurrencyLimitError",
+    ));
+    let stream = "import for_each_concurrent from standard.async\nlet parse = async f(text: string): void errors ParseError =>\n    return void\nlet serve = async f(input: AsyncStream<string errors ChannelErrors>): void errors ParseError, ChannelErrors =>\n    propagate await for_each_concurrent(input, 2, parse)\n    return void\nentry main = f(): void =>\n    return void\n";
+    super::accepted(stream);
+    for invalid in [
+        dynamic,
+        stream.replace("ParseError, ChannelErrors", "ParseError"),
+        stream.replace("ParseError, ChannelErrors", "ChannelErrors"),
+        stream.replace("input, 2,", "input, 0,"),
+        stream.replace("text: string", "text: int32"),
+        stream.replace("parse = async", "parse ="),
+        stream.replace(
+            "string): void errors ParseError =>\n    return void",
+            "string): string errors ParseError =>\n    return text",
+        ),
+        stream.replace(
+            "input, 2, parse)",
+            "input, 2, parse)\n    let _moved = input",
+        ),
+    ] {
+        check(&invalid).expect_err("a stream handler consumes one input and must declare all pull, callback, and limit errors");
+    }
+}
+
 fn check_stream() {
+    check_each();
     let moved = "let relay = async f(messages: AsyncStream<string errors ChannelErrors>): void errors ChannelErrors =>\n    let moved: AsyncStream<string errors ChannelErrors> = messages\n    for await _message in propagate moved:\n        break\n    return void\nentry main = f(): void =>\n    return void\n";
     super::accepted(moved);
     let expanded = moved.replace("moved: AsyncStream<string errors ChannelErrors>", "moved: AsyncStream<string errors InvalidChannelCapacityError, AllocationFailureError, InvalidChannelCapacityError>");

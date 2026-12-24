@@ -82,8 +82,10 @@ impl TypeChecker {
                 "a registered close requires immediate `defer` after acquisition; prefer `using`",
             ));
         }
-        if kind == Consumer::Map {
-            return self.check_mapper(&name, generics, args, span).map(Some);
+        if matches!(kind, Consumer::Map | Consumer::Each) {
+            return self
+                .check_mapper(&name, kind, generics, args, span)
+                .map(Some);
         }
         if let Consumer::Batch(mode) = kind {
             let [ref literal] = *args else {
@@ -176,6 +178,7 @@ impl TypeChecker {
     fn check_mapper(
         &mut self,
         name: &str,
+        kind: Consumer,
         generics: Option<&[Type]>,
         args: &[Expr],
         span: Span,
@@ -183,13 +186,23 @@ impl TypeChecker {
         let [ref source, ref limit, ref mapper] = *args else {
             return Err(invalid(
                 span,
-                "expected map_concurrent(inputs, limit, async_function)",
+                &format!("expected {name}(inputs, limit, async_function)"),
             ));
         };
-        let array = self.consume_argument(name, generics, core::slice::from_ref(source), span)?;
-        self.check_async_capture_shape(&array, source.span())?;
+        let input = self.consume_argument(name, generics, core::slice::from_ref(source), span)?;
+        self.check_async_capture_shape(&input, source.span())?;
         self.record_mapper_capture(source);
-        let CoreType::Array(element) = array else {
+        let element = if kind == Consumer::Each {
+            self.context.batch_layouts.record(source, input.clone());
+            async_types::channels::received(&input).ok_or_else(|| {
+                invalid(
+                    source.span(),
+                    "for_each_concurrent requires an asynchronous stream",
+                )
+            })?
+        } else if let CoreType::Array(ref item) = input {
+            item.as_ref()
+        } else {
             return Err(invalid(
                 source.span(),
                 "map_concurrent requires an input array",
@@ -207,17 +220,17 @@ impl TypeChecker {
         if !valid {
             return Err(invalid(
                 limit.span(),
-                "map_concurrent requires a positive int32 limit",
+                &format!("{name} requires a positive int32 limit"),
             ));
         }
         let callback = self.type_check_expr(mapper)?;
         self.validate_callback_value(mapper, &callback)?;
-        if !matches!(callback, CoreType::Function { ref parameters, .. } if parameters.as_slice() == core::slice::from_ref(element.as_ref()))
+        if !matches!(callback, CoreType::Function { ref parameters, .. } if parameters.as_slice() == core::slice::from_ref(element))
             || !async_types::is_async_callable(&callback)
         {
             return Err(invalid(
                 mapper.span(),
-                "map_concurrent requires a unary async function matching the input elements",
+                &format!("{name} requires a unary async function matching the input elements"),
             ));
         }
         if super::using_cleanup::produces_resource(&async_types::root_signature(callback.clone())) {
@@ -230,6 +243,11 @@ impl TypeChecker {
         self.context.batch_layouts.record(mapper, callback.clone());
         self.record_output_call(mapper, &[])?;
         self.finish_output_call(mapper, &[], inputs);
+        if kind == Consumer::Each {
+            return async_types::channels::each(&input, &callback, limit).ok_or_else(|| {
+                invalid(mapper.span(), "for_each_concurrent requires a void handler")
+            });
+        }
         async_types::mapped(&callback, limit).ok_or_else(|| {
             invalid(
                 mapper.span(),

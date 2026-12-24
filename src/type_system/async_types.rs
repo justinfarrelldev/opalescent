@@ -120,6 +120,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "race",
     "first_success",
     "map_concurrent",
+    "for_each_concurrent",
     "cancel_operation",
     "timeout",
     "sleep_ms",
@@ -227,6 +228,8 @@ pub enum Consumer {
     Close(&'static str),
     /// A bounded cold mapper with an optional admission error.
     Map,
+    /// Bounded stream handler admission without a settlement collection.
+    Each,
     /// Transfer the members of a consuming batch literal.
     Batch(BatchMode),
     /// Release an unstarted frame synchronously.
@@ -272,6 +275,7 @@ impl Consumer {
             "$race" => Some(Self::Batch(BatchMode::Race)),
             "$first_success" => Some(Self::Batch(BatchMode::FirstSuccess)),
             "$map_concurrent" => Some(Self::Map),
+            "$for_each_concurrent" => Some(Self::Each),
             _ => {
                 let operation = name.strip_prefix('$')?;
                 MANUAL_CLOSES
@@ -303,6 +307,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
                 | "race"
                 | "first_success"
                 | "map_concurrent"
+                | "for_each_concurrent"
         )
     {
         return nominal(&format!("${name}"));

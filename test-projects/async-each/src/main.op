@@ -1,0 +1,16 @@
+import channel, for_each_concurrent, yield_now, print_async from standard.async
+
+## Description: Suspend while holding one item, then write its label. ##
+let display = async f(text: string): void errors StdoutWriteErrors =>
+    await yield_now()
+    propagate await print_async(text)
+    return void
+
+## Description: Drain with one permit and no retained result collection. ##
+entry main = async f(): void errors ChannelErrors, SendErrors, StdoutWriteErrors =>
+    let sender, receiver = propagate channel<string>(2)
+    propagate await sender.send('first {1}')
+    propagate await sender.send('second {2}')
+    sender.close()
+    propagate await for_each_concurrent(receiver, 1, display)
+    return void
