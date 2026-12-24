@@ -3,6 +3,7 @@
 #include <assert.h>
 
 extern OpalAsyncTask *use_immediate(void *(*open)(void));
+extern OpalAsyncTask *use_infallible(OpalAsyncTask *(*open)(void));
 extern OpalAsyncTask *use_source(OpalAsyncTask *(*open)(void));
 extern OpalAsyncTask *use_session(OpalAsyncTask *(*open)(void));
 extern OpalAsyncTask *use_with_child(OpalAsyncTask *(*open)(void));
@@ -171,8 +172,32 @@ static void *open_immediate(void) {
     return acquired;
 }
 
+/* No error sentinel: a late successful delivery has exactly one field. */
+static int32_t produce_infallible(void *frame) {
+    FsHandleResult source = cancellation_source_new();
+    assert(source.value && !source.error);
+    acquired = source.value;
+    if (stop_point == DURING_OPEN) opal_async_request_stop(opal_current_task->owner);
+    memcpy(frame, &acquired, sizeof(acquired));
+    opal_async_publish(frame, frame);
+    return OPAL_ASYNC_DONE;
+}
+
+static OpalAsyncTask *open_infallible(void) {
+    return opal_async_new(sizeof(void *), produce_infallible);
+}
+
 static void exercise_infallible(void) {
     fail_open = fail_close = 0;
+    for (stop_point = NO_STOP; stop_point <= DURING_CLOSE; ++stop_point) {
+        closes = visits = 0;
+        OpalAsyncTask *root = use_infallible(open_infallible);
+        opal_async_run_virtual(root);
+        assert(visits == 1 && closes == 1 && !acquired && !root->shield_depth);
+        assert(root->cancelled == (stop_point != NO_STOP) && !root->result && !root->suppressed);
+        opal_async_release(root);
+        ++decisions;
+    }
     for (int stop = 0; stop <= 2; ++stop) {
         stop_point = stop == 2 ? DURING_OPEN : stop ? DURING_CLOSE : NO_STOP;
         closes = visits = 0;

@@ -134,7 +134,7 @@ pub(super) fn produces_resource(ty: &CoreType) -> bool {
 pub(super) enum Acquisition {
     /// Synchronous construction at the registration site.
     Immediate(crate::ast::NodeId),
-    /// A cold producer directly observed by `propagate await`.
+    /// A cold producer directly observed by `await`, propagated if fallible.
     Awaited(crate::ast::NodeId),
 }
 
@@ -202,9 +202,9 @@ fn contains_resource(fields: &[CoreType]) -> bool {
 }
 
 /// Grant authority only to the outer call, never its arguments or a
-/// nested timeout. An asynchronous acquisition also needs propagation.
+/// nested timeout. Ordinary await checking still enforces propagation for
+/// a fallible producer; an infallible packet has no error field to forward.
 fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
-    let propagated = matches!(*expr, Expr::Propagate { .. });
     let call = match *expr {
         Expr::Propagate { ref call, .. } => call.as_ref(),
         _ => expr,
@@ -214,7 +214,7 @@ fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
             operator: crate::ast::UnaryOp::Await,
             ref operand,
             ..
-        } if propagated => (operand.as_ref(), true),
+        } => (operand.as_ref(), true),
         _ => (call, false),
     };
     let Expr::Call { ref callee, .. } = *direct else {
@@ -339,7 +339,12 @@ impl TypeChecker {
             }
             let id = callee.direct_callee().node_id();
             let (required, form) = if awaited {
-                (Acquisition::Awaited(id), "using source = propagate await")
+                let form = if outcome.is_some_and(|(_, errors)| errors.is_empty()) {
+                    "using source = await"
+                } else {
+                    "using source = propagate await"
+                };
+                (Acquisition::Awaited(id), form)
             } else {
                 (Acquisition::Immediate(id), "using source = propagate")
             };

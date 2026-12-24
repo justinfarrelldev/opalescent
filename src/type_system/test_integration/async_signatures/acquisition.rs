@@ -309,6 +309,21 @@ entry main = f(): void =>
 ");
         if expression == "using source = propagate await open()" {
             accepted(&source);
+            let bare = source.replace("propagate await open()", "await open()");
+            let guaranteed = bare.replace(
+                "CancellationSource errors AllocationFailureError",
+                "CancellationSource",
+            );
+            accepted(&guaranteed);
+            let missing =
+                check(&bare).expect_err("fallible acquisition still requires propagation");
+            assert!(missing.contains("AllocationFailureError"), "{missing}");
+            let unscoped = guaranteed.replace("using source", "let source");
+            assert!(
+                check(&unscoped)
+                    .unwrap_err()
+                    .contains("using source = await")
+            );
         } else {
             let error = check(&source).expect_err("must not detach close authority");
             assert!(

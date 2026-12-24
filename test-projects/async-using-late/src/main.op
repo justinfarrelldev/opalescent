@@ -11,6 +11,14 @@ public let use_source = async f(open: f(): Promise<CancellationSource errors All
     return staged
 
 ##
+  Description: An infallible cold acquisition has no propagation lane.
+##
+public let use_infallible = async f(open: f(): Promise<CancellationSource>): void =>
+    using source = await open()
+    cancellation_request(mutable ref source)
+    return void
+
+##
   Description: Exercise a fallible close with a synthetic provider, never a physical terminal.
 ##
 public let use_session = async f(open: f(): Promise<TerminalSession errors AllocationFailureError>): void errors AllocationFailureError, TerminalSessionRestoreError =>
