@@ -1,4 +1,4 @@
-import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now, cancel_operation from standard.async
 
 let serve = async f(requests: Receiver<ReplySender<string>>): void errors ReceiverClosedError, AllocationFailureError =>
     for await response in requests:
@@ -6,7 +6,31 @@ let serve = async f(requests: Receiver<ReplySender<string>>): void errors Receiv
         propagate send_reply(response, 'served {42}')
     return void
 
+let expect_missing = async f(response: ReplyReceiver<string>): void =>
+    guard await receive_reply(response) into text else err =>
+        expect '{err}' to be 'ReplyMissingError'
+        return void
+    expect text to be 'unreachable'
+    expect true to be false
+    return void
+
 scenario moved request capability:
+    it should cancel a parked request without disturbing the queued producer:
+        async f(): void errors ChannelErrors, SendErrors, ReplyMissingError =>
+            let sender, receiver = propagate channel<ReplySender<string>>(1)
+            let sender: first, receiver: accepted = propagate reply_channel<string>()
+            let sender: second, receiver: rejected = propagate reply_channel<string>()
+            propagate await sender.send(first)
+            let parked = start independent sender.send(second)
+            await yield_now()
+            propagate await cancel_operation(parked)
+            await expect_missing(rejected)
+            sender.close()
+            propagate await serve(receiver)
+            let text = propagate await receive_reply(accepted)
+            expect text to be 'served 42'
+            return void
+
     it should transfer the one producer into the consumer scope:
         async f(): void errors ChannelErrors, SendErrors, ReplyMissingError =>
             let sender, receiver = propagate channel<ReplySender<string>>(1)
@@ -25,11 +49,7 @@ scenario moved request capability:
             let sender: answer, receiver: response = propagate reply_channel<string>()
             propagate await sender.send(answer)
             receiver.close()
-            guard await receive_reply(response) into text else err =>
-                expect '{err}' to be 'ReplyMissingError'
-                return void
-            expect text to be 'unreachable'
-            expect true to be false
+            await expect_missing(response)
             return void
 
     it should signal a missing response when cold admission is discarded:
@@ -37,9 +57,5 @@ scenario moved request capability:
             let sender, receiver = propagate channel<ReplySender<string>>(1)
             let sender: answer, receiver: response = propagate reply_channel<string>()
             discard_promise(sender.send(answer))
-            guard await receive_reply(response) into text else err =>
-                expect '{err}' to be 'ReplyMissingError'
-                return void
-            expect text to be 'unreachable'
-            expect true to be false
+            await expect_missing(response)
             return void
