@@ -47,6 +47,54 @@ impl TypeChecker {
         Edge::Pair(Box::new(fields))
     }
 
+    /// Rebuild the lvalue path from the written leaf back to its binding.
+    /// A field overwrite is definite, but the sibling still comes from the
+    /// preceding receiver. Indexed writes must retain other elements too.
+    pub(super) fn assigned_root<'ast>(
+        &self,
+        mut target: &'ast Expr,
+        mut replacement: Edge,
+    ) -> Option<(&'ast str, Edge)> {
+        loop {
+            match target {
+                Expr::Identifier { name, .. } => return Some((name, replacement)),
+                Expr::Index { object, .. } => {
+                    replacement = Edge::alternatives(
+                        self.output_argument(object)
+                            .into_iter()
+                            .chain([replacement]),
+                    );
+                    target = object;
+                }
+                Expr::Member { object, member, .. } => {
+                    let sibling = match member.as_str() {
+                        "first" => 1,
+                        "second" => 0,
+                        _ => return None,
+                    };
+                    let retained = match self.output_argument(object) {
+                        Some(Edge::Pair(fields)) => fields[sibling].clone(),
+                        Some(previous) => Edge::ResultOf(
+                            Box::new(previous),
+                            target.node_id().0,
+                            Output::Field(sibling),
+                        ),
+                        None => Edge::alternatives([]),
+                    };
+                    let fields = if sibling == 1 {
+                        [replacement, retained]
+                    } else {
+                        [retained, replacement]
+                    };
+                    replacement = Edge::Pair(Box::new(fields));
+                    target = object;
+                }
+                Expr::Parenthesized { expr, .. } => target = expr,
+                _ => return None,
+            }
+        }
+    }
+
     /// Persistent edits return a new collection. Do not mutate the source
     /// binding, which can still be used independently after the edit.
     pub(super) fn array_elements(&self, callee: &Expr, args: &[Expr]) -> Option<Edge> {

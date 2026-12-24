@@ -19,6 +19,12 @@ fn root_callback_admission() {
             .expect("pure activation");
         assert!(checker.scheduler_helpers()["__main__"].contains("render"));
         let blocked = code.replace("return 'kept", "print(text)\n    return 'kept");
+        let updated = blocked.replace("let selected = render", "let mutable pair = new Pair:\n        first: 'name'\n        second: f(value: string): string => value\n    pair.second = render\n    let selected = pair.second");
+        let changed = super::check(&updated).expect_err("scheduled replacement blocks");
+        assert!(
+            changed.contains("main -> invoke -> render -> print"),
+            "{changed}"
+        );
         let error = super::check(&blocked).expect_err("scheduled callback blocks");
         assert!(
             error.contains("main -> invoke -> render -> print"),
@@ -179,6 +185,27 @@ fn deadline_tracks_the_operation_returned_by_an_await() {
 }
 
 fn check_constructed_callbacks() {
+    let updated = "let mutable pair = new Pair:\n        first: quiet\n        second: quiet\n    pair.second = deliver\n    let chosen = pair.second\n    propagate await chosen('selected')";
+    let replaced = composite_admission(updated).expect_err("field write updates callback");
+    assert!(
+        replaced.contains("deliver -> print_text_async"),
+        "{replaced}"
+    );
+    for safe in [
+        updated.replace("chosen = pair.second", "chosen = pair.first"),
+        updated.replace("let chosen", "pair.second = quiet\n    let chosen"),
+    ] {
+        assert_eq!(composite_admission(&safe), Ok(()), "{safe}");
+    }
+    let sibling = updated
+        .replace("first: quiet", "first: deliver")
+        .replace("pair.second = deliver", "pair.second = quiet")
+        .replace("chosen = pair.second", "chosen = pair.first");
+    assert!(
+        composite_admission(&sibling)
+            .expect_err("sibling unchanged")
+            .contains("deliver -> print_text_async")
+    );
     let constructed = "let pair = new Pair:\n        second: deliver\n        first: quiet\n    let chosen = pair.second\n    propagate await chosen('selected')";
     let shadowed = "let chosen = deliver\n    let choices = [quiet]\n    let pair = new Pair:\n        second: chosen\n        first: (guard choices.at(0) into chosen else quiet)\n    let call = pair.second\n    propagate await call('selected')";
     let captured = composite_admission(shadowed).expect_err("field read before later shadow");

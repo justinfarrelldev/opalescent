@@ -64,7 +64,7 @@ awk '
     /configured exact double rule was never exercised/ && name ~ /unmet expectation$/ { ++unmet }
     END { exit !(cases == 5 && missing == 1 && unknown == 1 && uri == 1 && extra == 1 && unmet == 1) }
 ' "$tmp/log" || { echo 'weather mock failed for an unexpected reason' >&2; exit 1; }
-OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run native-helper-stop 0 '4 passed'
+OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run native-helper-stop 0 '5 passed'
 for fixture in native-cold-stop inline-deadline; do
     OPAL_HELPER_STOP="$root/tests/async_native_helper_stop.c" run "$fixture" 0 '1 passed'
 done

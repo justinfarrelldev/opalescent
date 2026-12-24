@@ -1,0 +1,27 @@
+import timeout from standard.async
+
+let quiet = f(text: string): string =>
+    return text
+
+let replacement = f(text: string): string =>
+    let mutable i: int64 = 0
+    while i < 10:
+        i = i + 1
+    return 'changed {text}'
+
+let invoke_updated = async f(): string =>
+    let mutable pair = new Pair:
+        first: 'tag'
+        second: quiet
+    pair.second = replacement
+    let render = pair.second
+    return render('value')
+
+scenario field replacement:
+    it should poll only the activated replacement after a field assignment:
+        async f(): void =>
+            guard await timeout(invoke_updated(), 5) into result else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect result to be 'changed value'
+            return void

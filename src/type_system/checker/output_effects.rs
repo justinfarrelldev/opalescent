@@ -772,11 +772,10 @@ impl TypeChecker {
 
     /// A definite whole-binding assignment replaces the previous value.
     pub(super) fn record_output_assignment(&mut self, target: &Expr, value: &Expr) {
-        let mut root = target;
-        while let Expr::Index { object, .. } = root {
-            root = object;
-        }
-        let Expr::Identifier { name, .. } = root else {
+        let replacement = self
+            .output_argument(value)
+            .unwrap_or_else(|| Edge::alternatives([]));
+        let Some((name, edge)) = self.assigned_root(target, replacement) else {
             return;
         };
         let Some(binding) = self
@@ -785,14 +784,6 @@ impl TypeChecker {
             .map(|symbol| symbol.source_location.start.offset)
         else {
             return;
-        };
-        // An indexed write replaces one element, not the whole array. Other
-        // indices may still contain any of the earlier callable values.
-        let replacement = self.output_argument(value);
-        let edge = if matches!(target, Expr::Index { .. }) {
-            Edge::alternatives(self.output_argument(root).into_iter().chain(replacement))
-        } else {
-            replacement.unwrap_or_else(|| Edge::Alternatives(BTreeSet::new()))
         };
         self.context.output.aliases.insert(binding, edge);
     }
