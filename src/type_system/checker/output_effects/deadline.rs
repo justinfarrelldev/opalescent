@@ -6,7 +6,7 @@ use super::{
     Arguments, BTreeMap, BTreeSet, Boundary, Edge, Graph, Span, TypeChecker, TypeError,
     helper_remedy,
 };
-use crate::ast::Expr;
+use crate::ast::{AstNode, Expr};
 use crate::type_system::errors::capability::CapabilityError;
 
 /// Constraints survive export. A linked provider's async bodies are not
@@ -18,7 +18,7 @@ pub(super) struct Deadlines {
     /// Asynchronous implementations, including those in dependencies.
     pub(super) bodies: BTreeSet<usize>,
     /// `await` and `start` run the operand, not its eventual result.
-    pub(super) activations: BTreeMap<usize, BTreeSet<Edge>>,
+    pub(super) activations: BTreeMap<usize, Vec<(Span, Edge)>>,
     /// Provider spans are not positions in the importing module.
     pub(super) imported: BTreeSet<usize>,
 }
@@ -99,7 +99,7 @@ impl TypeChecker {
                 .activations
                 .entry(owner.start.offset)
                 .or_default()
-                .insert(edge);
+                .push((operand.span(), edge));
         }
     }
 
@@ -128,13 +128,17 @@ impl Graph {
         node: usize,
         environment: &Environment,
         path: &[String],
-    ) -> Vec<Invocation> {
+    ) -> Vec<(Invocation, Span)> {
         self.deadlines
             .activations
             .get(&node)
             .into_iter()
             .flatten()
-            .flat_map(|edge| self.project(edge.clone(), None, environment.clone(), path.to_vec()))
+            .flat_map(|&(span, ref edge)| {
+                self.project(edge.clone(), None, environment.clone(), path.to_vec())
+                    .into_iter()
+                    .map(move |call| (call, span))
+            })
             .collect()
     }
 
@@ -143,20 +147,29 @@ impl Graph {
         let mut errors = Vec::new();
         let mut contexts = Contexts::new();
         for root in &self.roots {
-            for (&site, (target, span)) in self.calls.get(root).into_iter().flatten() {
-                let mut captured = Environment::default();
-                let start = Invocation {
-                    target: target.clone(),
-                    arguments: captured.actuals(self, site),
-                    captured,
-                    path: Vec::new(),
-                };
-                let Some((mut path, boundary)) = self.witness(
-                    start,
-                    self.protected_calls.contains(&site),
-                    reached,
-                    Some((&mut contexts, *span)),
-                ) else {
+            let calls =
+                self.calls
+                    .get(root)
+                    .into_iter()
+                    .flatten()
+                    .map(|(&site, (target, span))| {
+                        let mut captured = Environment::default();
+                        let start = Invocation {
+                            target: target.clone(),
+                            arguments: captured.actuals(self, site),
+                            captured,
+                            path: Vec::new(),
+                        };
+                        (start, *span, self.protected_calls.contains(&site))
+                    });
+            let activations = self
+                .activations(*root, &Environment::default(), &[])
+                .into_iter()
+                .map(|(call, span)| (call, span, false));
+            for (start, span, protected) in calls.chain(activations) {
+                let Some((mut path, boundary)) =
+                    self.witness(start, protected, reached, Some((&mut contexts, span)))
+                else {
                     continue;
                 };
                 let Some(sink) = path.last().cloned() else {
@@ -175,12 +188,12 @@ impl Graph {
                     Boundary::Unverified => CapabilityError::UnverifiedSchedulerCall {
                         path,
                         help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
-                        span: TypeError::span_from_span(*span),
+                        span: TypeError::span_from_span(span),
                     }.into(),
-                    Boundary::Unprotected => super::super::async_effects::invalid(*span, &format!(
+                    Boundary::Unprotected => super::super::async_effects::invalid(span, &format!(
                         "{path}; resource acquisition requires a scoped close; use `using source = propagate open(...)` inside the helper"
                     )),
-                    Boundary::Blocking => super::diagnostic(&sink, format!("{path}; {}", helper_remedy(&sink)), *span),
+                    Boundary::Blocking => super::diagnostic(&sink, format!("{path}; {}", helper_remedy(&sink)), span),
                 });
             }
         }

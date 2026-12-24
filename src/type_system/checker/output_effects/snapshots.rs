@@ -141,8 +141,14 @@ fn dependencies(graph: &Graph, value: &Edge, slots: &Arguments) -> Arguments {
                         pending.extend(results);
                     }
                 }
-                pending.extend(graph.deadlines.activations.get(&body).into_iter().flatten());
-                for (_, operation) in graph.deadlines.checks.get(&body).into_iter().flatten() {
+                for (_, operation) in graph
+                    .deadlines
+                    .checks
+                    .get(&body)
+                    .into_iter()
+                    .chain(graph.deadlines.activations.get(&body))
+                    .flatten()
+                {
                     pending.push(operation);
                 }
             }
@@ -159,12 +165,10 @@ mod tests {
     #[test]
     fn reentering_the_original_context_after_widening_reuses_its_identity() {
         let mut graph = Graph::default();
-        graph
-            .deadlines
-            .activations
-            .entry(3)
-            .or_default()
-            .insert(Edge::Formal(1));
+        graph.deadlines.activations.entry(3).or_default().push((
+            crate::token::Span::single(crate::token::Position::start()),
+            Edge::Formal(1),
+        ));
         let mut env = Environment::default();
         let first = env.freeze(&graph, Edge::Local(3));
         env.slots.insert(1, first.clone());

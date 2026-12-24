@@ -488,8 +488,7 @@ impl Graph {
                         queue.push_back(call.scheduled(protected));
                     }
                 }
-                Edge::Local(node)
-                    if deadline.is_none() && self.deadlines.bodies.contains(&node) => {}
+                Edge::Local(node) if self.deadlines.bodies.contains(&node) => {}
                 Edge::Local(node) | Edge::Activated(node) => {
                     reached.insert(node);
                     self.bind_formals(node, &arguments, &mut environment.slots);
@@ -504,10 +503,8 @@ impl Graph {
                         path.push(name.clone());
                         return Some((path, Boundary::Blocking));
                     }
-                    if deadline.is_none() {
-                        for call in self.activations(node, &environment, &path) {
-                            queue.push_back(call.scheduled(false));
-                        }
+                    for (call, _) in self.activations(node, &environment, &path) {
+                        queue.push_back(call.scheduled(false));
                     }
                     for (&site, (target, _)) in self.calls.get(&node).into_iter().flatten() {
                         if let Some(next) = target.resolve(self, &environment.slots) {

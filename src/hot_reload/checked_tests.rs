@@ -42,6 +42,7 @@ fn checked_reload_admits_every_unit_spelling() {
 
 #[test]
 fn checked_reload_rejects_uninterruptible_output_with_unchanged_signature() {
+    check_callback_activation();
     let project = tempfile::tempdir().expect("project");
     let src = project.path().join("src");
     fs::create_dir_all(&src).expect("source directory");
@@ -85,6 +86,51 @@ public deliver = async f(): void errors StdoutWriteErrors =>
     assert!(
         message.contains("deadline reaches uninterruptible native work")
             && message.contains("deliver -> print_text_async"),
+        "{message}"
+    );
+    assert_eq!(host.mapping(), original);
+    assert_eq!(host.run(), 0_i32);
+}
+
+/// A provider can become blocking without changing the callback ABI. The
+/// consumer transfers the callback before activating its cold operation.
+fn check_callback_activation() {
+    let project = tempfile::tempdir().expect("project");
+    let src = project.path().join("src");
+    fs::create_dir_all(&src).expect("source directory");
+    fs::write(
+        src.join("main.op"),
+        "import render from ./output
+let invoke = async f(callback: f(string): void): void =>
+    callback('value')
+    return void
+##
+  Description: Admit the original callback through a moved operation.
+##
+entry main = async f(): void =>
+    let work = invoke(render)
+    let running = start work
+    await running
+    return void
+",
+    )
+    .expect("entry");
+    let output = src.join("output.op");
+    let provider = "##\n  Description: Accept an update from the scheduled caller.\n##\npublic render = f(text: string): void =>\n    return void\n";
+    fs::write(&output, provider).expect("provider");
+    // SAFETY: Compiler and no-op callback are trusted local fixtures.
+    let mut host = unsafe { AsyncProjectHost::load(project.path()) }.expect("callback image");
+    let original = host.mapping();
+    fs::write(
+        output,
+        provider.replace("return void", "print(text)\n    return void"),
+    )
+    .expect("blocking callback");
+    // SAFETY: Only the original image may execute; the candidate must fail admission.
+    let error = unsafe { host.reload(project.path()) }.expect_err("blocking callback");
+    let message = format!("{error:?}");
+    assert!(
+        message.contains("main -> invoke -> render -> print"),
         "{message}"
     );
     assert_eq!(host.mapping(), original);

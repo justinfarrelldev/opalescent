@@ -3,7 +3,40 @@ use super::{TypeChecker, parse_pipeline};
 use crate::type_system::ModuleInterface;
 use crate::type_system::errors::{TypeError, capability::CapabilityError};
 
+fn root_callback_admission() {
+    let original = include_str!("../../../../test-projects/async-sync-callback/src/main.op");
+    let subject = "let answer = await invoke(render, 'value {42}')";
+    for observation in ["await pending", "await started"] {
+        let admission = if observation == "await started" {
+            "let started = start pending\n    "
+        } else {
+            ""
+        };
+        let code = original.replace(subject, &format!("let selected = render\n    let pending = invoke(selected, 'value {{42}}')\n    {admission}let answer = {observation}"));
+        let mut checker = TypeChecker::new();
+        checker
+            .type_check_program(&parse_pipeline(&code))
+            .expect("pure activation");
+        assert!(checker.scheduler_helpers()["__main__"].contains("render"));
+        let blocked = code.replace("return 'kept", "print(text)\n    return 'kept");
+        let error = super::check(&blocked).expect_err("scheduled callback blocks");
+        assert!(
+            error.contains("main -> invoke -> render -> print"),
+            "{error}"
+        );
+    }
+    let inactive = original
+        .replace("import yield_now", "import discard_promise, yield_now")
+        .replace(
+            subject,
+            "discard_promise(invoke(render, 'not called'))\n    let answer = 'kept value 42'",
+        )
+        .replace("return 'kept", "print(text)\n    return 'kept");
+    super::accepted(&inactive);
+}
+
 pub(super) fn scheduler_tracks_zipped_callbacks() {
+    root_callback_admission();
     let source = include_str!("../../../../test-projects/async-blocking-zip/src/main.op");
     let helper = source.replace("##\n  Description:", "let invoke = f(item: Pair<string, f(string): void>): void =>\n    let render = item.second\n    render('blocked')\n    return void\n\n##\n  Description:")
         .replace("let both = choices.zip(safe)", "let tags = ['tag']\n    let both = tags.zip(choices)")

@@ -1,0 +1,16 @@
+import work from ../src/work
+import timeout from standard.async
+
+let invoke = async f(callback: f(string): string): string =>
+    return callback('item {1}')
+
+scenario activated callbacks:
+    it should poll an imported callback after moving its cold operation:
+        async f(): void =>
+            let pending = invoke(work)
+            let moved = pending
+            guard await timeout(moved, 5) into result else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect result to be '2 results'
+            return void

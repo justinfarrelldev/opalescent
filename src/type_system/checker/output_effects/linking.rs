@@ -227,7 +227,7 @@ impl Linker {
         for (&node, operands) in &source.deadlines.activations {
             let edges = operands
                 .iter()
-                .map(|edge| self.edge(resolver, module, edge))
+                .map(|&(span, ref edge)| (span, self.edge(resolver, module, edge)))
                 .collect();
             target
                 .deadlines
