@@ -428,29 +428,25 @@ impl TypeChecker {
 
                 let mut type_var_instantiations: BTreeMap<usize, CoreType> = BTreeMap::new();
                 let mut local_inference = Substitution::empty();
-                // `send` borrows its type variables from the enclosing sender,
-                // not a new method specialization chosen by the message.
+                // Sender methods borrow the enclosing type variables for
+                // both `send` inputs and `clone_sender` results. Neither
+                // method introduces fresh generic parameters of its own.
                 let layout = self.context.batch_layouts.member(callee);
-                let message =
+                let sender_method =
                     layout.is_some_and(crate::type_system::async_types::channels::is_endpoint);
+                let mut instantiate = |ty: &CoreType| {
+                    if sender_method {
+                        return Ok(ty.clone());
+                    }
+                    self.instantiate_call_type(ty, &mut type_var_instantiations, span)
+                };
                 let instantiated_parameters = parameters
                     .iter()
-                    .map(|parameter_type| {
-                        if message {
-                            return Ok(parameter_type.clone());
-                        }
-                        self.instantiate_call_type(
-                            parameter_type,
-                            &mut type_var_instantiations,
-                            span,
-                        )
-                    })
+                    .map(&mut instantiate)
                     .collect::<Result<Vec<_>, _>>()?;
                 let instantiated_return_types = return_types
                     .iter()
-                    .map(|return_type| {
-                        self.instantiate_call_type(return_type, &mut type_var_instantiations, span)
-                    })
+                    .map(instantiate)
                     .collect::<Result<Vec<_>, _>>()?;
 
                 let instantiated_generic_variables = self.instantiate_generic_variables(
@@ -544,7 +540,7 @@ impl TypeChecker {
                     )?;
                     Self::check_channel_argument(
                         &generic_params,
-                        message || response,
+                        sender_method || response,
                         &param_type,
                         &arg_type,
                         arg_expr,

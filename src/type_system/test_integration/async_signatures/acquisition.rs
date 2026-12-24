@@ -64,6 +64,23 @@ fn check_channel_callback() {
 fn check_generic_send() {
     let source = "import channel from standard.async\nlet forward = async f<T>(sender: Sender<T>, value: T): void errors SendErrors =>\n    propagate await sender.send(value)\n    return void\nentry main = async f(): void errors ChannelErrors, SendErrors =>\n    let sender, receiver = propagate channel<string>(1)\n    propagate await forward(sender, 'Ada')\n    return void\n";
     super::accepted(source);
+    let cloned = source
+        .replace(
+            "ChannelErrors, SendErrors",
+            "ChannelErrors, SendErrors, SenderClosedError",
+        )
+        .replace(
+            "errors SendErrors =>",
+            "errors SendErrors, SenderClosedError =>",
+        )
+        .replace(
+            "propagate await sender.send(value)",
+            "let copy = propagate sender.clone_sender()\n    propagate await copy.send(value)",
+        );
+    super::accepted(&cloned);
+    let incompatible = check(&cloned.replace("copy.send(value)", "copy.send(42)"))
+        .expect_err("the clone keeps the same payload binder");
+    assert!(incompatible.contains("channel message"), "{incompatible}");
     let wrong = check(&source.replace("sender.send(value)", "sender.send(42)"))
         .expect_err("a generic sender's payload is fixed by its enclosing function");
     assert!(wrong.contains("channel message"), "{wrong}");

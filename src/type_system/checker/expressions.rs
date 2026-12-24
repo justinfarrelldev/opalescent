@@ -175,6 +175,7 @@ impl TypeChecker {
                 if let Some(clone) =
                     crate::type_system::async_types::channels::clone_sender(&object_type, member)
                 {
+                    self.context.batch_layouts.record(expr, object_type);
                     return Ok(clone);
                 }
                 if let Some(payload) =
