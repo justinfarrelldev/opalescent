@@ -37,6 +37,7 @@ static void opal_each_seal(OpalEach *each) {
         opal_async_request_stop(job);
     }
     if (each->receiver) opal_std_channel_close(each->receiver);
+    else opal_group_wake_all(each);
 }
 
 /* Use the now-idle ready link for one bounded completion queue. A parked

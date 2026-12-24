@@ -23,7 +23,7 @@ struct OpalGroupRequest {
     OpalGroupRequest *previous, *next;
     OpalAsyncTask *work;
     void (*dispose)(void *);
-    int submitted, waiting, nested;
+    int submitted, waiting, rejected;
 };
 
 static void opal_group_release(OpalGroupLease *lease) {
@@ -66,6 +66,14 @@ static void opal_group_remove(OpalAsyncQueue *queue, OpalGroupRequest *request, 
     opal_group_wake(queue, opal_async_owner(request), decision);
 }
 
+/* Wake before joining. A refused input may hold a reply sender needed by
+ * sibling cleanup. Its owner retires it on resumption, not reentrantly in
+ * the middle of stop traversal. The request then waits only for reporting. */
+static void opal_group_wake_all(void *data) {
+    OpalGroup *group = data;
+    while (group->first) opal_group_remove(opal_running_queue, group->first, OPAL_EVENT_COMPLETED);
+}
+
 static void opal_group_cancel(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (task->resume == opal_group_step) opal_group_wake(queue, task, OPAL_EVENT_CANCELLED);
     else opal_group_remove(queue, opal_async_frame(task), OPAL_EVENT_CANCELLED);
@@ -85,12 +93,15 @@ static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (task->resume == opal_group_step) return;
     OpalGroupRequest *request = opal_async_frame(task);
     OpalGroup *group = opal_async_frame(request->lease->owner);
+    if (!request->work && !group->finishing && !group->jobs.sealed) {
+        group->finishing = 1;
+        opal_group_wake_all(group);
+    }
     request->previous = group->last;
     if (group->last) group->last->next = request;
     else group->first = request;
     group->last = request;
     request->waiting = 1;
-    if (!request->work) group->finishing = 1;
     opal_group_notify(opal_async_owner(group));
 }
 
@@ -111,15 +122,9 @@ static int32_t opal_group_step(void *data) {
         request->submitted = 1;
         opal_group_remove(opal_running_queue, request, OPAL_EVENT_COMPLETED);
     }
-    /* A descendant admitted to the head with an available permit can
-     * still lose to finish before this turn. Never join its blocked owner. */
-    if (group->first && group->first->nested) {
-        if (!jobs->sealed && !group->finishing) abort();
-        opal_group_remove(opal_running_queue, group->first, OPAL_EVENT_COMPLETED);
-    }
     if (jobs->reserved) return OPAL_ASYNC_MAP_WAIT;
     if (!jobs->sealed && !group->finishing) return OPAL_ASYNC_GROUP_WAIT;
-    while (group->first) opal_group_remove(opal_running_queue, group->first, OPAL_EVENT_COMPLETED);
+    opal_group_wake_all(group);
     return opal_each_publish(jobs);
 }
 
@@ -129,7 +134,6 @@ static int opal_group_reentrant(OpalAsyncTask *owner, OpalGroupRequest *request)
     for (OpalAsyncTask *task = opal_current_task->owner; task; task = task->owner) {
         if (task != owner) continue;
         OpalGroup *group = opal_async_frame(owner);
-        request->nested = 1;
         return !request->work || group->first || group->finishing || group->jobs.sealed ||
             group->jobs.reserved == group->jobs.limit;
     }
@@ -150,7 +154,15 @@ static int32_t opal_group_request(void *data) {
     } else if (!request->submitted && opal_group_reentrant(owner, request)) {
         request->result.error = "TaskGroupReentryError";
     } else if (!request->submitted) {
-        if (owner->state != OPAL_COMPLETE) return OPAL_ASYNC_GROUP_WAIT;
+        if (owner->state != OPAL_COMPLETE) {
+            OpalGroup *group = opal_async_frame(owner);
+            if (request->work && (group->finishing || group->jobs.sealed)) {
+                opal_async_drop_cold(request->work);
+                request->work = NULL;
+                request->rejected = 1;
+            }
+            return OPAL_ASYNC_GROUP_WAIT;
+        }
         if (owner->test_failure) {
             opal_group_drop(data);
             opal_current_task->test_failure = owner->test_failure;
@@ -161,7 +173,7 @@ static int32_t opal_group_request(void *data) {
             request->result.error = packet->error;
             packet->error = NULL;
             owner->result = packet;
-        } else if (request->work) request->result.error = "TaskGroupClosedError";
+        } else if (request->work || request->rejected) request->result.error = "TaskGroupClosedError";
     }
     opal_group_drop(data);
     opal_async_publish(data, &request->result);
@@ -202,7 +214,10 @@ OpalAsyncTask *opal_std_group_finish(OpalAsyncTask *owner) {
 OpalAsyncTask *opal_std_group_close(OpalAsyncTask *owner, int32_t exceptional) {
     if (owner->owner != opal_current_task || owner->resume != opal_group_step) abort();
     OpalGroup *group = opal_async_frame(owner);
-    group->finishing = 1;
+    if (!group->finishing) {
+        group->finishing = 1;
+        opal_group_wake_all(group);
+    }
     if (exceptional && owner->state != OPAL_COMPLETE) opal_async_request_stop(owner);
     opal_group_notify(owner);
     return owner;

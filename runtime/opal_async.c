@@ -650,6 +650,7 @@ static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 static int32_t opal_each_step(void *);
 static int32_t opal_group_step(void *);
 static void opal_group_retire(void *);
+static void opal_group_wake_all(void *);
 static void opal_group_park(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_each_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
