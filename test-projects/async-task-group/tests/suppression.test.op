@@ -18,7 +18,9 @@ let joined = async f(body: boolean): void errors TaskGroupClosedError, TaskGroup
     propagate await group.submit(waiting('alpha'))
     propagate await group.submit(waiting('beta'))
     if body:
+        let group = 'shadow {1}'
         await yield_now()
+        expect group to be 'shadow 1'
         let _value = propagate string_to_int64('zero')
         return void
     propagate await group.submit(fail('zero'))
@@ -39,7 +41,28 @@ let check_order = async f(body: boolean): void errors IndexOutOfBoundsError =>
     expect false to be true
     return void
 
+let infallible_wait = async f(): void =>
+    guard await sleep_ms(60000) else _err =>
+        return void
+    expect 'drained' to be 'cancelled'
+    return void
+
+let body_failure = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError =>
+    using group = propagate await task_group(1)
+    propagate await group.submit(infallible_wait())
+    await yield_now()
+    let _number = propagate string_to_int64('zero')
+    return void
+
 scenario group failure precedence:
+    it should cancel infallible members on an exceptional body exit:
+        async f(): void =>
+            guard await body_failure() else err =>
+                expect '{err}' to be 'invalid digit \'z\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should order cancellation cleanup under the observed member failure:
         async f(): void errors IndexOutOfBoundsError =>
             propagate await check_order(false)

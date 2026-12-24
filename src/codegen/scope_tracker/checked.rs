@@ -62,15 +62,19 @@ impl<'ctx> CodegenEnv<'ctx> {
     }
 
     /// A shadow hides the name, but not the close obligation on its storage.
-    pub(super) fn has_close(&self, depth: usize, checked_only: bool) -> bool {
+    fn any_close(
+        &self,
+        depth: usize,
+        matches: impl Fn(&crate::codegen::expressions::UsingCleanupObligation<'ctx>) -> bool,
+    ) -> bool {
         let exiting = |name: &str, slot| {
             self.scope_stack
                 .iter()
                 .skip(depth)
                 .any(|frame| frame.owns(name, slot))
         };
-        let active = |close: &crate::codegen::expressions::UsingCleanupObligation<'_>| {
-            !close.consumed && (!checked_only || !close.cleanup_errors.is_empty())
+        let active = |close: &crate::codegen::expressions::UsingCleanupObligation<'ctx>| {
+            !close.consumed && matches(close)
         };
         self.using_cleanup_obligations.iter().any(|close| {
             active(close)
@@ -84,6 +88,18 @@ impl<'ctx> CodegenEnv<'ctx> {
                     && exiting(name, saved.binding.alloca)
             })
         })
+    }
+
+    /// Include hidden bindings on the lexical exit path.
+    pub(super) fn has_close(&self, depth: usize, checked_only: bool) -> bool {
+        self.any_close(depth, |close| {
+            !checked_only || !close.cleanup_errors.is_empty()
+        })
+    }
+
+    /// Even infallible jobs must be cancelled rather than drained on error.
+    pub(in crate::codegen) fn joins_managers(&self) -> bool {
+        self.any_close(0, |close| close.cleanup_operation == "task_group_close")
     }
 
     /// Check the remaining action list, not already consumed registrations.
@@ -150,10 +166,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         // Managers are joined by lexical cleanup, after ordinary starts.
         // Keep all sibling notes staged until the last manager has delivered
         // its cancelled members, including when the body already failed.
-        let managers = self
-            .using_cleanup_obligations
-            .iter()
-            .any(|close| !close.consumed && close.cleanup_operation == "task_group_close");
+        let managers = self.joins_managers();
         let error =
             self.preserving_owners(|env| env.drain_checked(cg, 0, transfers, body, managers))?;
         if managers {
