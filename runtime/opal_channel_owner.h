@@ -37,6 +37,28 @@ void opal_std_channel_finish(OpalChannelOwner *owner) {
     opal_std_channel_close(owner->endpoint);
 }
 
+/* The generated caller transfers exactly one initialized share. No wait or
+ * checkpoint intervenes between copying that share and publishing the cold
+ * frame. Reject oversized inputs before allocating packet storage. Even a
+ * failed reservation returns a cold checked outcome, not a synchronous throw. */
+OpalAsyncTask *opal_std_channel_offer(OpalChannelOwner *owner, void *value,
+                                      size_t size, size_t retained, void (*drop)(void *)) {
+    OpalChannelEndpoint *sender = owner->endpoint;
+    if (!sender->sender || sender->channel->reply) abort();
+    size_t limit = sender->channel->byte_limit;
+    int oversized = size > limit || retained > limit;
+    OpalChannelPacket *packet = oversized ? NULL : opal_std_channel_packet(size, retained, drop);
+    if (packet) {
+        if (size) memcpy(packet->payload, value, size);
+        return opal_std_channel_send(sender, packet);
+    }
+    OpalAsyncTask *task = opal_channel_operation(sender, NULL);
+    OpalChannelWait *wait = opal_async_frame(task);
+    wait->status = oversized ? OPAL_CHANNEL_OVERSIZE : OPAL_CHANNEL_ALLOCATION_FAILED;
+    if (drop) drop(value);
+    return task;
+}
+
 OpalChannelOwner *opal_std_channel_clone(OpalChannelOwner *owner) {
     return opal_channel_wrap(opal_std_channel_clone_sender(owner->endpoint));
 }

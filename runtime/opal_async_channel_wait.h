@@ -146,6 +146,7 @@ static int32_t opal_channel_step(void *data) {
     } else if (wait->status == OPAL_CHANNEL_END && channel->reply) wait->result.error = "ReplyMissingError";
     else if (wait->status == OPAL_CHANNEL_CLOSED) wait->result.error = "ReceiverClosedError";
     else if (wait->status == OPAL_CHANNEL_OVERSIZE) wait->result.error = "ChannelMessageTooLargeError";
+    else if (wait->status == OPAL_CHANNEL_ALLOCATION_FAILED) wait->result.error = "AllocationFailureError";
     opal_channel_progress(channel);
     opal_channel_retire(data);
     opal_async_publish(data, &wait->result);
