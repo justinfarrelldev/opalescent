@@ -1,7 +1,23 @@
 import task_group from standard.async
+import yield_now from standard.async
+import string_to_int64 from standard
 
-## Description: Acquire an empty group and let lexical cleanup finish it. ##
-entry main = async f(): void errors InvalidConcurrencyLimitError =>
+let parse = async f(text: string): void errors ParseError =>
+    await yield_now()
+    let _number = propagate string_to_int64(text)
+    return void
+
+let empty = async f(): void errors InvalidConcurrencyLimitError =>
     let limit: int32 = 2
     using _group = propagate await task_group(limit)
+    return void
+
+## Description: Exercise both dynamic acquisition and heterogeneous jobs. ##
+entry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError, InvalidConcurrencyLimitError =>
+    propagate await empty()
+    using group = propagate await task_group(2)
+    propagate await group.submit(yield_now())
+    let job = parse('4{2}')
+    propagate await group.submit(job)
+    propagate await group.finish()
     return void

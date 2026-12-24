@@ -97,7 +97,7 @@ for project in "$@"; do
         channel-send) edges=3 ;;
         reply) edges=1 ;;
         each) edges=2 ;;
-        task-group) export OPAL_TEST_CHECKPOINT=1; edges=2 ;;
+        task-group) export OPAL_TEST_CHECKPOINT=1; edges=5 ;;
         stream) export STREAM_AUDIT="$root/tests/async_stream.c"; edges=0 ;;
         channel) export OPAL_TEST_PULL=1; edges=3 ;;
         all) export OPAL_TEST_AFTER_WAIT=1; edges=3 ;;

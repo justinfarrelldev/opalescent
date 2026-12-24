@@ -144,14 +144,18 @@ fn check_group() {
     super::accepted(
         &source
             .replace("task_group(limit)", "task_group(2)")
-            .replace(" errors InvalidConcurrencyLimitError", ""),
+            .replace(" errors InvalidConcurrencyLimitError", "")
+            .replace("propagate await empty()", "await empty()"),
     );
     for invalid in [
         source.replace(
             "    let limit:",
             "    let _factory = task_group\n    let limit:",
         ),
-        source.replace("    return void", "    let _copy = _group\n    return void"),
+        source.replace(
+            "await task_group(limit)",
+            "await task_group(limit)\n    let _copy = _group",
+        ),
         source.replace("using _group", "let _group"),
         source.replace(" errors InvalidConcurrencyLimitError", ""),
         source.replace("task_group(limit)", "task_group('two')"),
