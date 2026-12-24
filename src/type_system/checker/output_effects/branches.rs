@@ -93,7 +93,7 @@ impl TypeChecker {
 
     /// Abrupt transfers still contribute their own calls and loop jumps, but
     /// their assignments cannot reach a subsequent normal use.
-    pub(in crate::type_system::checker) fn branch_exits(stmt: &Stmt) -> bool {
+    pub(crate) fn branch_exits(stmt: &Stmt) -> bool {
         match *stmt {
             Stmt::Return { .. }
             | Stmt::Continue { .. }

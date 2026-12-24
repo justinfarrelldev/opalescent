@@ -25,7 +25,10 @@ pub(in crate::codegen) fn emit<'ctx>(
     let mut lower = |block, stmt| {
         cg.builder.position_at_end(block);
         let _scope = env.enter_scope();
-        let value = arm(cg, env, stmt, ty)?;
+        let Some(value) = arm(cg, env, stmt, ty)? else {
+            statements::unwind_scope_without_cleanup(env);
+            return Ok(None);
+        };
         // Shield the result with an outer temporary while inner cleanup
         // may suspend, stop, or fail. Never publish it on those exits.
         let lexical = env
@@ -47,14 +50,21 @@ pub(in crate::codegen) fn emit<'ctx>(
             .get_insert_block()
             .ok_or_else(|| CodegenError::new("missing conditional exit"))?;
         cg.builder.build_unconditional_branch(ready)?;
-        Ok::<_, CodegenError>((value, exit))
+        Ok::<_, CodegenError>(Some((value, exit)))
     };
-    let (first, a) = lower(left, yes)?;
-    let (second, b) = lower(right, no)?;
+    let edges = (lower(left, yes)?, lower(right, no)?);
     cg.builder.position_at_end(ready);
-    let phi = cg.builder.build_phi(first.get_type(), "owner.selected")?;
-    phi.add_incoming(&[(&first, a), (&second, b)]);
-    Ok(phi.as_basic_value())
+    match edges {
+        (Some((first, a)), Some((second, b))) => {
+            let phi = cg.builder.build_phi(first.get_type(), "owner.selected")?;
+            phi.add_incoming(&[(&first, a), (&second, b)]);
+            Ok(phi.as_basic_value())
+        }
+        (Some((value, _)), None) | (None, Some((value, _))) => Ok(value),
+        // The surrounding expression builder still requires a typed value
+        // in the detached continuation. There is no live owner on this path.
+        (None, None) => Ok(crate::codegen::types::core_type_to_llvm(cg.context, ty).const_zero()),
+    }
 }
 
 /// Prefix statements run in source order. Only the final expression moves.
@@ -63,10 +73,10 @@ fn arm<'ctx>(
     env: &mut CodegenEnv<'ctx>,
     stmt: &Stmt,
     ty: &CoreType,
-) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
     match *stmt {
         Stmt::Expression { ref expr, .. } => {
-            expressions::codegen_expression(cg, env, expr, Some(ty))
+            expressions::codegen_expression(cg, env, expr, Some(ty)).map(Some)
         }
         Stmt::Block { ref statements, .. } => {
             let mut items = statements
@@ -77,6 +87,18 @@ fn arm<'ctx>(
                 .ok_or_else(|| CodegenError::new("missing conditional result"))?;
             for item in items {
                 statements::codegen_statement(cg, env, item)?;
+                let block = cg
+                    .builder
+                    .get_insert_block()
+                    .ok_or_else(|| CodegenError::new("missing arm prefix"))?;
+                if block.get_terminator().is_some() {
+                    return Ok(None);
+                }
+                if crate::type_system::checker::TypeChecker::branch_exits(item) {
+                    // Break and continue leave the builder on a detached block.
+                    cg.builder.build_unreachable()?;
+                    return Ok(None);
+                }
             }
             arm(cg, env, last, ty)
         }
@@ -85,7 +107,14 @@ fn arm<'ctx>(
             ref then_branch,
             else_branch: Some(ref other),
             ..
-        } => emit(cg, env, condition, then_branch, other, ty),
+        } => {
+            let value = emit(cg, env, condition, then_branch, other, ty)?;
+            if crate::type_system::checker::TypeChecker::branch_exits(stmt) {
+                cg.builder.build_unreachable()?;
+                return Ok(None);
+            }
+            Ok(Some(value))
+        }
         _ => Err(CodegenError::new("expected affine conditional result")),
     }
 }

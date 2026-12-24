@@ -1,0 +1,21 @@
+import yield_now from standard.async
+
+let choose = async f(leave: boolean): string =>
+    loop =>
+        let pending = if leave:
+            break
+            yield_now()
+        else:
+            yield_now()
+        await pending
+        return 'late {2}'
+    return 'early {1}'
+
+scenario terminal branch prefixes:
+    it should merge only continuing promise producers:
+        async f(): void =>
+            let early = await choose(true)
+            let late = await choose(false)
+            expect early to be 'early 1'
+            expect late to be 'late 2'
+            return void

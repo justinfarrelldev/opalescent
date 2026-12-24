@@ -122,6 +122,7 @@ fn late_acquisition_closes_only_on_initialized_success() {
 
 #[test]
 fn resumed_slots_are_heap_resident_and_inputs_move_once() {
+    conditional_terminal_prefix();
     let context = Context::create();
     let source = include_str!("../../../test-projects/async-cancel-prefix/src/main.op");
     let module = compile_to_module(&context, Path::new("main.op"), source)
@@ -149,6 +150,51 @@ fn resumed_slots_are_heap_resident_and_inputs_move_once() {
     assert!(ir.contains("cancel.unwind"));
     assert!(!ir.contains("call void @__opal.suspend"));
     assert!(!ir.contains("call void @__opal.cancel.exit"));
+}
+
+fn conditional_terminal_prefix() {
+    let context = Context::create();
+    let source = "import yield_now from standard.async
+let unreachable_job = async f(): void =>
+    return void
+##
+  Description: Keep terminal paths out of the owner merge.
+##
+entry main = async f(): void =>
+    loop =>
+        let pending = if true:
+            break
+            unreachable_job()
+        else:
+            yield_now()
+        await pending
+        return void
+    return void
+";
+    let module = compile_to_module(&context, Path::new("main.op"), source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("conditional terminal prefix");
+    let ir = module.print_to_string().to_string();
+    assert!(
+        !ir.lines()
+            .any(|line| line.contains("call ") && line.contains("@unreachable_job(")),
+        "terminal arm must not construct an owner"
+    );
+    assert!(
+        !ir.contains("owner.selected = phi"),
+        "one continuing edge needs no phi"
+    );
+    module.verify().expect("valid conditional predecessors");
+    let nested = source.replace("        else:\n            yield_now()", "        else if false:\n            break\n            unreachable_job()\n        else:\n            break\n            unreachable_job()");
+    let detached = compile_to_module(&context, Path::new("main.op"), &nested)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("all alternatives exit");
+    detached.verify().expect("valid detached continuation");
+    let detached_ir = detached.print_to_string().to_string();
+    assert!(
+        !detached_ir.contains("br label %owner.ready"),
+        "no branch may publish a result when every path exits"
+    );
 }
 
 #[test]
