@@ -105,6 +105,34 @@ static int32_t reenter(void *data) {
     if (!parent->phase++) return wait_for(parent, opal_std_group_close(nested_group, 0));
     return OPAL_ASYNC_DONE;
 }
+/* Both children queue a descendant before the next manager turn. Two
+ * permits remain, so the second request need not wait behind a busy job. */
+static int32_t simultaneous(void *data) {
+    Parent *parent = data;
+    if (!parent->phase) {
+        nested_group = opal_std_group_open(4);
+        parent->request = opal_std_group_submit(nested_group,
+            opal_async_new(sizeof(OpalAsyncTask *), nested), dispose);
+        parent->late = opal_std_group_submit(nested_group,
+            opal_async_new(sizeof(OpalAsyncTask *), nested), dispose);
+        opal_async_start(parent->request);
+        opal_async_start(parent->late);
+        ++parent->phase;
+        return wait_for(parent, parent->request);
+    }
+    if (parent->phase == 2 && observed != 2) {
+        assert(++parent->admitted < 16 && "parallel submissions stalled");
+        return OPAL_ASYNC_YIELD;
+    }
+    assert(!((OpalAsyncVoidResult *)opal_async_take(parent->request))->error);
+    opal_async_release(parent->request);
+    if (parent->phase++ == 1) return wait_for(parent, parent->late);
+    if (parent->phase == 3) {
+        assert(observed == 2);
+        return wait_for(parent, opal_std_group_close(nested_group, 0));
+    }
+    return OPAL_ASYNC_DONE;
+}
 int main(void) {
     OpalAsyncTask *root = opal_async_new(sizeof(Parent), drive);
     opal_async_run_virtual(root);
@@ -118,4 +146,10 @@ int main(void) {
         assert(observed == 1);
     }
     assert(made == 1005 && done == 1001 && discarded == 4);
+    nested_limit = 4;
+    observed = 0;
+    root = opal_async_new(sizeof(Parent), simultaneous);
+    opal_async_run_virtual(root);
+    opal_async_release(root);
+    assert(made == 1007 && done == 1003 && discarded == 4);
 }

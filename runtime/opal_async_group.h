@@ -15,6 +15,7 @@ typedef struct {
     OpalEach jobs; /* common first member, including the completion queue */
     OpalGroupRequest *first, *last;
     OpalGroupLease *lease;
+    size_t queued;
     int finishing;
 } OpalGroup;
 struct OpalGroupRequest {
@@ -33,7 +34,7 @@ static void opal_group_release(OpalGroupLease *lease) {
 
 static void opal_group_retire(void *data) {
     OpalGroup *group = data;
-    if (group->first || group->last || group->jobs.reserved) abort();
+    if (group->first || group->last || group->queued || group->jobs.reserved) abort();
     group->lease->owner = NULL;
     opal_group_release(group->lease);
 }
@@ -62,7 +63,8 @@ static void opal_group_wake(OpalAsyncQueue *queue, OpalAsyncTask *task, OpalAsyn
 
 static void opal_group_remove(OpalAsyncQueue *queue, OpalGroupRequest *request, OpalAsyncDecision decision) {
     OpalGroup *group = opal_async_frame(request->lease->owner);
-    if (!request->waiting) abort();
+    if (!request->waiting || !group->queued) abort();
+    --group->queued;
     if (request->previous) request->previous->next = request->next;
     else group->first = request->next;
     if (request->next) request->next->previous = request->previous;
@@ -107,6 +109,7 @@ static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     else group->first = request;
     group->last = request;
     request->waiting = 1;
+    ++group->queued; /* Each queued request already holds one counted lease. */
     opal_group_notify(opal_async_owner(group));
 }
 
@@ -148,13 +151,14 @@ static int32_t opal_group_step(void *data) {
 }
 
 /* A descendant cannot wait behind itself or join the group it belongs
- * to. Permit a nested submit only at the head with a free permit. */
+ * to. Include older FIFO requests in the capacity check: all of them
+ * must fit without waiting for any occupied slot to be released. */
 static int opal_group_reentrant(OpalAsyncTask *owner, OpalGroupRequest *request) {
     for (OpalAsyncTask *task = opal_current_task->owner; task; task = task->owner) {
         if (task != owner) continue;
         OpalGroup *group = opal_async_frame(owner);
-        return !request->work || group->first || group->finishing || group->jobs.sealed ||
-            group->jobs.reserved == group->jobs.limit;
+        size_t spare = (size_t)(group->jobs.limit - group->jobs.reserved);
+        return !request->work || group->finishing || group->jobs.sealed || group->queued >= spare;
     }
     return 0;
 }
