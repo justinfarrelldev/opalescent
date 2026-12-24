@@ -38,11 +38,17 @@ static void opal_group_retire(void *data) {
     opal_group_release(group->lease);
 }
 
+static void opal_group_reject(OpalGroupRequest *request) {
+    OpalAsyncTask *work = request->work;
+    request->work = NULL;
+    request->rejected = 1;
+    opal_async_drop_cold(work);
+}
+
 static void opal_group_drop(void *data) {
     OpalGroupRequest *request = data;
     if (request->waiting) abort();
-    if (request->work) opal_async_drop_cold(request->work);
-    request->work = NULL;
+    if (request->work) opal_group_reject(request);
     opal_group_release(request->lease);
     request->lease = NULL;
 }
@@ -170,9 +176,13 @@ static int32_t opal_group_request(void *data) {
         if (owner->state != OPAL_COMPLETE) {
             OpalGroup *group = opal_async_frame(owner);
             if (request->work && (group->finishing || group->jobs.sealed)) {
-                opal_async_drop_cold(request->work);
-                request->work = NULL;
-                request->rejected = 1;
+                opal_group_reject(request);
+                /* A captured endpoint destructor can synchronously fire a
+                 * shared deadline before our new ticket has been armed. */
+                if (opal_async_loop_stop()) {
+                    opal_group_drop(data);
+                    return OPAL_ASYNC_CANCELLED;
+                }
             }
             return OPAL_ASYNC_GROUP_WAIT;
         }

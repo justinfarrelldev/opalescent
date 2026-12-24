@@ -99,7 +99,49 @@ static void inherited_stop(void) {
     opal_async_release(lexical);
     opal_async_release(signal);
 }
+/* A destructor can synchronously fire a peer's shared deadline. Model the
+ * resulting stop callback directly while the rejected request is running. */
+static OpalAsyncTask *interrupted;
+static void stop_during_drop(void *data) {
+    (void)data;
+    assert(!interrupted);
+    interrupted = opal_current_task;
+    opal_async_request_stop(interrupted);
+}
+static int32_t peer(void *data) {
+    assert(++*(int *)data < 20);
+    if (!interrupted) return OPAL_ASYNC_YIELD;
+    assert(interrupted->state == OPAL_COMPLETE && interrupted->cancelled);
+    return OPAL_ASYNC_DONE;
+}
+static int32_t reject_on_close(void *data) {
+    Owner *state = data;
+    if (!state->group) {
+        state->group = opal_std_group_open(1);
+        state->pending = opal_std_group_submit(state->group, opal_async_new(sizeof(int), peer), dispose);
+    } else if (!interrupted) {
+        assert(!((OpalAsyncVoidResult *)opal_async_take(state->pending))->error);
+        opal_async_release(state->pending);
+        opal_std_group_close(state->group, 0);
+        OpalAsyncTask *job = opal_async_new(1, never_admitted);
+        opal_async_set_cold_drop(job, stop_during_drop);
+        state->pending = opal_std_group_submit(state->group, job, dispose);
+    } else if (state->pending == interrupted) {
+        assert(interrupted->cancelled);
+        state->pending = state->group;
+    } else {
+        assert(!((OpalAsyncVoidResult *)opal_async_take(state->group))->error);
+        opal_async_release(state->group);
+        opal_async_release(interrupted);
+        return OPAL_ASYNC_DONE;
+    }
+    opal_async_wait(data, state->pending);
+    return OPAL_ASYNC_WAIT;
+}
 int main(void) {
+    OpalAsyncTask *closing = opal_async_new(sizeof(Owner), reject_on_close);
+    opal_async_run_virtual(closing);
+    opal_async_release(closing);
     inherited_stop();
     OpalAsyncTask *body = opal_async_new(sizeof(Owner), expire);
     OpalAsyncTask *root = opal_async_timeout(body, 5, 0, 0, 0, dispose);
