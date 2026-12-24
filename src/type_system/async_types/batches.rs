@@ -80,6 +80,16 @@ impl<'ast> Input<'ast> {
         }
     }
 
+    /// Include both arms when deriving the common packet layout. This is
+    /// not the evaluation order: only one arm executes.
+    pub fn members(self) -> impl Iterator<Item = &'ast Expr> {
+        self.first.members.iter().chain(
+            self.alternative
+                .into_iter()
+                .flat_map(|(_, other)| other.members),
+        )
+    }
+
     /// Static selectors still typecheck both arms, but only the selected
     /// cardinality determines whether the runtime needs an empty error lane.
     fn emptiness(self) -> (bool, bool) {

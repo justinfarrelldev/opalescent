@@ -425,16 +425,12 @@ pub(super) fn producer_types<'ctx>(
                 )?]);
             }
             if let Some(crate::type_system::async_types::Consumer::Batch(mode)) = consumer {
-                let [Expr::Array { elements, .. }] = args.as_slice() else {
-                    return None;
-                };
-                let members = elements
-                    .iter()
+                let input = crate::type_system::async_types::batches::Input::parse(args.first()?)?;
+                let members = input
+                    .members()
                     .map(|item| infer_core_type_from_expr(cg, env, item))
                     .collect::<Vec<_>>();
-                return Some(vec![crate::type_system::async_types::batch(
-                    &members, mode,
-                )?]);
+                return Some(vec![input.signature(&members, mode)?]);
             }
             if consumer == Some(crate::type_system::async_types::Consumer::Timeout) {
                 let ty = infer_core_type_from_expr(cg, env, args.first()?);

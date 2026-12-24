@@ -1,14 +1,19 @@
-import race, first_success, diagnostic from standard.async
+import race, first_success, diagnostic, yield_now from standard.async
 
 let value = async f(index: int64): string =>
     return 'item {index}'
 
+let second = async f(): int64 =>
+    await yield_now()
+    return 2
+
 let choose = async f(include: boolean): string errors EmptyBatchError =>
     let group = race(if include:
-        [value(1), value(2)]
+        [value(1), value(await second())]
     else:
         []
     )
+    await yield_now()
     return propagate await group
 
 ##

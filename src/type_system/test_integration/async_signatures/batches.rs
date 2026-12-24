@@ -725,7 +725,7 @@ fn batch_literals_move_cold_members_only_once() {
     accepted(dynamic);
     let unhandled = dynamic.replacen("propagate await group", "await group", 1);
     assert!(check(&unhandled).unwrap_err().contains("EmptyBatchError"));
-    let both_empty = dynamic.replace("[value(1), value(2)]", "[]");
+    let both_empty = dynamic.replace("[value(1), value(await second())]", "[]");
     assert!(check(&both_empty).unwrap_err().contains("nonempty batch"));
     let known = dynamic.replace("if include:", "if (false):");
     assert!(check(&known).unwrap_err().contains("nonempty batch"));
@@ -736,7 +736,7 @@ fn batch_literals_move_cold_members_only_once() {
             "let group = race",
             "let moved = value(1)\n    let group = race",
         )
-        .replace("[value(1), value(2)]", "[moved]");
+        .replace("[value(1), value(await second())]", "[moved]");
     assert!(
         check(&inconsistent)
             .unwrap_err()

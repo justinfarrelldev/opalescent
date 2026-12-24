@@ -42,7 +42,7 @@ use inkwell::IntPredicate;
 use inkwell::types::StructType;
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
-fn coerce_condition_to_i1<'context>(
+pub(super) fn coerce_condition_to_i1<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     condition_value: BasicValueEnum<'context>,

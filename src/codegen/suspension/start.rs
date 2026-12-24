@@ -56,13 +56,12 @@ fn make_batch<'ctx>(
     cg: &CodegenContext<'ctx>,
     mode: async_types::BatchMode,
     ty: &CoreType,
-    length: u64,
+    count: inkwell::values::IntValue<'ctx>,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let ctx = cg.context;
     let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
     let size = ctx.i64_type();
     let flag = ctx.i32_type();
-    let count = size.const_int(length, false);
     let call = if mode == async_types::BatchMode::Settle {
         let make = declare(
             &cg.module,
@@ -185,27 +184,74 @@ pub(in crate::codegen) fn batch<'ctx>(
     args: &[Expr],
     mode: async_types::BatchMode,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    let [Expr::Array { ref elements, .. }] = *args else {
-        return Err(CodegenError::new("expected batch literal"));
-    };
-    let members = elements
-        .iter()
+    let input = args
+        .first()
+        .and_then(async_types::batches::Input::parse)
+        .ok_or_else(|| CodegenError::new("expected batch literal"))?;
+    let members = input
+        .members()
         .map(|item| inference::infer_core_type_from_expr(cg, env, item))
         .collect::<Vec<_>>();
-    let ty = async_types::batch(&members, mode)
+    let ty = input
+        .signature(&members, mode)
         .ok_or_else(|| CodegenError::new("invalid cold member signature"))?;
-    let ctx = cg.context;
-    let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
-    let length = u64::try_from(elements.len()).map_err(|error| {
-        CodegenError::new(format!("batch length exceeds runtime capacity: {error}"))
-    })?;
-    let group = make_batch(cg, mode, &ty, length)?;
+    let size = |items: &[Expr]| {
+        u64::try_from(items.len())
+            .map(|len| cg.context.i64_type().const_int(len, false))
+            .map_err(|error| {
+                CodegenError::new(format!("batch length exceeds runtime capacity: {error}"))
+            })
+    };
+    let first = input.first.members;
+    let mut count = size(first)?;
+    let selection = if let Some((condition, other)) = input.alternative {
+        let value = expressions::codegen_expression(cg, env, condition, Some(&CoreType::Boolean))?;
+        let test = crate::codegen::control_flow::coerce_condition_to_i1(cg, env, value)?;
+        count = cg
+            .builder
+            .build_select(test, count, size(other.members)?, "batch.length")?
+            .into_int_value();
+        Some((test, other.members))
+    } else {
+        None
+    };
+    let group = make_batch(cg, mode, &ty, count)?;
     if mode == async_types::BatchMode::All {
         configure_all(cg, group, &ty)?;
     }
     env.enter_operand_scope();
     crate::codegen::binding_store::hold_managed_initializer(cg, env, &ty, group, false)?;
-    for (item, member) in elements.iter().zip(&members) {
+    if let Some((test, other)) = selection {
+        let function = expressions::current_function(cg)?;
+        let yes = cg.context.append_basic_block(function, "batch.true");
+        let no = cg.context.append_basic_block(function, "batch.false");
+        let ready = cg.context.append_basic_block(function, "batch.ready");
+        let (left, right) = members.split_at(first.len());
+        cg.builder.build_conditional_branch(test, yes, no)?;
+        for (block, items, types) in [(yes, first, left), (no, other, right)] {
+            cg.builder.position_at_end(block);
+            push_members(cg, env, group, items, types)?;
+            cg.builder.build_unconditional_branch(ready)?;
+        }
+        cg.builder.position_at_end(ready);
+    } else {
+        push_members(cg, env, group, first, &members)?;
+    }
+    env.finish_construction(cg)?;
+    Ok(group)
+}
+
+/// Only the selected prefix belongs to the provisional group at a stop.
+fn push_members<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    group: BasicValueEnum<'ctx>,
+    elements: &[Expr],
+    members: &[CoreType],
+) -> Result<(), CodegenError> {
+    let ctx = cg.context;
+    let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
+    for (item, member) in elements.iter().zip(members) {
         let (success, errors) = async_types::outcome(member)
             .ok_or_else(|| CodegenError::new("missing batch member outcome"))?;
         let dispose = visitor(cg, success, errors)?;
@@ -229,8 +275,7 @@ pub(in crate::codegen) fn batch<'ctx>(
             "",
         )?;
     }
-    env.finish_construction(cg)?;
-    Ok(group)
+    Ok(())
 }
 
 /// Construct an unarmed deadline. Keep the transferred child in a real

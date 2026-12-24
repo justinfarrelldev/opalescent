@@ -1,0 +1,78 @@
+import race, first_success, all, all_settled, yield_now, discard_promise from standard.async
+import string_to_int64 from standard
+
+let next = async f(flag: boolean): boolean =>
+    await yield_now()
+    return flag
+
+let text = async f(index: int64): string =>
+    return 'value {index}'
+
+let number = async f(input: string): int64 errors ParseError =>
+    return propagate string_to_int64(input)
+
+let select = async f(include: boolean): int64 errors EmptyBatchError, ParseError =>
+    let operation = first_success(if await next(include):
+        []
+    else:
+        [number('bad'), number('42')]
+    )
+    return propagate await operation
+
+scenario selected batches:
+    it should normalize the member union and report an empty choice only on activation:
+        async f(): void errors EmptyBatchError, ParseError =>
+            let answer = propagate await select(false)
+            expect answer to be 42
+            guard await select(true) into _missing else err =>
+                expect '{err}' to be 'EmptyBatchError'
+                return void
+            expect false to be true
+            return void
+
+    it should protect a partial group when a later constructor suspends:
+        async f(): void errors ParseError =>
+            let moved = text(1)
+            let winner = await race(if await next(true):
+                [moved, text(propagate await number('2'))]
+            else:
+                [text(3), moved]
+            )
+            expect winner to be 'value 1'
+            return void
+
+    it should release the selected cold group on a constructor error:
+        async f(): void =>
+            guard await broken() else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
+    it should preserve the array layout for an empty all:
+        async f(): void =>
+            let values = await all(if await next(false):
+                [text(1)]
+            else:
+                []
+            )
+            expect values.length to be 0
+            return void
+
+    it should discard an empty cold choice without observing a failure:
+        async f(): void =>
+            discard_promise(race(if await next(false):
+                [text(2)]
+            else:
+                []
+            ))
+            return void
+
+let broken = async f(): void errors ParseError =>
+    let pending = all_settled(if await next(false):
+        []
+    else:
+        [text(1), text(propagate await number('bad'))]
+    )
+    discard_promise(pending)
+    return void
