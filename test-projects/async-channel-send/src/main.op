@@ -7,6 +7,7 @@ let publish = async f(sender: Sender<string>): void errors SendErrors =>
     let send = sender.send(value)
     await yield_now()
     propagate await send
+    await yield_now()
     return void
 
 ## Description: The child owns its sender until cleanup. ##
@@ -14,5 +15,6 @@ entry main = async f(): void errors ChannelErrors, SendErrors =>
     let sender, receiver = propagate channel<string>(1)
     let producer = start propagate publish(sender)
     await producer
+    await yield_now()
     receiver.close()
     return void

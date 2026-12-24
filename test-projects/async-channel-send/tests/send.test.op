@@ -1,0 +1,26 @@
+import channel, discard_promise, yield_now from standard.async
+
+scenario cold sends:
+    it should drop a cold message without taking the only slot:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            defer sender.close()
+            discard_promise(sender.send('cold {1}'))
+            let name = 'Ada {2}'
+            let pending = sender.send(name)
+            await yield_now()
+            propagate await pending
+            receiver.close()
+            expect name to be 'Ada 2'
+            return void
+
+    it should report receiver closure after construction:
+        async f(): void errors ChannelErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            let pending = sender.send('Grace {3}')
+            receiver.close()
+            guard await pending else err =>
+                expect '{err}' to be 'ReceiverClosedError'
+                return void
+            expect true to be false
+            return void

@@ -669,6 +669,14 @@ fn infer_member_call_return_type(
     args: &[Expr],
 ) -> Option<CoreType> {
     match (receiver_type, member) {
+        (ty, "send")
+            if crate::type_system::async_types::channels::message(ty, member).is_some() =>
+        {
+            Some(crate::type_system::async_types::channels::send_result())
+        }
+        (ty, "close") if crate::type_system::async_types::channels::close(ty, member) => {
+            Some(CoreType::Unit)
+        }
         (&CoreType::Array(_), "length") => Some(CoreType::Int64),
         (CoreType::Array(_), "push") => Some(CoreType::Unit),
         (CoreType::Array(element_type), "pop" | "at") => Some(element_type.as_ref().clone()),

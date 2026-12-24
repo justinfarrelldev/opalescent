@@ -15,6 +15,10 @@ fn check_send() {
         .replace("'name {42}'", "4294967297 as int64");
     super::accepted(&numeric.replace("4294967297 as int64", "42 as int32"));
     check(&numeric).expect_err("a message must fit its declared slot");
+    let direct = "import channel from standard.async\nentry main = async f(): void errors ChannelErrors, SendErrors =>\n    let sender, receiver = propagate channel<int32>(1)\n    propagate await sender.send(42 as int32)\n    return void\n";
+    super::accepted(direct);
+    check(&direct.replace("42 as int32", "4294967297 as int64"))
+        .expect_err("destructured send must use the declared payload width");
     super::accepted(source);
     super::accepted(&source.replace(
         "propagate await send",

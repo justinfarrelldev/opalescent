@@ -442,6 +442,7 @@ impl TypeChecker {
                         generic_params.as_slice(),
                         instantiated_generic_variables.as_slice(),
                         explicit_generic_args,
+                        &mut local_inference,
                     )?;
                 }
 
@@ -827,6 +828,7 @@ impl TypeChecker {
         generic_params: &[GenericTypeParameter],
         instantiated_generic_variables: &[(usize, CoreType)],
         explicit_generic_args: &[Type],
+        local_inference: &mut Substitution,
     ) -> Result<(), TypeError> {
         for (declared_generic, explicit_ast_type) in
             generic_params.iter().zip(explicit_generic_args.iter())
@@ -840,6 +842,16 @@ impl TypeChecker {
                 instantiated_generic_variables,
                 CoreType::Variable(declared_generic.type_var.clone()),
             );
+            // Destructuring exposes the endpoint to method resolution before
+            // the global solver runs. Freeze its actual packet layout now.
+            if declared_generic.name == crate::type_system::async_types::channels::PAYLOAD {
+                *local_inference = self.unify(
+                    &target_generic_type,
+                    &explicit_core_type,
+                    None,
+                    Some(explicit_ast_type.span()),
+                )?;
+            }
             self.add_constraint(TypeConstraint::equality(
                 target_generic_type,
                 explicit_core_type,

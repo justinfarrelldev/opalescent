@@ -4,6 +4,57 @@ use crate::type_system::async_types::{Consumer, channels::PAYLOAD};
 use crate::type_system::types::CoreType;
 use inkwell::values::BasicValueEnum;
 
+/// Only a checked sender method can move a message into a cold wait frame.
+pub(in crate::codegen) fn send<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    use crate::codegen::{binding_store, expressions::codegen_expression, statements::inference};
+    let Expr::Member {
+        ref object,
+        ref member,
+        ..
+    } = *callee
+    else {
+        return Ok(None);
+    };
+    let Some(ty) = inference::batch_operand(env, callee) else {
+        return Ok(None);
+    };
+    let Some(payload) = crate::type_system::async_types::channels::message(&ty, member) else {
+        return Ok(None);
+    };
+    let arg = args
+        .first()
+        .ok_or_else(|| CodegenError::new("missing channel message"))?;
+    let owner = codegen_expression(cg, env, object, Some(&ty))?;
+    let value = codegen_expression(cg, env, arg, Some(payload))?;
+    if binding_store::result_ownership(cg, env, arg, payload) == binding_store::Ownership::Borrowed
+    {
+        binding_store::retain_new_binding_value_if_needed(cg, payload, value)?;
+    }
+    if *payload != CoreType::String {
+        return Err(CodegenError::new(format!(
+            "missing channel payload adapter for {payload:?}"
+        )));
+    }
+    let raw = cg
+        .context
+        .i8_type()
+        .ptr_type(inkwell::AddressSpace::default());
+    let signature = raw.fn_type(&[raw.into(), raw.into()], false);
+    let offer = declare(&cg.module, "opal_std_channel_offer_string", signature);
+    let task = cg
+        .builder
+        .build_call(offer, &[owner.into(), value.into()], "channel.send")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing cold send frame"))?;
+    Ok(Some(task))
+}
+
 /// Match a checked owner by storage type, never by method spelling alone.
 pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
     let Expr::Member {
