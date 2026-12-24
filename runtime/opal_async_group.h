@@ -207,8 +207,9 @@ static int32_t opal_group_request(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
-/* Called after acquisition validation, on the lexical owner's turn. */
-OpalAsyncTask *opal_std_group_open(int32_t limit) {
+/* Only the lexical registration may attach this manager. A late success
+ * still owns a cold frame and can drop it without running any user code. */
+static OpalAsyncTask *opal_group_new(int32_t limit) {
     if (limit <= 0) abort();
     OpalAsyncTask *owner = opal_async_new(sizeof(OpalGroup), opal_group_step);
     OpalGroup *group = opal_async_frame(owner);
@@ -217,7 +218,37 @@ OpalAsyncTask *opal_std_group_open(int32_t limit) {
     *group->lease = (OpalGroupLease){owner, 1};
     group->jobs.checked = 1;
     group->jobs.limit = limit;
+    opal_async_set_cold_drop(owner, opal_group_retire);
+    return owner;
+}
+
+typedef struct { OpalAsyncVoidResult result; int32_t limit; } OpalGroupAcquire;
+static int32_t opal_group_acquire_step(void *data) {
+    OpalGroupAcquire *acquire = data;
+    if (opal_async_loop_stop()) return OPAL_ASYNC_CANCELLED;
+    if (acquire->limit <= 0) acquire->result.error = "InvalidConcurrencyLimitError";
+    else acquire->result.value = opal_group_new(acquire->limit);
+    opal_async_publish(data, &acquire->result);
+    return OPAL_ASYNC_DONE;
+}
+
+OpalAsyncTask *opal_std_group_acquire(int32_t limit) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalGroupAcquire), opal_group_acquire_step);
+    ((OpalGroupAcquire *)opal_async_frame(task))->limit = limit;
+    return task;
+}
+
+void opal_std_group_register(OpalAsyncTask *owner) {
+    if (owner->resume != opal_group_step || owner->state != OPAL_COLD) abort();
+    /* Once attached, even a stop before first dispatch uses the joined
+     * release path rather than retiring the lease twice. */
+    owner->drop_captures = NULL;
     opal_async_start(owner);
+}
+
+OpalAsyncTask *opal_std_group_open(int32_t limit) {
+    OpalAsyncTask *owner = opal_group_new(limit);
+    opal_std_group_register(owner);
     return owner;
 }
 
