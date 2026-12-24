@@ -77,10 +77,9 @@ pub fn classify_core_type(core_type: &CoreType) -> HeapClass {
         CoreType::Generic {
             ref name,
             ref type_args,
-        } if matches!(
-            name.as_str(),
-            "Weak" | "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"
-        ) && type_args.len() == 1 =>
+        } if (name == "Weak"
+            || super::async_types::channels::ENDPOINTS.contains(&name.as_str()))
+            && type_args.len() == 1 =>
         {
             HeapClass::ReferenceCounted
         }

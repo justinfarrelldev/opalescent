@@ -292,5 +292,14 @@ entry main = f(): void =>
             }),
             "expected diagnostic text mentioning reserved Pair, got: {errors:?}",
         );
+        for name in ["Receiver", "Sender", "ReplyReceiver", "ReplySender"] {
+            let source = SOURCE
+                .replace("Pair<T, U>", &format!("{name}<T>"))
+                .replace("second: U", "second: T");
+            let rejected = TypeChecker::new()
+                .type_check_program(&parse_pipeline(&source))
+                .expect_err("an ordinary record cannot stand in for an endpoint");
+            assert!(rejected.iter().any(|error| matches!(*error, TypeError::ReservedTypeName { ref type_name, .. } if type_name == name)), "{name}: {rejected:?}");
+        }
     }
 }

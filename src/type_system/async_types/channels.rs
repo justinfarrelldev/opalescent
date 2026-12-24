@@ -7,9 +7,12 @@ use crate::type_system::types::{GenericTypeParameter, TypeVar};
 /// Only compiler-owned declarations may bind this type parameter.
 pub const PAYLOAD: &str = "$channel_payload";
 
+/// These names denote compiler-owned nominal types, never record layouts.
+pub const ENDPOINTS: [&str; 4] = ["Sender", "Receiver", "ReplySender", "ReplyReceiver"];
+
 /// Lexical endpoint owners cannot implicitly create more capabilities.
 pub fn is_endpoint(ty: &CoreType) -> bool {
-    matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"))
+    matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && ENDPOINTS.contains(&name.as_str()))
 }
 
 /// The unique ordinary receiver is also a consuming infallible stream.

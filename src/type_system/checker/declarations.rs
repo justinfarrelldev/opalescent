@@ -442,7 +442,9 @@ impl TypeChecker {
                 form,
                 ..
             } => {
-                if RESERVED_BUILTIN_TYPE_NAMES.contains(&name.as_str()) {
+                if RESERVED_BUILTIN_TYPE_NAMES.contains(&name.as_str())
+                    || crate::type_system::async_types::channels::ENDPOINTS.contains(&name.as_str())
+                {
                     return Err(TypeError::ReservedTypeName {
                         type_name: name.clone(),
                         span: TypeError::span_from_span(decl.span()),
