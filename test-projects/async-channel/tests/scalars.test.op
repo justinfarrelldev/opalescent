@@ -1,0 +1,26 @@
+import channel, yield_now from standard.async
+
+scenario scalar channels:
+    it should pack a signed narrow literal and keep the first value across suspension:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<int8>(2)
+            propagate await sender.send(-128)
+            propagate await sender.send(127)
+            sender.close()
+            let mutable sum: int64 = 0
+            for await number in receiver:
+                await yield_now()
+                sum = sum + (number as int64)
+            expect sum to be -1
+            return void
+
+    it should distinguish false from end of stream:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<boolean>(1)
+            propagate await sender.send(false)
+            sender.close()
+            for await flag in receiver:
+                expect flag to be false
+                return void
+            expect true to be false
+            return void

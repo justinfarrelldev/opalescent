@@ -37,9 +37,7 @@ pub(in crate::codegen) fn send<'ctx>(
         binding_store::retain_new_binding_value_if_needed(cg, payload, value)?;
     }
     if *payload != CoreType::String {
-        return Err(CodegenError::new(format!(
-            "missing channel payload adapter for {payload:?}"
-        )));
+        return offer_scalar(cg, owner, value, payload).map(Some);
     }
     let raw = cg
         .context
@@ -54,6 +52,79 @@ pub(in crate::codegen) fn send<'ctx>(
         .basic()
         .ok_or_else(|| CodegenError::new("missing cold send frame"))?;
     Ok(Some(task))
+}
+
+/// A scalar has no indirect storage and no drop visitor. Use the target
+/// layout (including i1 storage and zero-byte unit), not the literal's
+/// inferred default width. Only checked literals may change integer width.
+fn offer_scalar<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    owner: BasicValueEnum<'ctx>,
+    value: BasicValueEnum<'ctx>,
+    payload: &CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    use inkwell::types::BasicType;
+    let ty = crate::codegen::types::core_type_to_llvm(cg.context, payload);
+    if !ty.is_int_type() && !ty.is_float_type() && *payload != CoreType::Unit {
+        return Err(CodegenError::new(format!(
+            "missing channel payload adapter for {payload:?}"
+        )));
+    }
+    let b = &cg.builder;
+    let stored = if ty == value.get_type() {
+        value
+    } else if ty.is_int_type() && value.is_int_value() {
+        b.build_int_cast_sign_flag(
+            value.into_int_value(),
+            ty.into_int_type(),
+            crate::codegen::types::is_signed_core_type(payload),
+            "message.width",
+        )?
+        .into()
+    } else {
+        return Err(CodegenError::new("inconsistent scalar message type"));
+    };
+    let slot = b.build_alloca(ty, "message.slot")?;
+    b.build_store(slot, stored)?;
+    let raw = cg
+        .context
+        .i8_type()
+        .ptr_type(inkwell::AddressSpace::default());
+    let source = b.build_pointer_cast(slot, raw, "message.source")?;
+    let size = ty
+        .size_of()
+        .ok_or_else(|| CodegenError::new("unsized message"))?;
+    let word = size.get_type();
+    let visitor = cg
+        .context
+        .void_type()
+        .fn_type(&[raw.into()], false)
+        .ptr_type(inkwell::AddressSpace::default());
+    let signature = raw.fn_type(
+        &[
+            raw.into(),
+            raw.into(),
+            word.into(),
+            word.into(),
+            visitor.into(),
+        ],
+        false,
+    );
+    let offer = declare(&cg.module, "opal_std_channel_offer", signature);
+    b.build_call(
+        offer,
+        &[
+            owner.into(),
+            source.into(),
+            size.into(),
+            size.into(),
+            visitor.const_null().into(),
+        ],
+        "channel.send",
+    )?
+    .try_as_basic_value()
+    .basic()
+    .ok_or_else(|| CodegenError::new("missing scalar send frame"))
 }
 
 /// Match a checked owner by storage type, never by method spelling alone.
