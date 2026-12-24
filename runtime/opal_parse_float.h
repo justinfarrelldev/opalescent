@@ -172,7 +172,9 @@ static int opal_float_compact(char *out, const char *text, int32_t (*poll)(void)
     int64_t scale = 0;
     unsigned kept = 0;
 #if OPAL_WINDOWS
-    const char *radix = localeconv()->decimal_point;
+    /* UCRT's narrow strtof/strtod consume only decimal_point[0], even
+     * when a user-defined separator contains multiple bytes. */
+    const char radix[] = {localeconv()->decimal_point[0], 0};
 #else
     const char *radix = nl_langinfo(RADIXCHAR);
 #endif

@@ -2,7 +2,23 @@
  * every possible interrupted prefix. No error may be minted on interruption. */
 #include <assert.h>
 #include <locale.h>
+#include "../runtime/opal_portability.h"
+#if OPAL_WINDOWS
+/* Leave the CRT in its ordinary dot locale; give the scanner a second
+ * radix byte. UCRT's narrow conversion sees only the first one. */
+static int extra_radix_byte;
+static struct lconv *scanner_locale(void) {
+    if (!extra_radix_byte) return localeconv();
+    static struct lconv numeric;
+    numeric.decimal_point = ".:";
+    return &numeric;
+}
+#define localeconv scanner_locale
+#endif
 #include "../runtime/opal_parse.c"
+#if OPAL_WINDOWS
+#undef localeconv
+#endif
 
 static unsigned polls, stop_at, errors;
 static char messages[2][64];
@@ -50,6 +66,14 @@ static void check(const char *input, unsigned minimum) {
 }
 
 int main(int argc, char **argv) {
+#if OPAL_WINDOWS
+    extra_radix_byte = 1;
+    check_float("1.:25", 0);
+    check_float("1.25", 0);
+    check_float("0000000000000000000000000000001.25", 1);
+    extra_radix_byte = 0;
+    if (argc == 2 && !strcmp(argv[1], "windows-radix")) return 0;
+#endif
     if (argc == 2) {
         assert(setlocale(LC_NUMERIC, argv[1]));
         const char *radix = localeconv()->decimal_point;
