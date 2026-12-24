@@ -4,10 +4,11 @@ set -euo pipefail
 ulimit -c 0
 root=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+. "$root/scripts/async_native_fixture.sh"
 project=$root/test-projects/async-leak-report
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-timeout 30 "$compiler" test --root "$project" >"$tmp/normal" || { head -20 "$tmp/normal"; exit 1; }
+run_native_fixture "$tmp" 30 "$compiler" "$project" >"$tmp/normal" || { head -20 "$tmp/normal"; exit 1; }
 awk '/1 passed, 0 flaky, 0 failed/ { ok=1 } END { exit !ok }' "$tmp/normal"
 export OPAL_REAL_CC=$(command -v cc) OPAL_LEAK_TMP=$tmp OPAL_LEAK_SOURCE=$root/tests/async_native_leak.c
 cat >"$tmp/cc" <<'WRAPPER'
@@ -56,7 +57,7 @@ for kind in child registration queue retry alarm shield; do
         fi
     fi
     status=0
-    timeout 30 "$compiler" test --root "$project" >"$tmp/log" 2>&1 || status=$?
+    run_native_fixture "$tmp" 30 "$compiler" "$project" >"$tmp/log" 2>&1 || status=$?
     output=$(<"$tmp/log")
     if [[ $status != 2 || $output != *infrastructure_failed* || $output != *"live $expected"* ||
           $output != *'owner task #'[1-9]* || $output != *"created at $site"* ||

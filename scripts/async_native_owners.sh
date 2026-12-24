@@ -5,6 +5,7 @@ set -euo pipefail
 ulimit -c 0
 root=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+. "$root/scripts/async_native_fixture.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export OPAL_REAL_CC=$(command -v cc) OPAL_AUDIT_TMP=$tmp
@@ -31,7 +32,7 @@ run() {
     local case=$1 expected=$2 message=$3 status=0 output
     local project=${4:-$root/test-projects/async-$case}
     export OPAL_NATIVE_BALANCE="$tmp/$case.checked"
-    timeout 30 "$compiler" test --root "$project" >"$tmp/log" 2>&1 || status=$?
+    run_native_fixture "$tmp" 30 "$compiler" "$project" >"$tmp/log" 2>&1 || status=$?
     output=$(<"$tmp/log")
     if [[ $status != "$expected" || $output != *"$message"* || $output == *worker_crashed* || ! -s $OPAL_NATIVE_BALANCE ]] || compgen -G "$tmp/*san.*" >/dev/null; then
         printf '%s\n' "$output" >&2

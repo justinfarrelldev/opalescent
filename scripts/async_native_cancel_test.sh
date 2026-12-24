@@ -4,6 +4,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+. "$root/scripts/async_native_fixture.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ulimit -c 0
@@ -19,7 +20,7 @@ chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 for case in callback world; do
     status=0
-    timeout 20 "$compiler" test --root "$root/test-projects/async-$case" >"$tmp/log" 2>&1 || status=$?
+    run_native_fixture "$tmp" 20 "$compiler" "$root/test-projects/async-$case" >"$tmp/log" 2>&1 || status=$?
     output=$(<"$tmp/log")
     if [[ $status != 2 || $output != *'async test callback cancelled'* || $output != *'2 failed'* ]]; then
         printf '%s\n' "$output" >&2; exit 1

@@ -13,6 +13,7 @@ fi
 export OPAL_COMPILER=$(realpath "$OPAL_COMPILER")
 # Reuse only invariant C translation units for this invocation. Audit drivers
 # still add their own flags and sources before calling this private driver.
+host_path=$PATH
 if [[ $(uname -s) == Linux ]]; then
     gate=$(mktemp -d)
     trap 'rm -rf "$gate"' EXIT
@@ -26,4 +27,7 @@ for suite in provider_test diagnostics_test supervision_test native_owners nativ
     "scripts/async_$suite.sh"
     echo "verified $suite"
 done
+# The ordinary weather test must never resolve the instrumented driver.
+export PATH=$host_path
+unset OPAL_FIXTURE_CC OPAL_FIXTURE_OBJECTS
 timeout 30 "$OPAL_COMPILER" test --root test-projects/weather-greeting
