@@ -1632,9 +1632,14 @@ mod formatter_tests {
     fn test_spec_compliance_if_no_braces() {
         let group = "let group = race(if enabled:\n    [job()]\nelse:\n    []\n)\n";
         let fmt = Formatter::with_defaults();
-        let result = fmt.format_source(group).expect("format conditional batch");
-        assert!(result.contains("if enabled:"), "{result}");
-        assert_eq!(fmt.format_source(&result).expect("reparse batch"), result);
+        let grouped = group
+            .replace("race(if", "race((if")
+            .replace("\n)\n", "\n))\n");
+        for source in [group, &grouped] {
+            let result = fmt.format_source(source).expect("format conditional batch");
+            assert!(result.contains("if enabled:"), "{result}");
+            assert_eq!(fmt.format_source(&result).expect("reparse batch"), result);
+        }
         let source = concat!(
             "entry main = f(): void =>\n",
             "    if true:\n",

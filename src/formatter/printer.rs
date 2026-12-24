@@ -792,7 +792,13 @@ impl Formatter {
                 s
             }
             Expr::Parenthesized { ref expr, .. } => {
-                format!("({})", self.print_expr(expr, depth))
+                let inner = self.print_expr(expr, depth);
+                // An indented branch ends at a dedent, not a delimiter.
+                if matches!(**expr, Expr::If { .. }) {
+                    format!("({inner}\n{})", self.indent(depth))
+                } else {
+                    format!("({inner})")
+                }
             }
             Expr::Array { ref elements, .. } => {
                 let elems: Vec<String> = elements
