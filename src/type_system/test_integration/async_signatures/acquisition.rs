@@ -93,7 +93,32 @@ fn check_submissions() {
         "group.submit(sleep_ms(1))",
         "group.submit(print_async(text))",
     );
-    let error = check(&output).expect_err("a deadline must verify the admitted operation");
+    // A submission deadline covers the queue wait, not work after transfer.
+    super::accepted(&output);
+    let owner = output.replace("entry main = f(): void =>", "entry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError, InvalidDurationError, TimeoutError, StdoutWriteErrors =>\n    propagate await timeout(submit_jobs('42'), 50)");
+    let direct = check(&owner).expect_err("an owner deadline includes admitted jobs");
+    assert!(direct.contains("uninterruptible"), "{direct}");
+    let discarded = owner
+        .replace("import timeout,", "import discard_promise, timeout,")
+        .replace(
+            "propagate await timeout(group.submit(print_async(text)), 20)",
+            "discard_promise(group.submit(print_async(text)))",
+        );
+    super::accepted(&discarded);
+    let forward = |program: &str| {
+        program.replace("let parse =", "let admit = async f(request: Promise<void errors InvalidDurationError, ParseError, StdoutWriteErrors, TaskGroupClosedError, TaskGroupReentryError>): void errors InvalidDurationError, ParseError, StdoutWriteErrors, TaskGroupClosedError, TaskGroupReentryError =>\n    propagate await request\n    return void\nlet parse =").replace("timeout(group.submit(print_async(text)), 20)", "timeout(admit(group.submit(print_async(text))), 20)")
+    };
+    let forwarded = output.replace(
+        "group.submit(parse(text))",
+        "group.submit(parse(text))\n    propagate await group.submit(sleep_ms(1))",
+    );
+    super::accepted(&forward(&forwarded));
+    let deadline = forward(&owner.replace(
+        "group.submit(parse(text))",
+        "group.submit(parse(text))\n    propagate await group.submit(sleep_ms(1))",
+    ));
+    let error =
+        check(&deadline).expect_err("forwarding the request must retain its manager's deadline");
     assert!(error.contains("uninterruptible"), "{error}");
     for invalid in [
         source.replace(

@@ -110,6 +110,9 @@ impl Graph {
                 // No remaining projection can prove which callable an
                 // unchecked factory returned. Keep its original boundary.
                 Edge::Unverified(_) => results.push(state.into_value(target)),
+                Edge::Admission(..) if observe && site.is_none() => {
+                    results.push(state.into_value(target));
+                }
                 Edge::ColdNative(name) if observe && site.is_some() && state.sites.is_empty() => {
                     results.push(state.into_value(Edge::Uninterruptible(name)));
                 }

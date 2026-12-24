@@ -413,6 +413,8 @@ impl Origins {
     fn evaluate(&mut self, graph: &Graph, bindings: &Bindings, edge: &Edge) -> Values {
         let mut result = Values::new();
         match edge {
+            // Discarding a request drops the cold job and all its captures.
+            Edge::Admission(_, work) => result.extend(self.demand(bindings, work)),
             Edge::ResultOf(receiver, _, super::Output::Field(index)) => {
                 // The receiver can have crossed a factory call since zip.
                 // Resolve the selected field against its original slots.

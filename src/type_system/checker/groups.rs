@@ -89,6 +89,41 @@ impl TypeChecker {
         Ok(())
     }
 
+    /// Resolve before operand checking: a forwarding call snapshots actual
+    /// effects before the callee's checked packet layout is available.
+    pub(super) fn group_receiver<'ast>(
+        &self,
+        callee: &'ast Expr,
+    ) -> Option<(&'ast Expr, &'ast str, usize)> {
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee.direct_callee()
+        else {
+            return None;
+        };
+        let Expr::Identifier {
+            name: ref local, ..
+        } = *object.direct_callee()
+        else {
+            return None;
+        };
+        let binding = self.symbol_table.lookup(local)?;
+        let CoreType::Generic {
+            ref name,
+            ref type_args,
+        } = binding.core_type
+        else {
+            return None;
+        };
+        (name == "TaskGroup" && type_args.is_empty()).then_some((
+            object,
+            member,
+            binding.source_location.start.offset,
+        ))
+    }
+
     /// Only a registered, directly bound manager may originate a request.
     pub(super) fn check_group_call(
         &mut self,
@@ -97,33 +132,14 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<Option<CoreType>, TypeError> {
-        let Expr::Member {
-            ref object,
-            ref member,
-            ..
-        } = *callee.direct_callee()
-        else {
+        let Some((object, member, key)) = self.group_receiver(callee) else {
             return Ok(None);
         };
-        let Expr::Identifier {
-            name: ref local, ..
-        } = *object.direct_callee()
-        else {
-            return Ok(None);
-        };
-        let Some(binding) = self.symbol_table.lookup(local) else {
-            return Ok(None);
-        };
-        if !matches!(binding.core_type,CoreType::Generic {ref name, ref type_args} if name == "TaskGroup" && type_args.is_empty())
-        {
-            return Ok(None);
-        }
-        let key = binding.source_location.start.offset;
         if !self.context.groups.errors.contains_key(&key) || generics.is_some() {
             return Err(invalid(span, "use a scoped task group directly"));
         }
         self.type_check_expr(object)?;
-        match (member.as_str(), args) {
+        match (member, args) {
             ("submit", &[ref job]) => {
                 let ty = self.type_check_expr(job)?;
                 let Some((&[CoreType::Unit], errors)) = async_types::outcome(&ty) else {
