@@ -113,14 +113,54 @@ impl Observation {
 struct Obligation {
     /// Diagnostic name; identity is the binding's source offset.
     name: String,
-    /// Location of the producer that created this outstanding operation.
-    created: Span,
-    /// First transfer into an alias on the way to this binding.
-    moved: Option<Span>,
+    /// Continuing conditional edges can have different creation sites.
+    origins: Origins,
     /// Checked observation mode after any start policy.
     observation: Observation,
     /// First transfer on this path, retained for double-use diagnostics.
     consumed: Option<Span>,
+}
+
+/// One entry per producer and first transfer, not per route through a
+/// chain of joins. This keeps repeated moves of the same owner bounded.
+#[derive(Clone, Default)]
+struct Origins(BTreeMap<(usize, Option<usize>), (Span, Option<Span>)>);
+
+impl Origins {
+    /// A new operation has not yet moved through a named alias.
+    fn new(site: Span) -> Self {
+        Self(BTreeMap::from([((site.start.offset, None), (site, None))]))
+    }
+
+    /// Preserve the first move even through a second conditional transfer.
+    fn transferred(&self, site: Span) -> Self {
+        Self(
+            self.0
+                .values()
+                .map(|&(created, moved)| {
+                    let first = moved.unwrap_or(site);
+                    (
+                        (created.start.offset, Some(first.start.offset)),
+                        (created, Some(first)),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// Diagnostics identify all possible producers, in source order.
+    fn describe(&self) -> String {
+        self.0
+            .values()
+            .map(|&(created, moved)| {
+                let transfer = moved.map_or_else(String::new, |site| {
+                    format!(", first moved at line {}", site.start.line)
+                });
+                format!("created at line {}{transfer}", created.start.line)
+            })
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
 }
 
 /// Live and consumed bindings, including shadowed outer owners.
@@ -143,6 +183,8 @@ struct Flow<'body> {
     facts: &'body Facts,
     /// Obligations at the current evaluation point.
     slots: Slots,
+    /// Value handed out of a continuing arm before retiring its locals.
+    result: Origins,
     /// False after a jump, return, or propagating exit.
     reachable: bool,
     /// Distinct break and continue targets for each enclosing loop.
@@ -174,8 +216,7 @@ impl Facts {
             param.span.start.offset,
             Obligation {
                 name: param.name.clone(),
-                created: param.span,
-                moved: None,
+                origins: Origins::new(param.span),
                 observation,
                 consumed: None,
             },
@@ -194,6 +235,7 @@ impl Facts {
         let mut flow = Flow {
             facts: self,
             slots: self.parameters.clone(),
+            result: Origins::default(),
             reachable: true,
             loops: Vec::new(),
             batches: Vec::new(),
@@ -269,10 +311,9 @@ impl Flow<'_> {
                 return Err(invalid(
                     span,
                     &format!(
-                        "inconsistent obligation for '{}' at {edge}; created at line {}{}{transfer}",
+                        "inconsistent obligation for '{}' at {edge}; {}{transfer}",
                         slot.name,
-                        slot.created.start.line,
-                        first_move(slot)
+                        slot.origins.describe()
                     ),
                 ));
             }
@@ -301,6 +342,7 @@ impl Flow<'_> {
         span: Span,
         consume: bool,
     ) -> Result<(), TypeError> {
+        self.result = Origins::default();
         let mut other = self.clone();
         self.arm(taken, consume)?;
         if let Some(stmt) = alternate {
@@ -310,6 +352,9 @@ impl Flow<'_> {
             *self = other;
         } else if other.reachable {
             self.compatible(&other.slots, span, "branch join")?;
+            if consume {
+                self.result.0.append(&mut other.result.0);
+            }
         }
         Ok(())
     }
@@ -319,7 +364,11 @@ impl Flow<'_> {
     fn arm(&mut self, stmt: &Stmt, consume: bool) -> Result<(), TypeError> {
         if consume {
             match stmt {
-                Stmt::Expression { expr, .. } => return self.expression(expr, true),
+                Stmt::Expression { expr, .. } => {
+                    self.expression(expr, true)?;
+                    self.result = self.source_origins(expr);
+                    return Ok(());
+                }
                 Stmt::Block {
                     statements, span, ..
                 } => return self.block(statements, *span, true),
@@ -396,8 +445,7 @@ impl Flow<'_> {
             span.start.offset,
             Obligation {
                 name: name.to_owned(),
-                created: span,
-                moved: None,
+                origins: Origins::new(span),
                 observation: Observation::checked(Settlement::Item),
                 consumed: None,
             },
@@ -483,8 +531,7 @@ impl Flow<'_> {
                     id,
                     Obligation {
                         name: binding.name.clone(),
-                        created: binding.span,
-                        moved: None,
+                        origins: Origins::new(binding.span),
                         observation,
                         consumed: None,
                     },
@@ -525,6 +572,18 @@ impl Flow<'_> {
     }
 
     /// Move the original obligation's diagnostic sites with its ownership.
+    fn source_origins(&mut self, expr: &Expr) -> Origins {
+        let source = ungroup(expr);
+        if matches!(source, Expr::If { .. }) {
+            return core::mem::take(&mut self.result);
+        }
+        self.moved_from(source).map_or_else(
+            || Origins::new(source.span()),
+            |slot| slot.origins.transferred(source.span()),
+        )
+    }
+
+    /// Bind the obligation only after the producer transfers its inputs.
     fn initialize(
         &mut self,
         binding: &crate::ast::LetBinding,
@@ -533,13 +592,12 @@ impl Flow<'_> {
         let producer = self.facts.producers.get(&expr.node_id().0);
         self.expression(expr, producer.is_some())?;
         if let Some(&observation) = producer {
-            let previous = self.moved_from(expr);
+            let origins = self.source_origins(expr);
             self.slots.insert(
                 binding.span.start.offset,
                 Obligation {
                     name: binding.name.clone(),
-                    created: previous.map_or_else(|| expr.span(), |slot| slot.created),
-                    moved: previous.and_then(|slot| slot.moved.or(slot.consumed)),
+                    origins,
                     observation,
                     consumed: None,
                 },
@@ -704,11 +762,10 @@ impl Flow<'_> {
                 return Err(invalid(
                     span,
                     &format!(
-                        "'{}' already consumed at line {}; created at line {}{}",
+                        "'{}' already consumed at line {}; {}",
                         slot.name,
                         first.start.line,
-                        slot.created.start.line,
-                        first_move(slot)
+                        slot.origins.describe()
                     ),
                 ));
             }
@@ -759,6 +816,32 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// A started child belongs to its admission scope. Moving an existing
+    /// outer handle through both arms does not create a new child, but a
+    /// producer in either arm must be joined before that arm retires.
+    fn check_arm_lifetime(&self, expr: &Expr, first_arm: Span) -> Result<(), TypeError> {
+        if self
+            .facts
+            .producers
+            .get(&expr.node_id().0)
+            .is_some_and(|o| o.started)
+            && self
+                .result
+                .0
+                .values()
+                .any(|(site, _)| site.start.offset >= first_arm.start.offset)
+        {
+            return Err(invalid(
+                expr.span(),
+                &format!(
+                    "a started handle cannot escape its lexical scope; {}; await it inside the branch",
+                    self.result.describe()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Visit an expression in a consuming or ordinary value position.
     fn expression(&mut self, expr: &Expr, consume: bool) -> Result<(), TypeError> {
         if !consume {
@@ -805,13 +888,16 @@ impl Flow<'_> {
                 else_branch,
                 span,
                 ..
-            } => self.conditional(
-                condition,
-                then_branch,
-                else_branch.as_deref(),
-                *span,
-                consume,
-            )?,
+            } => {
+                self.conditional(
+                    condition,
+                    then_branch,
+                    else_branch.as_deref(),
+                    *span,
+                    consume,
+                )?;
+                self.check_arm_lifetime(expr, then_branch.span())?;
+            }
             Expr::Loop { body, .. } => self.loop_body(body, None, None)?,
             Expr::Array { elements, .. } => {
                 let batch = self.facts.batch_literals.contains(&expr.node_id().0);
@@ -859,22 +945,14 @@ impl Flow<'_> {
     }
 }
 
-/// A binding may have received its obligation through several moves.
-fn first_move(slot: &Obligation) -> String {
-    slot.moved.map_or_else(String::new, |site| {
-        format!(", first moved at line {}", site.start.line)
-    })
-}
-
 /// Report creation and any transfer separately from the failing exit.
 fn unobserved(slot: &Obligation, span: Span) -> TypeError {
-    let moved = first_move(slot);
     invalid(
         span,
         &format!(
-            "unobserved promise '{}' created at line {}{moved}; {} before leaving this scope",
+            "unobserved promise '{}' {}; {} before leaving this scope",
             slot.name,
-            slot.created.start.line,
+            slot.origins.describe(),
             slot.observation.advice(&slot.name)
         ),
     )

@@ -146,6 +146,33 @@ fn start_requires_both_fixes_at_admission_for_direct_and_named_work() {
 fn check_conditional_transfer() {
     let source = include_str!("../../../../test-projects/async-conditional-owner/src/main.op");
     accepted(source);
+    let started = source
+        .replace("= produce('first", "= start produce('first")
+        .replace("        produce('second", "        start produce('second");
+    for program in [started.clone(), started.replace("        let local = start produce('first {1}')\n        await yield_now()\n        local", "        start produce('first {1}')")] {
+        let error = check(&program).expect_err("branch-local start cannot escape");
+        assert!(error.contains("started handle cannot escape"), "{error}");
+    }
+    let existing = source
+        .replace(
+            "    let pending = if flag:",
+            "    let running = start produce('outer')\n    let pending = if flag:",
+        )
+        .replace(
+            "        let local = produce('first {1}')",
+            "        let local = running",
+        )
+        .replace("        produce('second {2}')", "        running");
+    accepted(&existing);
+    let unused = check(&source.replace("return await pending", "return 'unused'"))
+        .expect_err("conditional origins");
+    for site in [
+        "created at line 9",
+        "first moved at line 11",
+        "created at line 13",
+    ] {
+        assert!(unused.contains(site), "{site}: {unused}");
+    }
     for abandoned in [
         source.replace("return await pending", "return 'unused'"),
         source.replace(

@@ -5,6 +5,20 @@ let produce = async f(text: string): string =>
     return text
 
 scenario transferring branch results:
+    it should preserve the admitting scope of an outer handle:
+        async f(): void =>
+            for flag in [true, false]:
+                let running = start produce('shared {1}')
+                let selected = if flag:
+                    let alias = running
+                    await yield_now()
+                    alias
+                else:
+                    running
+                let value = await selected
+                expect value to be 'shared 1'
+            return void
+
     it should transfer a promise on either continuing edge:
         async f(): void =>
             for flag in [true, false]:
