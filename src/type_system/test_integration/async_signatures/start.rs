@@ -1,7 +1,18 @@
 //! Starting a child and observing it are separate error-checking boundaries.
 use super::{accepted, check};
 
+fn branch_writebacks() {
+    let branches = include_str!("../../../../test-projects/async-blocking-skipped-write/src/main.op").replace(
+        "false and replace(mutable ref render)",
+        "if true:\n        render = display\n        1\n    else:\n        render = silent\n        2",
+    );
+    let error = check(&branches).expect_err("preserve either arm's writeback");
+    assert!(error.contains("main -> display -> print"), "{error}");
+    accepted(&branches.replace("render = display", "render = silent"));
+}
+
 pub(super) fn nested_discard() {
+    branch_writebacks();
     let factory = include_str!("../../../../test-projects/async-discard-nested/src/factory.op");
     let source = |body: &str| {
         format!(
@@ -14,6 +25,7 @@ pub(super) fn nested_discard() {
         "abandon(prepare(work))",
         "let wrap = prepare\n    discard_promise(timeout(wrap(work), 10))",
         "discard_promise(all([prepare(work)]))",
+        "let selected = if true:\n        let left = prepare\n        left\n    else:\n        let right = prepare\n        right\n    discard_promise(selected(work))",
     ] {
         let error = check(&source(body)).expect_err("must preserve captured observation");
         assert!(

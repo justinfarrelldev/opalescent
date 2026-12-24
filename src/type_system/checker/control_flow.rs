@@ -62,14 +62,21 @@ impl TypeChecker {
         let condition_type = self.type_check_expr(condition)?;
         ensure_boolean_type(&condition_type, condition.span(), "if condition")?;
 
+        let before = self.binding_state();
         let then_type = self.within_new_scope(|checker| {
             checker.apply_true_branch_type_narrowing(condition);
+            if else_branch.is_none() {
+                checker.type_check_stmt_with_return(then_branch, None)?;
+                return Ok(CoreType::Unit);
+            }
             checker.infer_stmt_value_type(then_branch)
         })?;
 
         if let Some(else_stmt) = else_branch {
+            let selected = self.swap_bindings(before);
             let else_type =
                 self.within_new_scope(|checker| checker.infer_stmt_value_type(else_stmt))?;
+            self.join_bindings(selected);
 
             self.add_constraint(TypeConstraint::equality(
                 then_type.clone(),
@@ -99,7 +106,7 @@ impl TypeChecker {
                     });
                 }
             }
-            self.type_check_stmt_with_return(then_branch, None)?;
+            self.join_bindings(before);
             let unit = CoreType::Unit;
             self.add_constraint(TypeConstraint::equality(
                 unit.clone(),
@@ -114,7 +121,13 @@ impl TypeChecker {
     /// Infer the resulting value type produced by a statement in expression context.
     pub(super) fn infer_stmt_value_type(&mut self, stmt: &Stmt) -> Result<CoreType, TypeError> {
         match *stmt {
-            Stmt::Expression { ref expr, .. } => self.type_check_expr(expr),
+            Stmt::Expression { ref expr, .. } => {
+                let value = self.type_check_expr(expr)?;
+                // This result can name an arm-local factory. Resolve it while
+                // the binding and its branch-specific writebacks are visible.
+                self.freeze_operand(expr);
+                Ok(value)
+            }
             Stmt::Block { ref statements, .. } => self.infer_block_value_type(statements),
             Stmt::If {
                 ref condition,
