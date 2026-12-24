@@ -78,7 +78,12 @@ int main(void) {
     OpalChannel *channel = pair.receiver->endpoint->channel;
     opal_rc_inc(pair.sender);
     assert(channel->senders == 1);
-    OpalChannelOwner *copy = opal_std_channel_clone(pair.sender);
+    OpalChannelOwner *copy = pair.sender;
+    fail_after = 1;
+    const char *failure = opal_std_channel_copy_sender(pair.sender, &copy);
+    assert(failure && !strcmp(failure, "AllocationFailureError"));
+    assert(!copy && !fail_after && channel->senders == 1 && channel->endpoints == 2);
+    assert(!opal_std_channel_copy_sender(pair.sender, &copy));
     assert(copy && channel->senders == 2);
     opal_rc_dec(pair.sender);
     assert(!tx->closed);

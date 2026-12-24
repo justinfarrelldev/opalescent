@@ -5,8 +5,9 @@ use crate::type_system::types::CoreType;
 use inkwell::values::BasicValueEnum;
 pub(in crate::codegen) mod iteration;
 
-/// Only a checked sender method can move a message into a cold wait frame.
-pub(in crate::codegen) fn send<'ctx>(
+/// A sender method borrows the lexical owner. Only `clone_sender` adds a
+/// producer, while `send` moves its message into a cold frame.
+pub(in crate::codegen) fn sender_method<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     callee: &Expr,
@@ -21,6 +22,12 @@ pub(in crate::codegen) fn send<'ctx>(
     else {
         return Ok(None);
     };
+    if member == "clone_sender" {
+        let ty = inference::infer_core_type_from_expr(cg, env, object);
+        if crate::type_system::async_types::channels::clone_sender(&ty, member).is_some() {
+            return clone_sender(cg, borrow(cg, env, object)?).map(Some);
+        }
+    }
     let Some(ty) = inference::batch_operand(env, callee) else {
         return Ok(None);
     };
@@ -52,6 +59,36 @@ pub(in crate::codegen) fn send<'ctx>(
         .basic()
         .ok_or_else(|| CodegenError::new("missing cold send frame"))?;
     Ok(Some(task))
+}
+
+/// The runtime initializes the out slot on both paths. Reassemble the
+/// language's checked result without a platform-specific C aggregate ABI.
+fn clone_sender<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    owner: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let b = &cg.builder;
+    let raw = cg
+        .context
+        .i8_type()
+        .ptr_type(inkwell::AddressSpace::default());
+    let slot = b.build_alloca(raw, "sender.clone")?;
+    let signature = raw.fn_type(&[raw.into(), slot.get_type().into()], false);
+    let clone = declare(&cg.module, "opal_std_channel_copy_sender", signature);
+    let error = b
+        .build_call(clone, &[owner.into(), slot.into()], "clone.error")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing clone result"))?;
+    let packet = cg
+        .context
+        .struct_type(&[raw.into(), raw.into()], false)
+        .const_zero();
+    let result =
+        b.build_insert_value(packet, b.build_load(slot, "sender.new")?, 0, "clone.value")?;
+    Ok(b.build_insert_value(result, error, 1, "clone.checked")?
+        .into_struct_value()
+        .into())
 }
 
 /// A scalar has no indirect storage and no drop visitor. Use the target

@@ -669,6 +669,11 @@ fn infer_member_call_return_type(
     args: &[Expr],
 ) -> Option<CoreType> {
     match (receiver_type, member) {
+        (ty, "clone_sender")
+            if crate::type_system::async_types::channels::clone_sender(ty, member).is_some() =>
+        {
+            Some(ty.clone())
+        }
         (ty, "send")
             if crate::type_system::async_types::channels::message(ty, member).is_some() =>
         {

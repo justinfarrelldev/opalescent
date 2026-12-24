@@ -105,6 +105,15 @@ OpalChannelOwner *opal_std_channel_clone(OpalChannelOwner *owner) {
     return opal_channel_wrap(opal_std_channel_clone_sender(owner->endpoint));
 }
 
+/* A closed sender cannot create another open producer, even while some
+ * other sender keeps the queue live. Publish the error and owner together. */
+const char *opal_std_channel_copy_sender(OpalChannelOwner *source, OpalChannelOwner **out) {
+    *out = NULL;
+    if (source->endpoint->closed) return "SenderClosedError";
+    *out = opal_std_channel_clone(source);
+    return *out ? NULL : "AllocationFailureError";
+}
+
 /* Use explicit result storage on all targets. Never publish a half-pair. */
 void opal_std_channel_create(OpalChannelPair *out, int32_t capacity, int32_t reply) {
     *out = (OpalChannelPair){ .error = "AllocationFailureError" };

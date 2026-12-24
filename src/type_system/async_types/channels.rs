@@ -26,6 +26,23 @@ pub fn received(ty: &CoreType) -> Option<&CoreType> {
     }
 }
 
+/// Cloning is an explicit, fallible creation of a new producer, not a
+/// language-level copy. A closed sender can never reopen a stream.
+pub fn clone_sender(ty: &CoreType, member: &str) -> Option<CoreType> {
+    if member != "clone_sender" || message(ty, "send").is_none() {
+        return None;
+    }
+    Some(CoreType::Function {
+        generic_params: Vec::new(),
+        parameters: Vec::new(),
+        return_types: vec![ty.clone()],
+        error_types: vec![
+            nominal("SenderClosedError"),
+            nominal("AllocationFailureError"),
+        ],
+    })
+}
+
 /// Message type borrowed from the checked sender specialization.
 pub fn message<'sender>(ty: &'sender CoreType, member: &str) -> Option<&'sender CoreType> {
     match *ty {

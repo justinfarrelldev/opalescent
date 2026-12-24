@@ -26,6 +26,7 @@ impl TypeChecker {
         for name in [
             "InvalidChannelCapacityError",
             "ReceiverClosedError",
+            "SenderClosedError",
             "ChannelMessageTooLargeError",
             "ReplyMissingError",
             "CivilTimeUnavailableError",

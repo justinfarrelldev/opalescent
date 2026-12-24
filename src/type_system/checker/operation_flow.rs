@@ -770,7 +770,7 @@ impl Flow<'_> {
         let Expr::Member { object, member, .. } = callee else {
             return Ok(false);
         };
-        if !matches!(member.as_str(), "close" | "send")
+        if !matches!(member.as_str(), "close" | "send" | "clone_sender")
             || !self
                 .facts
                 .producers

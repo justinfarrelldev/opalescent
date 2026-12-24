@@ -172,6 +172,11 @@ impl TypeChecker {
             } => {
                 self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
+                if let Some(clone) =
+                    crate::type_system::async_types::channels::clone_sender(&object_type, member)
+                {
+                    return Ok(clone);
+                }
                 if let Some(payload) =
                     crate::type_system::async_types::channels::message(&object_type, member)
                 {
