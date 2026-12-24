@@ -24,7 +24,7 @@ typedef struct {
     OpalChannelPacket *head, *tail;
     size_t count, capacity, bytes, byte_limit;
     size_t endpoints, senders;
-    int receiver_closed;
+    int receiver_closed, reply;
 } OpalChannel;
 
 typedef struct {
@@ -87,7 +87,7 @@ int32_t opal_std_channel_open(int32_t capacity, size_t byte_limit,
 }
 
 OpalChannelEndpoint *opal_std_channel_clone_sender(OpalChannelEndpoint *sender) {
-    if (!sender->sender || sender->closed) return NULL;
+    if (!sender->sender || sender->closed || sender->channel->reply) return NULL;
     return opal_channel_endpoint(sender->channel, 1);
 }
 

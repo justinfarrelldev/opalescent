@@ -74,6 +74,7 @@ static void opal_channel_cancel(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     /* A recursive stop walks siblings synchronously. Do not promote a later
      * sibling in the middle of disarming the same subtree. */
     opal_channel_wake(wait, OPAL_CHANNEL_PENDING);
+    if (wait->endpoint->channel->reply) opal_std_channel_close(wait->endpoint);
 }
 
 static void opal_channel_retire(void *data) {
@@ -106,7 +107,8 @@ static int32_t opal_channel_step(void *data) {
     if (wait->status == OPAL_CHANNEL_OK && !endpoint->sender) {
         wait->result.value = wait->packet;
         wait->packet = NULL;
-    } else if (wait->status == OPAL_CHANNEL_CLOSED) wait->result.error = "ReceiverClosedError";
+    } else if (wait->status == OPAL_CHANNEL_END && channel->reply) wait->result.error = "ReplyMissingError";
+    else if (wait->status == OPAL_CHANNEL_CLOSED) wait->result.error = "ReceiverClosedError";
     else if (wait->status == OPAL_CHANNEL_OVERSIZE) wait->result.error = "ChannelMessageTooLargeError";
     opal_channel_progress(channel);
     opal_channel_retire(data);
@@ -136,7 +138,9 @@ static void opal_channel_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
 static OpalAsyncTask *opal_channel_operation(OpalChannelEndpoint *endpoint, OpalChannelPacket *packet) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalChannelWait), opal_channel_step);
     OpalChannelWait *wait = opal_async_frame(task);
-    opal_std_channel_retain(endpoint);
+    /* A normal pull borrows the iterator's endpoint. Receiving a reply
+     * instead moves the caller's sole share into this cold operation. */
+    if (!endpoint->channel->reply) opal_std_channel_retain(endpoint);
     wait->endpoint = endpoint;
     wait->packet = packet;
     wait->status = OPAL_CHANNEL_PENDING;
@@ -145,12 +149,34 @@ static OpalAsyncTask *opal_channel_operation(OpalChannelEndpoint *endpoint, Opal
 }
 
 OpalAsyncTask *opal_std_channel_send(OpalChannelEndpoint *sender, OpalChannelPacket *packet) {
-    if (!sender->sender || !packet) abort();
+    if (!sender->sender || sender->channel->reply || !packet) abort();
     return opal_channel_operation(sender, packet);
 }
 
 OpalAsyncTask *opal_std_channel_next(OpalChannelEndpoint *receiver) {
-    if (receiver->sender) abort();
+    if (receiver->sender || receiver->channel->reply) abort();
+    return opal_channel_operation(receiver, NULL);
+}
+
+/* A single response slot needs neither backpressure nor a second allocation
+ * at delivery. Losing its unique sender is a checked error, not EOF. */
+int32_t opal_std_reply_open(OpalChannelEndpoint **sender, OpalChannelEndpoint **receiver) {
+    if (!opal_std_channel_open(1, SIZE_MAX, sender, receiver)) return 0;
+    (*sender)->channel->reply = 1;
+    return 1;
+}
+
+const char *opal_std_send_reply(OpalChannelEndpoint *sender, OpalChannelPacket *packet) {
+    if (!sender->channel->reply || sender->shares != 1) abort();
+    OpalChannelStatus status = opal_channel_push(sender, &packet);
+    if (status != OPAL_CHANNEL_OK && status != OPAL_CHANNEL_CLOSED) abort();
+    opal_std_channel_release(sender);
+    if (packet) opal_std_channel_dispose(packet);
+    return status == OPAL_CHANNEL_OK ? NULL : "ReceiverClosedError";
+}
+
+OpalAsyncTask *opal_std_receive_reply(OpalChannelEndpoint *receiver) {
+    if (receiver->sender || !receiver->channel->reply || receiver->shares != 1) abort();
     return opal_channel_operation(receiver, NULL);
 }
 #endif
