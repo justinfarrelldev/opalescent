@@ -10,6 +10,8 @@ typedef struct {
     const char *text;
     void (*publish)(void *, void *);
 } LiteralFrame;
+typedef const char *ForeignArgument(void);
+ForeignArgument foreign_argument;
 #ifdef PROVIDER
 int32_t resume_frame(void *frame) {
     int *turn = frame;
@@ -129,7 +131,7 @@ static int32_t consume_literal(void *frame) {
 static OpalChannelOwner *queued_literal(const char *path) {
     void *library = dlopen(path, RTLD_NOW);
     assert(library);
-    char *(*literal)(void) = dlsym(library, "foreign_argument");
+    ForeignArgument *literal = dlsym(library, "foreign_argument");
     assert(literal);
     OpalChannelPair pair;
     opal_std_channel_create(&pair, 1, 0);
@@ -141,7 +143,7 @@ static OpalChannelOwner *queued_literal(const char *path) {
     OpalChannelWait *pending = opal_async_frame(cold);
     assert(pending->packet && pending->packet->charge == 1024 + sizeof(padded));
     opal_async_drop_cold(cold);
-    OpalAsyncTask *send = opal_std_channel_offer_string(pair.sender, literal());
+    OpalAsyncTask *send = opal_std_channel_offer_string(pair.sender, (char *)literal());
     dlclose(library);
     assert(loaded(path));
     OpalAsyncQueue queue = {0};
@@ -198,12 +200,12 @@ static void receive_literal(const char *path) {
 static void reply_literal(const char *path) {
     void *library = dlopen(path, RTLD_NOW);
     assert(library);
-    char *(*literal)(void) = dlsym(library, "foreign_argument");
+    ForeignArgument *literal = dlsym(library, "foreign_argument");
     assert(literal);
     OpalChannelPair pair;
     opal_std_channel_create(&pair, 1, 1);
     assert(!pair.error);
-    assert(!opal_std_channel_answer_string(pair.sender, literal()));
+    assert(!opal_std_channel_answer_string(pair.sender, (char *)literal()));
     opal_rc_dec(pair.sender);
     dlclose(library);
     assert(loaded(path));
@@ -280,7 +282,7 @@ int main(int argc, char **argv) {
 
     code = dlopen(argv[1], RTLD_NOW);
     assert(code);
-    const char *(*literal)(void) = dlsym(code, "foreign_argument");
+    ForeignArgument *literal = dlsym(code, "foreign_argument");
     assert(literal);
     OpalAsyncTask *input = opal_async_yield_now();
     const char *text = literal();
