@@ -73,6 +73,20 @@ fn check_each() {
 
 fn check_stream() {
     check_each();
+    for annotation in [
+        "AsyncStream<string errors ChannelErrors>",
+        "Sender<string>",
+        "Receiver<string>",
+        "ReplySender<string>",
+        "ReplyReceiver<string>",
+        "Pair<string, ReplySender<string>>",
+        "Promise<void>",
+    ] {
+        let source =
+            format!("entry main = f(): void =>\n    let _stream: {annotation}\n    return void\n");
+        let error = check(&source).expect_err("cleanup must never read an uninitialized owner");
+        assert!(error.contains("initializer"), "{error}");
+    }
     let moved = "let relay = async f(messages: AsyncStream<string errors ChannelErrors>): void errors ChannelErrors =>\n    let moved: AsyncStream<string errors ChannelErrors> = messages\n    for await _message in propagate moved:\n        break\n    return void\nentry main = f(): void =>\n    return void\n";
     super::accepted(moved);
     let expanded = moved.replace("moved: AsyncStream<string errors ChannelErrors>", "moved: AsyncStream<string errors InvalidChannelCapacityError, AllocationFailureError, InvalidChannelCapacityError>");

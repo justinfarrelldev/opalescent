@@ -384,7 +384,17 @@ impl TypeChecker {
                 ));
                 expected
             }
-            (Some(expected), None) => expected,
+            (Some(expected), None) => {
+                if crate::type_system::async_types::moves_on_read(&expected)
+                    || crate::type_system::async_types::channels::contains_endpoint(&expected)
+                {
+                    return Err(super::async_effects::invalid(
+                        binding.span,
+                        "a single-use owner requires an initializer",
+                    ));
+                }
+                expected
+            }
             (None, Some((actual, _))) => actual,
             (None, None) => {
                 return Err(TypeError::ConstraintSolvingFailed {
