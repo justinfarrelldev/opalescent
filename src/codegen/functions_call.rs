@@ -113,6 +113,9 @@ pub fn codegen_call_expression<'context>(
     expected_type: Option<&CoreType>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let callee = callee.direct_callee();
+    if super::suspension::channel::closes(env, callee) {
+        return super::suspension::channel::finish(codegen_context, env, callee);
+    }
     if let Some(reply) = super::suspension::channel::factory(env, callee) {
         return super::suspension::channel::create(codegen_context, env, args, reply);
     }

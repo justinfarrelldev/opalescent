@@ -4,8 +4,10 @@ import channel, reply_channel, yield_now from standard.async
   Description: Release initialized channel capabilities when a suspended scope exits.
 ##
 entry main = async f(): void errors ChannelErrors =>
-    let sender: _tx, receiver: _rx = propagate channel<string>(1)
+    let sender, receiver = propagate channel<string>(1)
+    defer sender.close()
     await yield_now()
+    receiver.close()
     let sender: _reply, receiver: _client = propagate reply_channel<int32>()
     await yield_now()
     return void

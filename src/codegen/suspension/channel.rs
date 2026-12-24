@@ -4,6 +4,43 @@ use crate::type_system::async_types::{Consumer, channels::PAYLOAD};
 use crate::type_system::types::CoreType;
 use inkwell::values::BasicValueEnum;
 
+/// Match a checked owner by storage type, never by method spelling alone.
+pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
+    let Expr::Member {
+        ref object,
+        ref member,
+        ..
+    } = *callee
+    else {
+        return false;
+    };
+    let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+        return false;
+    };
+    env.variables.get(name).is_some_and(|binding| {
+        crate::type_system::async_types::channels::close(&binding.core_type, member)
+    })
+}
+
+/// Borrow the lexical share, including a deferred registration's snapshot.
+pub(in crate::codegen) fn finish<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    callee: &Expr,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let Expr::Member { ref object, .. } = *callee else {
+        return Err(CodegenError::new("missing close receiver"));
+    };
+    let owner = crate::codegen::expressions::codegen_expression(cg, env, object, None)?;
+    let signature = cg
+        .context
+        .void_type()
+        .fn_type(&[owner.get_type().into()], false);
+    let close = declare(&cg.module, "opal_std_channel_finish", signature);
+    cg.builder.build_call(close, &[owner.into()], "")?;
+    Ok(cg.context.struct_type(&[], false).const_zero().into())
+}
+
 /// Resolve the private factory binder, not a name shared with user code.
 pub(in crate::codegen) fn factory(env: &CodegenEnv<'_>, callee: &Expr) -> Option<bool> {
     let key = Consumer::lexical_key(callee)?;

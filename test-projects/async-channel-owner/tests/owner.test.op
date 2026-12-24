@@ -5,7 +5,20 @@ let open = async f(capacity: int32): void errors ChannelErrors =>
     await yield_now()
     return void
 
+let finish = async f(sender: Sender<string>): void =>
+    defer sender.close()
+    await yield_now()
+    return void
+
 scenario channel construction:
+    it should retain the same sender for deferred close across a child wait:
+        async f(): void errors ChannelErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            let child = start finish(sender)
+            await child
+            receiver.close()
+            return void
+
     it should reject invalid capacities without publishing partial owners:
         async f(): void =>
             guard await open(0) else err =>

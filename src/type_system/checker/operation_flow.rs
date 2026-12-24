@@ -284,7 +284,7 @@ pub(super) enum Body<'ast> {
 }
 
 mod exits;
-use exits::{executable_end, implicit_exit};
+use exits::{executable_end, implicit_exit, unobserved};
 
 impl Body<'_> {
     /// Parameter obligations live until the entire callable exits.
@@ -750,7 +750,9 @@ impl Flow<'_> {
     /// An await ends evaluation of a cold operation, but cannot split a
     /// previous argument's open borrow. Nested calls inherit the prefix.
     fn argument_list(&mut self, callee: &Expr, args: &[Expr]) -> Result<(), TypeError> {
-        self.expression(callee, false)?;
+        if !self.endpoint_method(callee.direct_callee())? {
+            self.expression(callee, false)?;
+        }
         let outer = self.borrowed;
         for arg in args {
             self.expression(arg, true)?;
@@ -762,9 +764,33 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// An endpoint method requires a live owner but does not transfer it.
+    fn endpoint_method(&mut self, callee: &Expr) -> Result<bool, TypeError> {
+        let Expr::Member { object, member, .. } = callee else {
+            return Ok(false);
+        };
+        if member != "close"
+            || !self
+                .facts
+                .producers
+                .get(&object.node_id().0)
+                .is_some_and(|o| o.endpoint)
+        {
+            return Ok(false);
+        }
+        let Expr::Identifier { span, .. } = ungroup(object) else {
+            return Err(invalid(
+                object.span(),
+                "bind the endpoint before closing it",
+            ));
+        };
+        self.access(*span, false)?;
+        Ok(true)
+    }
+
     /// A resolved use transfers the obligation once, independent of the
     /// number of times type inference queried this occurrence.
-    fn transfer(&mut self, span: Span) -> Result<(), TypeError> {
+    fn access(&mut self, span: Span, transfer: bool) -> Result<(), TypeError> {
         if let Some(id) = self.facts.uses.get(&span.start.offset) {
             let slot = self
                 .slots
@@ -781,7 +807,9 @@ impl Flow<'_> {
                     ),
                 ));
             }
-            slot.consumed = Some(span);
+            if transfer {
+                slot.consumed = Some(span);
+            }
         }
         Ok(())
     }
@@ -866,7 +894,7 @@ impl Flow<'_> {
             self.require_value(expr)?;
         }
         match expr {
-            Expr::Identifier { span, .. } => self.transfer(*span)?,
+            Expr::Identifier { span, .. } => self.access(*span, true)?,
             Expr::Literal { .. } | Expr::Lambda { .. } => {}
             Expr::Unary {
                 operator, operand, ..
@@ -961,17 +989,4 @@ impl Flow<'_> {
         }
         Ok(())
     }
-}
-
-/// Report creation and any transfer separately from the failing exit.
-fn unobserved(slot: &Obligation, span: Span) -> TypeError {
-    invalid(
-        span,
-        &format!(
-            "unobserved promise '{}' {}; {} before leaving this scope",
-            slot.name,
-            slot.origins.describe(),
-            slot.observation.advice(&slot.name)
-        ),
-    )
 }

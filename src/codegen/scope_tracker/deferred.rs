@@ -364,6 +364,12 @@ impl<'ctx> CodegenEnv<'ctx> {
             }
             return self.publish_defer(action, vec![slot]);
         }
+        if suspension::channel::closes(self, callee) {
+            if let Expr::Member { ref mut object, .. } = **callee {
+                capture(cg, self, object, None)?;
+            }
+            return self.publish_defer(action, Vec::new());
+        }
         let signature = self.defer_callee(cg, callee, generic_args, args)?;
         if let Expr::Identifier { ref name, .. } = **callee {
             self.deferred_labels.insert(name.clone(), label);

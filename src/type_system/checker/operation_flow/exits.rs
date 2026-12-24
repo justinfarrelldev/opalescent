@@ -2,6 +2,19 @@
 use super::{Expr, Span, Stmt};
 use crate::ast::AstNode;
 
+/// Report creation and any transfer separately from the failing exit.
+pub(super) fn unobserved(slot: &super::Obligation, span: Span) -> super::TypeError {
+    super::invalid(
+        span,
+        &format!(
+            "unobserved promise '{}' {}; {} before leaving this scope",
+            slot.name,
+            slot.origins.describe(),
+            slot.observation.advice(&slot.name)
+        ),
+    )
+}
+
 /// The first source position after the final executable statement, not
 /// the next declaration following the dedent or an unrelated comment.
 pub(super) fn implicit_exit(statements: &[Stmt], span: Span) -> Span {

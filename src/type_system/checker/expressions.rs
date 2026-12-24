@@ -172,6 +172,14 @@ impl TypeChecker {
             } => {
                 self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
+                if crate::type_system::async_types::channels::close(&object_type, member) {
+                    return Ok(CoreType::Function {
+                        generic_params: Vec::new(),
+                        parameters: Vec::new(),
+                        return_types: vec![CoreType::Unit],
+                        error_types: Vec::new(),
+                    });
+                }
                 if let Some(collection_member_type) =
                     self.resolve_collection_member_call(&object_type, member)
                 {

@@ -12,6 +12,13 @@ pub fn is_endpoint(ty: &CoreType) -> bool {
     matches!(*ty, CoreType::Generic {ref name, ref type_args} if type_args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "ReplySender" | "ReplyReceiver"))
 }
 
+/// Local close is synchronous and idempotent, never a producer clone.
+pub fn close(ty: &CoreType, member: &str) -> bool {
+    member == "close"
+        && is_endpoint(ty)
+        && matches!(*ty, CoreType::Generic { ref name, .. } if matches!(name.as_str(), "Sender" | "Receiver"))
+}
+
 /// An unrestricted generic may duplicate any of its stored fields. Function
 /// values are reusable; their argument and result types are checked at calls.
 pub fn contains_endpoint(ty: &CoreType) -> bool {
