@@ -3392,6 +3392,12 @@ fn test_if_statement_outdented_comment_only_body_rejects() {
 
 #[test]
 fn test_if_expression_parses_in_expression_position() {
+    let conditional =
+        parse_expression_from_string("race(if enabled:\n    [job()]\nelse:\n    []\n)");
+    assert!(
+        conditional.is_ok(),
+        "indented batch selector: {conditional:?}"
+    );
     let parsed = parse_expression_from_string("if true { 1 } else { 2 }");
     assert!(
         parsed.is_ok(),

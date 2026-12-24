@@ -814,11 +814,13 @@ impl Formatter {
                 ..
             } => {
                 let cond = self.print_expr(condition, depth);
-                let then = self.print_stmt(then_branch, depth);
-                let else_part = else_branch.as_ref().map_or_else(String::new, |eb| {
-                    format!(" else {}", self.print_stmt(eb, depth))
+                let nested = depth.saturating_add(1);
+                let then = self.print_block_body_indented(then_branch, nested);
+                let else_part = else_branch.as_ref().map_or_else(String::new, |branch| {
+                    let body = self.print_block_body_indented(branch, nested);
+                    format!("\n{}else:\n{body}", self.indent(depth))
                 });
-                format!("if {cond} {then}{else_part}")
+                format!("if {cond}:\n{then}{else_part}")
             }
             Expr::Match {
                 ref scrutinee,

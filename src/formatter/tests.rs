@@ -1630,13 +1630,17 @@ mod formatter_tests {
     // language spec. See language-spec/fib_iterative.op for canonical examples.
     #[test]
     fn test_spec_compliance_if_no_braces() {
+        let group = "let group = race(if enabled:\n    [job()]\nelse:\n    []\n)\n";
+        let fmt = Formatter::with_defaults();
+        let result = fmt.format_source(group).expect("format conditional batch");
+        assert!(result.contains("if enabled:"), "{result}");
+        assert_eq!(fmt.format_source(&result).expect("reparse batch"), result);
         let source = concat!(
             "entry main = f(): void =>\n",
             "    if true:\n",
             "        return void\n",
             "    return void\n"
         );
-        let fmt = Formatter::with_defaults();
         let formatted = fmt.format_source(source).expect("should format");
         assert!(
             formatted.contains("if true:"),

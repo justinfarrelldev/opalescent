@@ -180,13 +180,25 @@ impl Parser {
         self.advance();
 
         let condition = self.parse_expression()?;
-        let then_branch = Box::new(self.parse_block_statement()?);
+        let then_branch = if self.check(&TokenType::Colon) {
+            self.advance();
+            self.skip_newlines();
+            self.parse_if_indented_body_with_leading_comments()?
+        } else {
+            Box::new(self.parse_block_statement()?)
+        };
 
         let else_branch = self
             .check(&TokenType::Else)
             .then(|| {
                 self.advance();
-                self.parse_statement().map(Box::new)
+                if self.check(&TokenType::Colon) {
+                    self.advance();
+                    self.skip_newlines();
+                    self.parse_indented_body_with_leading_comments("indented else expression")
+                } else {
+                    self.parse_statement().map(Box::new)
+                }
             })
             .transpose()?;
 
