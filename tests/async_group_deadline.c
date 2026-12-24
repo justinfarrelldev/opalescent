@@ -2,7 +2,7 @@
  * gets its next turn. A delayed timer poll cannot authorize expired work. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static int late, ran, dropped;
 static OpalAsyncTask *group;
@@ -54,4 +54,5 @@ int main(void) {
         opal_async_run_virtual(root);
         opal_async_release(root);
     }
+    return 0;
 }

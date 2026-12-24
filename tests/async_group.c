@@ -2,7 +2,7 @@
  * operation, not detached execution; capacity remains charged through cleanup. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct { int turns; OpalAsyncVoidResult packet; } Work;
 static int made, active, peak, done, discarded, disposed;
@@ -152,4 +152,5 @@ int main(void) {
     opal_async_run_virtual(root);
     opal_async_release(root);
     assert(made == 1007 && done == 1003 && discarded == 4);
+    return 0;
 }

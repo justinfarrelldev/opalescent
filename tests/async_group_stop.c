@@ -2,7 +2,7 @@
  * sibling parked on a protected cleanup. Neither case may lose a wake. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static void dispose(void *data) { (void)data; abort(); }
 typedef struct { OpalAsyncTask *group, *pending; } Owner;
@@ -149,4 +149,5 @@ int main(void) {
     const char **error = opal_async_take(root);
     assert(*error && !strcmp(*error, "TimeoutError"));
     opal_async_release(root);
+    return 0;
 }

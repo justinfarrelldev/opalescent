@@ -2,7 +2,7 @@
  * cleanup. Reject it before joining, then surface the decision exactly once. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static int rejected, joined, turns;
 static OpalAsyncTask *group;
@@ -58,4 +58,5 @@ int main(void) {
     opal_async_run_virtual(root);
     opal_async_release(root);
     assert(rejected == 1 && joined == 1);
+    return 0;
 }

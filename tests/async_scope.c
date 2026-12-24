@@ -2,7 +2,7 @@
  * timers before delivering either cancellation and leave unrelated work live. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct { int pc; OpalAsyncTask *a, *b; } Scope;
 static OpalAsyncTask *parent;
@@ -85,4 +85,5 @@ int main(void) {
     assert(!queue.virtual_ms && parent->cancelled && !peer->cancelled);
     opal_async_release(parent);
     opal_async_release(peer);
+    return 0;
 }

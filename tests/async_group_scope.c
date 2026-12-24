@@ -3,7 +3,7 @@
  * close may join and release it. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct { OpalAsyncTask *manager, *pending, *ordinary; int phase; } Exit;
 static int exceptional, completed, cancelled;
@@ -71,4 +71,5 @@ int main(void) {
         opal_async_release(root);
         assert(completed == 1 && cancelled == exceptional);
     }
+    return 0;
 }

@@ -1,7 +1,7 @@
 /* Deterministic timing: no wall time assertions and no real sleep. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static OpalAsyncQueue queue;
 static OpalAsyncTask *timer;
@@ -49,4 +49,5 @@ int main(void) {
     assert(((OpalAsyncVoidResult *)opal_async_take(timer))->error);
     assert(queue.virtual_ms == 1103);
     opal_async_release(timer);
+    return 0;
 }

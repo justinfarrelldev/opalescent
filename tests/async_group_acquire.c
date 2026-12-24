@@ -2,7 +2,7 @@
  * registration attaches it; late success can therefore retire synchronously. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct { OpalAsyncTask *pending; int phase; } Root;
 static int32_t drive(void *data) {
@@ -51,4 +51,5 @@ int main(void) {
     OpalAsyncTask *root = opal_async_new(sizeof(Root), drive);
     opal_async_run_virtual(root);
     opal_async_release(root);
+    return 0;
 }

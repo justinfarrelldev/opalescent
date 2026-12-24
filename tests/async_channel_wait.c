@@ -1,7 +1,7 @@
 /* Drive real scheduler registrations with deterministic local peers. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static int released[12];
 static void drop(void *data) {

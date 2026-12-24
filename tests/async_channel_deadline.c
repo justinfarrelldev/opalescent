@@ -1,7 +1,7 @@
 /* A peer can advance the clock and transfer without returning to the poller. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static OpalChannelEndpoint *tx, *rx;
 static int writing, late, disposed;

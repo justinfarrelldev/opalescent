@@ -3,7 +3,7 @@
 #define _GNU_SOURCE
 #include <assert.h>
 #include <string.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static char events[8];
 static size_t used;
@@ -48,4 +48,5 @@ int main(void) {
     opal_async_run_virtual(root);
     assert(!root->first_child && !root->last_child && !root->cancelled);
     opal_async_release(root);
+    return 0;
 }
