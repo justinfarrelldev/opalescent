@@ -16,10 +16,6 @@ let respond = async f(sender: ReplySender<string>, text: string): void errors Re
     propagate send_reply(sender, text)
     return void
 
-let delayed = async f(): Promise<void errors TaskGroupClosedError, TaskGroupReentryError> =>
-    using group = propagate await task_group(1)
-    return group.finish()
-
 let join_parent = async f(request: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): void =>
     guard await request else err =>
         expect '{err}' to be 'TaskGroupReentryError'
@@ -28,13 +24,12 @@ let join_parent = async f(request: Promise<void errors TaskGroupClosedError, Tas
     return void
 
 scenario bounded admission:
-    it should safely reject a request after lexical retirement:
-        async f(): void =>
-            let request = await delayed()
-            guard await request else err =>
-                expect '{err}' to be 'TaskGroupClosedError'
-                return void
-            expect false to be true
+    it should observe a moved request before lexical retirement:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError =>
+            using group = propagate await task_group(1)
+            let request = group.finish()
+            let moved = request
+            propagate await moved
             return void
 
     it should prevent a child from joining its own manager:

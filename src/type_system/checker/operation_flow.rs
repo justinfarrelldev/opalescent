@@ -28,6 +28,8 @@ pub(super) struct Facts {
     pub(super) break_seen: bool,
     /// Exact callee and observation mode of the active using acquisition.
     pub(super) acquisition: Option<super::using_cleanup::Acquisition>,
+    /// Resolved group method callee to manager declaration offset.
+    pub(super) requests: BTreeMap<usize, usize>,
     /// Array syntax consumed by a batch, never lowered to a copyable array.
     pub(super) batch_literals: BTreeSet<usize>,
     /// Promises transferred by the caller before the body begins.
@@ -204,6 +206,8 @@ struct Flow<'body> {
     slots: Slots,
     /// Value handed out of a continuing arm before retiring its locals.
     result: Origins,
+    /// Lexical capability borrows that accompany moved cold requests.
+    loans: groups::Loans,
     /// False after a jump, return, or propagating exit.
     reachable: bool,
     /// Distinct break and continue targets for each enclosing loop.
@@ -255,6 +259,7 @@ impl Facts {
             facts: self,
             slots: self.parameters.clone(),
             result: Origins::default(),
+            loans: groups::Loans::default(),
             reachable: true,
             loops: Vec::new(),
             batches: Vec::new(),
@@ -285,6 +290,7 @@ pub(super) enum Body<'ast> {
 
 mod channels;
 mod exits;
+mod groups;
 use exits::{implicit_exit, unobserved};
 
 /// Grouping never changes an expression's ownership or literal identity.
@@ -345,6 +351,7 @@ impl Flow<'_> {
         consume: bool,
     ) -> Result<(), TypeError> {
         self.result = Origins::default();
+        self.loans.arm = None;
         let mut other = self.clone();
         self.arm(taken, consume)?;
         if let Some(stmt) = alternate {
@@ -356,6 +363,7 @@ impl Flow<'_> {
             self.compatible(&other.slots, span, "branch join")?;
             if consume {
                 self.result.0.append(&mut other.result.0);
+                self.loans.arm = self.loans.arm.max(other.loans.arm);
             }
         }
         Ok(())
@@ -369,6 +377,7 @@ impl Flow<'_> {
                 Stmt::Expression { expr, .. } => {
                     self.expression(expr, true)?;
                     self.result = self.source_origins(expr);
+                    self.loans.arm = self.loans.of(expr);
                     return Ok(());
                 }
                 Stmt::Block {
@@ -529,10 +538,11 @@ impl Flow<'_> {
     }
 
     /// Install the operation fields only on the successful continuation.
-    fn receive(&mut self, bindings: &[crate::ast::LetBinding]) {
+    fn receive(&mut self, bindings: &[crate::ast::LetBinding], source: &Expr) {
         for binding in bindings {
             let id = binding.span.start.offset;
             if let Some(&observation) = self.facts.destructured.get(&id) {
+                self.loans.bind(id, source);
                 self.slots.insert(
                     id,
                     Obligation {
@@ -565,7 +575,8 @@ impl Flow<'_> {
                 ),
             ));
         }
-        self.expression(value, true)
+        self.expression(value, true)?;
+        self.check_loan_return(value)
     }
 
     /// Parentheses preserve an alias's identity. A call or start, on the
@@ -599,6 +610,7 @@ impl Flow<'_> {
         self.expression(expr, producer.is_some())?;
         if let Some(&observation) = producer {
             let origins = self.source_origins(expr);
+            self.loans.bind(binding.span.start.offset, expr);
             self.slots.insert(
                 binding.span.start.offset,
                 Obligation {
@@ -657,7 +669,7 @@ impl Flow<'_> {
                 ..
             } => {
                 self.expression(initializer, false)?;
-                self.receive(bindings);
+                self.receive(bindings, initializer);
             }
             Stmt::Block {
                 statements, span, ..
@@ -712,7 +724,7 @@ impl Flow<'_> {
             } => {
                 self.expression(expression, self.is_checked(expression, Settlement::Item))?;
                 self.branch(else_body, None, *span, false)?;
-                self.receive(success_bindings);
+                self.receive(success_bindings, expression);
             }
             Stmt::Using {
                 acquisition, body, ..
@@ -978,6 +990,6 @@ impl Flow<'_> {
                 return Err(invalid(expr.span(), "unsupported operation control flow"));
             }
         }
-        Ok(())
+        self.record_loan(expr)
     }
 }

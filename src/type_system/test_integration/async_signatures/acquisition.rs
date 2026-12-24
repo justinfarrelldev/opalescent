@@ -153,7 +153,23 @@ fn check_group() {
         "Promise<void>",
         "Promise<void errors TaskGroupClosedError, TaskGroupReentryError>",
     );
-    super::accepted(&checked);
+    for escaped in [
+        checked.clone(),
+        checked.replace("return group.finish()", "let pending = group.finish()\n    return pending"),
+        checked.replace("return group.finish()", "let pending = if true:\n        group.finish()\n    else:\n        group.finish()\n    return pending"),
+        checked.replace("let leak =", "let pass = f(job: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): Promise<void errors TaskGroupClosedError, TaskGroupReentryError> =>\n    return job\nlet leak =").replace("return group.finish()", "return pass(group.finish())"),
+    ] {
+        let error = check(&escaped).expect_err(&escaped);
+        assert!(error.contains("group request cannot escape"), "{error}");
+    }
+    let nested = "import task_group from standard.async\nentry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError =>\n    using outer = propagate await task_group(2)\n    using inner = propagate await task_group(1)\n    let job = inner.finish()\n    propagate await outer.submit(job)\n    return void\n";
+    let error = check(nested).expect_err("outer group outlives inner manager");
+    assert!(error.contains("group request cannot escape"), "{error}");
+    super::accepted(
+        &nested
+            .replace("inner.finish()", "outer.finish()")
+            .replace("outer.submit(job)", "inner.submit(job)"),
+    );
     check(&checked.replace(", TaskGroupReentryError", ""))
         .expect_err("a descendant cannot join its own manager");
     let source = include_str!("../../../../test-projects/async-task-group/src/main.op");

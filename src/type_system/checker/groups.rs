@@ -172,6 +172,10 @@ impl TypeChecker {
         }
         let request =
             async_types::promise(CoreType::Unit, async_types::canonical_errors(errors), false);
+        self.context
+            .operations
+            .requests
+            .insert(callee.node_id().0, key);
         self.context.batch_layouts.record(callee, request.clone());
         Ok(Some(request))
     }

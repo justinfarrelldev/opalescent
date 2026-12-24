@@ -164,6 +164,18 @@ impl TypeChecker {
                 };
                 if let Some(ref resolved) = direct {
                     self.ensure_return_label_mode(&resolved.return_labels, span)?;
+                    // Direct forwarding bypasses ordinary expression checking.
+                    // Preserve the affine observation for the return edge too.
+                    if let Some(owner) = resolved
+                        .return_types
+                        .iter()
+                        .find_map(super::operation_flow::Observation::of)
+                    {
+                        self.context
+                            .operations
+                            .producers
+                            .insert(value.value.node_id().0, owner);
+                    }
                     return Ok(direct);
                 }
             }
