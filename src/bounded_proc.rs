@@ -528,6 +528,9 @@ fn join_stdin_writer(
     })
 }
 
+#[cfg(target_os = "linux")]
+mod exit_notification;
+
 /// Wait for a child to exit and perform timeout cleanup when required.
 fn wait_for_exit(
     child: &mut Child,
@@ -540,18 +543,13 @@ fn wait_for_exit(
             timeout,
             grace,
             kill_group,
-        } => loop {
-            if let Some(status) = child.try_wait()? {
+        } => {
+            if let Some(status) = wait_for_exit_with_deadline(child, start, timeout)? {
                 return Ok((status, false));
             }
-
-            if start.elapsed() >= timeout {
-                let status = terminate_timed_out_child(child, grace, kill_group)?;
-                return Ok((status, true));
-            }
-
-            thread::sleep(POLL_INTERVAL);
-        },
+            let status = terminate_timed_out_child(child, grace, kill_group)?;
+            Ok((status, true))
+        }
     }
 }
 
@@ -578,7 +576,7 @@ fn terminate_process_group(child: &mut Child, grace: Duration) -> io::Result<Exi
         .map_err(|error| io::Error::other(format!("child pid does not fit in i32: {error}")))?;
     send_signal_to_group(pgid, libc::SIGTERM)?;
 
-    if let Some(status) = wait_for_exit_with_deadline(child, grace)? {
+    if let Some(status) = wait_for_exit_with_deadline(child, Instant::now(), grace)? {
         return Ok(status);
     }
 
@@ -586,23 +584,32 @@ fn terminate_process_group(child: &mut Child, grace: Duration) -> io::Result<Exi
     child.wait()
 }
 
-/// Poll for child exit until the provided deadline elapses.
-#[cfg(unix)]
+/// Observe child exit without rounding every short process up to one poll
+/// interval. The same deadline covers notification setup and retries.
 fn wait_for_exit_with_deadline(
     child: &mut Child,
+    start: Instant,
     timeout: Duration,
 ) -> io::Result<Option<ExitStatus>> {
-    let start = Instant::now();
+    #[cfg(target_os = "linux")]
+    let mut notification = exit_notification::open(child);
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
 
-        if start.elapsed() >= timeout {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
             return Ok(None);
         }
-
-        thread::sleep(POLL_INTERVAL);
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = notification.as_ref() {
+            if exit_notification::ready(fd, remaining).is_none() {
+                notification = None;
+            }
+            continue;
+        }
+        thread::sleep(POLL_INTERVAL.min(remaining));
     }
 }
 
@@ -673,9 +680,38 @@ mod tests {
         command
     }
 
+    #[cfg(target_os = "linux")]
+    fn check_exit_notification() {
+        let mut command = shell_command("read line || exit 17");
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("waiting child");
+        let notification = super::exit_notification::open(&child);
+        if let Some(fd) = notification.as_ref() {
+            assert_eq!(
+                super::exit_notification::ready(fd, Duration::ZERO),
+                Some(false)
+            );
+        }
+        drop(child.stdin.take());
+        if let Some(fd) = notification.as_ref() {
+            assert_eq!(
+                super::exit_notification::ready(fd, Duration::from_secs(5)),
+                Some(true)
+            );
+        }
+        assert_eq!(
+            child.wait().expect("reap child after notification").code(),
+            Some(17_i32)
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn bounded_proc_timeout_returns_quickly() {
+        #[cfg(target_os = "linux")]
+        check_exit_notification();
         let start = Instant::now();
         let error = run_command(
             &mut shell_command("sleep 10"),
