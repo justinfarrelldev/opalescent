@@ -19,7 +19,7 @@ def resize(fd, width, height):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
 
 
-def play(*args, interrupt=False):
+def play(*args, interrupt=False, fallback=None):
     master, slave = os.openpty()
     initial = termios.tcgetattr(slave)
     if args:
@@ -32,7 +32,7 @@ def play(*args, interrupt=False):
     try:
         deadline = time.monotonic() + 10
         changed = False
-        while not output.endswith(LEAVE):
+        while not (output.endswith(b'\n') if fallback else output.endswith(LEAVE)):
             remaining = deadline - time.monotonic()
             assert remaining > 0 and select.select([master], [], [], remaining)[0], 'stalled animation'
             data = os.read(master, 65536)
@@ -42,6 +42,9 @@ def play(*args, interrupt=False):
                 child.send_signal(signal.SIGINT)
                 changed = True
                 assert child.wait(timeout=2) == 0, 'interrupt bypassed structured cleanup'
+            if fallback and not changed and HOME in output:
+                resize(slave, *fallback)
+                changed = True
             if not changed and output.count(HOME) >= (2 if args else 10):
                 resize(slave, 42, 11)
                 changed = True
@@ -54,6 +57,9 @@ def play(*args, interrupt=False):
         os.close(master)
         os.close(slave)
     assert output.startswith(ENTER) and output.count(LEAVE) == 1
+    if fallback:
+        assert b'Have a lovely' in output.split(LEAVE)[1]
+        return []
     if interrupt:
         return []
     assert output.startswith(ENTER + HOME)
@@ -73,6 +79,8 @@ assert len(scenes) == 8
 plain = subprocess.check_output([PROGRAM, 'rain', 'bad\x1b[2J'], timeout=5)
 assert len(plain.splitlines()) == 1 and b'\x1b' not in plain and b'bad' not in plain
 play(interrupt=True)
+play(fallback=(400, 30))
+play(fallback=(20, 3))
 frames = play()
 assert len(frames) >= 25 and len(frames[0]) == 15 and len(frames[-1]) == 11
 assert frames[0][6].strip() == '.-.' and '/' in ''.join(frames[-1])

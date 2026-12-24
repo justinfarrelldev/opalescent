@@ -1,0 +1,28 @@
+import type WeatherReply from ./request.types
+import condition_scene from ./condition
+import fetch_scene from ./lookup
+import get from standard.async
+import bytes_length from standard
+
+let unavailable = f(): WeatherReply =>
+    let empty: WeatherReply = new WeatherReply:
+        status: 0
+        body: new Bytes
+    return empty
+
+## Description: Keep transport errors and oversized responses out of the display layer. ##
+public let request_weather = async f(uri: string, limit: int32): WeatherReply =>
+    guard await get(uri) into response else _err =>
+        return unavailable()
+    if bytes_length(response.body) > limit:
+        return unavailable()
+    let reply: WeatherReply = new WeatherReply:
+        status: response.status
+        body: response.body
+    return reply
+
+## Description: Only an explicit live selection may disclose a validated locality. ##
+public let choose_sky = async f(choice: string, place: string, request: async f(string, int32): WeatherReply): string =>
+    if choice is '--live':
+        return await fetch_scene(place, request, 5000)
+    return condition_scene(choice)

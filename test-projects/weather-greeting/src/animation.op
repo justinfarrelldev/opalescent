@@ -8,15 +8,22 @@ let ticks = async f(out: Sender<string>): void errors SendErrors =>
     while true:
         guard await sleep_ms(80) else _timer_error =>
             return void
-        propagate await out.send('')
+        guard await out.send('') else err =>
+            if '{err}' is 'ReceiverClosedError':
+                return void
+            propagate err
     return void
 
 let forecast = async f(out: Sender<string>, lookup: async f(): string): void errors SendErrors =>
-    let result = await lookup()
+    let mutable result = await lookup()
     if result is '':
-        propagate await out.send('neutral')
-    else:
-        propagate await out.send(result)
+        result = 'neutral'
+    # Leaving the receiver loop closes it before either producer is joined.
+    # Only that intentional shutdown is benign; surface allocation/size errors.
+    guard await out.send(result) else err =>
+        if '{err}' is 'ReceiverClosedError':
+            return void
+        propagate err
     return void
 
 ## Description: Paint before starting either producer. Preserve the tick across
@@ -24,7 +31,7 @@ let forecast = async f(out: Sender<string>, lookup: async f(): string): void err
 public let animate = async f(lookup: async f(): string, width: f(): int64, height: f(): int64, sink: async f(string): void errors StdoutWriteErrors, StdoutFlushErrors, greeting: string, place: string, reduced: boolean): int64 errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let mutable columns = width()
     let mutable rows = height()
-    if not fits(columns, rows):
+    if rows < 4 or not fits(columns, rows):
         return 0
     let mutable painted: int64 = 1
     let first = frame(columns, rows, 0, 0, '', greeting, '', reduced)
@@ -43,7 +50,7 @@ public let animate = async f(lookup: async f(): string, width: f(): int64, heigh
             continue
         let next_width = width()
         let next_height = height()
-        if not fits(next_width, next_height):
+        if next_height < 4 or not fits(next_width, next_height):
             painted = 0
             break
         if next_width is not columns or next_height is not rows:

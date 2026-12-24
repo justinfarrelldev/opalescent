@@ -1,0 +1,46 @@
+import get, discard_promise from standard.async
+import bytes_length, bytes_from_hex from standard
+import choose_sky from ../src/live
+import type WeatherReply from ../src/request.types
+
+let rain = async f(uri: string, limit: int32): WeatherReply =>
+    expect uri to be 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en'
+    expect limit to be 256
+    let data = guard bytes_from_hex('5261696e') into body else new Bytes
+    let reply: WeatherReply = new WeatherReply:
+        status: 200
+        body: data
+    return reply
+
+scenario cold weather requests:
+    it should send the explicit live override through the selected request adapter:
+        async f(): void =>
+            let sky = await choose_sky('--live', 'Orlando,FL', rain)
+            expect sky to be 'rain'
+            return void
+
+    it should not send an absent or invalid locality or a preview choice:
+        async f(): void =>
+            let absent = await choose_sky('--live', '', rain)
+            let invalid = await choose_sky('--live', '51.5,0.1', rain)
+            let preview = await choose_sky('snow', 'Paris', rain)
+            expect absent to be 'neutral'
+            expect invalid to be 'neutral'
+            expect preview to be 'snow'
+            return void
+
+    it should discard a cold lookup without validating or connecting:
+        async f(): void =>
+            let pending = get('not a URI')
+            discard_promise(pending)
+            return void
+
+    it should reject a non HTTP scheme before transport:
+        async f(): void =>
+            guard await get('file:///not-weather') into response else problem =>
+                expect '{problem}' to be 'InvalidUriError'
+                return void
+            expect response.status to be 0
+            expect bytes_length(response.body) to be 0
+            expect false to be true
+            return void
