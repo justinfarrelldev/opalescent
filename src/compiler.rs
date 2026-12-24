@@ -95,7 +95,7 @@ const RUNTIME_SOURCE: &str = concat!(
 );
 
 mod embedded;
-#[cfg(feature = "integration")]
+#[cfg(any(test, feature = "integration"))]
 pub mod integration;
 
 /// Error type spanning every stage of compiler orchestration.

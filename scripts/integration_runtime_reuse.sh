@@ -16,6 +16,9 @@ for arg in "$@"; do
     case "$arg" in
         */opal_runtime.c)
             echo runtime >> "$CALLS"
+            if awk '/^#define OPAL_SCRIPTED_TERMINAL_FIXTURE/ {found=1} END {exit !found}' "$arg"; then
+                echo scripted >> "$CALLS"
+            fi
             if [[ -e $FAIL_ONCE ]]; then
                 rm "$FAIL_ONCE"
                 echo runtime-probe >&2
@@ -52,6 +55,14 @@ for threads in 1 2; do
     awk '$1=="runtime" {r++} $1=="fixture" {f++}
          END {print r+0, "runtime compiles,", f+0, "fixture links"; exit !(r==1 && f==4)}' "$CALLS"
 done
+
+# One process, two independent profiles. Every generated executable must
+# still run its own real or scripted inputs with the matching runtime.
+: > "$CALLS"
+"$exe" --test-threads=1 tests::bytes_stdlib:: generated_terminal_fixture_uses_injected_fake_backend \
+    generated_terminal_typed_fake_events_expose_variants_and_payloads
+awk '$1=="runtime" {r++} $1=="scripted" {s++} $1=="fixture" {f++}
+     END {print r+0, "runtime compiles,", s+0, "scripted,", f+0, "fixture links"; exit !(r==2 && s==1 && f==6)}' "$CALLS"
 
 # A failed first compile must fail that test, not poison or populate the cache.
 : > "$FAIL_ONCE"

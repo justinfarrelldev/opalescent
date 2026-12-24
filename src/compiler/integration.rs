@@ -98,6 +98,7 @@ pub fn compile_project(
 
 /// Scripted terminal fixtures alone link a distinct, test-only runtime.
 /// The normal compiler and native test application never select this profile.
+#[cfg(feature = "integration")]
 pub mod scripted {
     use super::{CompileError, CompileRunPolicy, Path, PathBuf, TargetTriple};
     use crate::compiler::{self, RuntimeTempFile};
@@ -145,6 +146,10 @@ pub mod scripted {
         output: &Path,
         target: &TargetTriple,
     ) -> Result<PathBuf, CompileError> {
+        #[cfg(target_os = "linux")]
+        if *target == TargetTriple::host() {
+            return super::host::link(objects, output, target, super::host::Profile::Scripted);
+        }
         let runtime = RuntimeTempFile::scripted()?;
         compiler::link_materialized_runtime(
             objects,
@@ -165,7 +170,7 @@ fn link(
     let policy = CompileRunPolicy::bounded_for_test_harness();
     #[cfg(target_os = "linux")]
     if *target == TargetTriple::host() {
-        return host::link(objects, output, target, policy);
+        return host::link(objects, output, target, host::Profile::Ordinary);
     }
     super::link_object_files_with_policy(objects, output, target, policy)
 }
@@ -200,19 +205,38 @@ mod host {
         }
     }
 
+    /// Each translation profile has a distinct cache. A scripted object
+    /// must never reach the ordinary compiler or a real terminal probe.
+    #[derive(Clone, Copy)]
+    pub(super) enum Profile {
+        /// Default embedded application runtime.
+        Ordinary,
+        /// Terminal simulator for separately linked fixtures.
+        #[cfg(feature = "integration")]
+        Scripted,
+    }
+
     /// Hold the lock through the first compile, not through subsequent links.
     /// An unsuccessful compile or read leaves the slot empty for retry.
     fn runtime(
         target: &TargetTriple,
         policy: RunPolicy,
         budget: LinkBudget,
+        profile: Profile,
     ) -> Result<Arc<[u8]>, CompileError> {
-        static OBJECT: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
-        let mut slot = budget.lock(&OBJECT).map_err(expired)?;
+        static ORDINARY: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
+        #[cfg(feature = "integration")]
+        static SCRIPTED: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
+        let (cache, create): (_, fn() -> Result<RuntimeTempFile, CompileError>) = match profile {
+            Profile::Ordinary => (&ORDINARY, RuntimeTempFile::create),
+            #[cfg(feature = "integration")]
+            Profile::Scripted => (&SCRIPTED, RuntimeTempFile::scripted),
+        };
+        let mut slot = budget.lock(cache).map_err(expired)?;
         if let Some(bytes) = slot.as_ref() {
             return Ok(Arc::clone(bytes));
         }
-        let source = RuntimeTempFile::create()?;
+        let source = create()?;
         let object = source.path().with_extension("o");
         // Use the production driver and flags, including -pthread. Only the
         // final link is deferred until we have a specific fixture's objects.
@@ -236,13 +260,15 @@ mod host {
         objects: &[PathBuf],
         output: &Path,
         target: &TargetTriple,
-        policy: CompileRunPolicy,
+        profile: Profile,
     ) -> Result<PathBuf, CompileError> {
-        let Some(timeout) = policy.link.timeout() else {
-            return crate::compiler::link_object_files_with_policy(objects, output, target, policy);
-        };
+        let policy = CompileRunPolicy::bounded_for_test_harness();
+        let timeout = policy
+            .link
+            .timeout()
+            .ok_or_else(|| expired("missing fixture link timeout"))?;
         let budget = LinkBudget::start(timeout);
-        let bytes = runtime(target, policy.link, budget)?;
+        let bytes = runtime(target, policy.link, budget, profile)?;
         let dir = tempfile::tempdir().map_err(CompileError::Io)?;
         let object = dir.path().join("opal_runtime.o");
         std::fs::write(&object, bytes).map_err(CompileError::Io)?;

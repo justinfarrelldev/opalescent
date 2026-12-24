@@ -14,7 +14,7 @@ extern crate alloc;
 
 use crate::bounded_proc::{RunOutput, RunPolicy, run_command};
 use crate::build_system::targets::TargetTriple;
-use crate::compiler::{CompileError, CompileRunPolicy, compile_project_with_run_policy};
+use crate::compiler::{CompileError, integration::compile_project};
 use crate::errors::renderer::render_report;
 use crate::runtime::arrays::{allocate_array, array_index, array_length};
 use crate::runtime::errors::{RuntimeError, RuntimeResult, RuntimeResultExt};
@@ -152,12 +152,7 @@ fn compile_runtime_red_project(test_name: &str, main_source: &str) -> CompiledRu
 
     let target = TargetTriple::host();
     let output_dir = temp_dir.path().join("target");
-    let binary_result = compile_project_with_run_policy(
-        temp_dir.path(),
-        &output_dir,
-        &target,
-        CompileRunPolicy::bounded_for_test_harness(),
-    );
+    let binary_result = compile_project(temp_dir.path(), &output_dir, &target);
     assert!(
         binary_result.is_ok(),
         "runtime .at(...) RED fixture '{test_name}' should compile so its runtime behavior can be exercised; current failure:\n{}",
@@ -206,12 +201,7 @@ fn try_compile_runtime_behavior_project(
 
     let target = TargetTriple::host();
     let output_dir = temp_dir.path().join("target");
-    let binary_result = compile_project_with_run_policy(
-        temp_dir.path(),
-        &output_dir,
-        &target,
-        CompileRunPolicy::bounded_for_test_harness(),
-    );
+    let binary_result = compile_project(temp_dir.path(), &output_dir, &target);
     let binary_path = match binary_result {
         Ok(path) => path,
         Err(error) => return Err(format_runtime_test_compile_error(&error)),

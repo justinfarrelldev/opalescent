@@ -23,12 +23,18 @@ for arg in "$@"; do
             fi ;;
         */native-registry.c) echo registry >> "$CALLS" ;;
         */native-tests.o) echo fixture >> "$CALLS" ;;
+        */opal_runtime.o) if [[ " $* " != *" -c "* ]]; then echo linked >> "$CALLS"; fi ;;
     esac
 done
 exec "$REAL_CC" "$@"
 DRIVER
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
+: > "$CALLS"
+"$exe" --test-threads=1 string_at_runtime_returns_first_scalar_for_index_zero array_at_runtime_returns_first_element_for_index_zero
+awk '$1=="runtime" {r++} $1=="linked" {l++} END {
+    print r+0, "ordinary runtime compiles,", l+0, "links"; exit !(r==1 && l==2)
+}' "$CALLS"
 cases=(built_worker_selects_independent_examples_from_one_native_executable
        native_workers_execute_imported_generic_functions_with_distinct_concrete_types)
 for threads in 1 2; do
