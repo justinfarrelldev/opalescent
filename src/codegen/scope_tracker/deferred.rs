@@ -384,7 +384,21 @@ impl<'ctx> CodegenEnv<'ctx> {
             }
             return self.publish_defer(action, Vec::new());
         }
-        let signature = self.defer_callee(cg, callee, generic_args, args)?;
+        // A reply's endpoint and message share one declaration binder.
+        // Resolve both before replacing either operand with its snapshot.
+        let mut signature = self.defer_callee(cg, callee, generic_args, args)?;
+        if suspension::channel::reply::operation(self, callee).is_some() {
+            let types = suspension::channel::reply::endpoint(cg, self, args)
+                .ok_or_else(|| CodegenError::new("missing deferred reply endpoint"))?;
+            if let CoreType::Function {
+                ref mut parameters, ..
+            } = signature
+            {
+                for (slot, ty) in parameters.iter_mut().zip(<[_; 2]>::from(types)) {
+                    *slot = ty;
+                }
+            }
+        }
         if let Expr::Identifier { ref name, .. } = **callee {
             self.deferred_labels.insert(name.clone(), label);
         }

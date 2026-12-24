@@ -41,7 +41,7 @@ pub(in crate::codegen) fn operation(env: &CodegenEnv<'_>, callee: &Expr) -> Opti
 }
 
 /// Never use the erased declaration variable as a packet type.
-fn endpoint<'ctx>(
+pub(in crate::codegen) fn endpoint<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &CodegenEnv<'ctx>,
     args: &[Expr],
