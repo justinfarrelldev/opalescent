@@ -219,6 +219,46 @@ static void reply_literal(const char *path) {
     assert(!loaded(path));
 }
 
+/* String leaves can come from unrelated providers and include managed
+ * shares. The inline scalar forces padding before the second leaf. */
+typedef struct { char *left; int8_t tag; char *right; char *owned; } Words;
+typedef struct { Words words; const char *error; } WordsResult;
+static void product_literals(const char *a, const char *b, int reply) {
+    void *first = dlopen(a, RTLD_NOW), *second = dlopen(b, RTLD_NOW);
+    assert(first && second);
+    ForeignArgument *left = dlsym(first, "foreign_argument"), *right = dlsym(second, "foreign_argument");
+    assert(left && right);
+    Words words = { (char *)left(), -1, (char *)right(), opal_string_alloc(1024) };
+    assert(words.owned);
+    strcpy(words.owned, "answer");
+    size_t offsets[] = {offsetof(Words, left), offsetof(Words, right), offsetof(Words, owned)};
+    OpalChannelPair pair;
+    opal_std_channel_create(&pair, 1, reply);
+    assert(!pair.error);
+    OpalAsyncTask *send = opal_std_channel_product(pair.sender, &words, sizeof(words), offsets, 3);
+    dlclose(first);
+    dlclose(second);
+    assert(loaded(a) && loaded(b));
+    if (reply) {
+        assert(!send);
+        OpalAsyncTask *read = opal_std_channel_response(pair.receiver, sizeof(Words), offsetof(WordsResult, error));
+        opal_async_run(read);
+        WordsResult *out = opal_async_take(read);
+        assert(loaded(a) && loaded(b) && !out->error && out->words.tag == -1);
+        assert(!strcmp(out->words.left, "cold input") && !strcmp(out->words.right, "cold input"));
+        assert(!strcmp(out->words.owned, "answer"));
+        opal_string_release(out->words.owned);
+        opal_async_release(read);
+    } else {
+        OpalChannelWait *wait = opal_async_frame(send);
+        assert(wait->packet->charge >= sizeof(words) + 1024);
+        opal_async_drop_cold(send);
+    }
+    opal_rc_dec(pair.sender);
+    opal_rc_dec(pair.receiver);
+    assert(!loaded(a) && !loaded(b));
+}
+
 static void channel_provider(const char *path) {
     void *library = dlopen(path, RTLD_NOW);
     assert(library);
@@ -243,6 +283,8 @@ int main(int argc, char **argv) {
     channel_literal(argv[1]);
     receive_literal(argv[1]);
     reply_literal(argv[1]);
+    product_literals(argv[1], argv[2], 0);
+    product_literals(argv[1], argv[2], 1);
     void *code = dlopen(argv[1], RTLD_NOW);
     void *cleanup = dlopen(argv[2], RTLD_NOW);
     assert(code && cleanup);

@@ -37,6 +37,13 @@ void opal_std_channel_finish(OpalChannelOwner *owner) {
     opal_std_channel_close(owner->endpoint);
 }
 
+static OpalAsyncTask *opal_channel_rejected(OpalChannelEndpoint *sender, int oversized) {
+    OpalAsyncTask *task = opal_channel_operation(sender, NULL);
+    OpalChannelWait *wait = opal_async_frame(task);
+    wait->status = oversized ? OPAL_CHANNEL_OVERSIZE : OPAL_CHANNEL_ALLOCATION_FAILED;
+    return task;
+}
+
 /* The generated caller transfers exactly one initialized share. No wait or
  * checkpoint intervenes between copying that share and publishing the cold
  * frame. Reject oversized inputs before allocating packet storage. Even a
@@ -52,15 +59,71 @@ OpalAsyncTask *opal_std_channel_offer(OpalChannelOwner *owner, void *value,
         if (size) memcpy(packet->payload, value, size);
         return opal_std_channel_send(sender, packet);
     }
-    OpalAsyncTask *task = opal_channel_operation(sender, NULL);
-    OpalChannelWait *wait = opal_async_frame(task);
-    wait->status = oversized ? OPAL_CHANNEL_OVERSIZE : OPAL_CHANNEL_ALLOCATION_FAILED;
+    OpalAsyncTask *task = opal_channel_rejected(sender, oversized);
     if (drop) drop(value);
     return task;
 }
 
 size_t opal_string_capacity(const char *value);
 void opal_string_release(char *value);
+
+static char *opal_channel_text_at(void *value, size_t offset) {
+    char *text;
+    memcpy(&text, (unsigned char *)value + offset, sizeof(text));
+    return text;
+}
+
+static void opal_channel_drop_product(void *value) {
+    OpalChannelPacket *packet = (OpalChannelPacket *)((unsigned char *)value - offsetof(OpalChannelPacket, payload));
+    for (size_t i = packet->leaf_count; i; --i)
+        opal_string_release(opal_channel_text_at(value, packet->leaves[i-1].offset));
+}
+
+/* Offsets describe the statically bounded string leaves of an inline
+ * product. No caller-owned layout pointer survives this call. Count every
+ * retained share conservatively, even if two fields alias the same text. */
+void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size,
+                               const size_t *offsets, size_t count) {
+    OpalChannelEndpoint *sender = owner->endpoint;
+    if (!sender->sender || count > size / sizeof(char *)) abort();
+    int reply = sender->channel->reply;
+    if (reply) sender = opal_std_channel_move(owner);
+    int closed = reply && sender->channel->receiver_closed;
+    size_t limit = sender->channel->byte_limit;
+    int oversized = size > limit || count > (limit - size) / sizeof(OpalChannelLeaf);
+    size_t charge = oversized ? 0 : size + count * sizeof(OpalChannelLeaf);
+    for (size_t i = 0; i < count; ++i) {
+        if (offsets[i] > size - sizeof(char *)) abort();
+        size_t bytes = opal_string_capacity(opal_channel_text_at(value, offsets[i]));
+        if (bytes > limit - charge) oversized = 1;
+        else charge += bytes;
+    }
+    OpalChannelPacket *packet = closed || oversized ? NULL :
+        opal_std_channel_packet(size, charge, opal_channel_drop_product);
+    if (packet && count) {
+        packet->leaves = malloc(count * sizeof(OpalChannelLeaf));
+        if (!packet->leaves) {
+            opal_std_channel_dispose(packet); /* no initialized leaves yet */
+            packet = NULL;
+        }
+    }
+    if (!packet) {
+        for (size_t i = count; i; --i) opal_string_release(opal_channel_text_at(value, offsets[i-1]));
+        if (reply) {
+            opal_std_channel_release(sender);
+            return closed ? "ReceiverClosedError" : "AllocationFailureError";
+        }
+        return opal_channel_rejected(sender, oversized);
+    }
+    if (size) memcpy(packet->payload, value, size);
+    for (size_t i = 0; i < count; ++i) {
+        char *text = opal_channel_text_at(value, offsets[i]);
+        packet->leaves[i] = (OpalChannelLeaf){offsets[i], opal_string_capacity(text) ? NULL : opal_pin_string_image(text)};
+    }
+    packet->leaf_count = count;
+    if (reply) return (void *)opal_std_send_reply(sender, packet);
+    return opal_std_channel_send(sender, packet);
+}
 
 /* A queued request owns the only reply producer. If never dispatched,
  * releasing that wrapper closes the one-shot sender and wakes its peer. */

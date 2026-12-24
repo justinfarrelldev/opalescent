@@ -21,6 +21,10 @@ static void opal_channel_unpack(OpalChannelPacket *packet, void *destination, si
     if (size) memcpy(destination, packet->payload, size);
     opal_async_adopt_provider(opal_current_task, packet->data_module);
     packet->data_module = NULL;
+    for (size_t i = 0; i < packet->leaf_count; ++i) {
+        opal_async_adopt_provider(opal_current_task, packet->leaves[i].module);
+        packet->leaves[i].module = NULL;
+    }
     packet->drop = NULL;
     opal_std_channel_dispose(packet);
 }

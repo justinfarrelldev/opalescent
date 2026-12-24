@@ -14,8 +14,13 @@ void *__wrap_opal_rc_alloc(size_t bytes, void (*drop)(void *, void ***, size_t *
 }
 
 static int packet_failure, drops;
+static size_t product_failure;
 void *__real_malloc(size_t);
 void *__wrap_malloc(size_t bytes) {
+    if (product_failure && product_failure == bytes) {
+        product_failure = 0;
+        return NULL;
+    }
     if (packet_failure && bytes == sizeof(OpalChannelPacket) + sizeof(int32_t)) {
         packet_failure = 0;
         return NULL;
@@ -93,7 +98,31 @@ static void typed_reply(void) {
     }
 }
 
+extern char *opal_string_alloc(uint64_t size);
+static void product_rollback(void) {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        OpalChannelPair pair;
+        opal_std_channel_create(&pair, 1, 0);
+        assert(!pair.error);
+        char *words[] = {opal_string_alloc(64), opal_string_alloc(128)};
+        assert(words[0] && words[1]);
+        size_t offsets[] = {0, sizeof(char *)};
+        if (!attempt) product_failure = sizeof(OpalChannelPacket) + sizeof(words);
+        if (attempt == 1) product_failure = 2 * sizeof(OpalChannelLeaf);
+        if (attempt == 2) pair.sender->endpoint->channel->byte_limit = 128;
+        OpalAsyncTask *send = opal_std_channel_product(pair.sender, words, sizeof(words), offsets, 2);
+        assert(!product_failure && !pair.sender->endpoint->channel->count);
+        opal_async_run(send);
+        OpalAsyncVoidResult *result = opal_async_take(send);
+        assert(result->error && !strcmp(result->error, attempt == 2 ? "ChannelMessageTooLargeError" : "AllocationFailureError"));
+        opal_async_release(send);
+        opal_rc_dec(pair.receiver);
+        opal_rc_dec(pair.sender);
+    }
+}
+
 int main(void) {
+    product_rollback();
     construct_send();
     typed_reply();
     OpalChannelPair pair;

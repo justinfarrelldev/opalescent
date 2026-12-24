@@ -9,11 +9,20 @@ typedef enum {
     OPAL_CHANNEL_CLOSED, OPAL_CHANNEL_OVERSIZE, OPAL_CHANNEL_ALLOCATION_FAILED
 } OpalChannelStatus;
 
+/* Composite leaves keep their own data images, independently of the
+ * destructor's code image. Offsets are relative to the inline payload. */
+typedef struct {
+    size_t offset;
+    void *module;
+} OpalChannelLeaf;
+
 typedef struct OpalChannelPacket {
     struct OpalChannelPacket *next;
     size_t size, charge;
     void (*drop)(void *);
     void *module, *data_module;
+    OpalChannelLeaf *leaves;
+    size_t leaf_count;
     max_align_t payload[];
 } OpalChannelPacket;
 
@@ -46,6 +55,8 @@ OpalChannelPacket *opal_std_channel_packet(size_t size, size_t retained, void (*
     packet->drop = drop;
     packet->module = opal_pin_address((uintptr_t)drop);
     packet->data_module = NULL;
+    packet->leaves = NULL;
+    packet->leaf_count = 0;
     return packet;
 }
 
@@ -53,6 +64,8 @@ void *opal_std_channel_payload(OpalChannelPacket *packet) { return packet->paylo
 
 void opal_std_channel_dispose(OpalChannelPacket *packet) {
     if (packet->drop) packet->drop(packet->payload);
+    for (size_t i = 0; i < packet->leaf_count; ++i) opal_unpin_address(packet->leaves[i].module);
+    free(packet->leaves);
     opal_unpin_address(packet->data_module);
     opal_unpin_address(packet->module);
     free(packet);
