@@ -23,6 +23,15 @@ pub(super) fn nested_discard() {
     }
     accepted(&source("await prepare(work)\n    abandon(yield_now())"));
     accepted(&source("discard_promise(all([work]))"));
+    let initializer = source("discard_promise(work)").replace(
+        "entry main",
+        "let _ignored = discard_promise(prepare(yield_now()))\n\nentry main",
+    );
+    assert!(
+        check(&initializer)
+            .unwrap_err()
+            .contains("cannot erase a nested promise")
+    );
     let returned = source("let nested = await make()\n    discard_promise(nested)")
         .replace("    let work = yield_now()", "")
         .replace(

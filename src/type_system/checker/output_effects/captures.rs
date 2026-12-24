@@ -30,6 +30,8 @@ pub(super) struct Captures {
     pub(super) imported: BTreeSet<usize>,
     /// Async constructors that own a promise argument until activation.
     pub(super) nested: BTreeSet<usize>,
+    /// Linked discard owners whose source positions belong to a dependency.
+    pub(super) imported_discards: BTreeSet<usize>,
     /// Explicit discards, grouped by the body executing them.
     pub(super) discards: BTreeMap<usize, Vec<(Span, Edge)>>,
     /// Mapper inputs by the body that executes the mapping operation.
@@ -59,10 +61,7 @@ impl TypeChecker {
     /// A synchronous factory forwards a cold owner without adding a layer.
     /// Delay the discard decision until its actual producer is known.
     pub(in crate::type_system::checker) fn record_discard(&mut self, operand: &Expr, span: Span) {
-        if let (Some(owner), Some(edge)) = (
-            self.symbol_table.current_function_span(),
-            self.output_argument(operand),
-        ) {
+        if let (Some(owner), Some(edge)) = (self.effect_owner(), self.output_argument(operand)) {
             self.context
                 .output
                 .captures
@@ -537,7 +536,7 @@ impl Origins {
             for (body, bindings) in self.invocations.clone() {
                 for &(span, ref edge) in graph.captures.discards.get(&body).into_iter().flatten() {
                     if self.demand(&bindings, edge).into_iter().any(|value| matches!(value, Origin::Cold(producer, _) if graph.captures.nested.contains(&producer))) {
-                        let blame = if graph.deadlines.imported.contains(&body) {
+                        let blame = if graph.captures.imported_discards.contains(&body) {
                             bindings
                                 .local
                                 .and_then(|site| graph.captures.local_calls.get(&site).copied())

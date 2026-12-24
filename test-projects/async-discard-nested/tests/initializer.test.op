@@ -1,0 +1,9 @@
+import yield_now, discard_promise from standard.async
+import prepare from ../src/factory
+
+let _ignored = discard_promise(prepare(yield_now()))
+
+scenario lazy test values:
+    it should reject a hidden discard before worker creation:
+        f(): void =>
+            return void

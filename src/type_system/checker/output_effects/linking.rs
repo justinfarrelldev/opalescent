@@ -108,10 +108,11 @@ impl Linker {
                 .iter()
                 .map(|&(span, ref edge)| (span, self.edge(resolver, module, edge)))
                 .collect();
-            target
-                .captures
-                .discards
-                .insert(self.id(module, body), discards);
+            let owner = self.id(module, body);
+            if !module.is_empty() {
+                target.captures.imported_discards.insert(owner);
+            }
+            target.captures.discards.insert(owner, discards);
         }
         for (&body, edges) in &source.captures.sources {
             let sources = edges

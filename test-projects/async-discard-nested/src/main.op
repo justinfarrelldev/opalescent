@@ -8,5 +8,6 @@ entry main = f(): void =>
     let work = yield_now()
     let enclosing = prepare(work)
     let moved = enclosing
+    # Diagnostics must identify the actual call, not the dependency's offset.
     abandon(moved)
     return void
