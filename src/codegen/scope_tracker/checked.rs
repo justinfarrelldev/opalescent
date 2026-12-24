@@ -6,6 +6,31 @@ use crate::type_system::types::CoreType;
 use inkwell::values::{BasicValueEnum, PointerValue};
 
 impl<'ctx> CodegenEnv<'ctx> {
+    /// One authority bit per registered owner, never per close attempt.
+    /// Its initializing store must dominate both sides of every branch.
+    pub(in crate::codegen) fn close_authority(
+        &mut self,
+        cg: &CodegenContext<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        if let Some(flag) = self
+            .using_cleanup_obligations
+            .iter()
+            .rev()
+            .find(|close| close.binding_name == name)
+            .and_then(|close| close.runtime_consumed_flag)
+        {
+            return Ok(flag);
+        }
+        let bit = cg.context.bool_type();
+        let flag = cg
+            .builder
+            .build_alloca(bit, &self.next_name("using.cleanup.consumed"))?;
+        cg.builder.build_store(flag, bit.const_zero())?;
+        self.set_using_cleanup_runtime_consumed_flag(name, flag);
+        Ok(flag)
+    }
+
     /// A shadow hides the name, but not the close obligation on its storage.
     pub(super) fn has_close(&self, depth: usize, checked_only: bool) -> bool {
         let exiting = |name: &str, slot| {

@@ -55,15 +55,8 @@ pub(super) fn prepare_flag<'context>(
     let Some(binding_name) = using_cleanup_close_binding(env, expression) else {
         return Ok(None);
     };
-    let flag = codegen_context.builder.build_alloca(
-        codegen_context.context.bool_type(),
-        env.next_name("using.cleanup.consumed").as_str(),
-    )?;
-    codegen_context
-        .builder
-        .build_store(flag, codegen_context.context.bool_type().const_zero())?;
-    env.set_using_cleanup_runtime_consumed_flag(binding_name.as_str(), flag);
-    Ok(Some(flag))
+    env.close_authority(codegen_context, &binding_name)
+        .map(Some)
 }
 
 pub(super) fn mark_using_cleanup_success<'context>(
@@ -286,6 +279,9 @@ fn register_using_cleanup_obligation<'context>(
     // slot, not a fallible runtime allocation. Only after this association
     // can a pending stop unwind without either leaking or double closing.
     env.register_using_cleanup_obligation(binding, cleanup_operation, cleanup_errors, transfer);
+    if transfer.is_some() {
+        env.close_authority(cg, binding)?;
+    }
     crate::codegen::suspension::loop_checkpoint(cg, env)
 }
 

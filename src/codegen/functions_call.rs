@@ -652,10 +652,11 @@ pub fn codegen_propagate_expression<'context>(
             } = *call_expr
             {
                 consume_using_cleanup_obligation_after_success(
+                    codegen_context,
                     env,
                     callee.as_ref(),
                     args.as_slice(),
-                );
+                )?;
             }
             let success_field_count = crate::codegen::error_abi::error_field_index(field_count);
             if success_field_count == 0 {

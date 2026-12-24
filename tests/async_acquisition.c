@@ -66,8 +66,58 @@ void __wrap___opal_using_cleanup_cancellation_source_drop(void *handle) {
     cancellation_source_drop(handle);
 }
 
+/* No terminal I/O. Exercise ordinary conditional close on a synthetic
+ * synchronous session, independent of scheduler admission. */
+extern FsHandleResult use_conditional(void *(*open)(void), _Bool early);
+extern FsHandleResult use_guarded(void *(*open)(void), _Bool early);
+static int conditional_session, explicit_closes;
+static const char *explicit_failure;
+static void *open_conditional(void) {
+    assert(!acquired);
+    return acquired = &conditional_session;
+}
+
+FsHandleResult __wrap_terminal_session_close_sync(void *handle) {
+    assert(handle == acquired && handle == &conditional_session && !closes);
+    ++explicit_closes;
+    if (!explicit_failure || !strcmp(explicit_failure, "CloseRestorePending")) {
+        ++closes;
+        acquired = NULL;
+    }
+    return (FsHandleResult){NULL, explicit_failure ? owned_error(explicit_failure) : NULL};
+}
+
+static void exercise_conditional(void) {
+    for (int early = 0; early < 2; ++early) {
+        closes = explicit_closes = 0;
+        FsHandleResult packet = use_conditional(open_conditional, early);
+        assert(!packet.error && closes == 1 && !acquired && explicit_closes == early);
+        ++decisions;
+    }
+    const char *failures[] = {NULL, "CloseRestorePending", "TerminalSessionRestoreError"};
+    for (int i = 0; i < 3; ++i) {
+        explicit_failure = failures[i];
+        for (int early = 0; early < 2; ++early) {
+            closes = explicit_closes = 0;
+            FsHandleResult packet = use_guarded(open_conditional, early);
+            assert(closes == 1 && !acquired && explicit_closes == early);
+            if (early && explicit_failure) {
+                assert(packet.error && !strcmp(packet.error, explicit_failure));
+                opal_string_release((char *)packet.error);
+            } else assert(!packet.error);
+            ++decisions;
+        }
+    }
+}
+
 /* No terminal I/O. Use a known address as the synthetic session identity. */
 void *__wrap___opal_using_cleanup_terminal_session_close_sync(void *handle) {
+    if (handle == &conditional_session) {
+        assert(handle == acquired && !closes);
+        ++closes;
+        acquired = NULL;
+        return NULL;
+    }
     assert(fail_close && handle == &fail_close && handle == acquired && !fail_open && !closes);
     observe_close();
     return owned_error(close_failure);
@@ -217,6 +267,7 @@ int __wrap_main(void) {
     for (with_child = 0; with_child <= 1; ++with_child) exercise_explicit();
     exercise_unread_child();
     exercise_infallible();
+    exercise_conditional();
     opal_rc_release_module_roots();
     printf("%d acquisition decisions\n", decisions);
     return 0;

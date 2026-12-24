@@ -1,5 +1,5 @@
 import cancellation_request from standard.system
-import string_to_int64 from standard
+import string_to_int64, terminal_session_close_sync from standard
 
 ##
   Description: Request cancellation only after receiving a live source.
@@ -15,6 +15,26 @@ public let use_source = async f(open: f(): Promise<CancellationSource errors All
 ##
 public let use_session = async f(open: f(): Promise<TerminalSession errors AllocationFailureError>): void errors AllocationFailureError, TerminalSessionRestoreError =>
     using _session = propagate await open()
+    return void
+
+##
+  Description: A successful early close consumes authority on its own path only.
+##
+public use_conditional = f(open: f(): TerminalSession, close_early: boolean): void errors TerminalSessionRestoreError =>
+    using session = open()
+    if close_early:
+        let _outcome = propagate terminal_session_close_sync(mutable ref session)
+    return void
+
+##
+  Description: Guard success and error transfer share the registration flag.
+##
+public use_guarded = f(open: f(): TerminalSession, close_early: boolean): void errors TerminalSessionRestoreError =>
+    using session = open()
+    if close_early:
+        guard terminal_session_close_sync(mutable ref session) into _outcome else err =>
+            let _message = 'explicit close: {err}'
+            propagate err
     return void
 
 let fail_child = async f(): void errors ParseError =>

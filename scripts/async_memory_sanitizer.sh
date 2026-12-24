@@ -21,7 +21,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > audit.c' \
     '    if [[ -n ${ACQUISITION_AUDIT:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$ACQUISITION_AUDIT" >>audit.c' \
-    '      args+=(-Wl,--wrap=main -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=__opal_using_cleanup_cancellation_source_drop -Wl,--wrap=__opal_using_cleanup_terminal_session_close_sync)' \
+    '      args+=(-Wl,--wrap=main -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=__opal_using_cleanup_cancellation_source_drop -Wl,--wrap=__opal_using_cleanup_terminal_session_close_sync -Wl,--wrap=terminal_session_close_sync)' \
     '    fi' \
     '    if [[ -n ${CANCEL_AUDIT:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$CANCEL_AUDIT" >>audit.c' \
@@ -139,7 +139,7 @@ for project in "$@"; do
         annotated-output) printf 'target/program\nhello\nagain\n' | cmp - output.log ;;
         diagnostic-values) printf 'target/program\nhello\n42\ntrue\n24\n12\n' | cmp - output.log ;;
         diagnostic) printf 'target/program\nhello\n42\ntrue\n' | cmp - output.log ;;
-        using-late) printf 'target/program\n22 acquisition decisions\n' | cmp - output.log ;;
+        using-late) printf 'target/program\n30 acquisition decisions\n' | cmp - output.log ;;
         cold-argument) printf 'target/program\nsecond\nfirst 1\n' | cmp - output.log ;;
     esac
     awk '/^async RC audit passed$/{ok=1} END{exit !ok}' audit.log || { head -50 audit.log; exit 1; }

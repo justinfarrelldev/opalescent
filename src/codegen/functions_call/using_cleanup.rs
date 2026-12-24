@@ -19,14 +19,25 @@ use inkwell::IntPredicate;
 use inkwell::values::{FunctionValue, IntValue, PointerValue};
 
 pub(super) fn consume_using_cleanup_obligation_after_success<'context>(
+    cg: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     callee: &Expr,
     args: &[Expr],
-) {
+) -> Result<(), CodegenError> {
     let Some(binding_name) = using_cleanup_close_binding(env, callee, args) else {
-        return;
+        return Ok(());
     };
-    env.consume_using_cleanup_obligation(binding_name.as_str());
+    if let Some(flag) = env
+        .using_cleanup_obligations
+        .iter()
+        .rev()
+        .find(|close| close.binding_name == binding_name)
+        .and_then(|close| close.runtime_consumed_flag)
+    {
+        return mark_using_cleanup_success(cg, flag);
+    }
+    env.consume_using_cleanup_obligation(&binding_name);
+    Ok(())
 }
 
 pub(super) fn prepare_using_cleanup_success_flag<'context>(
@@ -38,15 +49,8 @@ pub(super) fn prepare_using_cleanup_success_flag<'context>(
     let Some(binding_name) = using_cleanup_close_binding(env, callee, args) else {
         return Ok(None);
     };
-    let flag = codegen_context.builder.build_alloca(
-        codegen_context.context.bool_type(),
-        env.next_name("using.cleanup.consumed").as_str(),
-    )?;
-    codegen_context
-        .builder
-        .build_store(flag, codegen_context.context.bool_type().const_zero())?;
-    env.set_using_cleanup_runtime_consumed_flag(binding_name.as_str(), flag);
-    Ok(Some(flag))
+    env.close_authority(codegen_context, &binding_name)
+        .map(Some)
 }
 
 pub(super) fn mark_using_cleanup_success<'context>(
