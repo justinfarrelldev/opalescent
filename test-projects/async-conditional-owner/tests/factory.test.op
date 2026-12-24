@@ -1,0 +1,15 @@
+import yield_now from standard.async
+
+let select = f(flag: boolean): Promise<void> =>
+    return if flag:
+        yield_now()
+    else:
+        let pending = yield_now()
+        pending
+
+scenario direct conditional returns:
+    it should move a cold result straight out of a synchronous factory:
+        async f(): void =>
+            await select(true)
+            await select(false)
+            return void

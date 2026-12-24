@@ -933,13 +933,14 @@ impl TypeChecker {
                 ..
             } = &value.value
             {
-                self.type_check_if_expr(
+                let result = self.type_check_if_expr(
                     condition.as_ref(),
                     then_branch.as_ref(),
                     else_branch.as_deref(),
                     if_span,
                     Some(expected_type),
-                )?
+                )?;
+                self.record_expression_result(&value.value, result)?
             } else {
                 self.type_check_expr(&value.value)?
             };
