@@ -1,0 +1,13 @@
+import choose from './choice'
+import timeout from standard.async
+
+let work = async f(): void =>
+    let _value = choose()
+    return void
+
+##
+  Description: A deadline cannot interrupt synchronous host entropy acquisition.
+##
+entry main = async f(): void errors InvalidDurationError, TimeoutError =>
+    propagate await timeout(work(), 5)
+    return void

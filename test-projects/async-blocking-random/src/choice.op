@@ -1,0 +1,5 @@
+##
+  Description: The first random call can read from the host synchronously.
+##
+public let choose = f(): int32 =>
+    return random_int32(1, 5)

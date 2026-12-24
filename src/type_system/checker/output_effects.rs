@@ -65,6 +65,9 @@ fn blocking(name: &str) -> Option<Remedy> {
         "writer_write_sync" => Remedy::Factory("writer_write_async"),
         "writer_flush_sync" => Remedy::Factory("writer_flush_async"),
         "sleep_ms_sync" => Remedy::Factory("sleep_ms"),
+        "random_int32" => Remedy::Outside(
+            "the first call may read host entropy; choose the value outside the scheduler and pass it as an argument",
+        ),
         "temporary_directory_create" | "temporary_directory_remove" => Remedy::Outside(
             "move workspace creation and removal outside the scheduler into synchronous World setup and cleanup",
         ),

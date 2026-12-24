@@ -93,6 +93,7 @@ reject unobserved-group build 'unobserved promise' 'created at line 8' 'first mo
 for tail in exit propagate; do
     reject "unobserved-$tail" build 'unobserved promise' 'created at line 8' 'first moved at line 9' 'main.op:16:'
 done
+reject blocking-random build 'work -> choose -> random_int32' 'outside the scheduler'
 reject blocking-projected build 'display -> print' 'print_async'
 reject blocking-return-arg build 'display -> print' 'print_async'
 reject blocking-destructure build 'pair -> display -> print' 'print_async'
