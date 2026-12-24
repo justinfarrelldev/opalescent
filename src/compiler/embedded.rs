@@ -62,6 +62,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_string_search.h"),
         header!("opal_string_transform.h"),
         header!("opal_string_split.h"),
+        header!("opal_path_join.h"),
         header!("opal_rc.h"),
         header!("opal_runtime.h"),
         header!("opal_fs_errors.h"),

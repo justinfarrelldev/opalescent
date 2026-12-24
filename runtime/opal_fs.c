@@ -173,7 +173,23 @@ static int opal_is_ascii_alpha(char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
 
-static opal_path_root_info_t opal_parse_path_root(const char* path) {
+typedef struct {
+    int32_t (*poll)(void);
+    unsigned budget;
+    int stopped;
+} OpalPathScan;
+
+static inline int opal_path_step(OpalPathScan *scan) {
+    if (!scan) return 1;
+    if (!scan->budget) {
+        if (scan->poll()) { scan->stopped = 1; return 0; }
+        scan->budget = 32;
+    }
+    --scan->budget;
+    return 1;
+}
+
+static opal_path_root_info_t opal_scan_path_root(const char* path, OpalPathScan *scan) {
     opal_path_root_info_t info;
     memset(&info, 0, sizeof(info));
 
@@ -184,6 +200,7 @@ static opal_path_root_info_t opal_parse_path_root(const char* path) {
     if (opal_is_ascii_alpha(path[0]) && path[1] == ':' && opal_is_path_separator(path[2])) {
         size_t index = 2;
         while (path[index] && opal_is_path_separator(path[index])) {
+            if (!opal_path_step(scan)) return info;
             index++;
         }
         info.kind = OPAL_PATH_ROOT_DRIVE;
@@ -196,17 +213,20 @@ static opal_path_root_info_t opal_parse_path_root(const char* path) {
             size_t server_start = 2;
             size_t index = server_start;
             while (path[index] && !opal_is_path_separator(path[index])) {
+                if (!opal_path_step(scan)) return info;
                 index++;
             }
 
             if (index > server_start) {
                 size_t server_len = index - server_start;
                 while (path[index] && opal_is_path_separator(path[index])) {
+                    if (!opal_path_step(scan)) return info;
                     index++;
                 }
 
                 size_t share_start = index;
                 while (path[index] && !opal_is_path_separator(path[index])) {
+                    if (!opal_path_step(scan)) return info;
                     index++;
                 }
 
@@ -225,12 +245,19 @@ static opal_path_root_info_t opal_parse_path_root(const char* path) {
         info.kind = OPAL_PATH_ROOT_POSIX;
         info.parse_start = 1;
         while (path[info.parse_start] && opal_is_path_separator(path[info.parse_start])) {
+            if (!opal_path_step(scan)) return info;
             info.parse_start++;
         }
     }
 
     return info;
 }
+
+static opal_path_root_info_t opal_parse_path_root(const char* path) {
+    return opal_scan_path_root(path, NULL);
+}
+
+#include "opal_path_join.h"
 
 static size_t opal_trimmed_path_end(const char* path, const opal_path_root_info_t* root) {
     size_t end = strlen(path);
