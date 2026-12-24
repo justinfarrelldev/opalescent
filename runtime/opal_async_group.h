@@ -5,25 +5,46 @@
 #define OPAL_ASYNC_GROUP_H
 
 typedef struct OpalGroupRequest OpalGroupRequest;
+/* Cold operations may outlive the lexical close on an unwind path. Keep
+ * only an invalidatable handle alive, never the joined task or its jobs. */
+typedef struct {
+    OpalAsyncTask *owner;
+    size_t shares;
+} OpalGroupLease;
 typedef struct {
     OpalEach jobs; /* common first member, including the completion queue */
     OpalGroupRequest *first, *last;
+    OpalGroupLease *lease;
     int finishing;
 } OpalGroup;
 struct OpalGroupRequest {
     OpalAsyncVoidResult result;
-    OpalGroup *group;
+    OpalGroupLease *lease;
     OpalGroupRequest *previous, *next;
     OpalAsyncTask *work;
     void (*dispose)(void *);
     int submitted, waiting;
 };
 
+static void opal_group_release(OpalGroupLease *lease) {
+    if (!lease->shares) abort();
+    if (!--lease->shares) free(lease);
+}
+
+static void opal_group_retire(void *data) {
+    OpalGroup *group = data;
+    if (group->first || group->last || group->jobs.reserved) abort();
+    group->lease->owner = NULL;
+    opal_group_release(group->lease);
+}
+
 static void opal_group_drop(void *data) {
     OpalGroupRequest *request = data;
     if (request->waiting) abort();
     if (request->work) opal_async_drop_cold(request->work);
     request->work = NULL;
+    opal_group_release(request->lease);
+    request->lease = NULL;
 }
 
 static void opal_group_wake(OpalAsyncQueue *queue, OpalAsyncTask *task, OpalAsyncDecision decision) {
@@ -34,7 +55,7 @@ static void opal_group_wake(OpalAsyncQueue *queue, OpalAsyncTask *task, OpalAsyn
 }
 
 static void opal_group_remove(OpalAsyncQueue *queue, OpalGroupRequest *request, OpalAsyncDecision decision) {
-    OpalGroup *group = request->group;
+    OpalGroup *group = opal_async_frame(request->lease->owner);
     if (!request->waiting) abort();
     if (request->previous) request->previous->next = request->next;
     else group->first = request->next;
@@ -63,7 +84,7 @@ static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     task->cancel_wait = opal_group_cancel;
     if (task->resume == opal_group_step) return;
     OpalGroupRequest *request = opal_async_frame(task);
-    OpalGroup *group = request->group;
+    OpalGroup *group = opal_async_frame(request->lease->owner);
     request->previous = group->last;
     if (group->last) group->last->next = request;
     else group->first = request;
@@ -100,26 +121,28 @@ static int32_t opal_group_step(void *data) {
  * join the manager, but cannot report the same application failure twice. */
 static int32_t opal_group_request(void *data) {
     OpalGroupRequest *request = data;
-    OpalAsyncTask *owner = opal_async_owner(request->group);
+    OpalAsyncTask *owner = request->lease->owner;
     if (opal_async_loop_stop()) {
         opal_group_drop(data);
         return OPAL_ASYNC_CANCELLED;
     }
-    if (!request->submitted) {
+    if (!request->submitted && !owner) {
+        request->result.error = "TaskGroupClosedError";
+    } else if (!request->submitted) {
         if (owner->state != OPAL_COMPLETE) return OPAL_ASYNC_GROUP_WAIT;
         if (owner->test_failure) {
             opal_group_drop(data);
             opal_current_task->test_failure = owner->test_failure;
             return OPAL_ASYNC_DONE;
         }
-        if (request->group->jobs.result.error) {
+        if (owner->result && ((OpalAsyncVoidResult *)owner->result)->error) {
             OpalAsyncVoidResult *packet = opal_async_take_forwarded(owner, 1);
             request->result.error = packet->error;
             packet->error = NULL;
             owner->result = packet;
         } else if (request->work) request->result.error = "TaskGroupClosedError";
-        opal_group_drop(data);
     }
+    opal_group_drop(data);
     opal_async_publish(data, &request->result);
     return OPAL_ASYNC_DONE;
 }
@@ -129,6 +152,9 @@ OpalAsyncTask *opal_std_group_open(int32_t limit) {
     if (limit <= 0) abort();
     OpalAsyncTask *owner = opal_async_new(sizeof(OpalGroup), opal_group_step);
     OpalGroup *group = opal_async_frame(owner);
+    group->lease = malloc(sizeof(*group->lease));
+    if (!group->lease) abort();
+    *group->lease = (OpalGroupLease){owner, 1};
     group->jobs.checked = 1;
     group->jobs.limit = limit;
     opal_async_start(owner);
@@ -139,7 +165,10 @@ OpalAsyncTask *opal_std_group_submit(OpalAsyncTask *owner, OpalAsyncTask *work, 
     if (owner->resume != opal_group_step || (work && (!dispose || work->state != OPAL_COLD))) abort();
     OpalAsyncTask *task = opal_async_new(sizeof(OpalGroupRequest), opal_group_request);
     OpalGroupRequest *request = opal_async_frame(task);
-    request->group = opal_async_frame(owner);
+    OpalGroup *group = opal_async_frame(owner);
+    request->lease = group->lease;
+    if (request->lease->shares == SIZE_MAX) abort();
+    ++request->lease->shares;
     request->work = work;
     request->dispose = dispose;
     if (dispose) opal_async_pin_callable(task, (const void *)dispose);

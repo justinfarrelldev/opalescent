@@ -649,6 +649,7 @@ static int32_t opal_map_step(void *);
 static void opal_map_completed(OpalAsyncQueue *, OpalAsyncTask *);
 static int32_t opal_each_step(void *);
 static int32_t opal_group_step(void *);
+static void opal_group_retire(void *);
 static void opal_group_park(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_each_completed(OpalAsyncQueue *, OpalAsyncTask *);
 
@@ -1099,6 +1100,7 @@ void opal_async_release(OpalAsyncTask *task) {
         if (notes->omitted && opal_current_task->suppressed)
             opal_current_task->suppressed->omitted += notes->omitted;
     }
+    if (task->resume == opal_group_step) opal_group_retire(opal_async_frame(task));
     opal_async_free_frame(task);
 }
 

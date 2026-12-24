@@ -28,7 +28,7 @@ static OpalAsyncTask *work(void) {
     opal_async_set_cold_drop(task, discard);
     return task;
 }
-typedef struct { OpalAsyncTask *group, *request; int admitted, phase; } Parent;
+typedef struct { OpalAsyncTask *group, *request, *late; int admitted, phase; } Parent;
 static int32_t wait_for(Parent *parent, OpalAsyncTask *task) {
     parent->request = task;
     opal_async_wait(parent, task);
@@ -36,7 +36,7 @@ static int32_t wait_for(Parent *parent, OpalAsyncTask *task) {
 }
 static int32_t drive(void *data) {
     Parent *parent = data;
-    if (!parent->group) {
+    if (!parent->phase && !parent->group) {
         parent->group = opal_std_group_open(2);
         opal_async_drop_cold(opal_std_group_submit(parent->group, work(), dispose));
         assert(discarded == 1 && !active);
@@ -45,12 +45,17 @@ static int32_t drive(void *data) {
         OpalAsyncTask *task = parent->request;
         assert(!task->cancelled);
         OpalAsyncVoidResult *packet = opal_async_take(task);
-        if (parent->phase == 2) {
+        if (parent->phase == 2 || parent->phase == 4) {
             assert(packet->error && !strcmp(packet->error, "TaskGroupClosedError"));
-            assert(discarded == 2);
+            assert(discarded == (parent->phase == 2 ? 2 : 3));
         } else assert(!packet->error);
         opal_async_release(task);
-        if (parent->phase == 3) return OPAL_ASYNC_DONE;
+        if (parent->phase == 4) return OPAL_ASYNC_DONE;
+        if (parent->phase == 3) {
+            parent->group = NULL;
+            ++parent->phase;
+            return wait_for(parent, parent->late);
+        }
         if (!parent->phase) {
             ++parent->admitted;
             assert(parent->admitted - done <= 2);
@@ -62,11 +67,14 @@ static int32_t drive(void *data) {
     assert(done == 1000 && peak == 2 && active == 0 && disposed == 500);
     if (parent->phase == 2)
         return wait_for(parent, opal_std_group_submit(parent->group, work(), dispose));
+    /* Runtime defense in depth: a stale cold admission cannot dereference
+     * the manager after close, even if a binding violates lexical scope. */
+    parent->late = opal_std_group_submit(parent->group, work(), dispose);
     return wait_for(parent, opal_std_group_close(parent->group, 0));
 }
 int main(void) {
     OpalAsyncTask *root = opal_async_new(sizeof(Parent), drive);
     opal_async_run_virtual(root);
     opal_async_release(root);
-    assert(made == 1002 && done == 1000 && discarded == 2);
+    assert(made == 1003 && done == 1000 && discarded == 3);
 }
