@@ -6,6 +6,39 @@ use crate::type_system::{async_types, types::CoreType};
 use alloc::collections::BTreeSet;
 
 impl TypeChecker {
+    /// Generic payloads refer to the enclosing declaration on both sides.
+    /// A concrete integer literal may adopt a slot width only when it fits.
+    pub(super) fn check_channel_argument(
+        generics: &[crate::type_system::types::GenericTypeParameter],
+        message: bool,
+        expected: &CoreType,
+        actual: &CoreType,
+        arg: &crate::ast::Expr,
+    ) -> Result<(), TypeError> {
+        use super::helpers::{integer_bounds, type_mismatch_error};
+        use crate::ast::AstNode;
+        let capacity = generics
+            .first()
+            .is_some_and(|param| param.name == crate::type_system::async_types::channels::PAYLOAD);
+        if !(message || capacity) || expected == actual {
+            return Ok(());
+        }
+        if Self::core_type_contains_variable(expected) || Self::core_type_contains_variable(actual)
+        {
+            return Err(super::async_effects::invalid(
+                arg.span(),
+                "channel message must match the sender's declared payload type",
+            ));
+        }
+        if let Some((min, max)) = integer_bounds(expected) {
+            if super::returns::signed_literal(arg).is_none_or(|value| !(min..=max).contains(&value))
+            {
+                return Err(type_mismatch_error(expected, None, actual, arg.span()));
+            }
+        }
+        Ok(())
+    }
+
     /// The channel is constructed separately. Pulling it has EOF but no
     /// application error; `propagate` belongs only on a fallible stream.
     pub(super) fn check_receiver_loop(

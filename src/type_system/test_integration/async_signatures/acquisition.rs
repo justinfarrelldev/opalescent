@@ -2,11 +2,20 @@
 use super::{accepted, check};
 
 fn channel_payloads_require_safe_disposal() {
+    check_generic_send();
     check_endpoint_moves();
     check_send();
     check_receive();
     let source = include_str!("../../../../test-projects/async-channel-unsafe/src/main.op");
     check_payloads(source);
+}
+
+fn check_generic_send() {
+    let source = "import channel from standard.async\nlet forward = async f<T>(sender: Sender<T>, value: T): void errors SendErrors =>\n    propagate await sender.send(value)\n    return void\nentry main = async f(): void errors ChannelErrors, SendErrors =>\n    let sender, receiver = propagate channel<string>(1)\n    propagate await forward(sender, 'Ada')\n    return void\n";
+    super::accepted(source);
+    let wrong = check(&source.replace("sender.send(value)", "sender.send(42)"))
+        .expect_err("a generic sender's payload is fixed by its enclosing function");
+    assert!(wrong.contains("channel message"), "{wrong}");
 }
 
 fn check_receive() {

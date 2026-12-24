@@ -300,6 +300,29 @@ impl TypeChecker {
         Ok(())
     }
 
+    /// Ordinary generics can copy their arguments. The channel factory
+    /// instead constructs a fresh pair and never copies a payload value.
+    fn check_stored_argument(
+        param: &GenericTypeParameter,
+        ty: &CoreType,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::async_types::{channels, contains_operation};
+        if param.name != channels::PAYLOAD && channels::contains_endpoint(ty) {
+            return Err(super::async_effects::invalid(
+                span,
+                "an unrestricted generic cannot hide a channel endpoint; declare its full endpoint type",
+            ));
+        }
+        if contains_operation(ty) {
+            return Err(super::async_effects::invalid(
+                span,
+                "a generic type argument cannot hide a single-use promise; declare the full operation type",
+            ));
+        }
+        Ok(())
+    }
+
     /// A callback can introduce T solely through an operation result.
     /// Recheck it after inference, including explicit T.
     fn validate_acquisition_arguments(
@@ -405,9 +428,19 @@ impl TypeChecker {
 
                 let mut type_var_instantiations: BTreeMap<usize, CoreType> = BTreeMap::new();
                 let mut local_inference = Substitution::empty();
+                // `send` borrows its type variables from the enclosing sender,
+                // not a new method specialization chosen by the message.
+                let message = self
+                    .context
+                    .batch_layouts
+                    .member(callee)
+                    .is_some_and(crate::type_system::async_types::channels::is_endpoint);
                 let instantiated_parameters = parameters
                     .iter()
                     .map(|parameter_type| {
+                        if message {
+                            return Ok(parameter_type.clone());
+                        }
                         self.instantiate_call_type(
                             parameter_type,
                             &mut type_var_instantiations,
@@ -479,11 +512,6 @@ impl TypeChecker {
                 let checked_integers = matches!(*callee, Expr::Identifier { ref name, .. }
                     if self.module_resolver.standard_export(&self.current_module_path, name)
                         .and_then(crate::standard_helpers::lookup).is_some());
-                let message = self
-                    .context
-                    .batch_layouts
-                    .member(callee)
-                    .is_some_and(crate::type_system::async_types::channels::is_endpoint);
                 let mut inputs = super::output_effects::CallInputs::default();
                 let mut generic_arguments = Vec::new();
                 for (index, arg_expr) in args.iter().enumerate() {
@@ -511,17 +539,14 @@ impl TypeChecker {
                         &arg_type,
                         arg_expr.span(),
                     )?;
-                    let capacity = generic_params.first().is_some_and(|param| {
-                        param.name == crate::type_system::async_types::channels::PAYLOAD
-                    });
-                    if ((capacity || message)
-                        && is_integer_type(&param_type)
-                        && arg_type != param_type
-                        && super::returns::signed_literal(arg_expr)
-                            .zip(integer_bounds(&param_type))
-                            .is_none_or(|(value, (min, max))| !(min..=max).contains(&value)))
-                        || (checked_integers
-                            && !integer_argument_fits(&param_type, &arg_type, arg_expr))
+                    Self::check_channel_argument(
+                        &generic_params,
+                        message,
+                        &param_type,
+                        &arg_type,
+                        arg_expr,
+                    )?;
+                    if checked_integers && !integer_argument_fits(&param_type, &arg_type, arg_expr)
                     {
                         return Err(type_mismatch_error(
                             &param_type,
@@ -673,22 +698,7 @@ impl TypeChecker {
                         CoreType::Variable(declared_generic.type_var.clone()),
                     );
                     let inferred_generic_type = local_inference.apply(&variable_type);
-                    if declared_generic.name != crate::type_system::async_types::channels::PAYLOAD
-                        && crate::type_system::async_types::channels::contains_endpoint(
-                            &inferred_generic_type,
-                        )
-                    {
-                        return Err(super::async_effects::invalid(
-                            span,
-                            "an unrestricted generic cannot hide a channel endpoint; declare its full endpoint type",
-                        ));
-                    }
-                    if crate::type_system::async_types::contains_operation(&inferred_generic_type) {
-                        return Err(super::async_effects::invalid(
-                            span,
-                            "a generic type argument cannot hide a single-use promise; declare the full operation type",
-                        ));
-                    }
+                    Self::check_stored_argument(declared_generic, &inferred_generic_type, span)?;
                     if let CoreType::Variable(_) = inferred_generic_type {
                         has_unresolved_generic = true;
                     }
@@ -964,7 +974,7 @@ impl TypeChecker {
     }
 
     /// Determine whether a core type includes one or more type variables.
-    fn core_type_contains_variable(core_type: &CoreType) -> bool {
+    pub(super) fn core_type_contains_variable(core_type: &CoreType) -> bool {
         match *core_type {
             CoreType::Variable(_) => true,
             CoreType::Array(ref element_type) => Self::core_type_contains_variable(element_type),
