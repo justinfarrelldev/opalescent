@@ -215,11 +215,30 @@ pub(super) fn location<'ctx>(
             .unwrap_or("<source>")
     };
     let line = span.start.line;
-    let text = format!("{file}:{line} — {description}");
+    let text = site_label(file, line, description);
     Ok(cg
         .builder
         .build_global_string_ptr(&text, "async.site")?
         .as_pointer_value())
+}
+
+/// The runtime snapshots at most 448 bytes per site. Keep the filename
+/// suffix and line number, even when the module or identifier is long.
+fn site_label(file: &str, line: usize, description: &str) -> String {
+    let label = format!("{file}:{line} — {description}");
+    if label.len() <= 448 {
+        return label;
+    }
+    let path = (file.len().saturating_sub(288)..=file.len())
+        .find_map(|start| file.get(start..))
+        .unwrap_or_default();
+    let action = (0..=description.len().min(128))
+        .rev()
+        .find_map(|end| description.get(..end))
+        .unwrap_or_default();
+    let prefix = if path == file { "" } else { "…" };
+    let suffix = if action == description { "" } else { "…" };
+    format!("{prefix}{path}:{line} — {action}{suffix}")
 }
 
 /// The task's module is pinned through publication. On failure the runtime

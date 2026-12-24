@@ -65,6 +65,25 @@ awk '
 ' native.log || { head -20 native.log; exit 1; }
 echo 'supervision: native workers captured one primary and only live wait sites'
 
+# A 443-byte relative path placed the first byte of the em dash exactly
+# at the old truncation limit. Exercise constructor, relay and wait labels.
+printf -v component '%0200d' 0
+nested="tests/$component/$component/012345678901234567"
+mkdir -p "$nested"
+mv tests/uncaught.test.op "$nested/"
+status=0
+timeout 30 "$compiler" test >long.log 2>&1 || status=$?
+[[ $status == 1 ]] || { head -20 long.log; exit 1; }
+awk '
+    /^application_error:/ {cases++}
+    /Origin: .*uncaught.test.op:11 — construct sleep_ms$/ {ctor=1}
+    /Origin: .*uncaught.test.op:34 — construct sleep_ms$/ {relay=1}
+    /Supervised by: .*uncaught.test.op:27 — start propagate recover_then_fail$/ {start=1}
+    /Interrupted wait: .*uncaught.test.op:28 — await sleep_ms$/ {wait=1}
+    END {exit !(cases==3 && ctor && relay && start && wait)}
+' long.log || { head -20 long.log; exit 1; }
+echo 'supervision: bounded UTF-8 sites retained native paths and lines'
+
 run_report supervision-forward 1
 awk '
     NR==1 && /InvalidDurationError/ {primary=1}

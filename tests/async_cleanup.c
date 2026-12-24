@@ -95,7 +95,23 @@ static void mixed_cleanup(void (*record)(char **, char *)) {
     assert(!opal_runtime_live_heap_bytes());
 }
 
+static void bounded_failure_sites(void) {
+    char site[456];
+    for (size_t length = 445; length <= 448; ++length) {
+        memset(site, 'a', length);
+        strcpy(site + length, "\xf0\x9f\x8c\xa7");
+        char *observed = opal_std_error_observed(opal_error_new("failure"), site);
+        assert(strlen(opal_error_find_meta(observed)->observed_origin) == length);
+        char *reported = opal_error_supervised(observed, "relay", site, site);
+        const char *context = opal_std_error_supervision_context(reported);
+        assert(context && !strchr(context, 0xf0) && !strstr(context, "relay"));
+        opal_string_release(reported);
+        assert(!opal_runtime_live_heap_bytes());
+    }
+}
+
 int main(void) {
+    bounded_failure_sites();
     mixed_cleanup(opal_error_record_cleanup);
     mixed_cleanup(opal_error_stage_cleanup);
     char *nested = opal_error_new("Nested");
