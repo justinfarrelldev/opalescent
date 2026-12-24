@@ -60,7 +60,7 @@ impl CodegenEnv<'_> {
     #[must_use]
     pub fn adt_field_layout(&self, owner: &str) -> Option<&Vec<(String, CoreType)>> {
         let key = self.adt_layout_key(owner);
-        if key == "HttpResponse" {
+        if key == crate::type_system::async_types::HTTP_RESPONSE {
             static FIELDS: std::sync::OnceLock<Vec<(String, CoreType)>> =
                 std::sync::OnceLock::new();
             return Some(FIELDS.get_or_init(crate::type_system::async_types::response_fields));
@@ -74,7 +74,7 @@ impl CodegenEnv<'_> {
     #[must_use]
     pub fn adt_field_indices_for(&self, owner: &str) -> Option<&BTreeMap<String, u32>> {
         let key = self.adt_layout_key(owner);
-        if key == "HttpResponse" {
+        if key == crate::type_system::async_types::HTTP_RESPONSE {
             static INDICES: std::sync::OnceLock<BTreeMap<String, u32>> = std::sync::OnceLock::new();
             return Some(INDICES.get_or_init(|| {
                 (0_u32..)

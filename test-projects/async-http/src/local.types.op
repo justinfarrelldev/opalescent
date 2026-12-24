@@ -1,0 +1,7 @@
+## Description: An application record, not the runtime response. ##
+public type HttpResponse:
+    payload: string
+
+## Description: Application-owned header text. ##
+public type HttpHeaders:
+    label: string

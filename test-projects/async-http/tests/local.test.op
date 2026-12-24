@@ -1,0 +1,18 @@
+import type HttpResponse, HttpHeaders from ../src/local.types
+import get from standard.async
+
+scenario application records:
+    it should keep local layouts distinct from the runtime response:
+        async f(): void =>
+            let note: HttpResponse = new HttpResponse:
+                payload: 'mine {42}'
+            let headers: HttpHeaders = new HttpHeaders:
+                label: 'city'
+            expect note.payload to be 'mine 42'
+            expect headers.label to be 'city'
+            guard await get('invalid') into remote else err =>
+                expect '{err}' to be 'InvalidUriError'
+                return void
+            expect remote.status to be 200
+            expect false to be true
+            return void

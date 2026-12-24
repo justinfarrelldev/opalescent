@@ -294,11 +294,16 @@ impl Consumer {
     }
 }
 
+/// Runtime identities cannot be spelled by a user-defined product declaration.
+pub const HTTP_RESPONSE: &str = "$HttpResponse";
+/// Opaque response headers use a separate managed allocation.
+pub const HTTP_HEADERS: &str = "$HttpHeaders";
+
 /// Ordered runtime response layout, shared by checking and both lowering paths.
 pub fn response_fields() -> Vec<(String, CoreType)> {
     vec![
         ("status".to_owned(), CoreType::Int32),
-        ("headers".to_owned(), nominal("HttpHeaders")),
+        ("headers".to_owned(), nominal(HTTP_HEADERS)),
         ("body".to_owned(), nominal("Bytes")),
     ]
 }
@@ -324,7 +329,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
             CoreType::Function {
                 generic_params: Vec::new(),
                 parameters: vec![CoreType::String],
-                return_types: vec![nominal("HttpResponse")],
+                return_types: vec![nominal(HTTP_RESPONSE)],
                 error_types: HTTP_ERRORS.iter().map(|error| nominal(error)).collect(),
             },
             true,

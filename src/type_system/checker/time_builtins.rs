@@ -24,7 +24,7 @@ impl TypeChecker {
     /// Register additive time built-ins and their nominal error types.
     pub(super) fn register_time_builtins(&mut self) {
         self.register_adt_fields(
-            "HttpResponse".to_owned(),
+            crate::type_system::async_types::HTTP_RESPONSE.to_owned(),
             crate::type_system::async_types::response_fields()
                 .into_iter()
                 .collect(),
