@@ -310,19 +310,29 @@ entry main = f(): void =>
         if expression == "using source = propagate await open()" {
             accepted(&source);
             let bare = source.replace("propagate await open()", "await open()");
-            let guaranteed = bare.replace(
+            let guaranteed = source.replace(
                 "CancellationSource errors AllocationFailureError",
                 "CancellationSource",
             );
             accepted(&guaranteed);
-            let missing =
-                check(&bare).expect_err("fallible acquisition still requires propagation");
-            assert!(missing.contains("AllocationFailureError"), "{missing}");
-            let unscoped = guaranteed.replace("using source", "let source");
+            let cause = source.replace("await open()", "await open() cause missing");
+            assert!(check(&cause).unwrap_err().contains("missing"));
+            for invalid in [
+                bare,
+                guaranteed.replace("propagate await", "await"),
+                guaranteed.replace("using source", "let source"),
+            ] {
+                let error = check(&invalid)
+                    .expect_err("only direct using propagate await registers a cold acquisition");
+                assert!(error.contains("using source = propagate await"), "{error}");
+            }
+            let ordinary = guaranteed
+                .replace("CancellationSource", "int64")
+                .replace("using source", "let _value");
             assert!(
-                check(&unscoped)
+                check(&ordinary)
                     .unwrap_err()
-                    .contains("using source = await")
+                    .contains("PropagateOnNonErrorExpression")
             );
         } else {
             let error = check(&source).expect_err("must not detach close authority");

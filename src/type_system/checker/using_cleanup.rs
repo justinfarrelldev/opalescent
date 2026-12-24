@@ -134,7 +134,7 @@ pub(super) fn produces_resource(ty: &CoreType) -> bool {
 pub(super) enum Acquisition {
     /// Synchronous construction at the registration site.
     Immediate(crate::ast::NodeId),
-    /// A cold producer directly observed by `await`, propagated if fallible.
+    /// A cold producer directly observed by `using … = propagate await …`.
     Awaited(crate::ast::NodeId),
 }
 
@@ -202,8 +202,7 @@ fn contains_resource(fields: &[CoreType]) -> bool {
 }
 
 /// Grant authority only to the outer call, never its arguments or a
-/// nested timeout. Ordinary await checking still enforces propagation for
-/// a fallible producer; an infallible packet has no error field to forward.
+/// nested timeout. The registration form is independent of packet layout.
 fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
     let call = match *expr {
         Expr::Propagate { ref call, .. } => call.as_ref(),
@@ -214,7 +213,7 @@ fn acquisition_site(expr: &Expr) -> Option<Acquisition> {
             operator: crate::ast::UnaryOp::Await,
             ref operand,
             ..
-        } => (operand.as_ref(), true),
+        } if matches!(*expr, Expr::Propagate { .. }) => (operand.as_ref(), true),
         _ => (call, false),
     };
     let Expr::Call { ref callee, .. } = *direct else {
@@ -339,12 +338,7 @@ impl TypeChecker {
             }
             let id = callee.direct_callee().node_id();
             let (required, form) = if awaited {
-                let form = if outcome.is_some_and(|(_, errors)| errors.is_empty()) {
-                    "using source = await"
-                } else {
-                    "using source = propagate await"
-                };
-                (Acquisition::Awaited(id), form)
+                (Acquisition::Awaited(id), "using source = propagate await")
             } else {
                 (Acquisition::Immediate(id), "using source = propagate")
             };
@@ -364,6 +358,48 @@ impl TypeChecker {
             }
         }
         Ok(())
+    }
+
+    /// The registration form always includes `propagate`. An infallible
+    /// acquisition forwards no errors and needs no enclosing error clause.
+    /// Keep that exception local: nested operands use ordinary checking.
+    fn check_using_value(&mut self, acquisition: &Expr) -> Result<CoreType, TypeError> {
+        let Expr::Propagate {
+            ref call,
+            span,
+            cause: None,
+            ..
+        } = *acquisition
+        else {
+            return self.type_check_expr(acquisition);
+        };
+        let Expr::Unary {
+            operator: crate::ast::UnaryOp::Await,
+            ref operand,
+            span: wait,
+            ..
+        } = **call
+        else {
+            return self.type_check_expr(acquisition);
+        };
+        if matches!(
+            self.context.operations.acquisition,
+            Some(Acquisition::Awaited(_))
+        ) {
+            let shape = self.await_shape(operand, wait)?;
+            let &[ref value] = shape.success_types.as_slice() else {
+                return Err(TypeError::ArityMismatch {
+                    expected: 1,
+                    found: shape.success_types.len(),
+                    span: TypeError::span_from_span(wait),
+                });
+            };
+            if !shape.error_types.is_empty() {
+                self.ensure_propagate_error_types_allowed(call, &shape.error_types, span)?;
+            }
+            return Ok(value.clone());
+        }
+        self.type_check_expr(acquisition)
     }
 
     /// Type-check a scoped affine `using` statement.
@@ -388,7 +424,7 @@ impl TypeChecker {
 
         let site = acquisition_site(acquisition);
         let previous = core::mem::replace(&mut self.context.operations.acquisition, site);
-        let checked = self.type_check_expr(acquisition);
+        let checked = self.check_using_value(acquisition);
         self.context.operations.acquisition = previous;
         let acquisition_type = checked?;
         let binding_type =
