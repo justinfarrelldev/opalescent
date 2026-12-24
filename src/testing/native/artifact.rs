@@ -319,6 +319,10 @@ const TEST_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../runtime/opal_testing_matchers.c"),
     ),
     (
+        "opal_testing_offline.h",
+        include_str!("../../../runtime/opal_testing_offline.h"),
+    ),
+    (
         "opal_testing_worker.h",
         include_str!("../../../runtime/opal_testing_worker.h"),
     ),

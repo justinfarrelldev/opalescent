@@ -1,5 +1,6 @@
 /* One reusable native artifact, one fresh process per selected case attempt. */
 #include "opal_testing_worker.h"
+#include "opal_testing_offline.h"
 #include "opal_async_observer.h"
 #include "opal_rc.h"
 #include "opal_testing_doubles.h"
@@ -140,6 +141,9 @@ int main(int argc, char **argv) {
     /* Exclusive creation prevents accidentally reporting a stale prior attempt. */
     FILE *stream = fopen(argv[3], "wx");
     if (!stream) return 2;
+#if defined(__linux__)
+    if (!opal_test_offline()) return infrastructure_failure(stream, "could not deny network access in offline worker");
+#endif
     errno = 0;
     char *end = NULL;
     unsigned long long parsed = strtoull(argv[2], &end, 10);
