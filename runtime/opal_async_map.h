@@ -41,7 +41,8 @@ static void opal_map_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
  * mapper drain its previously admitted prefix before forwarding the abort. */
 void opal_async_map_factory_abort(uint64_t failure) {
     OpalAsyncTask *owner = opal_current_task;
-    if (!owner || owner->resume != opal_map_step || !failure || owner->test_failure) abort();
+    if (!owner || (owner->resume != opal_map_step && owner->resume != opal_each_step) ||
+        !failure || owner->test_failure) abort();
     owner->test_failure = failure;
     opal_async_request_stop(owner);
 }

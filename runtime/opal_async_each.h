@@ -63,12 +63,18 @@ static void opal_each_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
 
 /* Drop the borrowed item only after the cold factory has captured its own
  * shares. Literal pins must also follow the job, not the long-lived owner. */
-static void opal_each_dispatch(OpalEach *each, OpalChannelPacket *packet) {
+static int opal_each_dispatch(OpalEach *each, OpalChannelPacket *packet) {
     OpalAsyncTask *job = each->make(each->callback, packet->payload);
-    if (!job) abort();
+    if (!job) {
+        if (!opal_current_task->test_failure) abort();
+        opal_std_channel_dispose(packet);
+        opal_each_seal(each);
+        return 0;
+    }
     opal_channel_adopt(job, packet);
     opal_std_channel_dispose(packet);
     opal_async_start_owned(job, each->dispose);
+    return 1;
 }
 
 static void opal_each_observe(OpalEach *each, OpalAsyncTask *job) {
@@ -93,7 +99,7 @@ static void opal_each_observe(OpalEach *each, OpalAsyncTask *job) {
                 opal_std_channel_dispose(packet);
             }
         } else if (!each->sealed && !opal_current_task->stop_requested) {
-            opal_each_dispatch(each, packet);
+            if (!opal_each_dispatch(each, packet)) --each->reserved;
             opal_async_release(job);
             return; /* Transfer, rather than release, the reserved permit. */
         } else opal_std_channel_dispose(packet);

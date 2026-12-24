@@ -1,0 +1,39 @@
+import channel, for_each_concurrent, yield_now, discard_promise, cancel_operation from standard.async
+
+let verify = async f(text: string): void =>
+    await yield_now()
+    expect text to be 'message 1'
+    return void
+
+scenario bounded handlers:
+    it should retain an item after retiring its packet:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('message {1}')
+            sender.close()
+            await for_each_concurrent(receiver, 2, verify)
+            return void
+
+    it should close a discarded input without calling the handler:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('unexpected {2}')
+            discard_promise(for_each_concurrent(receiver, 1, verify))
+            guard await sender.send('late') else err =>
+                expect '{err}' to be 'ReceiverClosedError'
+                return void
+            expect false to be true
+            return void
+
+    it should disarm the pending pull before cancellation returns:
+        async f(): void errors ChannelErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            let group = start for_each_concurrent(receiver, 2, verify)
+            await yield_now()
+            await yield_now()
+            await cancel_operation(group)
+            guard await sender.send('late') else err =>
+                expect '{err}' to be 'ReceiverClosedError'
+                return void
+            expect false to be true
+            return void

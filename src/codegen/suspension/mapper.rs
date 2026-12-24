@@ -25,20 +25,23 @@ fn parameter(function: FunctionValue<'_>, index: u32) -> Result<BasicValueEnum<'
 /// one share of each captured operand.
 fn drop_inputs<'ctx>(
     cg: &CodegenContext<'ctx>,
-    source: &CoreType,
+    source: Option<&CoreType>,
     callback: &CoreType,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
-    let ty = cg
-        .context
-        .void_type()
-        .fn_type(&[raw.into(), raw.into()], false);
+    // A stream's runtime owner already retires the receiver itself.
+    let args = vec![raw.into(); if source.is_some() { 2 } else { 1 }];
+    let ty = cg.context.void_type().fn_type(&args, false);
     let drop = cg
         .module
         .add_function("__opal.map.drop", ty, Some(Linkage::Internal));
     cg.builder
         .position_at_end(cg.context.append_basic_block(drop, "entry"));
-    for (index, capture) in [(1, callback), (0, source)] {
+    let captures = [(u32::from(source.is_some()), Some(callback)), (0, source)];
+    for (index, capture) in captures {
+        let Some(capture) = capture else {
+            continue;
+        };
         binding_store::release_binding_value_if_needed(
             cg,
             capture,
@@ -56,6 +59,7 @@ fn factory<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     callback: &CoreType,
+    each: bool,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let CoreType::Function {
         ref parameters,
@@ -81,19 +85,34 @@ fn factory<'ctx>(
     let ctx = cg.context;
     let b = &cg.builder;
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
-    let ty = raw.fn_type(&[raw.into(), raw.into(), ctx.i64_type().into()], false);
+    let mut args = vec![raw.into(), raw.into()];
+    if !each {
+        args.push(ctx.i64_type().into());
+    }
+    let ty = raw.fn_type(&args, false);
     let make = cg
         .module
         .add_function("__opal.map.make", ty, Some(Linkage::Internal));
     b.position_at_end(ctx.append_basic_block(make, "entry"));
-    let source = parameter(make, 0)?.into_pointer_value();
-    let receiver = parameter(make, 1)?.into_pointer_value();
-    let index = parameter(make, 2)?.into_int_value();
-    let data =
-        expressions_array::load_array_data_ptr_for_element_type(cg, env, source, element, "map")?;
-    // SAFETY: runtime admission bounds the index by the length of this
-    // same retained array. The array remains live until every join finishes.
-    let slot = unsafe { b.build_in_bounds_gep(data, &[index], "map.slot")? };
+    let receiver = parameter(make, u32::from(!each))?.into_pointer_value();
+    let slot = if each {
+        use inkwell::types::BasicType as _;
+        let item = crate::codegen::types::core_type_to_llvm(ctx, element);
+        b.build_pointer_cast(
+            parameter(make, 1)?.into_pointer_value(),
+            item.ptr_type(AddressSpace::default()),
+            "handler.item",
+        )?
+    } else {
+        let source = parameter(make, 0)?.into_pointer_value();
+        let index = parameter(make, 2)?.into_int_value();
+        let data = expressions_array::load_array_data_ptr_for_element_type(
+            cg, env, source, element, "map",
+        )?;
+        // SAFETY: runtime admission bounds the index by the length of this
+        // same retained array. The array remains live until every join finishes.
+        unsafe { b.build_in_bounds_gep(data, &[index], "map.slot")? }
+    };
     let value = b.build_load(slot, "map.value")?;
     let code = closure::code(cg, receiver)?;
     let signature = closure::signature(cg, abi, 1)?;
@@ -137,6 +156,7 @@ pub(in crate::codegen) fn emit<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     args: &[Expr],
+    each: bool,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let [ref source, ref limit, ref mapper] = *args else {
         return Err(CodegenError::new("invalid bounded mapping"));
@@ -155,24 +175,33 @@ pub(in crate::codegen) fn emit<'ctx>(
     let [ref element] = *parameters.as_slice() else {
         return Err(CodegenError::new("missing mapper element type"));
     };
-    let source_type = CoreType::Array(Box::new(element.clone()));
+    let source_type = if each {
+        inference::batch_operand(env, source)
+            .ok_or_else(|| CodegenError::new("missing stream layout"))?
+    } else {
+        CoreType::Array(Box::new(element.clone()))
+    };
     let ctx = cg.context;
     let b = &cg.builder;
     let caller = b
         .get_insert_block()
         .ok_or_else(|| CodegenError::new("missing map capture block"))?;
-    let make = factory(cg, env, &callback)?;
-    let release = drop_inputs(cg, &source_type, &callback)?;
+    let make = factory(cg, env, &callback, each)?;
+    let release = drop_inputs(cg, (!each).then_some(&source_type), &callback)?;
     b.position_at_end(caller);
     let dispose = start::visitor(cg, &return_types, &error_types)?;
     env.enter_operand_scope();
     let inputs = binding_store::lower_initializer(cg, env, source, &source_type)?;
-    let length = expressions_array::load_array_length_from_value(
-        cg,
-        env,
-        inputs.into_pointer_value(),
-        "map",
-    )?;
+    let length = if each {
+        None
+    } else {
+        Some(expressions_array::load_array_length_from_value(
+            cg,
+            env,
+            inputs.into_pointer_value(),
+            "map",
+        )?)
+    };
     let proof = async_types::limits::constant_limit(limit);
     let capacity = if let Some(n) = proof {
         let positive = u64::try_from(n)
@@ -184,37 +213,37 @@ pub(in crate::codegen) fn emit<'ctx>(
     let receiver = binding_store::lower_initializer(cg, env, mapper, &callback)?;
     let flag = |value| ctx.i32_type().const_int(u64::from(value), false);
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
-    let ty = raw.fn_type(
-        &[
-            raw.into(),
-            ctx.i64_type().into(),
-            ctx.i32_type().into(),
-            raw.into(),
-            make.get_type().into(),
-            release.get_type().into(),
-            dispose.get_type().into(),
-            ctx.i32_type().into(),
-            ctx.i32_type().into(),
-        ],
-        false,
-    );
-    let constructor = declare(&cg.module, "opal_async_map_concurrent", ty);
+    let mut operands = vec![inputs];
+    if let Some(count) = length {
+        operands.push(count.into());
+    }
+    operands.extend([
+        BasicValueEnum::from(capacity),
+        receiver,
+        make.into(),
+        release.into(),
+        dispose.into(),
+    ]);
+    let name = if each {
+        let checked = proof.is_none()
+            || !error_types.is_empty()
+            || async_types::channels::pull(&source_type)
+                .is_some_and(|(_, errors)| !errors.is_empty());
+        operands.push(flag(checked).into());
+        "opal_std_channel_each"
+    } else {
+        operands.push(flag(!error_types.is_empty()).into());
+        operands.push(flag(proof.is_none()).into());
+        "opal_async_map_concurrent"
+    };
+    let signature = operands
+        .iter()
+        .map(|v| v.get_type().into())
+        .collect::<Vec<_>>();
+    let constructor = declare(&cg.module, name, raw.fn_type(&signature, false));
+    let values = operands.into_iter().map(Into::into).collect::<Vec<_>>();
     let job = b
-        .build_call(
-            constructor,
-            &[
-                inputs.into(),
-                length.into(),
-                capacity.into(),
-                receiver.into(),
-                make.into(),
-                release.into(),
-                dispose.into(),
-                flag(!error_types.is_empty()).into(),
-                flag(proof.is_none()).into(),
-            ],
-            "map.cold",
-        )?
+        .build_call(constructor, &values, "map.cold")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing map handle"))?;

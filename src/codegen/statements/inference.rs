@@ -457,6 +457,16 @@ pub(super) fn producer_types<'ctx>(
                 ));
             }
             let consumer = crate::codegen::suspension::consumer(env, callee);
+            if consumer == Some(crate::type_system::async_types::Consumer::Each) {
+                let [source, limit, mapper] = args.as_slice() else {
+                    return None;
+                };
+                return Some(vec![crate::type_system::async_types::channels::each(
+                    &batch_operand(env, source)?,
+                    &batch_operand(env, mapper)?,
+                    limit,
+                )?]);
+            }
             if consumer == Some(crate::type_system::async_types::Consumer::Map) {
                 let [_, limit, mapper] = args.as_slice() else {
                     return None;

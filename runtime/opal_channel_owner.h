@@ -33,6 +33,17 @@ OpalChannelEndpoint *opal_std_channel_move(OpalChannelOwner *owner) {
     return endpoint;
 }
 
+/* Move the lexical receiver, not a second producer/consumer capability.
+ * The cold group now owes the close, including on abandonment. */
+OpalAsyncTask *opal_std_channel_each(OpalChannelOwner *owner, int32_t limit,
+        void *callback, OpalEachFactory make, void (*drop)(void *),
+        void (*dispose)(void *), int32_t checked) {
+    OpalChannelEndpoint *receiver = owner->endpoint;
+    owner->endpoint = NULL;
+    opal_rc_dec(owner);
+    return opal_std_each(receiver, limit, callback, make, drop, dispose, checked);
+}
+
 void opal_std_channel_finish(OpalChannelOwner *owner) {
     opal_std_channel_close(owner->endpoint);
 }
