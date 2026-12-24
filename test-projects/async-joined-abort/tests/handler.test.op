@@ -1,0 +1,18 @@
+import channel, for_each_concurrent, sleep_ms, yield_now from standard.async
+
+let inspect = async f(text: string): void errors InvalidDurationError =>
+    if text is 'first 1':
+        propagate await sleep_ms(60000)
+    await yield_now()
+    expect text to be 'deliberate failure'
+    return void
+
+scenario handler assertion:
+    it should cancel a sleeping sibling and parked pull on assertion:
+        async f(): void errors ChannelErrors, SendErrors, InvalidDurationError =>
+            let sender, receiver = propagate channel<string>(2)
+            propagate await sender.send('first {1}')
+            propagate await sender.send('joined {2}')
+            propagate await for_each_concurrent(receiver, 3, inspect)
+            expect false to be true
+            return void

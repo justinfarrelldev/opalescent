@@ -1,11 +1,43 @@
 import channel, for_each_concurrent, yield_now, discard_promise, cancel_operation from standard.async
 
+import string_to_int64 from standard
+
+let parse = async f(text: string): void errors ParseError =>
+    await yield_now()
+    let _number = propagate string_to_int64(text)
+    return void
+
 let verify = async f(text: string): void =>
     await yield_now()
     expect text to be 'message 1'
     return void
 
 scenario bounded handlers:
+    it should observe handler failure while the sender stays open:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('bad {1}')
+            guard await for_each_concurrent(receiver, 2, parse) else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                guard await sender.send('late') else closed =>
+                    expect '{closed}' to be 'ReceiverClosedError'
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should reject a dynamic zero before producing a handler:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('unexpected {1}')
+            let limit = 0 as int32
+            guard await for_each_concurrent(receiver, limit, verify) else err =>
+                expect '{err}' to be 'InvalidConcurrencyLimitError'
+                return void
+            expect false to be true
+            return void
+
     it should retain an item after retiring its packet:
         async f(): void errors ChannelErrors, SendErrors =>
             let sender, receiver = propagate channel<string>(1)

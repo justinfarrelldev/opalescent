@@ -130,6 +130,7 @@ run channel 0 '23 passed'
 run reply 0 '16 passed'
 run all 0 '6 passed'
 run map-concurrent 0 '9 passed'
+run each 0 '5 passed'
 run defer-await 0 '4 passed'
 run defer-failure 0 '19 passed'
 run propagate-suppression 0 '2 passed'
@@ -155,7 +156,8 @@ awk '/actual=.original./{order=order "a"} /actual=.secondary 42./{order=order "b
     END{exit order != "abcl"}' "$tmp/log"
 run joined-abort 1 "actual='joined cleanup', expected string='deliberate failure'"
 awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{exit n != 11}' "$tmp/log"
-awk '/4 passed, 0 flaky, 12 failed/{ok=1} END{exit !ok}' "$tmp/log"
+awk '/actual=.joined 2., expected string=.deliberate failure./{n++} END{exit n != 1}' "$tmp/log"
+awk '/4 passed, 0 flaky, 13 failed/{ok=1} END{exit !ok}' "$tmp/log"
 awk '/nominal variant failed: actual \(string\) "Failed"; expected \(string\) CleanupError.Reading/{n++} END{exit n != 1}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '4 passed'
