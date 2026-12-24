@@ -51,6 +51,12 @@ pub(super) struct UsingCleanupObligation {
 /// The exact Task 14 compiler-visible cleanup registry.
 const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
     CleanupRegistration {
+        resource_type: "TaskGroup",
+        cleanup_operation: "task_group_close",
+        cleanup_errors: &[],
+        transfer: None,
+    },
+    CleanupRegistration {
         resource_type: "SystemWaitSet",
         cleanup_operation: "system_wait_set_drop",
         cleanup_errors: &[],

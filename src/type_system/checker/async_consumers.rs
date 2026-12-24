@@ -82,6 +82,16 @@ impl TypeChecker {
                 "a registered close requires immediate `defer` after acquisition; prefer `using`",
             ));
         }
+        if kind == Consumer::Group {
+            let ty = self.consume_argument(&name, generics, args, span)?;
+            let [ref limit] = *args else {
+                return Err(invalid(span, "expected task_group(limit)"));
+            };
+            Self::check_limit(&name, limit, &ty)?;
+            let group = async_types::group(limit);
+            self.check_acquisition_site(callee, core::slice::from_ref(&group), span)?;
+            return Ok(Some(group));
+        }
         if matches!(kind, Consumer::Map | Consumer::Each) {
             return self
                 .check_mapper(&name, kind, generics, args, span)
@@ -128,31 +138,9 @@ impl TypeChecker {
             return Ok(Some(operation));
         }
         if kind == Consumer::Timeout {
-            let [ref operation, ref duration] = *args else {
-                return Err(invalid(span, "expected timeout(operation, milliseconds)"));
-            };
-            let ty =
-                self.consume_argument(&name, generics, core::slice::from_ref(operation), span)?;
-            let wrapped = async_types::deadline(ty).ok_or_else(|| {
-                invalid(
-                    operation.span(),
-                    "timeout requires a cold promise, not started work",
-                )
-            })?;
-            self.constrain_deadline(operation, span);
-            self.snapshot_producer(callee, operation);
-            self.freeze_operand(operation);
-            let ms = self.type_check_expr(duration)?;
-            if ms != CoreType::Int32
-                && super::helpers::extract_integer_constant(duration)
-                    .is_none_or(|value| i32::try_from(value).is_err())
-            {
-                return Err(invalid(
-                    duration.span(),
-                    "timeout duration must be int32 milliseconds",
-                ));
-            }
-            return Ok(Some(wrapped));
+            return self
+                .check_timeout(callee, &name, generics, args, span)
+                .map(Some);
         }
         if kind == Consumer::Cancel {
             return Err(invalid(
@@ -171,6 +159,59 @@ impl TypeChecker {
             self.record_discard(operation, span);
         }
         Ok(Some(CoreType::Unit))
+    }
+
+    /// Freeze the cold producer before the duration can mutate its inputs.
+    fn check_timeout(
+        &mut self,
+        callee: &Expr,
+        name: &str,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let [ref operation, ref duration] = *args else {
+            return Err(invalid(span, "expected timeout(operation, milliseconds)"));
+        };
+        let ty = self.consume_argument(name, generics, core::slice::from_ref(operation), span)?;
+        let wrapped = async_types::deadline(ty).ok_or_else(|| {
+            invalid(
+                operation.span(),
+                "timeout requires a cold promise, not started work",
+            )
+        })?;
+        self.constrain_deadline(operation, span);
+        self.snapshot_producer(callee, operation);
+        self.freeze_operand(operation);
+        let ms = self.type_check_expr(duration)?;
+        if ms != CoreType::Int32
+            && super::helpers::extract_integer_constant(duration)
+                .is_none_or(|value| i32::try_from(value).is_err())
+        {
+            return Err(invalid(
+                duration.span(),
+                "timeout duration must be int32 milliseconds",
+            ));
+        }
+        Ok(wrapped)
+    }
+
+    /// Dynamic int32 values are validated at activation, not at construction.
+    fn check_limit(name: &str, limit: &Expr, ty: &CoreType) -> Result<(), TypeError> {
+        let valid =
+            async_types::limits::constant_limit(limit).map_or(*ty == CoreType::Int32, |n| {
+                n > 0
+                    && i32::try_from(n).is_ok()
+                    && matches!(*ty, CoreType::Int32 | CoreType::Int64)
+            });
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(
+                limit.span(),
+                &format!("{name} requires a positive int32 limit"),
+            ))
+        }
     }
 
     /// Inputs and callback are captured now. Only the positive-limit proof
@@ -211,18 +252,7 @@ impl TypeChecker {
         let mut inputs = super::output_effects::CallInputs::default();
         self.snapshot_input(&mut inputs, 0, source);
         let limit_type = self.type_check_expr(limit)?;
-        let valid =
-            async_types::limits::constant_limit(limit).map_or(limit_type == CoreType::Int32, |n| {
-                n > 0
-                    && i32::try_from(n).is_ok()
-                    && matches!(limit_type, CoreType::Int32 | CoreType::Int64)
-            });
-        if !valid {
-            return Err(invalid(
-                limit.span(),
-                &format!("{name} requires a positive int32 limit"),
-            ));
-        }
+        Self::check_limit(name, limit, &limit_type)?;
         let callback = self.type_check_expr(mapper)?;
         self.validate_callback_value(mapper, &callback)?;
         if !matches!(callback, CoreType::Function { ref parameters, .. } if parameters.as_slice() == core::slice::from_ref(element))

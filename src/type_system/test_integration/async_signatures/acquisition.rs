@@ -71,7 +71,41 @@ fn check_each() {
     }
 }
 
+fn check_group() {
+    let source = include_str!("../../../../test-projects/async-task-group/src/main.op");
+    super::accepted(source);
+    super::accepted(
+        &source
+            .replace(
+                "import task_group from",
+                "import task_group as open_group from",
+            )
+            .replace("await task_group", "await open_group"),
+    );
+    super::accepted(
+        &source
+            .replace("task_group(limit)", "task_group(2)")
+            .replace(" errors InvalidConcurrencyLimitError", ""),
+    );
+    for invalid in [
+        source.replace(
+            "    let limit:",
+            "    let _factory = task_group\n    let limit:",
+        ),
+        source.replace("    return void", "    let _copy = _group\n    return void"),
+        source.replace("using _group", "let _group"),
+        source.replace(" errors InvalidConcurrencyLimitError", ""),
+        source.replace("task_group(limit)", "task_group('two')"),
+        source.replace("task_group(limit)", "task_group(0)"),
+        source.replace("propagate await task_group(limit)", "task_group(limit)"),
+    ] {
+        check(&invalid)
+            .expect_err("groups require checked, scoped acquisition with a positive limit");
+    }
+}
+
 fn check_stream() {
+    check_group();
     check_each();
     for annotation in [
         "AsyncStream<string errors ChannelErrors>",

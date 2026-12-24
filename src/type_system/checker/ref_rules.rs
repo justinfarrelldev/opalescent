@@ -151,6 +151,7 @@ impl TypeChecker {
             "ProcessControlSource",
             "MonotonicTimer",
             "CancellationSource",
+            "TaskGroup",
         ] {
             self.register_affine_resource_type(type_name.to_owned());
         }

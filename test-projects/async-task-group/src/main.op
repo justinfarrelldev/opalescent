@@ -1,0 +1,7 @@
+import task_group from standard.async
+
+## Description: Acquire an empty group and let lexical cleanup finish it. ##
+entry main = async f(): void errors InvalidConcurrencyLimitError =>
+    let limit: int32 = 2
+    using _group = propagate await task_group(limit)
+    return void

@@ -121,6 +121,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "first_success",
     "map_concurrent",
     "for_each_concurrent",
+    "task_group",
     "cancel_operation",
     "timeout",
     "sleep_ms",
@@ -230,6 +231,8 @@ pub enum Consumer {
     Map,
     /// Bounded stream handler admission without a settlement collection.
     Each,
+    /// A lexical task manager, acquired only at a scoped registration.
+    Group,
     /// Transfer the members of a consuming batch literal.
     Batch(BatchMode),
     /// Release an unstarted frame synchronously.
@@ -276,6 +279,7 @@ impl Consumer {
             "$first_success" => Some(Self::Batch(BatchMode::FirstSuccess)),
             "$map_concurrent" => Some(Self::Map),
             "$for_each_concurrent" => Some(Self::Each),
+            "$task_group" => Some(Self::Group),
             _ => {
                 let operation = name.strip_prefix('$')?;
                 MANUAL_CLOSES
@@ -308,6 +312,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
                 | "first_success"
                 | "map_concurrent"
                 | "for_each_concurrent"
+                | "task_group"
         )
     {
         return nominal(&format!("${name}"));
@@ -351,6 +356,14 @@ pub fn scheduler_signature(name: &str) -> CoreType {
 
 pub mod batches;
 pub mod limits;
+
+/// A positive literal proves admission cannot fail validation.
+pub fn group(limit: &crate::ast::Expr) -> CoreType {
+    let errors = limits::constant_limit(limit)
+        .is_none()
+        .then(|| nominal("InvalidConcurrencyLimitError"));
+    promise(nominal("TaskGroup"), errors.into_iter().collect(), false)
+}
 
 /// Project a unary async callback into the cold group signature. The
 /// mapper itself can only fail at admission; member failures stay inside.

@@ -454,6 +454,7 @@ impl TypeChecker {
                 ..
             } => {
                 if RESERVED_BUILTIN_TYPE_NAMES.contains(&name.as_str())
+                    || name == "TaskGroup"
                     || crate::type_system::async_types::channels::ENDPOINTS.contains(&name.as_str())
                 {
                     return Err(TypeError::ReservedTypeName {
