@@ -125,6 +125,12 @@ pub(in crate::codegen) fn poll_drained<'ctx>(
     }
     finish_stop(cg, env)?;
     cg.builder.position_at_end(resume);
+    // A lexical manager may have delivered a native assertion without a
+    // stop or checked error. Only here do we still know the exact live
+    // success layout, before it is wrapped as an application packet.
+    if failure.is_none() && super::needs_frame(function) {
+        super::supervision::joined_abort(cg, None, staged)?;
+    }
     Ok(())
 }
 
@@ -227,7 +233,7 @@ fn finish_stop<'ctx>(
         }
         return Ok(());
     }
-    super::supervision::joined_abort(cg, None)?;
+    super::supervision::joined_abort(cg, None, None)?;
     super::supervision::deliver(cg, env)?;
     let marker = declare(&cg.module, CANCEL_EXIT, ctx.void_type().fn_type(&[], false));
     builder.build_call(marker, &[], "")?;

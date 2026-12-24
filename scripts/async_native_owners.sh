@@ -132,7 +132,7 @@ run all 0 '6 passed'
 run map-concurrent 0 '9 passed'
 run each 0 '8 passed'
 run shutdown 0 '2 passed'
-run task-group 0 '14 passed'
+run task-group 0 '15 passed'
 run defer-await 0 '4 passed'
 run defer-failure 0 '19 passed'
 run propagate-suppression 0 '2 passed'
@@ -161,9 +161,9 @@ awk '/actual=.joined cleanup., expected string=.deliberate failure./{n++} END{ex
 awk '/actual=.joined 2., expected string=.deliberate failure./{n++} END{exit n != 1}' "$tmp/log"
 awk '/actual=.group member., expected string=.deliberate failure./{member++}
      /actual=.group owner., expected string=.deliberate failure./{owner++}
-     /uninterrupted member/{late++}
-     /4 passed, 0 flaky, 15 failed/{ok=1}
-     END{exit !ok || member != 1 || owner != 1 || late}' "$tmp/log"
+     /uninterrupted member|worker_crashed|unreachable/{late++}
+     /4 passed, 0 flaky, 16 failed/{ok=1}
+     END{exit !ok || member != 2 || owner != 1 || late}' "$tmp/log"
 awk '/nominal variant failed: actual \(string\) "Failed"; expected \(string\) CleanupError.Reading/{n++} END{exit n != 1}' "$tmp/log"
 run closure 0 '3 passed'
 run generic-result 0 '4 passed'

@@ -48,7 +48,7 @@ pub(in crate::codegen) fn finish_return<'ctx>(
         .builder
         .build_extract_value(packet, index, "outgoing.error")?
         .into_pointer_value();
-    joined_abort(cg, Some(error))?;
+    joined_abort(cg, Some(error), None)?;
     let owned = attach_joined(cg, error)?;
     let result = cg
         .builder
@@ -103,6 +103,7 @@ pub(in crate::codegen) fn take_joined_failure<'ctx>(
 pub(super) fn joined_abort<'ctx>(
     cg: &CodegenContext<'ctx>,
     outgoing: Option<PointerValue<'ctx>>,
+    staged: Option<(BasicValueEnum<'ctx>, &[CoreType])>,
 ) -> Result<(), CodegenError> {
     let function = current_function(cg)?;
     let Some(outcome) = cg.native_function_outcome(function) else {
@@ -123,6 +124,9 @@ pub(super) fn joined_abort<'ctx>(
     b.position_at_end(abort);
     if let Some(error) = outgoing {
         crate::codegen::string_ownership::emit_string_release_pointer(cg, error, "joined.discard")?;
+    }
+    if let Some((packet, types)) = staged {
+        super::completed::drop_success(cg, packet, types, false)?;
     }
     let aborted = outcome.build_aborted(cg, failure)?;
     b.build_return(Some(&aborted))?;

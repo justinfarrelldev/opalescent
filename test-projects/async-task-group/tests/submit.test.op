@@ -12,7 +12,22 @@ let implicit = async f(): void errors TaskGroupClosedError, TaskGroupReentryErro
     propagate await group.submit(reject('bad {8}'))
     return void
 
+let deferred = async f(text: string): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError =>
+    using group = propagate await task_group(1)
+    defer propagate await group.finish()
+    defer propagate await group.submit(reject(text))
+    return void
+
 scenario heterogeneous tasks:
+    it should capture a deferred submission and finish before implicit close:
+        async f(): void errors inferred =>
+            propagate await deferred('4{2}')
+            guard await deferred('bad {9}') else err =>
+                expect '{err}' to be 'invalid digit \'b\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should finish both distinct operations:
         async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, ParseError =>
             propagate await submit_jobs('42')

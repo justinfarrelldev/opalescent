@@ -362,15 +362,17 @@ impl<'ctx> CodegenEnv<'ctx> {
             Expr::Member { ref member, .. } => member.clone(),
             _ => "operation".to_owned(),
         };
-        // A consuming literal has no standalone array ABI. Its argument
-        // storage is the cold batch frame, including its typed visitors.
-        // Construct that owner now; only the deferred await activates it.
-        if matches!(
-            suspension::consumer(self, callee),
-            Some(crate::type_system::async_types::Consumer::Batch(_))
-        ) {
+        // Neither a consuming literal nor a group method has a standalone
+        // operand ABI. Freeze the cold owner (including its typed visitor
+        // and group lease) now; only the deferred await activates it.
+        if self.batch_layouts.group_request(callee).is_some()
+            || matches!(
+                suspension::consumer(self, callee),
+                Some(crate::type_system::async_types::Consumer::Batch(_))
+            )
+        {
             let slot = capture(cg, self, call, None)?
-                .ok_or_else(|| CodegenError::new("missing deferred batch owner"))?;
+                .ok_or_else(|| CodegenError::new("missing deferred operation owner"))?;
             if let Expr::Identifier { ref name, .. } = *call {
                 self.deferred_labels.insert(name.clone(), label);
             }

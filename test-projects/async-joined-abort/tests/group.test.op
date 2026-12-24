@@ -10,7 +10,19 @@ let slow = async f(): void errors InvalidDurationError =>
     expect 'uninterrupted member' to be 'cancelled'
     return void
 
+let managed_result = async f(): string =>
+    using group = propagate await task_group(1)
+    guard await group.submit(member()) else _err =>
+        return 'unexpected refusal'
+    return 'unpublished {42}'
+
 scenario task group assertions:
+    it should retire a staged managed success when a joined member asserts:
+        async f(): void =>
+            let result = await managed_result()
+            expect result to be 'unreachable'
+            return void
+
     it should displace normal return with a joined member assertion:
         async f(): void errors TaskGroupClosedError, TaskGroupReentryError =>
             using group = propagate await task_group(1)
