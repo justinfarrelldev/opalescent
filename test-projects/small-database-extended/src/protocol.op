@@ -1,0 +1,55 @@
+import bytes_encode_utf8, bytes_decode_utf8, string_extract_range, string_to_int32, string_is_ascii_digit from standard
+import type Packet from ./protocol.types
+
+## Description: TCP prefixes these bytes with their unsigned big-endian length. ##
+public let encode = f(id: int32, text: string): Bytes errors AllocationFailureError =>
+    return propagate bytes_encode_utf8('{id}\n{text}')
+
+let parse = f(body: Bytes): Packet errors InvalidUtf8Error, EmbeddedNulError, AllocationFailureError, ParseError, StringRangeErrors, IndexOutOfBoundsError =>
+    let source = propagate bytes_decode_utf8(body)
+    let mutable offset: int64 = 0
+    while offset < source.length and offset <= 10:
+        let digit = propagate source.at(offset)
+        if digit is '\n':
+            if offset is 0 or offset + 1 is source.length:
+                return new Packet.Invalid
+            let label = propagate string_extract_range(source, 0, offset)
+            let id = propagate string_to_int32(label)
+            let text = propagate string_extract_range(source, offset + 1, source.length)
+            return new Packet.Message:
+                id: id
+                text: text
+        if not string_is_ascii_digit(digit) or (offset is 0 and digit is '0'):
+            return new Packet.Invalid
+        offset = offset + 1
+    return new Packet.Invalid
+
+## Description: Bound bytes, not scalar count. Never parse a truncated prefix. ##
+public let decode = f(body: Bytes, maximum: int32): Packet =>
+    if body.length < 3 or body.length > maximum:
+        return new Packet.Invalid
+    let packet = loop =>
+        guard parse(body) into result else _invalid =>
+            break result: new Packet.Invalid
+        break result: result
+    return packet
+
+## Description: Only canonical three-digit statuses followed by a nonempty result identify replies. ##
+public let reply_status = f(packet: Packet, expected: int32): int32 =>
+    if packet is Packet.Message into message:
+        if message.id is not expected:
+            return 0
+        let text = message.text
+        let code = loop =>
+            guard string_extract_range(text, 0, 3) into prefix else _short =>
+                break result: ''
+            break result: prefix
+        let status = guard string_to_int32(code) into number: int32 else 0
+        let separator = guard text.at(3) into scalar: string else ''
+        if text.length > 4 and separator is '\n' and status >= 100 and status <= 599 and '{status}' is code:
+            return status
+    return 0
+
+## Description: An unmatched reply cannot establish a commit decision. ##
+public let matches_reply = f(packet: Packet, expected: int32): boolean =>
+    return reply_status(packet, expected) is not 0

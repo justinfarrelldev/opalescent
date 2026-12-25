@@ -1,0 +1,6 @@
+## Description: An envelope is usable only after strict decoding and ID validation. ##
+public type Packet:
+    Invalid
+    Message:
+        id: int32
+        text: string

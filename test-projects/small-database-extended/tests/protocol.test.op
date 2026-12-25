@@ -1,0 +1,46 @@
+import bytes_from_hex, bytes_encode_utf8, bytes_concatenate from standard
+import decode, encode, matches_reply from ../src/protocol
+import type Packet from ../src/protocol.types
+
+scenario bounded database envelopes:
+    it should preserve multiline results and reject mismatched response ids:
+        f(): void errors inferred =>
+            let wire = propagate encode(42, '200\nid | name\n42 | Justin')
+            let packet = decode(wire, 65536)
+            expect matches_reply(packet, 42) to be true
+            expect matches_reply(packet, 43) to be false
+            let malformed = decode(propagate encode(42, 'OK'), 65536)
+            expect matches_reply(malformed, 42) to be false
+            if packet is Packet.Message into message:
+                expect message.text to be '200\nid | name\n42 | Justin'
+            else:
+                expect true to be false
+            return void
+
+    it should reject invalid lengths and noncanonical identifiers before dispatch:
+        f(): void errors inferred =>
+            for text in ['', '1', '0\nQUIT;', '-1\nQUIT;', '01\nQUIT;', '1\n', '1a\nQUIT;', '2147483648\nQUIT;']:
+                let body = propagate bytes_encode_utf8(text)
+                let packet = decode(body, 4096)
+                expect packet to be the Invalid variant of Packet
+            let data = propagate encode(1, 'QUIT;')
+            let too_big = decode(data, 6)
+            expect too_big to be the Invalid variant of Packet
+            let exact = decode(data, 7)
+            expect exact to be the Message variant of Packet
+            return void
+
+    it should require the full unicode scalar and reject binary suffixes:
+        f(): void errors inferred =>
+            let start = propagate bytes_encode_utf8('2\nINSERT INTO users VALUES (1, \'Zo')
+            let prefix = bytes_concatenate(start, propagate bytes_from_hex('c3'))
+            let incomplete = decode(prefix, 4096)
+            expect incomplete to be the Invalid variant of Packet
+            let data = bytes_concatenate(prefix, propagate bytes_from_hex('ab27293b'))
+            let valid = decode(data, 4096)
+            expect valid to be the Message variant of Packet
+            for ending in ['00', 'ff', 'c3']:
+                let suffix = propagate bytes_from_hex(ending)
+                let packet = decode(bytes_concatenate(data, suffix), 4096)
+                expect packet to be the Invalid variant of Packet
+            return void
