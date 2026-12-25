@@ -8,7 +8,12 @@ let replace_finish = f(request: Promise<void errors TaskGroupClosedError, TaskGr
 
 let after_session = async f(): Promise<void> =>
     using session = propagate await task_group(1)
-    return replace_finish(session.finish())
+    return (replace_finish)(session.finish())
+
+let after_alias = async f(): Promise<void> =>
+    using session = propagate await task_group(1)
+    let release = replace_finish
+    return (release)(session.finish())
 
 let keep_first = f(first: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>, second: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): Promise<void errors TaskGroupClosedError, TaskGroupReentryError> =>
     discard_promise(second)
@@ -24,6 +29,8 @@ scenario session lifetime:
         async f(): void =>
             let next = await after_session()
             await next
+            let another = await after_alias()
+            await another
             return void
 
     it should keep the outer request but not the discarded inner lease:

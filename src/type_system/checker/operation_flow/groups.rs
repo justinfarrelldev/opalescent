@@ -130,11 +130,16 @@ impl Flow<'_> {
                 ref callee,
                 ref args,
                 ..
-            } => self.loans.call(
-                callee,
-                args,
-                self.facts.requests.get(&callee.node_id().0).copied(),
-            )?,
+            } => {
+                // Both the release summary and the manager lease use the
+                // resolved callee's identity, not a grouping expression.
+                let resolved = callee.direct_callee();
+                self.loans.call(
+                    resolved,
+                    args,
+                    self.facts.requests.get(&resolved.node_id().0).copied(),
+                )?
+            }
             Expr::Array { ref elements, .. } => elements
                 .iter()
                 .flat_map(|item| self.loans.of(item))

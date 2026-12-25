@@ -234,6 +234,12 @@ fn check_request_retention() {
     let error =
         check(&escaped).expect_err("the first parameter reaches the result through an alias");
     assert!(error.contains("group request cannot escape"), "{error}");
+    let grouped = escaped.replace("inner.finish()", "(inner.finish)()");
+    let grouped_error = check(&grouped).expect_err("parentheses cannot hide a manager lease");
+    assert!(
+        grouped_error.contains("group request cannot escape"),
+        "{grouped_error}"
+    );
     let captured = valid.replace("let replace_finish = f(", "let replace_finish = async f(")
         .replace("ReentryError>): Promise<void> =>\n    discard_promise(request)\n    return yield_now()", "ReentryError>): void =>\n    discard_promise(request)\n    return void");
     let capture_error = check(&captured)
