@@ -1,0 +1,23 @@
+import string_join from standard
+import type IndexAccessErrors, AllocationErrors from standard.errors
+import format_selection from ./formatting
+import type Answer from ./answer.types
+
+## Description: Present an engine result once, without writing to the terminal. ##
+public let render = f(answer: Answer): string errors IndexAccessErrors, AllocationErrors =>
+    if answer is Answer.Rows into selection:
+        let columns = selection.columns
+        let rows = selection.rows
+        let lines = propagate format_selection(ref columns, ref rows)
+        return propagate string_join(lines, '\n')
+    if answer is Answer.Changed into changed:
+        if changed.operation is 'inserted':
+            return '{changed.count} row inserted.'
+        return '{changed.count} rows {changed.operation}.'
+    if answer is Answer.Notice into notice:
+        return notice.text
+    if answer is Answer.Rejected into problem:
+        return problem.detail
+    if answer is Answer.Quit:
+        return 'Goodbye.'
+    return 'FilesystemFailure: snapshot command was not resolved.'

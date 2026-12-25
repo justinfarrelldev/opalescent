@@ -1,0 +1,80 @@
+import empty_database from ../src/database
+import evaluate from ../src/engine
+import render from ../src/render
+import type Answer, Problem from ../src/answer.types
+import type Value from ../src/value.types
+
+scenario one engine for every session:
+    it should return typed rows and mutation counts instead of capturing printed text:
+        f(): void errors inferred =>
+            let initial = empty_database()
+            let created = propagate evaluate(initial, 'CREATE TABLE users (id INT, name TEXT);')
+            let added = propagate evaluate(created.state, 'INSERT INTO users VALUES (42, \'Justin\');')
+            let change = added.answer
+            if change is Answer.Changed into update:
+                expect update.count to be 1
+            else:
+                expect true to be false
+            let selected = propagate evaluate(added.state, 'SELECT name FROM users WHERE id = 42;')
+            let answer = selected.answer
+            if answer is Answer.Rows into selection:
+                let rows = selection.rows
+                let row = propagate rows.at(0)
+                let value = propagate row.at(0)
+                if value is Value.Text into cell:
+                    expect cell.content to be 'Justin'
+                else:
+                    expect true to be false
+            else:
+                expect true to be false
+            let output = propagate render(answer)
+            expect output to contain 'Justin'
+            expect output to contain '\n'
+            return void
+
+    it should preserve the prior revision after a bad query and keep quit local:
+        f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (id INT);')
+            let bad = propagate evaluate(created.state, 'INSERT INTO t VALUES (\'wrong\');')
+            let rejected = bad.answer
+            if rejected is Answer.Rejected into issue:
+                expect issue.problem is Problem.TypeMismatch to be true
+            else:
+                expect true to be false
+            let bye = propagate evaluate(bad.state, 'QUIT;')
+            expect bye.answer is Answer.Quit to be true
+            let ok = propagate evaluate(bye.state, 'INSERT INTO t VALUES (7);')
+            let selected = propagate evaluate(ok.state, 'SELECT * FROM t;')
+            let response = selected.answer
+            if response is Answer.Rows into selection:
+                let rows = selection.rows
+                expect rows.length to be 1
+            else:
+                expect true to be false
+            return void
+
+    it should keep the original lexical and missing table diagnostics for the REPL:
+        f(): void errors inferred =>
+            let bad = propagate evaluate(empty_database(), 'SELECT * FROM tasks @;')
+            let detail = propagate render(bad.answer)
+            expect detail to be 'UnexpectedCharacter at 1:21: @'
+            let absent = propagate evaluate(empty_database(), 'DESCRIBE missing;')
+            let message = propagate render(absent.answer)
+            expect message to be 'UnknownTable: table \'missing\' does not exist.'
+            return void
+
+    it should preserve the interactive commands without accepting extra statements:
+        f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (id INT);')
+            let tables = propagate evaluate(created.state, 'SHOW TABLES;')
+            let names = propagate render(tables.answer)
+            expect names to be 'Tables: t'
+            let description = propagate evaluate(created.state, 'DESCRIBE t;')
+            let schema = propagate render(description.answer)
+            expect schema to contain 'id INT'
+            let help = propagate evaluate(created.state, 'HELP;')
+            let commands = propagate render(help.answer)
+            expect commands to contain 'SAVE'
+            let extra = propagate evaluate(created.state, 'QUIT; DELETE FROM t;')
+            expect extra.answer is Answer.Rejected to be true
+            return void

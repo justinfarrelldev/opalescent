@@ -1,0 +1,39 @@
+import type Database from ./database.types
+import type Column from ./schema.types
+import type Value from ./value.types
+
+## Description: Query failures are data, not failures of the server task. ##
+public type Problem:
+    Syntax
+    DuplicateTable
+    DuplicateColumn
+    EmptySchema
+    UnknownTable
+    UnknownColumn
+    IncorrectValueCount
+    TypeMismatch
+    DuplicateAssignment
+    UnsupportedOperator
+    Storage
+
+## Description: Keep typed results until the presenter selects a wire or console representation. ##
+public type Answer:
+    Changed:
+        operation: string
+        count: int64
+    Rows:
+        columns: Column[]
+        rows: Value[][]
+    Notice:
+        text: string
+    Rejected:
+        problem: Problem
+        detail: string
+    Save
+    Load
+    Quit
+
+## Description: The candidate and its answer travel together until publication. ##
+public type Decision:
+    state: Database
+    answer: Answer

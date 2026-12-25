@@ -1,0 +1,178 @@
+import string_join from standard
+import type IndexAccessErrors, AllocationErrors from standard.errors
+import tokenize from ./lexer
+import parse_tokens from ./parser
+import execute_create, execute_insert, execute_select_all, execute_select_where, execute_delete, execute_update from ./database
+import format_schema from ./formatting
+import type LexResult, LexErrorKind, Token, TokenKind from ./lexer.types
+import type ParseResult, Statement from ./query.types
+import type PredicateError from ./predicate.types
+import type Database, CreateResult, InsertResult, SelectResult, Mutation, MutationResult from ./database.types
+import type Answer, Problem, Decision from ./answer.types
+
+## Description: Pair a complete candidate with its response. ##
+public let decide = f(state: Database, answer: Answer): Decision =>
+    return new Decision:
+        state: state
+        answer: answer
+
+## Description: A rejected command never replaces the database. ##
+public let reject = f(state: Database, problem: Problem, detail: string): Decision =>
+    let answer: Answer = new Answer.Rejected:
+        problem: problem
+        detail: detail
+    return decide(state, answer)
+
+## Description: Report a successful command without projecting row data. ##
+public let notice = f(state: Database, text: string): Decision =>
+    let answer: Answer = new Answer.Notice:
+        text: text
+    return decide(state, answer)
+
+let changed = f(state: Database, operation: string, count: int64): Decision =>
+    let answer: Answer = new Answer.Changed:
+        operation: operation
+        count: count
+    return decide(state, answer)
+
+let invalid_predicate = f(state: Database, table: string, problem: PredicateError): Decision =>
+    if problem is PredicateError.UnknownColumn into missing:
+        return reject(state, new Problem.UnknownColumn, 'UnknownColumn: {table}.{missing.name}')
+    if problem is PredicateError.TypeMismatch into wrong:
+        return reject(state, new Problem.TypeMismatch, 'TypeMismatch: {table}.{wrong.name}')
+    return reject(state, new Problem.UnsupportedOperator, 'UnsupportedOperator: invalid comparison in {table}.')
+
+let mutation = f(outcome: Mutation): Decision =>
+    let result = outcome.result
+    if result is MutationResult.Updated into updated:
+        return changed(outcome.state, 'updated', updated.count)
+    if result is MutationResult.Deleted into deleted:
+        return changed(outcome.state, 'deleted', deleted.count)
+    if result is MutationResult.UnknownColumn into missing:
+        return reject(outcome.state, new Problem.UnknownColumn, 'UnknownColumn: {missing.table_name}.{missing.column_name}')
+    if result is MutationResult.AssignmentTypeMismatch into wrong:
+        return reject(outcome.state, new Problem.TypeMismatch, 'TypeMismatch: {wrong.table_name}.{wrong.column_name}')
+    if result is MutationResult.DuplicateAssignment into duplicate:
+        return reject(outcome.state, new Problem.DuplicateAssignment, 'DuplicateAssignment: {duplicate.table_name}.{duplicate.column_name}')
+    if result is MutationResult.InvalidPredicate into invalid:
+        return invalid_predicate(outcome.state, invalid.table_name, invalid.problem)
+    return reject(outcome.state, new Problem.UnknownTable, 'UnknownTable: table does not exist.')
+
+let selection = f(state: Database, result: SelectResult): Decision =>
+    if result is SelectResult.Selected into selected:
+        let answer: Answer = new Answer.Rows:
+            columns: selected.columns
+            rows: selected.rows
+        return decide(state, answer)
+    if result is SelectResult.UnknownColumn into missing:
+        return reject(state, new Problem.UnknownColumn, 'UnknownColumn: {missing.table_name}.{missing.column_name}')
+    if result is SelectResult.InvalidPredicate into invalid:
+        return invalid_predicate(state, invalid.table_name, invalid.problem)
+    if result is SelectResult.UnknownTable into absent:
+        return reject(state, new Problem.UnknownTable, 'UnknownTable: table \'{absent.name}\' does not exist.')
+    return reject(state, new Problem.Syntax, 'Query error: invalid selection.')
+
+let apply = f(state: Database, statement: Statement): Decision errors IndexAccessErrors, AllocationErrors =>
+    if statement is Statement.CreateTable into create:
+        let columns = create.columns
+        let candidate = propagate execute_create(state, create.name, ref columns)
+        let result = candidate.result
+        if result is CreateResult.Created:
+            return notice(candidate.state, 'Table \'{create.name}\' created.')
+        if result is CreateResult.DuplicateTable:
+            return reject(state, new Problem.DuplicateTable, 'DuplicateTable: table \'{create.name}\' already exists.')
+        if result is CreateResult.DuplicateColumn into duplicate:
+            return reject(state, new Problem.DuplicateColumn, 'DuplicateColumn: {duplicate.column_name}')
+        return reject(state, new Problem.EmptySchema, 'EmptySchema: {create.name}')
+    if statement is Statement.Insert into insert:
+        let values = insert.values
+        let candidate = propagate execute_insert(state, insert.name, ref values)
+        let result = candidate.result
+        if result is InsertResult.Inserted into inserted:
+            return changed(candidate.state, 'inserted', inserted.count)
+        if result is InsertResult.UnknownTable:
+            return reject(state, new Problem.UnknownTable, 'UnknownTable: table \'{insert.name}\' does not exist.')
+        if result is InsertResult.IncorrectValueCount into mismatch:
+            return reject(state, new Problem.IncorrectValueCount, 'IncorrectValueCount: expected {mismatch.expected}, received {mismatch.actual}.')
+        return reject(state, new Problem.TypeMismatch, 'TypeMismatch: invalid value for {insert.name}.')
+    if statement is Statement.Update into update:
+        let assignments = update.assignments
+        let predicate = update.predicate
+        return mutation(propagate execute_update(state, update.name, ref assignments, ref predicate))
+    if statement is Statement.Delete into delete:
+        let predicate = delete.predicate
+        return mutation(propagate execute_delete(state, delete.name, ref predicate))
+    if statement is Statement.SelectAll into select:
+        let columns: string[] = []
+        let predicate = select.predicate
+        return selection(state, propagate execute_select_where(ref state, select.name, ref columns, ref predicate, select.limit))
+    if statement is Statement.SelectColumns into select:
+        let columns = select.columns
+        let predicate = select.predicate
+        return selection(state, propagate execute_select_where(ref state, select.name, ref columns, ref predicate, select.limit))
+    return reject(state, new Problem.Syntax, 'Query error: unsupported statement.')
+
+let commands = f(state: Database, ref tokens: Token[]): Decision errors IndexAccessErrors, AllocationErrors =>
+    let first = propagate tokens.at(0)
+    if tokens.length is 3:
+        let end = propagate tokens.at(1)
+        if end.kind is TokenKind.Semicolon:
+            if first.kind is TokenKind.Quit:
+                return decide(state, new Answer.Quit)
+            if first.kind is TokenKind.Save:
+                return decide(state, new Answer.Save)
+            if first.kind is TokenKind.Load:
+                return decide(state, new Answer.Load)
+            if first.kind is TokenKind.Help:
+                return notice(state, 'Available commands: CREATE TABLE, INSERT INTO, SELECT, UPDATE, DELETE FROM, SHOW TABLES, DESCRIBE, SAVE, LOAD, HELP, QUIT.\nSAVE replaces the configured snapshot. LOAD discards unsaved changes.\nQUIT and EOF never save automatically.')
+    if tokens.length is 4:
+        let end = propagate tokens.at(2)
+        let argument = propagate tokens.at(1)
+        let kind = argument.kind
+        if end.kind is TokenKind.Semicolon:
+            if first.kind is TokenKind.Show and kind is TokenKind.Tables:
+                let tables = state.tables
+                if tables.length is 0:
+                    return notice(state, 'No tables.')
+                let mutable names: string[] = []
+                for table in tables:
+                    names.push(table.name)
+                let summary = propagate string_join(names, ', ')
+                return notice(state, 'Tables: {summary}')
+            if first.kind is TokenKind.Describe:
+                if kind is TokenKind.Identifier into identifier:
+                    let result = propagate execute_select_all(ref state, identifier.name)
+                    if result is SelectResult.Selected into selected:
+                        let columns = selected.columns
+                        return notice(state, propagate format_schema(ref columns))
+                    return selection(state, result)
+    let parsed = propagate parse_tokens(ref tokens)
+    if parsed is ParseResult.Parsed into query:
+        return propagate apply(state, query.statement)
+    if parsed is ParseResult.SyntaxFailure into failure:
+        let position = failure.position
+        return reject(state, new Problem.Syntax, 'Query error at {position.line}:{position.column}: {failure.detail}')
+    return reject(state, new Problem.Syntax, 'Query error: expected one statement.')
+
+let lex_error_label = f(kind: LexErrorKind): string =>
+    if kind is LexErrorKind.UnexpectedCharacter:
+        return 'UnexpectedCharacter'
+    if kind is LexErrorKind.InvalidIntegerLiteral:
+        return 'InvalidIntegerLiteral'
+    if kind is LexErrorKind.IntegerOverflow:
+        return 'IntegerOverflow'
+    if kind is LexErrorKind.UnterminatedString:
+        return 'UnterminatedString'
+    return 'InvalidEscape'
+
+## Description: Interpret one statement without terminal, filesystem or network effects. ##
+public let evaluate = f(state: Database, source: string): Decision errors IndexAccessErrors, AllocationErrors =>
+    let lexical = propagate tokenize(source)
+    if lexical is LexResult.Success into success:
+        let tokens = success.tokens
+        return propagate commands(state, ref tokens)
+    if lexical is LexResult.Failure into failure:
+        let position = failure.position
+        let label = lex_error_label(failure.kind)
+        return reject(state, new Problem.Syntax, '{label} at {position.line}:{position.column}: {failure.detail}')
+    return reject(state, new Problem.Syntax, 'Query error: invalid input.')
