@@ -1,0 +1,24 @@
+import bytes_encode_utf8, bytes_decode_utf8, bytes_to_hex, bytes_length from standard
+import timeout from standard.async
+
+let encode = async f(text: string): Bytes errors AllocationFailureError =>
+    let packet = propagate bytes_encode_utf8(text)
+    return packet
+
+scenario reply bytes:
+    it should send an exact newline without a terminating NUL:
+        async f(): void errors inferred =>
+            let packet = propagate await timeout(encode('OK INSERT\n'), 100)
+            expect bytes_to_hex(packet) to be '4f4b20494e534552540a'
+            return void
+
+    it should encode complete UTF-8 scalars across a cancellation checkpoint:
+        async f(): void errors inferred =>
+            let writer: f(string): Bytes errors AllocationFailureError = bytes_encode_utf8
+            let text = '0123456789012345678901234567890ë雪'
+            let packet = propagate writer(text)
+            expect bytes_length(packet) to be 36
+            expect propagate bytes_decode_utf8(packet) to be text
+            let empty = propagate writer('')
+            expect bytes_length(empty) to be 0
+            return void

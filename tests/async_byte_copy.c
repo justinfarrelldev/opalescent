@@ -7,7 +7,28 @@ void opal_runtime_error(const char *message) { (void)message; abort(); }
 static int polls, stop;
 static int32_t checkpoint(void) { return ++polls == stop; }
 
+static void encode_reply(void) {
+    char text[97];
+    memset(text, 'x', 96);
+    text[96] = 0;
+    BytesResult reply;
+    opal_std_bytes_encode_utf8_chunked(&reply, text, checkpoint);
+    assert(!reply.error && reply.value && reply.value->length == 96);
+    assert(!memcmp(text, reply.value->data, 96));
+    opal_rc_dec(reply.value);
+    /* Four length checks including the terminator, then three copies. */
+    assert(polls == 7);
+    for (stop = 1; stop <= 7; ++stop) {
+        polls = 0;
+        reply = (BytesResult){NULL, "uninitialized"};
+        opal_std_bytes_encode_utf8_chunked(&reply, text, checkpoint);
+        assert(!reply.value && !reply.error && polls == stop);
+    }
+    polls = stop = 0;
+}
+
 int main(void) {
+    encode_reply();
     uint8_t data[97];
     for (size_t i = 0; i < sizeof(data); ++i) data[i] = (uint8_t)(i * 31);
     OpalBytes input = {sizeof(data), data}, empty = {0, NULL};

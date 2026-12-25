@@ -201,6 +201,7 @@ OpalByteResult opal_std_bytes_at(const OpalBytes *buffer, int64_t index);
 char*      bytes_to_hex(OpalBytes* bytes);
 OpalBytes* bytes_concatenate(OpalBytes* left, OpalBytes* right);
 BytesResult bytes_from_hex(const char* hex);
+BytesResult opal_std_bytes_encode_utf8(const char* text);
 BytesResult bytes_slice(OpalBytes* source, int32_t start, int32_t end);
 char* path_from(const char* raw);
 char* join_path_components(const char* base, const char** components, int64_t count);

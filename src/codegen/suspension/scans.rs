@@ -98,6 +98,8 @@ pub(in crate::codegen) enum Scan {
     Uri,
     /// Validate and copy a length-delimited UTF-8 buffer.
     Decode,
+    /// Copy the UTF-8 representation of language text into an owned packet.
+    Encode,
     /// Encode bytes directly to a managed string, without an error packet.
     EncodeHex,
     /// Copy two borrowed buffers into a single private owner.
@@ -182,8 +184,8 @@ impl Scan {
                     && *return_types == [Text]
                     && error_types.is_empty();
             }
-            Self::Decode | Self::Hex => {
-                let (bytes, text) = if matches!(self, Self::Hex) {
+            Self::Decode | Self::Encode | Self::Hex => {
+                let (bytes, text) = if matches!(self, Self::Hex | Self::Encode) {
                     (return_types, parameters)
                 } else {
                     (parameters, return_types)
@@ -259,6 +261,7 @@ impl Scan {
             b"opal_std_string_split_whitespace" => Some(Self::SplitWords),
             b"opal_std_uri_encode_component" => Some(Self::Uri),
             b"opal_std_bytes_decode_utf8" => Some(Self::Decode),
+            b"opal_std_bytes_encode_utf8" => Some(Self::Encode),
             b"bytes_from_hex" => Some(Self::Hex),
             b"bytes_to_hex" => Some(Self::EncodeHex),
             b"bytes_slice" => Some(Self::Slice),
@@ -310,6 +313,7 @@ impl Scan {
             Self::Repeat => Some("opal_std_string_repeat_chunked"),
             Self::Uri => Some("opal_std_uri_encode_component_chunked"),
             Self::Decode => Some("opal_std_bytes_decode_utf8_chunked"),
+            Self::Encode => Some("opal_std_bytes_encode_utf8_chunked"),
             Self::Hex => Some("opal_std_bytes_from_hex_chunked"),
             Self::Slice => Some("opal_std_bytes_slice_chunked"),
             Self::FindLast => Some("opal_std_string_find_last_index_of_text_chunked"),
@@ -510,6 +514,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
     for scan in [
         Scan::Uri,
         Scan::Decode,
+        Scan::Encode,
         Scan::Hex,
         Scan::EncodeHex,
         Scan::Concatenate,

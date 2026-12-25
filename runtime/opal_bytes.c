@@ -51,20 +51,23 @@ void opal_runtime_error(const char *message);
  * Internal helpers
  * ------------------------------------------------------------------------ */
 
-static OpalBytes *opal_bytes_storage(size_t length, int private_buffer) {
+static OpalBytes *opal_bytes_try_storage(size_t length, int private_buffer) {
   OpalBytes *header = NULL;
   if (length <= SIZE_MAX - sizeof(OpalBytes)) {
     size_t size = sizeof(OpalBytes) + length;
     header = private_buffer ? opal_std_rc_alloc_bytes_buffer(size)
                             : opal_rc_alloc_tracked(size, NULL, OPAL_RC_DEBUG_COUNTER_BYTES);
   }
-  if (header == NULL) {
-    opal_runtime_error("out of memory: failed to allocate Bytes header");
-    return NULL;
-  }
+  if (header == NULL) return NULL;
   header->length = length;
   header->data = length ? (uint8_t *)(header + 1) : NULL;
   return header;
+}
+
+static OpalBytes *opal_bytes_storage(size_t length, int private_buffer) {
+  OpalBytes *bytes = opal_bytes_try_storage(length, private_buffer);
+  if (!bytes) opal_runtime_error("out of memory: failed to allocate Bytes header");
+  return bytes;
 }
 
 static OpalBytes *opal_bytes_allocate(size_t length) {
@@ -110,6 +113,45 @@ static char opal_bytes_nibble_to_hex_char(uint8_t nibble) {
 OpalBytes *bytes_new(void) { return opal_bytes_allocate(0); }
 
 typedef int32_t (*OpalBytePoll)(void);
+
+/* Language strings already contain UTF-8. Do not send the trailing NUL.
+ * Keep the allocation private until every byte has been initialized. */
+void opal_std_bytes_encode_utf8_chunked(BytesResult *out, const char *text, OpalBytePoll poll) {
+  enum { CHUNK = 32 };
+  *out = (BytesResult){NULL, NULL};
+  size_t length = 0;
+  while (1) {
+    if (poll && length % CHUNK == 0 && poll()) return;
+    if (!text[length]) break;
+    if (length == INT32_MAX) {
+      out->error = "AllocationFailureError";
+      return;
+    }
+    ++length;
+  }
+  OpalBytes *bytes = opal_bytes_try_storage(length, 1);
+  if (!bytes) {
+    out->error = "AllocationFailureError";
+    return;
+  }
+  for (size_t i = 0; i < length;) {
+    if (poll && poll()) {
+      opal_rc_dec(bytes);
+      return;
+    }
+    size_t n = length - i;
+    if (poll && n > CHUNK) n = CHUNK;
+    memcpy(bytes->data + i, text + i, n);
+    i += n;
+  }
+  out->value = bytes;
+}
+
+BytesResult opal_std_bytes_encode_utf8(const char *text) {
+  BytesResult result;
+  opal_std_bytes_encode_utf8_chunked(&result, text, NULL);
+  return result;
+}
 
 int64_t opal_std_bytes_count_chunked(const OpalBytes *bytes, uint8_t value, OpalBytePoll poll) {
   if (!bytes || bytes->length > INT64_MAX) {

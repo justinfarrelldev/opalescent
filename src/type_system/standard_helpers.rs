@@ -151,6 +151,7 @@ static HELPERS: &[Helper] = &[
         ],
     ),
     helper("uri_encode_component", &[Text], Text, ALLOC),
+    helper("bytes_encode_utf8", &[Text], Bytes, ALLOC),
     helper(
         "bytes_decode_utf8",
         &[Bytes],
