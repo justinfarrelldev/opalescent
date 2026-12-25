@@ -6,19 +6,26 @@
 /* A process signal disposition must never point into an unloadable image.
  * The host retains its own flag until the synchronous entry has drained. */
 typedef int (*OpalHostShutdown)(const void *);
+typedef void (*OpalHostSerialize)(void (*)(void *), void *);
+static OPAL_THREAD_LOCAL OpalHostSerialize opal_host_serialize;
 static OPAL_THREAD_LOCAL OpalHostShutdown opal_host_shutdown;
 static OPAL_THREAD_LOCAL const void *opal_host_context;
 extern int opal_std_checked_entry(int, char **);
 #if OPAL_WINDOWS
 __declspec(dllexport)
 #endif
-int opal_std_reload_main_v2(int argc, char **argv, OpalHostShutdown poll, const void *context) {
+int opal_std_reload_main_v3(int argc, char **argv, OpalHostShutdown poll, const void *context,
+                            OpalHostSerialize serialize) {
+    if (!serialize) return 1;
+    OpalHostSerialize previous_serializer = opal_host_serialize;
+    opal_host_serialize = serialize;
     OpalHostShutdown previous = opal_host_shutdown;
     const void *saved = opal_host_context;
     opal_host_shutdown = poll;
     opal_host_context = context;
     int status = opal_std_checked_entry(argc, argv);
     opal_host_shutdown = previous;
+    opal_host_serialize = previous_serializer;
     opal_host_context = saved;
     return status;
 }

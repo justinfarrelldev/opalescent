@@ -38,6 +38,9 @@ typedef struct OpalHttpPool {
 #ifdef OPAL_HAS_CURL
     struct OpalCurl *backend;
     int attempted;
+#ifdef OPAL_CHECKED_IMAGE
+    OpalHostSerialize serialize;
+#endif
 #endif
     size_t count;
 } OpalHttpPool;
@@ -89,7 +92,9 @@ static OpalHttpResponse *opal_http_adopt(OpalHttpPacket *packet) {
 #ifdef OPAL_HAS_CURL
 /* Only workers take the loader lock. A pool owns one backend reference and
  * one matching global init. Each lane gets a private easy handle. */
-#if OPAL_WINDOWS
+#if defined(OPAL_CHECKED_IMAGE)
+#define OPAL_HTTP_SERIALIZE(pool, action) (pool)->serialize(action, pool)
+#elif OPAL_WINDOWS
 static SRWLOCK opal_http_lock = SRWLOCK_INIT;
 #define OPAL_HTTP_ENTER() AcquireSRWLockExclusive(&opal_http_lock)
 #define OPAL_HTTP_LEAVE() ReleaseSRWLockExclusive(&opal_http_lock)
@@ -97,6 +102,10 @@ static SRWLOCK opal_http_lock = SRWLOCK_INIT;
 static pthread_mutex_t opal_http_lock = PTHREAD_MUTEX_INITIALIZER;
 #define OPAL_HTTP_ENTER() do { if (pthread_mutex_lock(&opal_http_lock)) abort(); } while (0)
 #define OPAL_HTTP_LEAVE() do { if (pthread_mutex_unlock(&opal_http_lock)) abort(); } while (0)
+#endif
+
+#ifndef OPAL_CHECKED_IMAGE
+#define OPAL_HTTP_SERIALIZE(pool, action) do { OPAL_HTTP_ENTER(); action(pool); OPAL_HTTP_LEAVE(); } while (0)
 #endif
 
 typedef struct OpalCurl {
@@ -183,6 +192,20 @@ failed:
     return NULL;
 }
 
+static void opal_http_acquire_backend(void *data) {
+    OpalHttpPool *pool = data;
+    if (!pool->attempted) {
+        pool->attempted = 1;
+        pool->backend = opal_http_open();
+    }
+}
+
+static void opal_http_release_backend(void *data) {
+    OpalHttpPool *pool = data;
+    opal_http_close(pool->backend);
+    pool->backend = NULL;
+}
+
 static size_t opal_http_append(OpalHttpPacket *packet, unsigned char **buffer, size_t *used,
                                size_t limit, const char *bytes, size_t size, size_t count) {
     if (!size || count > (limit - *used) / size) {
@@ -227,7 +250,11 @@ static int opal_http_progress(void *data, curl_off_t total, curl_off_t received,
 #if !OPAL_WINDOWS
 #include <arpa/inet.h>
 #endif
-#if defined(__linux__)
+/* A checked host can reap arbitrary children behind our back. A numeric
+ * PID is not a cancellation capability in that environment. Require c-ares
+ * for named hosts there, leaving literal addresses resolver-free. */
+#if defined(__linux__) && !defined(OPAL_CHECKED_IMAGE)
+#define OPAL_HTTP_SYSTEM_RESOLVER 1
 #include <spawn.h>
 #include <sys/wait.h>
 #include <fcntl.h>
@@ -317,11 +344,11 @@ static const char *opal_http_resolve(OpalCurl *api, OpalHttpLane *lane, OpalHttp
               (*p >= '0' && *p <= '9') || *p == '.' || *p == '-')) goto done;
     }
     const char *address = host;
-#if defined(__linux__)
+#ifdef OPAL_HTTP_SYSTEM_RESOLVER
     char resolved[INET6_ADDRSTRLEN + 2];
 #endif
     if (!opal_http_ipv4(host)) {
-#if defined(__linux__)
+#ifdef OPAL_HTTP_SYSTEM_RESOLVER
         error = opal_http_lookup(lane, host, resolved);
         if (error) goto done;
         address = resolved;
@@ -417,13 +444,8 @@ static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
 #ifdef OPAL_HAS_CURL
     OpalCurl api = {0};
     OpalHttpPool *pool = lane->pool;
-    OPAL_HTTP_ENTER();
-    if (!pool->attempted) {
-        pool->attempted = 1;
-        pool->backend = opal_http_open();
-    }
+    OPAL_HTTP_SERIALIZE(pool, opal_http_acquire_backend);
     if (pool->backend) api = *pool->backend;
-    OPAL_HTTP_LEAVE();
     if (api.init) api.easy = api.init();
 #endif
     opal_worker_lock(&lane->worker);
@@ -450,9 +472,7 @@ static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
     if (api.easy) api.cleanup(api.easy);
     /* Reverse-order shutdown makes lane zero the last backend user. */
     if (lane == pool->lanes) {
-        OPAL_HTTP_ENTER();
-        opal_http_close(pool->backend);
-        OPAL_HTTP_LEAVE();
+        OPAL_HTTP_SERIALIZE(pool, opal_http_release_backend);
     }
 #endif
     return 0;
@@ -483,6 +503,9 @@ static const char *opal_http_start(OpalHttpExchange *exchange) {
         queue->http = calloc(1, sizeof(OpalHttpPool));
         if (!queue->http) return "AllocationFailureError";
         queue->finish_http = opal_http_finish;
+#if defined(OPAL_HAS_CURL) && defined(OPAL_CHECKED_IMAGE)
+        queue->http->serialize = opal_host_serialize;
+#endif
     }
     OpalHttpPool *pool = queue->http;
     for (size_t i = 0; i < OPAL_HTTP_WORKERS; ++i) {

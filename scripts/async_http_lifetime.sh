@@ -29,6 +29,7 @@ import os, subprocess, threading
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/parked':
+            overlap.wait(3)
             self.connection.settimeout(4)
             assert not self.connection.recv(1)
             joined.append(self.client_address)
@@ -40,6 +41,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 arrivals = threading.Barrier(4)
+overlap = threading.Barrier(2)
 joined = []
 with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -12,7 +12,22 @@ type Entry = unsafe extern "C" fn(
     *mut *mut c_char,
     extern "C" fn(*const c_void) -> c_int,
     *const c_void,
+    extern "C" fn(unsafe extern "C" fn(*mut c_void), *mut c_void),
 ) -> c_int;
+
+/// Serialize process-wide backend initialization and release across all images.
+/// Only a native service worker may enter this section, never a scheduler.
+extern "C" fn serialize_backend(action: unsafe extern "C" fn(*mut c_void), data: *mut c_void) {
+    static BACKEND: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = BACKEND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // SAFETY: The checked runtime provides the action and its matching live
+    // context together. It joins every caller before returning from entry.
+    unsafe {
+        action(data);
+    }
+}
 
 /// The image calls this on the local executor only, never from a signal handler.
 extern "C" fn shutdown_requested(context: *const c_void) -> c_int {
@@ -55,7 +70,7 @@ impl AsyncProjectHost {
         // generation. Keep the handle and private function pointer together.
         let entry = unsafe {
             *library
-                .get(b"opal_std_reload_main_v2\0")
+                .get(b"opal_std_reload_main_v3\0")
                 .map_err(load_error)?
         };
         Ok(Self {
@@ -109,6 +124,7 @@ impl AsyncProjectHost {
                 argv.as_mut_ptr(),
                 shutdown_requested,
                 core::ptr::from_ref(stop).cast(),
+                serialize_backend,
             )
         }
     }

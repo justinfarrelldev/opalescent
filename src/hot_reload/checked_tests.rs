@@ -255,11 +255,22 @@ fn check_http_shutdown(host: &mut AsyncProjectHost, port: u16) {
     let source = include_str!("../../test-projects/async-http-reload/src/main.op")
         .replace(":0/parked", &format!(":{port}/parked"));
     fs::write(src.join("main.op"), source).expect("HTTP entry");
-    for _ in 0_u8..2 {
-        // SAFETY: Trusted loopback fixture using the runtime's joined HTTP workers.
-        unsafe { host.reload(project.path()) }.expect("HTTP generation");
+    // Load serially but run two independent image-local executors together.
+    // The host, rather than either image, must serialize backend transitions.
+    // SAFETY: Trusted loopback fixture using the runtime's joined HTTP workers.
+    unsafe { host.reload(project.path()) }.expect("HTTP generation");
+    let (ready, start) = std::sync::mpsc::sync_channel(0);
+    std::thread::scope(|scope| {
+        let path = project.path();
+        scope.spawn(move || {
+            // SAFETY: Same trusted sources, independently compiled and owned here.
+            let mut other = unsafe { AsyncProjectHost::load(path) }.expect("second host");
+            ready.send(()).expect("start together");
+            assert_eq!(other.run(), 0_i32);
+        });
+        start.recv().expect("second image ready");
         assert_eq!(host.run(), 0_i32);
-    }
+    });
 }
 
 /// Replacing a checked image must leave both job-control dispositions alone.

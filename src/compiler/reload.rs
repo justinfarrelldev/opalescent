@@ -148,11 +148,11 @@ fn image_command(
         command.args([
             "-dynamiclib",
             "-Wl,-undefined,error",
-            "-Wl,-exported_symbol,_opal_std_reload_main_v2",
+            "-Wl,-exported_symbol,_opal_std_reload_main_v3",
         ]);
     } else {
         let exports = directory.join("exports.map");
-        std::fs::write(&exports, "{ global: opal_std_reload_main_v2; local: *; };\n")
+        std::fs::write(&exports, "{ global: opal_std_reload_main_v3; local: *; };\n")
             .map_err(CompileError::Io)?;
         command
             .args([
