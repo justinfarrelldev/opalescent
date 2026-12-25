@@ -19,7 +19,11 @@ fn checked_reload_rechecks_callers_before_replacing_the_active_image() {
     .expect("generation worker");
     let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
     assert!(
-        stdout.contains("[9]\n[9]\n[10]\n[10]\nhost shutdown\nexpired\n"),
+        stdout.contains(concat!(
+            "[9]\n[9]\n[10]\n[10]\nhost shutdown\nexpired\n",
+            "ProcessControlUnavailableError.UnsupportedHost\n",
+            "ProcessControlUnavailableError.UnsupportedHost\n"
+        )),
         "old and new provider results: {stdout}"
     );
 }
@@ -233,4 +237,37 @@ entry main = async f(): void errors StdoutWriteErrors =>
     let stop = core::sync::atomic::AtomicBool::new(true);
     assert_eq!(listener.run_with_shutdown(&stop), 0_i32);
     assert_eq!(listener.run(), 0_i32);
+    check_process_control(&mut listener);
+}
+
+/// Replacing a checked image must leave both job-control dispositions alone.
+fn check_process_control(host: &mut AsyncProjectHost) {
+    let project =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/async-reload-control");
+    #[cfg(unix)]
+    let before = job_handlers();
+    for _ in 0_u8..2 {
+        // SAFETY: This local project only tries to acquire a lexical source
+        // and writes the outcome. The isolated child owns its process state.
+        unsafe { host.reload(&project) }.expect("process control image");
+        assert_eq!(host.run(), 0_i32);
+        #[cfg(unix)]
+        assert_eq!(job_handlers(), before);
+    }
+}
+
+/// Query without changing either handler in the child process.
+#[cfg(unix)]
+fn job_handlers() -> [libc::sighandler_t; 2] {
+    [libc::SIGTSTP, libc::SIGCONT].map(|signal| {
+        let mut action = core::mem::MaybeUninit::<libc::sigaction>::uninit();
+        // SAFETY: A null input performs a query; the output is initialized on success.
+        unsafe {
+            assert_eq!(
+                libc::sigaction(signal, core::ptr::null(), action.as_mut_ptr()),
+                0_i32
+            );
+            action.assume_init().sa_sigaction
+        }
+    })
 }

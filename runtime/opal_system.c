@@ -921,6 +921,11 @@ FsHandleResult process_control_source_new(void) {
   int write_fd = -1;
   struct sigaction previous_suspend_action;
   struct sigaction previous_continue_action;
+  /* Restoring dispositions on close cannot recall a handler already executing
+   * on a host thread. Never publish an address from an unloadable image. */
+#ifdef OPAL_CHECKED_IMAGE
+  return opal_handle_error(OPAL_PROCESS_CONTROL_UNAVAILABLE_UNSUPPORTED_HOST_ERROR);
+#endif
   if (OPAL_PROCESS_CONTROL_BACKEND_ACTIVE) {
     return opal_handle_error(OPAL_PROCESS_CONTROL_UNAVAILABLE_UNSUPPORTED_HOST_ERROR);
   }

@@ -1,0 +1,16 @@
+import process_control_source_new from standard.system
+import print_async, yield_now from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let acquire = async f(): void errors AllocationFailureError, ProcessControlUnavailableError =>
+    using _control = propagate process_control_source_new()
+    await yield_now()
+    return void
+
+## Description: An unloadable generation cannot own process signal dispositions. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await acquire() else problem =>
+        propagate await print_async('{problem}')
+        return void
+    propagate await print_async('acquired process control')
+    return void
