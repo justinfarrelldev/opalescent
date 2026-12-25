@@ -91,6 +91,7 @@ fn is_stdlib_import_source(import_source: &str) -> bool {
             | "standard.numeric"
             | "standard.async"
             | "standard.async.http"
+            | "standard.async.tcp"
             | "standard.errors"
             | "standard.system"
             | "standard.terminal"

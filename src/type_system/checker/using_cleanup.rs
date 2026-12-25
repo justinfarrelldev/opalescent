@@ -51,6 +51,12 @@ pub(super) struct UsingCleanupObligation {
 /// The exact Task 14 compiler-visible cleanup registry.
 const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
     CleanupRegistration {
+        resource_type: crate::type_system::async_types::TCP_LISTENER,
+        cleanup_operation: "tcp_close",
+        cleanup_errors: &["TcpCloseError"],
+        transfer: None,
+    },
+    CleanupRegistration {
         resource_type: "TaskGroup",
         cleanup_operation: "task_group_close",
         cleanup_errors: &[],

@@ -334,8 +334,34 @@ pub const HTTP_ERRORS: &[&str] = &[
     "AllocationFailureError",
 ];
 
+/// Private identity for the sole lexical owner of a listening socket.
+pub const TCP_LISTENER: &str = "$TcpListener";
+/// Checked failures before a listener enters the using scope.
+pub const TCP_BIND_ERRORS: &[&str] = &[
+    "InvalidTcpAddressError",
+    "TcpUnavailableError",
+    "TcpBindError",
+    "AllocationFailureError",
+];
+
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
+    if matches!(name, "listen_tcp" | "get") {
+        let (result, errors) = if name == "listen_tcp" {
+            (TCP_LISTENER, TCP_BIND_ERRORS)
+        } else {
+            (HTTP_RESPONSE, HTTP_ERRORS)
+        };
+        return callable(
+            CoreType::Function {
+                generic_params: Vec::new(),
+                parameters: vec![CoreType::String],
+                return_types: vec![nominal(result)],
+                error_types: errors.iter().map(|error| nominal(error)).collect(),
+            },
+            true,
+        );
+    }
     if name == "request_locality" {
         return callable(
             CoreType::Function {
@@ -351,17 +377,6 @@ pub fn scheduler_signature(name: &str) -> CoreType {
                 .into_iter()
                 .map(nominal)
                 .collect(),
-            },
-            true,
-        );
-    }
-    if name == "get" {
-        return callable(
-            CoreType::Function {
-                generic_params: Vec::new(),
-                parameters: vec![CoreType::String],
-                return_types: vec![nominal(HTTP_RESPONSE)],
-                error_types: HTTP_ERRORS.iter().map(|error| nominal(error)).collect(),
             },
             true,
         );

@@ -322,6 +322,9 @@ pub(in crate::codegen) fn cleanup_registration_for_type(
         "SystemWaitSet" => Some(("system_wait_set_drop", &[], None)),
         "SystemOwnedWaitRegistration" => Some(("system_owned_wait_registration_drop", &[], None)),
         "ProcessControlSource" => Some(("process_control_source_drop", &[], None)),
+        crate::type_system::async_types::TCP_LISTENER => {
+            Some(("tcp_close", &["TcpCloseError"], None))
+        }
         "TaskGroup" => Some(("task_group_close", &[], None)),
         "MonotonicTimer" => Some(("monotonic_timer_drop", &[], None)),
         "CancellationSource" => Some(("cancellation_source_drop", &[], None)),

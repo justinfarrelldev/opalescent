@@ -47,6 +47,14 @@ const char *opal_std_tcp_close(OpalTcpHandle *handle) {
     return close(fd) == 0 ? NULL : "TcpCloseError";
 }
 
+/* The cleanup scaffold consumes the lexical share. Pending operations
+ * retain their own wrapper share but cannot use the invalidated descriptor. */
+const char *__opal_using_cleanup_tcp_close(OpalTcpHandle *handle) {
+    const char *error = opal_std_tcp_close(handle);
+    opal_rc_dec(handle);
+    return error;
+}
+
 static void opal_tcp_drop(void *data, void ***stack, size_t *count, size_t *capacity) {
     OpalTcpHandle *handle = data;
     if (handle->active) abort();

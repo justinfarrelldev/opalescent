@@ -1,0 +1,23 @@
+import listen_tcp from standard.async.tcp
+import type TcpServerErrors from standard.async.tcp
+
+let bind = async f(address: string): void errors TcpServerErrors =>
+    using listener = propagate await listen_tcp(address)
+    return void
+
+scenario Listening without a live transport:
+    it should validate the address before attempting to bind:
+        async f(): void =>
+            guard await bind('127.0.0.1:65536') else err =>
+                expect '{err}' to be 'InvalidTcpAddressError'
+                return void
+            expect false to be true
+            return void
+
+    it should refuse real loopback sockets on a virtual executor:
+        async f(): void =>
+            guard await bind('127.0.0.1:0') else err =>
+                expect '{err}' to be 'TcpUnavailableError'
+                return void
+            expect false to be true
+            return void

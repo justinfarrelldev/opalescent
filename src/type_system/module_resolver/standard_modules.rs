@@ -46,6 +46,7 @@ fn register_standard_modules(resolver: &mut ModuleResolver) {
     register_numeric_module(resolver);
     register_async_module(resolver);
     register_http_module(resolver);
+    register_tcp_module(resolver);
     register_process_module(resolver);
     register_core_prerequisite_module(resolver);
     register_terminal_proposal_modules(resolver);
@@ -75,6 +76,49 @@ fn register_async_module(resolver: &mut ModuleResolver) {
             return;
         }
     }
+    resolver.register_module_interface(interface);
+}
+
+/// Register the listener factory and its complete acquisition/cleanup contract.
+fn register_tcp_module(resolver: &mut ModuleResolver) {
+    use crate::type_system::async_types::{TCP_BIND_ERRORS, scheduler_signature};
+    let mut interface = ModuleInterface::new(String::from("standard.async.tcp"));
+    let family = "TcpServerErrors";
+    for symbol in [
+        ModuleResolver::module_symbol(
+            "listen_tcp".to_owned(),
+            SymbolType::Function,
+            scheduler_signature("listen_tcp"),
+            Visibility::Public,
+        ),
+        ModuleResolver::module_symbol(
+            family.to_owned(),
+            SymbolType::Type,
+            CoreType::Generic {
+                name: family.to_owned(),
+                type_args: Vec::new(),
+            },
+            Visibility::Public,
+        ),
+    ] {
+        if interface.register_symbol(symbol).is_err() {
+            return;
+        }
+    }
+    let members: Vec<_> = TCP_BIND_ERRORS
+        .iter()
+        .copied()
+        .chain(["TcpCloseError"])
+        .map(str::to_owned)
+        .collect();
+    interface.register_error_set_declaration(ModuleErrorSetDeclaration {
+        name: family.to_owned(),
+        source_path: "__stdlib__/standard.async.tcp".to_owned(),
+        expanded_members: members.clone(),
+        members,
+        visibility: AstVisibility::Public,
+        span: Span::single(Position::start()),
+    });
     resolver.register_module_interface(interface);
 }
 

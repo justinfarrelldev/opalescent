@@ -29,11 +29,16 @@ impl TypeChecker {
                 .into_iter()
                 .collect(),
         );
-        for &name in crate::type_system::async_types::HTTP_ERRORS {
+        self.register_affine_resource_type(crate::type_system::async_types::TCP_LISTENER.to_owned());
+        for &name in crate::type_system::async_types::HTTP_ERRORS
+            .iter()
+            .chain(crate::type_system::async_types::TCP_BIND_ERRORS)
+        {
             self.environment
                 .register_type(name.to_owned(), stdlib_error_core_type(name));
         }
         for name in [
+            "TcpCloseError",
             "TaskGroupClosedError",
             "TaskGroupReentryError",
             "InvalidChannelCapacityError",
