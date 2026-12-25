@@ -1,14 +1,17 @@
 import channel, sleep_ms, cancel_operation from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
-import frame, fits from ./scene
-import type Forecast from ./request.types
+import frame, fits, compose from ./scene
+import type Forecast, Presentation from ./request.types
 
 # Only the renderer owns the sink. A full mailbox parks the producer rather
 # than accumulating overdue frames while the last write is still in flight.
-let ticks = async f(out: Sender<Pair<string, string>>): void errors SendErrors =>
-    let beat: Pair<string, string> = new Pair:
+let ticks = async f(out: Sender<Pair<string, Pair<string, string>>>): void errors SendErrors =>
+    let empty: Pair<string, string> = new Pair:
         first: ''
         second: ''
+    let beat: Pair<string, Pair<string, string>> = new Pair:
+        first: ''
+        second: empty
     while true:
         guard await sleep_ms(80) else _timer_error =>
             return void
@@ -18,14 +21,17 @@ let ticks = async f(out: Sender<Pair<string, string>>): void errors SendErrors =
             propagate err
     return void
 
-let forecast = async f(out: Sender<Pair<string, string>>, lookup: async f(): Forecast): void errors SendErrors =>
+let forecast = async f(out: Sender<Pair<string, Pair<string, string>>>, lookup: async f(): Forecast): void errors SendErrors =>
     let result = await lookup()
     let mutable condition = result.scene
     if condition is '':
         condition = 'neutral'
-    let update: Pair<string, string> = new Pair:
+    let label: Pair<string, string> = new Pair:
+        first: result.locality
+        second: result.detail
+    let update: Pair<string, Pair<string, string>> = new Pair:
         first: condition
-        second: result.locality
+        second: label
     # Leaving the receiver loop closes it before either producer is joined.
     # Only that intentional shutdown is benign; surface allocation/size errors.
     guard await out.send(update) else err =>
@@ -36,27 +42,34 @@ let forecast = async f(out: Sender<Pair<string, string>>, lookup: async f(): For
 
 ## Description: Paint before starting either producer. Preserve the tick across
     the reveal and join both producers before returning to the terminal owner. ##
-public let animate = async f(lookup: async f(): Forecast, width: f(): int64, height: f(): int64, sink: async f(string): void errors StdoutWriteErrors, StdoutFlushErrors, greeting: string, reduced: boolean): int64 errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+public let animate = async f(lookup: async f(): Forecast, width: f(): int64, height: f(): int64, sink: async f(string): void errors StdoutWriteErrors, StdoutFlushErrors, greeting: string, reduced: boolean): Presentation errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let mutable columns = width()
     let mutable rows = height()
     if rows < 4 or not fits(columns, rows):
-        return 0
+        let empty: Presentation = new Presentation:
+            count: 0
+            grid: ''
+        return empty
+    let mutable last = ''
     let mutable painted: int64 = 1
     let first = frame(columns, rows, 0, 0, '', greeting, '', reduced)
     propagate await sink(first)
-    let sender, receiver = propagate channel<Pair<string, string>>(1)
+    let sender, receiver = propagate channel<Pair<string, Pair<string, string>>>(1)
     let clock = propagate sender.clone_sender()
     let timer = start propagate ticks(clock)
     let weather = start propagate forecast(sender, lookup)
     let mutable hold: int64 = 0
     let mutable scene = ''
     let mutable place = ''
+    let mutable detail = ''
     let mutable tick: int64 = 0
     let mutable reveal: int64 = 0
     for await message in receiver:
         if message.first is not '':
             scene = message.first
-            place = message.second
+            let label = message.second
+            place = label.first
+            detail = label.second
             continue
         let next_width = width()
         let next_height = height()
@@ -66,8 +79,9 @@ public let animate = async f(lookup: async f(): Forecast, width: f(): int64, hei
         if next_width is not columns or next_height is not rows:
             columns = next_width
             rows = next_height
-            let resized = frame(columns, rows, tick, reveal, scene, greeting, place, reduced)
+            let resized = compose(columns, rows, tick, reveal, scene, greeting, place, detail, reduced)
             propagate await sink(resized)
+            last = resized
             painted = painted + 1
         if hold > 0:
             hold = hold - 1
@@ -81,8 +95,9 @@ public let animate = async f(lookup: async f(): Forecast, width: f(): int64, hei
                 reveal = 8
         if reduced and reveal is 0:
             continue
-        let grid = frame(columns, rows, tick, reveal, scene, greeting, place, reduced)
+        let grid = compose(columns, rows, tick, reveal, scene, greeting, place, detail, reduced)
         propagate await sink(grid)
+        last = grid
         painted = painted + 1
         if reduced:
             hold = 15
@@ -90,4 +105,7 @@ public let animate = async f(lookup: async f(): Forecast, width: f(): int64, hei
             break
     await cancel_operation(timer)
     await cancel_operation(weather)
-    return painted
+    let result: Presentation = new Presentation:
+        count: painted
+        grid: last
+    return result

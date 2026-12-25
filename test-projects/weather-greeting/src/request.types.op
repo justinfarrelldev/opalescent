@@ -13,3 +13,9 @@ public type WeatherReply:
 public type Forecast:
     locality: string
     scene: string
+    detail: string
+
+## Description: The last completed frame, retained only until terminal restoration. ##
+public type Presentation:
+    count: int64
+    grid: string

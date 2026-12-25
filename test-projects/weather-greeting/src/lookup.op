@@ -2,24 +2,47 @@ import timeout from standard.async
 import type Forecast, WeatherReply from ./request.types
 import weather_uri, response_scene from ./request
 
-let forecast = f(place: string, scene: string): Forecast =>
+let forecast = f(place: string, scene: string, detail: string): Forecast =>
     let result: Forecast = new Forecast:
         locality: place
         scene: scene
+        detail: detail
     return result
+
+let digits = f(value: int64): string =>
+    if value < 10:
+        return '0{value}'
+    return '{value}'
+
+let stamp = f(seconds: int64): string =>
+    if seconds < 0 or seconds >= 86400:
+        return 'time unknown'
+    return 'sent {digits(seconds / 3600)}:{digits(seconds / 60 % 60)}:{digits(seconds % 60)}'
 
 ##
   Description: Issue at most one bounded GET through the supplied transport.
     Never contact a service or publish a label for an empty or invalid locality.
 ##
-public let fetch_forecast = async f(place: string, get: async f(string, int32): WeatherReply, budget_ms: int32): Forecast =>
+public let fetch_at = async f(place: string, get: async f(string, int32): WeatherReply, budget_ms: int32, clock: f(): int64): Forecast =>
     let uri = weather_uri(place)
-    if uri is '':
-        return forecast('', 'neutral')
+    if uri is '' or budget_ms <= 0:
+        return forecast('', 'neutral', 'OFFLINE  /  no request')
     let limit: int32 = 256
-    guard await timeout(get(uri, limit), budget_ms) into reply else err =>
-        return forecast(place, 'neutral')
-    return forecast(place, response_scene(reply.status, reply.body, limit))
+    # Read civil time once, after permission and validation, at GET dispatch.
+    let sent = stamp(clock())
+    guard await timeout(get(uri, limit), budget_ms) into reply else _err =>
+        return forecast(place, 'neutral', 'UNAVAILABLE  /  {sent}')
+    let scene = response_scene(reply.status, reply.body, limit)
+    if scene is 'neutral':
+        return forecast(place, scene, 'UNAVAILABLE  /  {sent}')
+    return forecast(place, scene, 'LIVE  /  {sent}')
+
+let unknown = f(): int64 =>
+    return 86400
+
+## Description: Fetch conditions without a host clock. ##
+public let fetch_forecast = async f(place: string, get: async f(string, int32): WeatherReply, budget_ms: int32): Forecast =>
+    return await fetch_at(place, get, budget_ms, unknown)
 
 ##
   Description: Look up the trusted scene without displaying a locality.

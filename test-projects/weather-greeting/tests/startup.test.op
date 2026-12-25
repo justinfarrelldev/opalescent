@@ -4,7 +4,7 @@ import sleep_ms, cancel_operation, timeout, terminal_draw_grid_async, discard_pr
 import string_repeat, string_contains, string_count from standard
 import fetch_forecast from ../src/lookup
 import type WeatherReply, Forecast from ../src/request.types
-import startup from ../src/live
+import startup, timed_startup from ../src/live
 import bytes_from_hex from standard
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 
@@ -12,6 +12,7 @@ let outcome = f(scene: string): Forecast =>
     let result: Forecast = new Forecast:
         scene: scene
         locality: ''
+        detail: 'PREVIEW  /  no request'
     return result
 
 let delayed = async f(): Forecast =>
@@ -60,7 +61,22 @@ let inspect = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushE
         expect string_contains(grid, 'Orlando,FL') to be true
     return void
 
+let fixed_time = f(): int64 =>
+    return 18307
+
 scenario startup from loading to weather:
+    it should label the live dispatch with the local clock and never invent a preview time:
+        async f(): void =>
+            let approved = async f(): string => 'Orlando,FL'
+            let denied = async f(): string => ''
+            let live = await timed_startup('--live', '', approved, scripted, fixed_time)
+            expect live.detail to be 'LIVE  /  sent 05:05:07'
+            let missing = await timed_startup('--live', '', denied, scripted, fixed_time)
+            expect missing.detail to be 'OFFLINE  /  no request'
+            let preview = await timed_startup('rain', 'Orlando', denied, scripted, fixed_time)
+            expect preview.detail to be 'PREVIEW  /  no request'
+            return void
+
     it should layer distinct cloud silhouettes over scattered showers:
         f(): void =>
             let rain = frame(54, 15, 8, 8, 'rain', '', '', false)
@@ -94,7 +110,9 @@ scenario startup from loading to weather:
     it should display the approved location delivered with the forecast:
         async f(): void errors inferred =>
             let frames = propagate await animate(device_forecast, width, height, inspect, 'Hello', true)
-            expect frames to be 2
+            expect frames.count to be 2
+            expect string_contains(frames.grid, 'Orlando,FL') to be true
+            expect string_contains(frames.grid, 'LIVE') to be true
             return void
 
     it should stop the clock when the forecast cannot enter the mailbox:
@@ -102,7 +120,7 @@ scenario startup from loading to weather:
             guard await timeout(animate(oversized, width, height, capture, 'Hello', false), 2000) into count else err =>
                 expect '{err}' to be 'ChannelMessageTooLargeError'
                 return void
-            expect count to be 0
+            expect count.count to be 0
             return void
 
     it should reserve a label row above a puffed cloud on a short display:
@@ -133,7 +151,7 @@ scenario startup from loading to weather:
     it should show a static result through the same bounded request pipeline:
         async f(): void errors inferred =>
             let frames = propagate await animate(mapped, width, height, capture, 'Hello', true)
-            expect frames to be 2
+            expect frames.count to be 2
             return void
 
     it should cancel a pending lookup and timer before returning:
@@ -161,11 +179,11 @@ scenario startup from loading to weather:
     it should keep a loading beat even for an instant response:
         async f(): void errors inferred =>
             let frames = propagate await animate(instant, width, height, capture, 'Hello', false)
-            expect frames to be 25
+            expect frames.count to be 25
             return void
 
     it should keep painting while a slower forecast resolves:
         async f(): void errors inferred =>
             let frames = propagate await animate(delayed, width, height, capture, 'Hello', false)
-            expect frames > 25 to be true
+            expect frames.count > 25 to be true
             return void

@@ -32,7 +32,7 @@ def play(*args, interrupt=False, fallback=None):
     try:
         deadline = time.monotonic() + 10
         changed = False
-        while not (output.endswith(b'\n') if fallback else output.endswith(LEAVE)):
+        while not (output.endswith(b'\n') if fallback else LEAVE in output):
             remaining = deadline - time.monotonic()
             assert remaining > 0 and select.select([master], [], [], remaining)[0], 'stalled animation'
             data = os.read(master, 65536)
@@ -49,6 +49,8 @@ def play(*args, interrupt=False, fallback=None):
                 resize(slave, 42, 11)
                 changed = True
         assert child.wait(timeout=2) == 0
+        while select.select([master], [], [], 0)[0]:
+            output.extend(os.read(master, 65536))
         assert termios.tcgetattr(slave) == initial
     finally:
         if child.poll() is None:
@@ -60,12 +62,20 @@ def play(*args, interrupt=False, fallback=None):
     if fallback:
         assert b'Have a lovely' in output.split(LEAVE)[1]
         return []
+    animation, retained = output.split(LEAVE)
     if interrupt:
+        assert not retained
         return []
     assert output.startswith(ENTER + HOME)
-    grids = output[len(ENTER):-len(LEAVE)].split(HOME)[1:]
+    grids = animation[len(ENTER):].split(HOME)[1:]
+    final = grids[-1].replace(b'\x1b[E', b'\n')
+    # The adapter supplies CR for terminals with ONLCR disabled. A normal
+    # PTY may add another CR before LF; both return to the same column.
+    assert retained.replace(b'\r\r\n', b'\n').replace(b'\r\n', b'\n') == final + b'\n', 'last frame lost from scrollback'
+    assert b'PREVIEW' in final and b'Orlando' in final and b'rain' in final
+    assert b'\x1b' not in retained
     if args:
-        assert b'\n' not in output, 'bare LF cannot position rows with ONLCR off'
+        assert b'\n' not in animation, 'bare LF cannot position rows with ONLCR off'
     return [grid.replace(b'\x1b[E', b'\n').decode().splitlines() for grid in grids]
 
 
@@ -73,7 +83,7 @@ scenes = set()
 for name in ('clear', 'partly cloudy', 'overcast', 'rain', 'thunder', 'snow', 'fog', 'neutral'):
     grid = subprocess.check_output([PROGRAM, name, 'Orlando', '--snapshot'], timeout=5)
     assert len(grid.splitlines()) == 15 and all(len(row) == 54 for row in grid.splitlines())
-    assert b'\x1b' not in grid and b'Orlando' in grid
+    assert b'\x1b' not in grid and b'Orlando' in grid and b'PREVIEW' in grid
     scenes.add(grid)
 assert len(scenes) == 8
 plain = subprocess.check_output([PROGRAM, 'rain', 'bad\x1b[2J'], timeout=5)

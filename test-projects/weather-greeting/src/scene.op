@@ -1,4 +1,4 @@
-import string_repeat, string_extract_range, string_join, terminal_text_cell_width from standard
+import string_repeat, string_extract_range, string_join, terminal_text_cell_width, string_contains, string_replace_all from standard
 import loading_row from ./loading
 import cloud_is_puffed from ./cloud
 import sky from ./sky
@@ -26,7 +26,7 @@ public let title = f(width: int64, greeting: string, place: string): string =>
     if width <= greeting.length:
         return slice(greeting, 0, width)
     let gap = width - greeting.length - terminal_text_cell_width(place)
-    if gap < 1:
+    if gap < 0 or (gap is 0 and greeting is not ''):
         return '{greeting}{spaces(width - greeting.length)}'
     return '{greeting}{spaces(gap)}{place}'
 
@@ -81,10 +81,30 @@ let paint = f(width: int64, height: int64, tick: int64, reveal: int64, scene: st
 public let fits = f(width: int64, height: int64): boolean =>
     return width > 0 and width <= 320 and height > 0 and height <= 160 and width * height <= 20000
 
-## Description: Reveal the sky around the original cloud without resetting its phase. ##
-public let frame = f(width: int64, height: int64, tick: int64, reveal: int64, scene: string, greeting: string, place: string, reduced: boolean): string =>
+let compact = f(text: string, pattern: string, replacement: string): string =>
+    let result = loop =>
+        guard string_replace_all(text, pattern, replacement) into short else _err =>
+            break result: ''
+        break result: short
+    return result
+
+## Description: Keep the location and request provenance in the upper right. ##
+public let compose = f(width: int64, height: int64, tick: int64, reveal: int64, scene: string, greeting: string, place: string, detail: string, reduced: boolean): string =>
     if not fits(width, height):
         return ''
+    let mutable label = place
+    let mutable status = detail
+    if detail is not '':
+        if label is '':
+            label = 'No location'
+        let full = '{scene}  |  {label}'
+        if terminal_text_cell_width(full) + greeting.length < width:
+            label = full
+        if width < detail.length and scene is not '':
+            if string_contains(detail, 'sent '):
+                status = compact(detail, '  /  sent ', ' ')
+            else:
+                status = compact(detail, '  /  no request', '')
     let mutable phase = tick
     if reduced:
         phase = 0
@@ -92,7 +112,11 @@ public let frame = f(width: int64, height: int64, tick: int64, reveal: int64, sc
     let mutable y: int64 = 0
     while y < height:
         if y is 0 and greeting is not '' and (height >= 4 or reveal >= 8):
-            rows.push(title(width, greeting, place))
+            rows.push(title(width, greeting, label))
+        else if y is 1 and height >= 5 and status is not '':
+            rows.push(title(width, '', status))
+        else if height >= 5 and height <= 8 and status is not '':
+            rows.push(paint(width, height - 2, phase, reveal, scene, y - 2))
         else if greeting is not '' and height >= 4 and height <= 6:
             rows.push(paint(width, height - 1, phase, reveal, scene, y - 1))
         else:
@@ -100,3 +124,7 @@ public let frame = f(width: int64, height: int64, tick: int64, reveal: int64, sc
         y = y + 1
     let result = guard string_join(rows, '\n') into grid else greeting
     return result
+
+## Description: Reveal the sky around the original cloud without resetting its phase. ##
+public let frame = f(width: int64, height: int64, tick: int64, reveal: int64, scene: string, greeting: string, place: string, reduced: boolean): string =>
+    return compose(width, height, tick, reveal, scene, greeting, place, '', reduced)

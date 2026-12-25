@@ -1,12 +1,12 @@
-import string_starts_with, string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
+import string_replace_all, string_starts_with, string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
 import print_text_async, terminal_draw_grid_async, flush_standard_output_async, sleep_ms, wait_for_shutdown, race, request_locality from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 import current_greeting from ./civil_time
 import startup, request_weather from ./live
-import type Forecast from ./request.types
+import type Forecast, Presentation from ./request.types
 import weather_uri from ./request
 import animate from ./animation
-import summary, frame, fits from ./scene
+import summary, compose, fits from ./scene
 
 let escape = f(): string =>
     let bytes = guard bytes_from_hex('1b') into control else new Bytes
@@ -32,7 +32,7 @@ let locate = async f(): string =>
         return ''
     return city
 
-let show = async f(choice: string, greeting: string, place: string, reduced: boolean): boolean errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+let play = async f(choice: string, greeting: string, place: string, reduced: boolean): Presentation errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let lookup = async f(): Forecast =>
         if choice is not '--live' and choice is not '':
             guard await sleep_ms(540) else _err =>
@@ -41,8 +41,21 @@ let show = async f(choice: string, greeting: string, place: string, reduced: boo
     let esc = escape()
     defer propagate await restore()
     propagate await print_text_async('{esc}[?1049h')
-    let frames = propagate await animate(lookup, stdout_columns, stdout_rows, display, greeting, reduced)
-    return frames > 0
+    return propagate await animate(lookup, stdout_columns, stdout_rows, display, greeting, reduced)
+
+# Only a completed animation reaches here. The alternate screen has already
+# been restored, so this one plain copy belongs to the shell's scrollback.
+let show = async f(choice: string, greeting: string, place: string, reduced: boolean): boolean errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+    let result = propagate await play(choice, greeting, place, reduced)
+    if result.count is 0:
+        return false
+    let text = loop =>
+        guard string_replace_all(result.grid, '\n', '\r\n') into positioned else _err =>
+            break result: result.grid
+        break result: positioned
+    propagate await print_text_async('{text}\r\n')
+    propagate await flush_standard_output_async()
+    return true
 
 let interrupted = async f(): boolean =>
     await wait_for_shutdown()
@@ -51,7 +64,7 @@ let interrupted = async f(): boolean =>
 let once = async f(response: string, greeting: string, place: string, snapshot: boolean): boolean errors StdoutWriteErrors =>
     let result = await startup(response, place, locate, request_weather)
     if snapshot:
-        let grid = frame(54, 15, 8, 8, result.scene, greeting, result.locality, false)
+        let grid = compose(54, 15, 8, 8, result.scene, greeting, result.locality, result.detail, false)
         propagate await print_text_async('{grid}\n')
     else:
         let line = summary(greeting, result.locality, result.scene)
