@@ -114,7 +114,9 @@ public let compose = f(width: int64, height: int64, tick: int64, reveal: int64, 
             if status.length > width:
                 status = slice(status, 0, width)
         if height is 4:
-            let combined = '{place}  |  {status}'
+            let mutable combined = '{label}  |  {status}'
+            if greeting.length + terminal_text_cell_width(combined) >= width and place is not '':
+                combined = '{place}  |  {status}'
             if greeting.length + terminal_text_cell_width(combined) < width:
                 label = combined
                 status = ''

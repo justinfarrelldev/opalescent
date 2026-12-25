@@ -83,7 +83,9 @@ scenario startup from loading to weather:
             let narrow = compose(15, 9, 8, 8, 'rain', 'Hello', 'Tokyo', live.detail, false)
             expect string_contains(narrow, 'LIVE 05:05:07') to be true
             let short = compose(54, 4, 8, 8, live.scene, 'Hello', live.locality, live.detail, false)
-            expect string_contains(short, 'LIVE') to be true
+            expect string_contains(short, 'rain  |  Orlando,FL  |  LIVE  /  sent 05:05:07') to be true
+            let compact = compose(44, 4, 8, 8, live.scene, 'Hello', live.locality, live.detail, false)
+            expect string_contains(compact, 'Orlando,FL  |  LIVE  /  sent 05:05:07') to be true
             expect string_contains(short, '05:05:07') to be true
             expect string_contains(short, 'Orlando,FL') to be true
             let failed = await timed_startup('--live', '', approved, failed_request, fixed_time)
