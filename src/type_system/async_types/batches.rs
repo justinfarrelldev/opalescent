@@ -35,6 +35,12 @@ impl Layouts {
         self.member(callee).filter(|ty| outcome(ty).is_some())
     }
 
+    /// Only a checker-certified listener method produces this result marker.
+    pub fn bound_address(&self, callee: &Expr) -> bool {
+        matches!(*callee.direct_callee(), Expr::Member { ref member, .. } if member == "bound_address")
+            && self.member(callee) == Some(&CoreType::String)
+    }
+
     /// Used by both observation inference and the typed member visitor.
     pub fn member(&self, item: &Expr) -> Option<&CoreType> {
         self.0

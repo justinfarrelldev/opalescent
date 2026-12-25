@@ -460,6 +460,9 @@ pub(super) fn producer_types<'ctx>(
                 ));
             }
             let consumer = crate::codegen::suspension::consumer(env, callee);
+            if env.batch_layouts.bound_address(callee) {
+                return Some(vec![CoreType::String]);
+            }
             if let Some(request) = env.batch_layouts.group_request(callee) {
                 return Some(vec![request.clone()]);
             }

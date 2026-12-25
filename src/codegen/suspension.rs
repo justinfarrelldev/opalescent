@@ -36,6 +36,7 @@ pub(super) mod scans;
 pub(super) mod settled;
 pub(super) mod start;
 pub(super) mod supervision;
+pub(super) mod tcp;
 #[cfg(test)]
 mod tests;
 mod unwind;

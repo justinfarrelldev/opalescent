@@ -29,6 +29,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '    fi' \
     '    if [[ -n ${CANCEL_AUDIT:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$CANCEL_AUDIT" >>audit.c' \
+    '      if [[ ${CHECK_TCP_ACQUISITION:-} == 1 ]]; then args+=(-DCHECK_TCP_ACQUISITION); fi' \
     '      if [[ ${CHECK_REGISTRATION:-} == 1 ]]; then args+=(-DCHECK_REGISTRATION -Wl,--wrap=__opal_using_cleanup_system_wait_set_drop); fi' \
     '      if [[ ${CHECK_CAPTURE_TRANSFER:-} == 1 ]]; then args+=(-DCHECK_CAPTURE_TRANSFER); fi' \
     '      args+=(-Wl,--wrap=opal_async_loop_stop -Wl,--wrap=opal_async_helper_poll -Wl,--wrap=opal_async_cancel_requested -Wl,--wrap=opal_async_child_cancelled -Wl,--wrap=opal_async_run -Wl,--wrap=opal_rc_release_module_roots)' \
@@ -48,7 +49,7 @@ for project in "$@"; do
     mkdir -p "$tmp/$project"
     cd "$tmp/$project"
     cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
-    unset STREAM_AUDIT OPAL_TEST_PULL ACQUISITION_AUDIT CHECK_REGISTRATION CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
+    unset STREAM_AUDIT CHECK_TCP_ACQUISITION OPAL_TEST_PULL ACQUISITION_AUDIT CHECK_REGISTRATION CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
     if [[ $project == late-stop || $project == start-drain || $project == label-export ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
@@ -98,6 +99,8 @@ for project in "$@"; do
         reply) edges=1 ;;
         each) edges=2 ;;
         task-group) export OPAL_TEST_CHECKPOINT=1; edges=5 ;;
+        # Explicit loopback selection: bind, yield, return address, print.
+        tcp) export CHECK_TCP_ACQUISITION=1; edges=4 ;;
         stream) export STREAM_AUDIT="$root/tests/async_stream.c"; edges=0 ;;
         channel) export OPAL_TEST_PULL=1; edges=3 ;;
         all) export OPAL_TEST_AFTER_WAIT=1; edges=3 ;;
@@ -131,6 +134,7 @@ for project in "$@"; do
         done
     fi
     case "$project" in
+        tcp) awk 'NR==1 && $0=="target/program" {built=1} NR==2 && /^127\.0\.0\.1:[1-9][0-9]*$/ {bound=1} END{exit !(built && bound && NR==2)}' output.log ;;
         channel) printf 'target/program\nAda\nGrace\n' | cmp - output.log ;;
         dynamic-choice) printf 'target/program\nitem 3: EmptyBatchError\n' | cmp - output.log ;;
         each) printf 'target/program\nfirst 1\nsecond 2\n' | cmp - output.log ;;

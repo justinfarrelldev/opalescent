@@ -1,0 +1,18 @@
+import listen_tcp from standard.async.tcp
+import type TcpServerErrors from standard.async.tcp
+import println_async, yield_now from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let endpoint = async f(): string errors TcpServerErrors =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    let address = listener.bound_address()
+    await yield_now()
+    return address
+
+##
+  Description: Retain the selected address across suspension and listener retirement.
+##
+entry main = async f(): void errors TcpServerErrors, StdoutWriteErrors =>
+    let address = propagate await endpoint()
+    propagate await println_async(address)
+    return void

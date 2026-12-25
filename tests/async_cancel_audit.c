@@ -17,6 +17,16 @@ __attribute__((destructor)) static void check_entry_teardown(void) {
 }
 
 int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *child) {
+#ifdef CHECK_TCP_ACQUISITION
+    /* Count the listen result before registration, then the endpoint and
+     * output results. The fourth edge is the ordinary yield in endpoint.
+     * A cancelled child waking its parent is not another success edge. */
+    if (!child->cancelled && !selected_root->stop_requested) {
+        assert(child->state == OPAL_COMPLETE && !child->waiter);
+        if (!visited_edges) assert(child->resume == opal_tcp_listen_step && child->result);
+        if (++visited_edges == selected_edge) opal_async_request_stop(selected_root);
+    }
+#endif
     /* Request parent stop after each committed pull (two items and EOF).
      * The child remains successful: transfer into the iteration binding
      * precedes stop delivery, so these cases audit post-transfer cleanup. */
@@ -127,6 +137,9 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
 #endif
 #endif
     if (!selected_edge) {
+#ifdef CHECK_TCP_ACQUISITION
+        assert(visited_edges == 4);
+#endif
         if (getenv("OPAL_TEST_CHECKPOINT") || getenv("OPAL_TEST_PULL")) {
             const char *expected = getenv("OPAL_TEST_EXPECT_EDGES");
             if (expected && visited_edges != atoi(expected))

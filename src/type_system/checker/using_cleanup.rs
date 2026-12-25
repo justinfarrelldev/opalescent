@@ -552,6 +552,7 @@ impl TypeChecker {
             })
         });
         if cleanup_errors_are_allowed {
+            self.record_escaping_error_types(&cleanup_errors);
             return Ok(());
         }
         Err(self.propagate_error_mismatch(

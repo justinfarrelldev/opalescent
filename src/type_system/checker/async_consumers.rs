@@ -89,6 +89,40 @@ impl TypeChecker {
             .collect()
     }
 
+    /// Resolve methods against the registered socket type, not a source spelling.
+    fn check_tcp_call(
+        &mut self,
+        callee: &Expr,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<CoreType>, TypeError> {
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee.direct_callee()
+        else {
+            return Ok(None);
+        };
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return Ok(None);
+        };
+        let Some(symbol) = self.symbol_table.lookup(name) else {
+            return Ok(None);
+        };
+        if !matches!(symbol.core_type, CoreType::Generic {name: ref identity, ..} if identity == async_types::TCP_LISTENER)
+        {
+            return Ok(None);
+        }
+        self.type_check_expr(object)?;
+        if generics.is_some() || !args.is_empty() || member != "bound_address" {
+            return Err(invalid(span, "expected listener.bound_address()"));
+        }
+        self.context.batch_layouts.record(callee, CoreType::String);
+        Ok(Some(CoreType::String))
+    }
+
     /// Ordinary calls may discard or wrap cold work; cancellation instead
     /// belongs to the enclosing observation, never a standalone expression.
     pub(super) fn check_consumer(
@@ -99,6 +133,9 @@ impl TypeChecker {
         span: Span,
     ) -> Result<Option<CoreType>, TypeError> {
         let Some((name, kind)) = self.consumer(callee) else {
+            if let Some(ty) = self.check_tcp_call(callee, generics, args, span)? {
+                return Ok(Some(ty));
+            }
             return self.check_group_call(callee, generics, args, span);
         };
         if matches!(kind, Consumer::Close(_)) {
