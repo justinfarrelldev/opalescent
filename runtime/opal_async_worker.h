@@ -45,21 +45,39 @@ typedef struct {
     pthread_t worker;
 } OpalWorker;
 #define OPAL_WORKER_ENTRY void *
-static void opal_worker_start(OpalWorker *w, void *(*run)(void *), void *arg) {
+static int opal_worker_try_start(OpalWorker *w, void *(*run)(void *), void *arg) {
     pthread_condattr_t attrs;
-    if (pthread_condattr_init(&attrs)) abort();
+    if (pthread_condattr_init(&attrs)) return 0;
 #if !defined(__APPLE__)
-    if (pthread_condattr_setclock(&attrs, CLOCK_MONOTONIC)) abort();
+    if (pthread_condattr_setclock(&attrs, CLOCK_MONOTONIC)) {
+        pthread_condattr_destroy(&attrs);
+        return 0;
+    }
 #endif
-    if (pthread_mutex_init(&w->lock, NULL) || pthread_cond_init(&w->changed, &attrs)) abort();
+    if (pthread_mutex_init(&w->lock, NULL)) {
+        pthread_condattr_destroy(&attrs);
+        return 0;
+    }
+    int initialized = pthread_cond_init(&w->changed, &attrs) == 0;
     pthread_condattr_destroy(&attrs);
+    if (!initialized) {
+        pthread_mutex_destroy(&w->lock);
+        return 0;
+    }
     /* Inherit the mask at creation: blocking in the worker entry leaves a
      * race with the owner's process-control signal-pipe teardown. */
     sigset_t blocked, previous;
     if (sigemptyset(&blocked) || sigaddset(&blocked, SIGTSTP) ||
         sigaddset(&blocked, SIGCONT) || pthread_sigmask(SIG_BLOCK, &blocked, &previous)) abort();
     int status = pthread_create(&w->worker, NULL, run, arg);
-    if (pthread_sigmask(SIG_SETMASK, &previous, NULL) || status) abort();
+    if (pthread_sigmask(SIG_SETMASK, &previous, NULL)) abort();
+    if (!status) return 1;
+    pthread_cond_destroy(&w->changed);
+    pthread_mutex_destroy(&w->lock);
+    return 0;
+}
+static void opal_worker_start(OpalWorker *w, void *(*run)(void *), void *arg) {
+    if (!opal_worker_try_start(w, run, arg)) abort();
 }
 static void opal_worker_lock(OpalWorker *w) { if (pthread_mutex_lock(&w->lock)) abort(); }
 static void opal_worker_unlock(OpalWorker *w) { if (pthread_mutex_unlock(&w->lock)) abort(); }

@@ -14,12 +14,21 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n" "$arg" "$FIXTURE" "$AUDIT" >device.c' \
     '    arg=device.c' \
-    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=posix_spawn,--wrap=opal_async_get_bounded)' \
+    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=posix_spawn,--wrap=pthread_create,--wrap=opal_async_get_bounded)' \
     '  fi' \
     '  args+=("$arg")' \
     'done' 'exec "$REAL_CC" "${args[@]}"' >"$tmp/cc"
 chmod +x "$tmp/cc"
 cd "$tmp"
+# Shorten only the location budget in this disposable application so the
+# real deadline can also be exercised against a sleeping dialog.
+python3 - <<'PY'
+from pathlib import Path
+source = Path('src/live.op')
+text = source.read_text()
+assert text.count('timeout(locate(), 15000)') == 1
+source.write_text(text.replace('timeout(locate(), 15000)', 'timeout(locate(), 1000)'))
+PY
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 timeout 5 target/program >result 2>audit
@@ -34,7 +43,9 @@ FIXTURE_DENY=1 timeout 5 target/program >result 2>audit
 awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 python3 - <<'PY'
-import os, pathlib, signal, subprocess, time, termios
+import ctypes, os, pathlib, signal, subprocess, time, termios
+# Take responsibility for any orphan if the regression recurs.
+assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
 master, slave = os.openpty()
 try:
     termios.tcsetwinsize(slave, (15, 54))
@@ -64,14 +75,32 @@ with subprocess.Popen(['target/program'], env=dict(os.environ, FIXTURE_STALL='1'
                 break
             time.sleep(.01)
         assert child, 'location never started'
+        marker = pathlib.Path('dialog.pid')
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        dialog = pathlib.Path('/proc', marker.read_text())
+        assert dialog.exists()
         app.send_signal(signal.SIGINT)
         output, audit = app.communicate(timeout=4)
         assert app.returncode == 0 and not output and b'async RC audit passed' in audit, (app.returncode, output, audit)
         assert not child.exists(), 'location not joined'
+        assert not dialog.exists(), 'permission dialog not joined'
     finally:
         if child and child.exists():
             os.kill(int(child.name), signal.SIGKILL)
         if app.poll() is None:
             app.kill()
+        app.wait()
+        if 'dialog' in globals() and dialog.exists():
+            os.kill(int(dialog.name), signal.SIGKILL)
+            os.waitpid(int(dialog.name), 0)
 PY
-echo 'weather: no arguments, consented city, one bounded GET, denial, cancellation, balanced owners'
+rm dialog.pid
+FIXTURE_STALL=1 timeout 5 target/program >result 2>audit
+[[ -s dialog.pid && ! -d /proc/$(<dialog.pid) ]]
+awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+FIXTURE_BUSY=1 timeout 5 target/program >result 2>audit
+awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+echo 'weather: no arguments, consented city, one bounded GET, denial, cancellation, busy worker, balanced owners'

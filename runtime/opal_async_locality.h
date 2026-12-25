@@ -29,7 +29,11 @@ static int opal_device_launch(OpalDevicePacket *packet, int pipes[2], pid_t *pid
                     (char *)opal_device_program, packet->recipient, NULL};
     /* Use a private process group, a fixed executable and no shell. Neither
      * the provider nor its dialog may read or write the terminal frame. */
-    int error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP) ||
+    sigset_t clear, defaults;
+    int error = sigemptyset(&clear) || sigemptyset(&defaults) || sigaddset(&defaults, SIGTERM) ||
+        posix_spawnattr_setsigmask(&attr, &clear) || posix_spawnattr_setsigdefault(&attr, &defaults) ||
+        posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK |
+                                       POSIX_SPAWN_SETSIGDEF) ||
         posix_spawnattr_setpgroup(&attr, 0) ||
         posix_spawn_file_actions_adddup2(&actions, pipes[1], STDOUT_FILENO) ||
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) ||
@@ -70,7 +74,9 @@ static void opal_device_query(OpalDevicePacket *packet) {
         opal_worker_unlock(&packet->worker);
         if (!stopping && (stop || !timed || opal_monotonic_time_ms(&now) || now - began >= 15000)) {
             stopping = 1;
-            kill(-pid, SIGKILL);
+            /* The helper owns any dialog. Let it stop and reap the child
+             * before acknowledging cancellation by exiting itself. */
+            kill(pid, SIGTERM);
         }
         opal_sleep_ms(20);
     }
@@ -130,7 +136,12 @@ static int32_t opal_device_step(void *data) {
             else {
                 opal_device_busy = 1;
                 strcpy(request->packet->recipient, request->recipient);
-                opal_worker_start(&request->packet->worker, opal_device_worker, request->packet);
+                if (!opal_worker_try_start(&request->packet->worker, opal_device_worker, request->packet)) {
+                    free(request->packet);
+                    request->packet = NULL;
+                    opal_device_busy = 0;
+                    timer->result.error = "LocalityUnavailableError";
+                }
             }
         }
     }

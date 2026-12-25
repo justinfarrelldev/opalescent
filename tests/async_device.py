@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 source = Path(__file__).resolve().parents[1] / 'runtime/opal_device.py'
 spec = importlib.util.spec_from_file_location('device', source)
@@ -22,6 +23,23 @@ class Device(unittest.TestCase):
         self.assertEqual(device.resolve(lambda: True, lambda: (59.9, 10.7), lambda: rows),
                          'ready\tOslo\t')
         self.assertEqual(device.resolve(lambda: True, lambda: (0, 0), lambda: rows), 'unavailable')
+
+    def test_wait_for_windows_dialog_acknowledgment(self):
+        events = []
+
+        def relay(*args, **options):
+            self.assertNotIn('timeout', options)
+            device.stop(None, None)
+            events.append('dialog closed')
+            return b'6'
+
+        with patch.object(device, 'stopping', False), patch.object(device.subprocess, 'check_output', relay):
+            result = device.resolve(lambda: device.powershell('prompt') == '6',
+                                    lambda: self.fail('location after stop'), lambda: [])
+            self.assertEqual(result, 'denied')
+            self.assertEqual(events, ['dialog closed'])
+            self.assertEqual(device.powershell('locate'), '')
+            self.assertEqual(events, ['dialog closed'])
 
     def test_no_guess(self):
         for source in ('IPAddress', 'Unknown', 'Default', 'Obfuscated'):
