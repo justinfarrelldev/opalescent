@@ -24,10 +24,10 @@ For interactive use, build and launch the executable directly so your shell wait
 
 Run the built executable **without flags** from your terminal startup command. On the first launch select **Always allow** to use a fresh device fix on future launches without another dialog. **Allow once** applies to one launch only. **Deny**, closing the dialog and expiry do not authorize location access. If you prefer a fixed place or don't have a GPS receiver, use `./target/program --live 'Orlando,FL'` instead. Neither route requires recompiling at login.
 
-A saved permission is specific to the executable's path, contents and recipient. Moving the program or changing its binary can prompt again. The private permission file contains no city, coordinates or forecast. An unreadable or unwritable profile cannot silently grant access. To revoke saved weather permissions for subsequent launches, run:
+A saved permission is specific to the executable's path, contents and recipient. Moving the program or changing its binary can prompt again. The private permission file contains no city, coordinates or forecast. If permission cannot be saved, the dialog warns you that approval applies only to this launch. To revoke saved wttr.in permissions for subsequent launches, run this command from the project directory:
 
 ```sh
-rm -f "$HOME"/.opalescent-location/wttr.in-*.allow
+/usr/bin/python3 -I -S forget_location.py
 ```
 
 ### Automatic location

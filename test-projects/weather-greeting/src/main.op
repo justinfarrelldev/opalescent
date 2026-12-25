@@ -72,7 +72,10 @@ entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedErr
             continue
         if position is 1:
             # A positional value is an offline sky unless it names --live.
-            response = argument
+            if argument is '':
+                response = 'neutral'
+            else:
+                response = argument
         else if position is 2 and response is not '':
             if not string_starts_with(argument, '--') and weather_uri(argument) is not '':
                 place = argument

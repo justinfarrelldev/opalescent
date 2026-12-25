@@ -48,6 +48,17 @@ class Device(unittest.TestCase):
             grant.chmod(0o600)
             self.assertFalse(device.consent(home, 'wttr.in'))
 
+    def test_reports_unsaved_permission(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(device.os.path, 'isfile', return_value=True), \
+                patch.dict(device.os.environ, DISPLAY=':fixture'), patch.object(device, 'dialog') as prompt:
+            home = Path(directory)
+            (home / '.opalescent-location').write_text('not a directory')
+            prompt.side_effect = ['Always allow', '', 'Deny']
+            self.assertTrue(device.consent(home, 'wttr.in'))
+            self.assertEqual(prompt.call_count, 2)
+            self.assertIn('not saved', ' '.join(prompt.call_args.args[0]))
+            self.assertFalse(device.consent(home, 'wttr.in'))
+
     def test_dialog_requires_success_and_exact_choice(self):
         self.assertEqual(device.dialog(['/usr/bin/printf', 'Always allow\\n']), 'Always allow')
         self.assertEqual(device.dialog(['/usr/bin/false']), '')

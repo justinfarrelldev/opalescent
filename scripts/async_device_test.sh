@@ -49,9 +49,21 @@ FIXTURE_CHOICE=Deny timeout 5 target/program --live >result 2>audit
 awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 [[ $(wc -l <dialogs) == 3 && $(wc -l <fixes) == 4 ]]
+FIXTURE_OFFLINE=1 timeout 5 target/program '' >result 2>audit
+awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 cp target/program target/other
 launch 'Deny' 'Have a lovely' target/other
-rm profile/.opalescent-location/wttr.in-*.allow
+HOME="$tmp/elsewhere" /usr/bin/python3 -I -S -B - "$root/test-projects/weather-greeting/forget_location.py" <<'PY'
+from pathlib import Path
+from types import SimpleNamespace
+import os, pwd, runpy, sys
+profile = Path.cwd() / 'profile'
+assert Path(os.environ['HOME']) != profile
+pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=str(profile))
+runpy.run_path(sys.argv[1], run_name='__main__')
+assert not list((profile / '.opalescent-location').glob('wttr.in-*.allow'))
+PY
 launch 'Deny' 'Have a lovely'
 [[ $(wc -l <dialogs) == 5 && $(wc -l <fixes) == 4 ]]
 FIXTURE_OFFLINE=1 timeout 5 target/program --live '51.5,0.1' --plain >result 2>audit

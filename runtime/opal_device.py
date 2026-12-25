@@ -174,9 +174,12 @@ def consent(home, recipient):
         return False
     if choice == 'Always allow' and name:
         try:
-            permission(home, name, save=True)
+            saved = permission(home, name, save=True)
         except OSError:
-            pass  # The user approved this launch even if persistence failed.
+            saved = False
+        if not saved and not stopping:
+            dialog(['/usr/bin/zenity', '--warning', '--timeout=4', '--text',
+                    'Location permission was not saved. Access applies only to this launch.'])
         return True
     return choice == 'Allow once'
 
