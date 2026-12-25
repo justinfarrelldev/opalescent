@@ -1,90 +1,143 @@
-# Coordinates are relative to the cloud's upper-left corner.
-let sunlight = f(x: int64, y: int64, phase: int64): string =>
-    if y is -3 and (x is 8 or x is 12):
-        if phase % 2 is 0:
-            return '*'
-        return '+'
-    if y is -2 and x is 10:
-        return '|'
-    if y is -1 and x >= 9 and x <= 11:
-        return '_'
+import string_extract_range from standard
+import cloud_is_puffed from ./cloud
+
+# Sample short ASCII strips. Negative space is part of the silhouette.
+let ink = f(strip: string, x: int64): string =>
+    if x < 0 or x >= strip.length:
+        return ' '
+    let cell = loop =>
+        guard string_extract_range(strip, x, x + 1) into mark else _err =>
+            break result: ' '
+        break result: mark
+    return cell
+
+let sunlight = f(x: int64, y: int64, tick: int64): string =>
+    let offset = x - 7
+    if y is -3 or y is 3:
+        if tick % 8 < 4:
+            return ink('  .   |   .  ', offset)
+        return ink('      :      ', offset)
+    if y is -2:
+        return ink('   \\ .-. /   ', offset)
+    if y is -1:
+        return ink('    /   \\    ', offset)
     if y is 0:
-        if x is 8:
-            return '('
-        if x is 12:
-            return ')'
-        if x is 6 or x is 14:
-            return '-'
-    if y is 1 and x >= 9 and x <= 11:
-        return '~'
-    if y is 2 and x is 10:
-        return '|'
+        return ink('-- (     ) --', offset)
+    if y is 1:
+        return ink('    \\   /    ', offset)
+    if y is 2:
+        return ink('   / `-` \\   ', offset)
     return ' '
 
-let wisps = f(x: int64, y: int64, phase: int64): string =>
-    let step = (x + 2000 + phase / 2 + y * 3) % 19
-    if step >= 3 and step <= 6:
-        return '_'
-    if step is 7:
-        return ')'
-    if step is 2:
-        return '('
-    if step is 1 or step is 8:
-        return '.'
+# Three banks at different distances. The horizon drifts independently of
+# the little cloud so the entire sky does not bob on every contour change.
+let bank = f(x: int64, y: int64, tick: int64): string =>
+    let horizontal = (x + 6020 + tick / 6 % 3) % 60
+    let layer = (y + 1800) % 9
+    if layer is 5:
+        return ink('    .--.', horizontal - 2)
+    if layer is 6:
+        let left = ink(' .-(    `-.', horizontal - 2)
+        if left is not ' ':
+            return left
+        return ink('    .-~~-.', horizontal - 34)
+    if layer is 7:
+        let left = ink('(___._____)', horizontal - 2)
+        if left is not ' ':
+            return left
+        return ink(' .-`      )_.', horizontal - 34)
+    if layer is 8:
+        return ink('(___.._______)', horizontal - 34)
+    if layer is 2:
+        return ink('  .-. __', horizontal - 3)
+    if layer is 3:
+        return ink('-(   `  )-.', horizontal - 3)
     return ' '
 
-## Description: Hand-drawn sky details, sampled only inside the expanding reveal. ##
+let bolt = f(x: int64, y: int64, tick: int64): string =>
+    let beat = tick % 16
+    if beat > 1 and beat is not 7 and beat is not 8 and beat is not 10:
+        return ' '
+    let mutable offset = x
+    if beat < 2 and tick > 0:
+        offset = x - 3
+    if y is 3:
+        return ink('    /', offset)
+    if y is 4:
+        return ink('   /__', offset)
+    if y is 5:
+        return ink('  .  /', offset)
+    if y is 6:
+        return ink('   \\/_', offset)
+    if y is 7:
+        return ink('     /', offset)
+    if y is 8:
+        return ink('    `', offset)
+    return ' '
+
+let showers = f(x: int64, y: int64, tick: int64): string =>
+    # Separate slanted tracks and vary the gaps between drops on each one.
+    let track = x + y + 3000
+    let fall = y + 3000 - tick
+    if track % 9 is 2 and (fall + track / 9) % 4 < 2:
+        return '/'
+    if track % 13 is 4 and (fall + track / 13) % 5 is 0:
+        return '/'
+    return ' '
+
+## Description: Hand-drawn layers relative to the original cloud's upper left. ##
 public let sky = f(scene: string, x: int64, y: int64, tick: int64, reveal: int64): string =>
-    let drift = x + 2000 + tick
-    # Grow two lobes from the original silhouette. Sunlight parts them
-    # again on the right; wet skies keep the wider bank overhead.
-    let mutable wing = reveal
-    if wing > 4:
-        wing = 4
-    if scene is 'clear' or scene is 'partly cloudy':
-        if x > 6 or scene is 'clear':
-            wing = 8 - reveal
-    let mutable distance = x - 6
-    if x < 0:
-        distance = 0 - x
-    if wing > 1 and distance > 0 and distance <= wing:
-        if y is 2 and distance < wing:
-            return '_'
-        if y is 1 and distance is wing:
-            if x < 0:
-                return '('
-            return ')'
-        if y is 0 and distance <= 3:
-            if distance is 2:
-                return '-'
-            return '.'
-    if scene is 'clear' or scene is 'partly cloudy':
-        let sun = sunlight(x, y, tick)
+    let mutable horizon = y
+    if cloud_is_puffed(tick):
+        horizon = y - 1
+    let sunny = scene is 'clear' or scene is 'partly cloudy'
+    let wet = scene is 'rain' or scene is 'thunder'
+    if sunny and x > 6:
+        let sun = sunlight(x, horizon, tick)
         if sun is not ' ':
             return sun
-        if scene is 'partly cloudy' and y is not 0 and y % 4 is 0:
-            return wisps(x, y, tick)
-        if (drift + y * 7) % 37 is 0:
-            return '.'
-    if scene is 'overcast' and y is not 0 and y % 3 is 0:
-        return wisps(x, y, tick)
-    if scene is 'fog' and y % 2 is 0 and (drift + y) % 13 < 8:
-        return '~'
-    if scene is 'thunder' and tick % 6 < 3:
-        if (y is 3 and x is 4) or (y is 5 and x is 3):
-            return '/'
-        if y is 4 and (x is 3 or x is 4):
-            return '_'
-    if scene is 'rain' or scene is 'thunder':
-        if y >= 3 and (y > 3 or (x >= 0 and x <= 8)) and (drift + y) % 3 is 2:
-            return '/'
-        if y < 0 and y % 3 is 0:
-            return wisps(x, y, tick)
+    if scene is not 'clear' and scene is not 'neutral' and scene is not 'fog':
+        if horizon < 1 or (scene is 'overcast' and horizon > 3):
+            if x < -5 or (x > 10 and not sunny):
+                let cloud = bank(x, horizon, tick)
+                if cloud is not ' ':
+                    return cloud
+    if scene is not 'clear' and reveal > 1:
+        if x < 0 and x >= -5:
+            if y is 0:
+                return ink('  .-.', x + 5)
+            if y is 1:
+                return ink(' (   ', x + 5)
+            if y is 2:
+                return ink('  ___', x + 5)
+        if x > 6 and x <= 10 and not sunny:
+            if y is 0:
+                return ink(' .-.', x - 7)
+            if y is 1:
+                return ink('`  )', x - 7)
+            if y is 2:
+                return ink('___ ', x - 7)
+    if wet and y >= 3:
+        if scene is 'thunder' and x >= 0 and x <= 9:
+            if reveal >= 19 or tick is 0:
+                return bolt(x, y, 8)
+            return bolt(x, y, tick)
+        if y is 3:
+            if x is 1 or x is 6:
+                return '/'
+            return ' '
+        return showers(x, horizon, tick)
+    let drift = x + 3000 + tick / 3
+    if scene is 'fog' and horizon % 2 is 0:
+        return ink('  . ---    -----  ..    ', (drift + horizon * 4) % 24)
     if scene is 'snow':
-        if (x * 3 + 2000 + y - tick) % 11 is 0:
+        if (x * 3 + 3000 + horizon - tick) % 23 is 0:
             return '*'
-        if (drift + y * 2) % 17 is 0:
+        if (drift + horizon * 2 - tick) % 17 is 0:
             return '.'
-    if scene is 'neutral' and (drift + y * 3) % 23 is 0:
-        return '.'
+    if sunny or scene is 'neutral':
+        if (drift + horizon * 7) % 43 is 0:
+            return '.'
+        if (drift * 3 + horizon * 5) % 107 is 0:
+            return '+'
     return ' '

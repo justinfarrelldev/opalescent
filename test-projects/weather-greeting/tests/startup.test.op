@@ -1,7 +1,7 @@
 import frame, title, summary from ../src/scene
 import animate from ../src/animation
 import sleep_ms, cancel_operation, timeout, terminal_draw_grid_async, discard_promise from standard.async
-import string_repeat, string_contains from standard
+import string_repeat, string_contains, string_count from standard
 import fetch_forecast from ../src/lookup
 import type WeatherReply, Forecast from ../src/request.types
 import startup from ../src/live
@@ -61,6 +61,25 @@ let inspect = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushE
     return void
 
 scenario startup from loading to weather:
+    it should layer distinct cloud silhouettes over scattered showers:
+        f(): void =>
+            let rain = frame(54, 15, 8, 8, 'rain', '', '', false)
+            expect string_contains(rain, '.--.') to be true
+            expect string_contains(rain, '.-~~-.') to be true
+            expect string_count(rain, '/') < 34 to be true
+            expect string_count(rain, '/') > 5 to be true
+            return void
+
+    it should flash a forked strike only in the storm:
+        f(): void =>
+            let strike = frame(54, 15, 8, 8, 'thunder', '', '', false)
+            let lull = frame(54, 15, 12, 8, 'thunder', '', '', false)
+            let rain = frame(54, 15, 8, 8, 'rain', '', '', false)
+            expect string_contains(strike, '/__') to be true
+            expect string_contains(lull, '/__') to be false
+            expect string_contains(rain, '/__') to be false
+            return void
+
     it should discard a cold frame and reject an oversized drawing before output:
         async f(): void errors inferred =>
             discard_promise(terminal_draw_grid_async('first\nsecond'))
@@ -101,7 +120,7 @@ scenario startup from loading to weather:
     it should unfold the same cloud in the middle of the reveal:
         f(): void =>
             let half = frame(17, 5, 8, 4, 'rain', '', '', false)
-            expect half to be '                 \n  .-.  .-.  .-.  \n (    (   ).   ) \n  ___(___._)___  \n      /  /  /    '
+            expect half to be '                 \n  .-.  .-.   .-. \n (    (   ).`  ) \n  ___(___._)___  \n      /    /     '
             return void
 
     it should keep wide labels aligned and the smallest view readable:
@@ -129,7 +148,7 @@ scenario startup from loading to weather:
             let first = frame(11, 5, 0, 0, 'rain', '', '', false)
             expect first to be '           \n    .-.    \n   (   ).  \n  (___._)  \n           '
             let final = frame(11, 5, 8, 8, 'rain', '', '', false)
-            expect final to be '           \n    .-.    \n   (   ).  \n  (___._)  \n   /  /  / '
+            expect final to be '           \n    .-.    \n   (   ).  \n  (___._)  \n   /    /  '
             return void
 
     it should prioritize the greeting and right align a trusted place:
