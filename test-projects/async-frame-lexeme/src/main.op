@@ -19,10 +19,13 @@ let inspect = async f(): string =>
 entry main = async f(): void errors StdoutWriteErrors =>
     let token = make_token()
     let buffer: Bytes = bytes_new()
-    let model: ModelBytes = new ModelBytes:
-        marker: await inspect()
+    let mutable model: ModelBytes = new ModelBytes:
+        marker: 'original{7}'
+    let before = model
+    model.marker = await inspect()
     let length: int32 = buffer.length
     let marker = model.marker
     let line = token.line
-    propagate await println_async('{marker}: {length} at {line}')
+    let previous = before.marker
+    propagate await println_async('{previous} -> {marker}: {length} at {line}')
     return void

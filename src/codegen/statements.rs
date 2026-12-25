@@ -799,7 +799,7 @@ fn register_inferred_local_binding<'context>(
 }
 
 /// Lower a simple identifier assignment into a store.
-fn codegen_assignment<'context>(
+pub(super) fn codegen_assignment<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     target: &Expr,
@@ -856,15 +856,7 @@ fn codegen_assignment<'context>(
                 ),
             }
         }
-        Expr::Member { .. }
-            if codegen_context
-                .builder
-                .get_insert_block()
-                .and_then(inkwell::basic_block::BasicBlock::get_parent)
-                .is_some_and(|function| {
-                    codegen_context.native_function_outcome(function).is_some()
-                }) =>
-        {
+        Expr::Member { .. } => {
             crate::codegen::adts::adts_borrow::assign_field(codegen_context, env, target, value)
         }
         Expr::Index {

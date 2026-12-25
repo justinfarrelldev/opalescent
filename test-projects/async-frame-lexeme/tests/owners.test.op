@@ -25,7 +25,29 @@ let parked = async f(): void errors InvalidDurationError =>
     expect tokens.length to be 1
     return void
 
+let advance = f(mutable ref token: Token): void =>
+    token.line = token.line + 1
+    token.kind = new Kind.End
+    return void
+
 scenario query token ownership:
+    it should update a referenced record without changing an earlier snapshot:
+        async f(): void =>
+            let kind: Kind = new Kind.Identifier:
+                name: 'old{42}'
+            let mutable token = token_at(kind)
+            let before = token
+            advance(mutable ref token)
+            await yield_now()
+            expect token.line to be 2
+            expect before.line to be 1
+            let previous = before.kind
+            if previous is Kind.Identifier into payload:
+                expect payload.name to be 'old42'
+                return void
+            expect true to be false
+            return void
+
     it should retire both refinement shares and the token buffer on a deadline:
         async f(): void =>
             guard await timeout(parked(), 10) else err =>
