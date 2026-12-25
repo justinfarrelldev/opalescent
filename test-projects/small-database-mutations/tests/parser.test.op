@@ -1,0 +1,18 @@
+import parse_query from ../src/parser
+import type ParseResult, Statement from ../src/query.types
+
+scenario one terminated request:
+    it should keep a semicolon inside a quoted value in the same insert:
+        f(): void errors inferred =>
+            let query = propagate parse_query('INSERT INTO users VALUES (1, \'Ada; Grace\');')
+            expect query to be the Parsed variant of ParseResult
+            if query is ParseResult.Parsed into parsed:
+                let statement: Statement = parsed.statement
+                expect statement to be the Insert variant of Statement
+            return void
+
+    it should reject an extra statement rather than publish the first one:
+        f(): void errors inferred =>
+            let query = propagate parse_query('DELETE FROM users; DELETE FROM teams;')
+            expect query to be the SyntaxFailure variant of ParseResult
+            return void
