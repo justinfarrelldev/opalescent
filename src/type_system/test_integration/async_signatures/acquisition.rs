@@ -24,6 +24,20 @@ fn check_send_receiver_lifetime() {
 }
 
 fn check_scoped_connections() {
+    let echo = include_str!("../../../../test-projects/async-tcp-echo/src/main.op");
+    accepted(echo);
+    accepted(&echo.replace("peer.read_bytes(maximum)", "peer.read_bytes(1)"));
+    for invalid in [
+        echo.replace("peer.read_bytes(maximum)", "peer.read_bytes('two')"),
+        echo.replace("peer.write_all(part)", "peer.write_all('ack')"),
+        echo.replace("let part = propagate await timeout(peer.read_bytes(maximum), 5000)",
+            "let saved = peer.read_bytes(maximum)\n            let part = propagate await timeout(saved, 5000)"),
+        echo.replace("propagate await peer.write_all(part)",
+            "let pending = start propagate peer.write_all(part)\n            await pending"),
+        echo.replace("let maximum =", "let copied = peer\n        let maximum ="),
+    ] {
+        check(&invalid).expect_err("an exclusive peer is borrowed only by an immediately awaited operation");
+    }
     let source = include_str!("../../../../test-projects/async-tcp-accept/src/main.op");
     accepted(source);
     let copy = source.replace("count = count + 1", "let duplicate = _peer");

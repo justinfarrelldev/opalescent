@@ -34,6 +34,9 @@ impl TypeChecker {
             .iter()
             .chain(crate::type_system::async_types::TCP_BIND_ERRORS)
             .chain(crate::type_system::async_types::TCP_ACCEPT_ERRORS)
+            .chain(crate::type_system::async_types::TCP_IO_ERRORS)
+            .chain(crate::type_system::async_types::TCP_READ_ERRORS)
+            .chain(crate::type_system::async_types::TCP_WRITE_ERRORS)
         {
             self.environment
                 .register_type(name.to_owned(), stdlib_error_core_type(name));

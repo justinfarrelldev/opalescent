@@ -461,6 +461,7 @@ impl TypeChecker {
         if let Some(shape) = self.cancellation_shape(operand)? {
             return Ok(shape);
         }
+        self.record_socket_await(operand);
         let ty = self.type_check_expr(operand)?;
         let (results, errors) = async_types::outcome(&ty)
             .ok_or_else(|| invalid(operand.span(), "await requires a promise"))?;

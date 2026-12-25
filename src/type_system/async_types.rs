@@ -347,6 +347,33 @@ pub const TCP_ACCEPT_ERRORS: &[&str] = &[
     "AllocationFailureError",
 ];
 
+/// Checked transport failures common to the two exclusive peer operations.
+pub const TCP_IO_ERRORS: &[&str] = &[
+    "TcpCapacityError",
+    "TcpBusyError",
+    "TcpUnavailableError",
+    "AllocationFailureError",
+];
+/// Extra errors for a bounded read.
+pub const TCP_READ_ERRORS: &[&str] = &["TcpReadError", "InvalidTcpReadSizeError"];
+/// Extra errors for an all-or-retire write.
+pub const TCP_WRITE_ERRORS: &[&str] = &["TcpWriteError"];
+
+/// Exact result ABI of each borrowed operation.
+pub fn tcp_operation(read: bool) -> CoreType {
+    let (value, extra) = if read {
+        (nominal("Bytes"), TCP_READ_ERRORS)
+    } else {
+        (CoreType::Unit, TCP_WRITE_ERRORS)
+    };
+    let errors = TCP_IO_ERRORS
+        .iter()
+        .chain(extra)
+        .map(|name| nominal(name))
+        .collect();
+    promise(value, canonical_errors(errors), false)
+}
+
 /// Only a direct listener projection may create this scoped iterator layout.
 pub fn connections() -> CoreType {
     CoreType::Generic {

@@ -9,7 +9,46 @@ use crate::type_system::{
     types::CoreType,
 };
 
+extern crate alloc;
+use alloc::collections::BTreeSet;
+
+/// A borrowed peer operation must finish before the iteration advances.
+#[derive(Clone, Default)]
+pub(super) struct SocketBorrows {
+    /// Declarations local to this callable, not a captured outer peer.
+    pub(super) owners: BTreeSet<usize>,
+    /// Callee IDs directly under await, optionally inside a checked timeout.
+    awaited: BTreeSet<usize>,
+}
+
 impl TypeChecker {
+    /// Record only the operand, not arbitrary calls nested in its arguments.
+    pub(super) fn record_socket_await(&mut self, operand: &Expr) {
+        let mut expr = operand.direct_callee();
+        while let Expr::Call {
+            ref callee,
+            ref args,
+            ..
+        } = *expr
+        {
+            if matches!(self.consumer(callee), Some((_, Consumer::Timeout))) {
+                let Some(inner) = args.first() else {
+                    return;
+                };
+                expr = inner.direct_callee();
+            } else {
+                if matches!(*callee.direct_callee(), Expr::Member { .. }) {
+                    self.context
+                        .operations
+                        .sockets
+                        .awaited
+                        .insert(callee.node_id().0);
+                }
+                return;
+            }
+        }
+    }
+
     /// Return the lexical key and the intrinsic it denotes, if any.
     pub(super) fn consumer(&self, callee: &Expr) -> Option<(String, Consumer)> {
         let name = Consumer::lexical_key(callee)?;
@@ -111,6 +150,45 @@ impl TypeChecker {
         let Some(symbol) = self.symbol_table.lookup(name) else {
             return Ok(None);
         };
+        if matches!(symbol.core_type, CoreType::Generic {name: ref identity, ..} if identity == async_types::TCP_CONNECTION)
+        {
+            let loans = &self.context.operations.sockets;
+            if !loans.owners.contains(&symbol.source_location.start.offset)
+                || !loans.awaited.contains(&callee.node_id().0)
+            {
+                return Err(invalid(
+                    span,
+                    "await a TCP peer operation directly inside its iteration",
+                ));
+            }
+            let [ref arg] = *args else {
+                return Err(invalid(span, "expected a single TCP argument"));
+            };
+            if generics.is_some() || !matches!(member.as_str(), "read_bytes" | "write_all") {
+                return Err(invalid(
+                    span,
+                    "expected peer.read_bytes(maximum) or peer.write_all(bytes)",
+                ));
+            }
+            if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
+                binding.read_count = binding.read_count.saturating_add(1);
+            }
+            let read = member == "read_bytes";
+            let actual = self.type_check_expr(arg)?;
+            if read
+                && actual != CoreType::Int32
+                && super::helpers::extract_integer_constant(arg)
+                    .is_none_or(|n| i32::try_from(n).is_err())
+            {
+                return Err(invalid(arg.span(), "read_bytes requires an int32 maximum"));
+            }
+            if !read && actual != Self::nominal_type("Bytes") {
+                return Err(invalid(arg.span(), "write_all requires Bytes"));
+            }
+            let ty = async_types::tcp_operation(read);
+            self.context.batch_layouts.record(callee, ty.clone());
+            return Ok(Some(ty));
+        }
         if !matches!(symbol.core_type, CoreType::Generic {name: ref identity, ..} if identity == async_types::TCP_LISTENER)
         {
             return Ok(None);

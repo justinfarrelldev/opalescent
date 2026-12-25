@@ -1,6 +1,4 @@
-//! Single-use operations are not ordinary RC shares. Record resolved ownership
-//! identities during typing, then walk the executable edges once. In particular,
-//! speculative type queries and repeated inference must never count as moves.
+//! Record resolved identities during typing; only executable edges count as moves.
 #![expect(
     clippy::pattern_type_mismatch,
     reason = "visit borrowed expression trees without copying nodes"
@@ -28,6 +26,8 @@ pub(super) struct Facts {
     pub(super) break_seen: bool,
     /// Exact callee and observation mode of the active using acquisition.
     pub(super) acquisition: Option<super::using_cleanup::Acquisition>,
+    /// Per-callable peer owners and immediate borrow sites, never inherited by lambdas.
+    pub(super) sockets: super::async_consumers::SocketBorrows,
     /// Resolved group method callee to manager declaration offset.
     pub(super) requests: BTreeMap<usize, usize>,
     /// Array syntax consumed by a batch, never lowered to a copyable array.

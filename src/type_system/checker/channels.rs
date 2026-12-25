@@ -130,6 +130,14 @@ impl TypeChecker {
                 .destructured
                 .insert(span.start.offset, observation);
         }
+        if matches!(*item, CoreType::Generic { ref name, .. } if name == async_types::TCP_CONNECTION)
+        {
+            self.context
+                .operations
+                .sockets
+                .owners
+                .insert(span.start.offset);
+        }
         self.note_progress();
         Ok(item.clone())
     }
