@@ -1,26 +1,34 @@
 import channel, sleep_ms, cancel_operation from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 import frame, fits from ./scene
+import type Forecast from ./request.types
 
 # Only the renderer owns the sink. A full mailbox parks the producer rather
 # than accumulating overdue frames while the last write is still in flight.
-let ticks = async f(out: Sender<string>): void errors SendErrors =>
+let ticks = async f(out: Sender<Pair<string, string>>): void errors SendErrors =>
+    let beat: Pair<string, string> = new Pair:
+        first: ''
+        second: ''
     while true:
         guard await sleep_ms(80) else _timer_error =>
             return void
-        guard await out.send('') else err =>
+        guard await out.send(beat) else err =>
             if '{err}' is 'ReceiverClosedError':
                 return void
             propagate err
     return void
 
-let forecast = async f(out: Sender<string>, lookup: async f(): string): void errors SendErrors =>
-    let mutable result = await lookup()
-    if result is '':
-        result = 'neutral'
+let forecast = async f(out: Sender<Pair<string, string>>, lookup: async f(): Forecast): void errors SendErrors =>
+    let result = await lookup()
+    let mutable condition = result.scene
+    if condition is '':
+        condition = 'neutral'
+    let update: Pair<string, string> = new Pair:
+        first: condition
+        second: result.locality
     # Leaving the receiver loop closes it before either producer is joined.
     # Only that intentional shutdown is benign; surface allocation/size errors.
-    guard await out.send(result) else err =>
+    guard await out.send(update) else err =>
         if '{err}' is 'ReceiverClosedError':
             return void
         propagate err
@@ -28,7 +36,7 @@ let forecast = async f(out: Sender<string>, lookup: async f(): string): void err
 
 ## Description: Paint before starting either producer. Preserve the tick across
     the reveal and join both producers before returning to the terminal owner. ##
-public let animate = async f(lookup: async f(): string, width: f(): int64, height: f(): int64, sink: async f(string): void errors StdoutWriteErrors, StdoutFlushErrors, greeting: string, place: string, reduced: boolean): int64 errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
+public let animate = async f(lookup: async f(): Forecast, width: f(): int64, height: f(): int64, sink: async f(string): void errors StdoutWriteErrors, StdoutFlushErrors, greeting: string, reduced: boolean): int64 errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let mutable columns = width()
     let mutable rows = height()
     if rows < 4 or not fits(columns, rows):
@@ -36,17 +44,19 @@ public let animate = async f(lookup: async f(): string, width: f(): int64, heigh
     let mutable painted: int64 = 1
     let first = frame(columns, rows, 0, 0, '', greeting, '', reduced)
     propagate await sink(first)
-    let sender, receiver = propagate channel<string>(1)
+    let sender, receiver = propagate channel<Pair<string, string>>(1)
     let clock = propagate sender.clone_sender()
     let timer = start propagate ticks(clock)
     let weather = start propagate forecast(sender, lookup)
     let mutable hold: int64 = 0
     let mutable scene = ''
+    let mutable place = ''
     let mutable tick: int64 = 0
     let mutable reveal: int64 = 0
     for await message in receiver:
-        if message is not '':
-            scene = message
+        if message.first is not '':
+            scene = message.first
+            place = message.second
             continue
         let next_width = width()
         let next_height = height()

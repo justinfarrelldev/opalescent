@@ -1,19 +1,26 @@
 import frame, title, summary from ../src/scene
 import animate from ../src/animation
 import sleep_ms, cancel_operation, timeout from standard.async
-import string_repeat from standard
-import fetch_scene from ../src/lookup
-import type WeatherReply from ../src/request.types
+import string_repeat, string_contains from standard
+import fetch_forecast from ../src/lookup
+import type WeatherReply, Forecast from ../src/request.types
+import startup from ../src/live
 import bytes_from_hex from standard
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 
-let delayed = async f(): string =>
-    guard await sleep_ms(700) else _err =>
-        return 'neutral'
-    return 'rain'
+let outcome = f(scene: string): Forecast =>
+    let result: Forecast = new Forecast:
+        scene: scene
+        locality: ''
+    return result
 
-let instant = async f(): string =>
-    return 'snow'
+let delayed = async f(): Forecast =>
+    guard await sleep_ms(700) else _err =>
+        return outcome('neutral')
+    return outcome('rain')
+
+let instant = async f(): Forecast =>
+    return outcome('snow')
 
 let width = f(): int64 =>
     return 21
@@ -34,20 +41,35 @@ let scripted = async f(uri: string, limit: int32): WeatherReply =>
         body: data
     return reply
 
-let mapped = async f(): string =>
-    return await fetch_scene('Orlando,FL', scripted, 100)
+let mapped = async f(): Forecast =>
+    return await fetch_forecast('Orlando,FL', scripted, 100)
 
-let oversized = async f(): string =>
+let oversized = async f(): Forecast =>
     let huge = loop =>
         guard string_repeat('x', 8388609) into text else _err =>
             break result: ''
         break result: text
-    return huge
+    return outcome(huge)
+
+let device_forecast = async f(): Forecast =>
+    let device = async f(): string => 'Orlando,FL'
+    return await startup('', '', device, scripted)
+
+let inspect = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushErrors =>
+    if string_contains(grid, '/'):
+        expect string_contains(grid, 'Orlando,FL') to be true
+    return void
 
 scenario startup from loading to weather:
+    it should display the approved location delivered with the forecast:
+        async f(): void errors inferred =>
+            let frames = propagate await animate(device_forecast, width, height, inspect, 'Hello', true)
+            expect frames to be 2
+            return void
+
     it should stop the clock when the forecast cannot enter the mailbox:
         async f(): void =>
-            guard await timeout(animate(oversized, width, height, capture, 'Hello', '', false), 2000) into count else err =>
+            guard await timeout(animate(oversized, width, height, capture, 'Hello', false), 2000) into count else err =>
                 expect '{err}' to be 'ChannelMessageTooLargeError'
                 return void
             expect count to be 0
@@ -80,13 +102,13 @@ scenario startup from loading to weather:
 
     it should show a static result through the same bounded request pipeline:
         async f(): void errors inferred =>
-            let frames = propagate await animate(mapped, width, height, capture, 'Hello', 'Orlando FL', true)
+            let frames = propagate await animate(mapped, width, height, capture, 'Hello', true)
             expect frames to be 2
             return void
 
     it should cancel a pending lookup and timer before returning:
         async f(): void errors inferred =>
-            let work = start independent animate(delayed, width, height, capture, 'Hello', '', false)
+            let work = start independent animate(delayed, width, height, capture, 'Hello', false)
             propagate await sleep_ms(170)
             propagate await cancel_operation(work)
             return void
@@ -108,12 +130,12 @@ scenario startup from loading to weather:
 
     it should keep a loading beat even for an instant response:
         async f(): void errors inferred =>
-            let frames = propagate await animate(instant, width, height, capture, 'Hello', '', false)
+            let frames = propagate await animate(instant, width, height, capture, 'Hello', false)
             expect frames to be 25
             return void
 
     it should keep painting while a slower forecast resolves:
         async f(): void errors inferred =>
-            let frames = propagate await animate(delayed, width, height, capture, 'Hello', '', false)
+            let frames = propagate await animate(delayed, width, height, capture, 'Hello', false)
             expect frames > 25 to be true
             return void

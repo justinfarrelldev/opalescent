@@ -42,7 +42,7 @@ run() {
     echo "async-$case: native worker balanced"
 }
 weather="$root/test-projects/weather-greeting"
-run weather-greeting 0 '64 passed' "$weather"
+run weather-greeting 0 '68 passed' "$weather"
 host="$tmp/weather-host"
 mkdir "$host"
 cp -r "$weather/src" "$weather/opal.toml" "$host/"

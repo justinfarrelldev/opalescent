@@ -1,11 +1,11 @@
 # Weather greeting
 
-A small animated sky in Opalescent. By default this is an **offline preview**. It reads the local clock, but does not request device location or contact a weather service. In preview mode the city is an optional display label.
+Run without arguments for local weather. On a supported device, a dialog asks whether to use your location and share the nearest city with **wttr.in**. Declining, ignoring the dialog, or having no usable location gives a neutral greeting without a weather request. The app never uses an IP lookup. To stay offline, name a sky such as `rain`.
 
 From this folder, with `opal` on your path:
 
 ```sh
-opal run > greeting.txt  # plain preview
+opal run                 # automatic location with permission
 opal test
 ```
 
@@ -13,24 +13,34 @@ For interactive use, build and launch the executable directly so your shell wait
 
 ```sh
 ../../target/debug/opalescent build
+./target/program
 ./target/program rain 'Orlando FL'
 ./target/program 'partly cloudy' Tokyo --reduced-motion
 ./target/program snow Helsinki --snapshot
 ./target/program fog London --plain
 ```
 
-### Opt in to live weather
+### Automatic location
+
+The Linux build needs `/usr/bin/python3` and the unzipped [GeoNames cities15000.txt](https://download.geonames.org/export/dump/cities15000.zip) at `~/.local/share/opalescent/cities15000.txt` or `/usr/share/geonames/cities15000.txt` (GeoNames, CC BY 4.0). No data is downloaded by the app. The device provider uses:
+
+- Linux: Zenity on a graphical desktop and a local GPS receiver served by gpsd on loopback.
+- WSL: Windows PowerShell at the usual `/mnt/c` path and enabled Windows Location Services with a satellite, Wi-Fi or cellular fix. This path has not been verified on a live Windows device.
+
+The dialog and lookup share a 15-second deadline. The helper matches the device fix locally to a city within 30 km; coordinates are never sent to the weather service. Other hosts, missing prerequisites and unsupported fixes fall back to a greeting. `--plain` and `--reduced-motion` alone still use automatic location.
+
+### Override the city
 
 ```sh
 ./target/program --live 'Orlando,FL'
 ./target/program --live 'Tokyo' --plain
 ```
 
-`--live` sends the supplied city and optional region to **wttr.in** over HTTPS. Do not enter an address or coordinates. Missing or invalid localities skip the request; no IP lookup is used. This executable currently requires an explicit city for live results. Build with libcurl development headers and run with libcurl 7.84+ (thread-safe initialization, asynchronous DNS, HTTPS), system trust roots and network access. The lookup has a five-second deadline; cancellation waits for transport cleanup. Only a successful response of at most 256 bytes with a recognized condition selects a weather scene. Missing support, errors and unknown conditions give a neutral greeting.
+`--live` sends the supplied city and optional region to **wttr.in** over HTTPS. Do not enter an address or coordinates. Missing or invalid localities skip the request; no IP lookup is used. This bypasses device lookup. Build with libcurl development headers and run with libcurl 7.84+ (thread-safe initialization, asynchronous DNS, HTTPS), system trust roots and network access. The lookup has a five-second deadline; cancellation waits for transport cleanup. Only a successful response of at most 256 bytes with a recognized condition selects a weather scene. Missing support, errors and unknown conditions give a neutral greeting.
 
 ### Preview and display
 
-Choose `clear`, `partly cloudy` (default), `overcast`, `rain`, `thunder`, `snow` or `fog`. Unknown conditions give a neutral sky. Use an empty second argument if you want a flag without a locality, e.g. `./target/program clear '' --snapshot`.
+Choose `clear`, `partly cloudy`, `overcast`, `rain`, `thunder`, `snow` or `fog`. Unknown conditions give a neutral sky. Use an empty second argument if you want a flag without a locality, e.g. `./target/program clear '' --snapshot`.
 
 In an interactive ANSI terminal the little cloud bobs for about half a second, then the scene opens around it. Try resizing during the reveal: the cloud should stay centered and keep moving without a restart. The previous screen returns at the end. Reduced motion shows two stills and redraws them on resize. Viewports under four rows or over 320 columns, 160 rows or 20,000 cells fall back to plain text to bound the work per frame. Redirected output and `--plain` give a one-line greeting; `--snapshot` prints a full 54 by 15 grid without cursor controls.
 

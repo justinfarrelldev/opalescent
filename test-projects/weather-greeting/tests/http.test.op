@@ -1,6 +1,8 @@
 import get, discard_promise from standard.async
 import bytes_length, bytes_from_hex from standard
-import choose_sky from ../src/live
+import startup from ../src/live
+import mock_get from ./transport
+import double Requests from ./transport
 import type WeatherReply from ../src/request.types
 
 let rain = async f(uri: string, limit: int32): WeatherReply =>
@@ -12,21 +14,59 @@ let rain = async f(uri: string, limit: int32): WeatherReply =>
         body: data
     return reply
 
+let forbidden = async f(): string =>
+    expect 'device' to be 'not queried'
+    return ''
+
+scenario weather without flags:
+    it should use the approved device city on default startup:
+        async f(): void =>
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let device = async f(): string => 'Orlando,FL'
+            let result = await startup('', '', device, mock_get)
+            expect result.locality to be 'Orlando,FL'
+            expect result.scene to be 'rain'
+            expect calls to have been called once
+            verify calls
+            return void
+
+    it should keep a neutral greeting after declining the device prompt:
+        async f(): void =>
+            let calls = new Requests
+            let denied = async f(): string => ''
+            let result = await startup('', '', denied, mock_get)
+            expect result.locality to be ''
+            expect result.scene to be 'neutral'
+            expect calls to have been called exactly 0 times
+            verify calls
+            return void
+
+    it should skip device access for a city override or a preview:
+        async f(): void =>
+            let live = await startup('--live', 'Orlando,FL', forbidden, rain)
+            expect live.scene to be 'rain'
+            let preview = await startup('snow', 'Oslo', forbidden, rain)
+            expect preview.locality to be 'Oslo'
+            expect preview.scene to be 'snow'
+            return void
+
 scenario cold weather requests:
     it should send the explicit live override through the selected request adapter:
         async f(): void =>
-            let sky = await choose_sky('--live', 'Orlando,FL', rain)
-            expect sky to be 'rain'
+            let sky = await startup('--live', 'Orlando,FL', forbidden, rain)
+            expect sky.locality to be 'Orlando,FL'
+            expect sky.scene to be 'rain'
             return void
 
     it should not send an absent or invalid locality or a preview choice:
         async f(): void =>
-            let absent = await choose_sky('--live', '', rain)
-            let invalid = await choose_sky('--live', '51.5,0.1', rain)
-            let preview = await choose_sky('snow', 'Paris', rain)
-            expect absent to be 'neutral'
-            expect invalid to be 'neutral'
-            expect preview to be 'snow'
+            let absent = await startup('--live', '', forbidden, rain)
+            let invalid = await startup('--live', '51.5,0.1', forbidden, rain)
+            let preview = await startup('snow', 'Paris', forbidden, rain)
+            expect absent.scene to be 'neutral'
+            expect invalid.scene to be 'neutral'
+            expect preview.scene to be 'snow'
             return void
 
     it should discard a cold lookup without validating or connecting:
