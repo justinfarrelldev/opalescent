@@ -1,0 +1,3 @@
+## Description: A user record whose short name overlaps the built-in byte buffer. ##
+public type Bytes:
+    marker: string

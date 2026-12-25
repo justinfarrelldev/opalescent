@@ -492,6 +492,7 @@ pub(super) fn module_environment<'ctx>(env: &CodegenEnv<'ctx>) -> CodegenEnv<'ct
     nested
         .adt_layout_aliases
         .clone_from(&env.adt_layout_aliases);
+    nested.transitive_layouts.clone_from(&env.transitive_layouts);
     nested
         .adt_variant_discriminants
         .clone_from(&env.adt_variant_discriminants);

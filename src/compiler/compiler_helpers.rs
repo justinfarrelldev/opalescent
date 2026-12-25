@@ -654,6 +654,8 @@ pub(super) fn local_helpers(checker: &TypeChecker, module: &Path) -> BTreeSet<St
 /// Types and passing modes captured from imported module interfaces.
 #[derive(Clone, Default)]
 pub struct ImportedSymbolSignatures {
+    /// Unambiguous transitive signature layouts, not lexical type bindings.
+    pub transitive_layouts: BTreeMap<String, String>,
     /// Local checked member types for this module's code generation.
     pub batch_layouts: crate::type_system::async_types::batches::Layouts,
     /// Callable bindings with a value accessor rather than a direct entry point.
@@ -790,6 +792,7 @@ pub fn compile_checked_program_to_module<'context>(
     env.adt_field_indices = adt_field_indices.clone();
     env.adt_field_layouts = adt_field_layouts.clone();
     env.adt_layout_aliases = adt_layout_aliases.clone();
+    env.transitive_layouts = imported_signatures.transitive_layouts;
     env.adt_variant_discriminants = adt_variant_discriminants.clone();
     let mut managed = imported_signatures.managed_nominals;
     include_managed_aliases(&mut managed, &env);

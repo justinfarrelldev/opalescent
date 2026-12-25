@@ -1,0 +1,25 @@
+import bytes_new from standard
+import yield_now, println_async from standard.async
+import type StdoutWriteErrors from standard.errors
+import type Bytes as ModelBytes from ./model.types
+import type Kind from ./token.types
+
+let inspect = async f(): string =>
+    let kind: Kind = new Kind.Identifier:
+        name: 'name{42}'
+    if kind is Kind.Identifier into payload:
+        await yield_now()
+        return payload.name
+    return ''
+
+##
+  Description: Keep lexical type identities and refined owners across an early return.
+##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let buffer: Bytes = bytes_new()
+    let model: ModelBytes = new ModelBytes:
+        marker: await inspect()
+    let length: int32 = buffer.length
+    let marker = model.marker
+    propagate await println_async('{marker}: {length}')
+    return void

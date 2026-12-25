@@ -30,10 +30,7 @@ use crate::codegen::functions::{
 };
 use crate::codegen::types::{integer_literal_bits, is_signed_core_type};
 use crate::type_system::types::CoreType;
-use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue,
 };
@@ -125,6 +122,8 @@ pub struct CodegenEnv<'context> {
     pub native_polling: Vec<crate::codegen::native_polling::NativePollingContext<'context>>,
     /// Module-local display names mapped to canonical manifest layout keys.
     pub adt_layout_aliases: BTreeMap<String, String>,
+    /// Transitive layout lookup only; never use to resolve source annotations.
+    pub transitive_layouts: BTreeMap<String, String>,
     /// Variant discriminants keyed by canonical manifest variant layout key.
     pub adt_variant_discriminants: BTreeMap<String, i64>,
     pub variable_field_indices: BTreeMap<String, BTreeMap<String, u32>>,
@@ -169,6 +168,7 @@ impl<'context> CodegenEnv<'context> {
             native_double_signatures: BTreeMap::new(),
             native_polling: Vec::new(),
             adt_layout_aliases: BTreeMap::new(),
+            transitive_layouts: BTreeMap::new(),
             adt_variant_discriminants: BTreeMap::new(),
             variable_field_indices: BTreeMap::new(),
             variable_field_aliases: BTreeMap::new(),

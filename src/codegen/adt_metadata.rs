@@ -53,6 +53,7 @@ impl CodegenEnv<'_> {
     pub fn adt_layout_key<'name>(&'name self, owner: &'name str) -> &'name str {
         self.adt_layout_aliases
             .get(owner)
+            .or_else(|| self.transitive_layouts.get(owner))
             .map_or(owner, String::as_str)
     }
 

@@ -997,10 +997,10 @@ fn compile_project_with_linker(
             .flat_map(|interface| interface.exports.iter().chain(&interface.private_symbols))
             .map(|(name, symbol)| (name.clone(), symbol.core_type.clone()))
             .collect();
-        let mut adt_layout_aliases = global_adt_layout_aliases.clone();
-        if let Some(imported_aliases) = imported_adt_aliases_by_module.get(module_path) {
-            adt_layout_aliases.extend(imported_aliases.clone());
-        }
+        imported_signatures.transitive_layouts = global_adt_layout_aliases.clone();
+        let adt_layout_aliases = imported_adt_aliases_by_module
+            .remove(module_path)
+            .unwrap_or_default();
 
         let context = Context::create();
         let llvm_module = compile_checked_program_to_module(

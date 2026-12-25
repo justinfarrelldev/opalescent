@@ -64,6 +64,7 @@ pub fn emit<'context>(
         .clone_from(&parent.adt_variant_discriminants);
     env.adt_layout_aliases
         .clone_from(&parent.adt_layout_aliases);
+    env.transitive_layouts.clone_from(&parent.transitive_layouts);
     env.imported_functions
         .insert(original_alias.to_owned(), runtime);
     env.imported_signatures
