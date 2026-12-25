@@ -63,6 +63,31 @@ scenario one engine for every session:
             expect message to be 'UnknownTable: table \'missing\' does not exist.'
             return void
 
+    it should identify the affected table and column for rejected mutations:
+        f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (id INT);')
+            let absent = propagate evaluate(created.state, 'DELETE FROM missing;')
+            let message = propagate render(absent.answer)
+            expect message to be 'UnknownTable: table \'missing\' does not exist.'
+            let insert = propagate evaluate(created.state, 'INSERT INTO t VALUES (true);')
+            let wrong = propagate render(insert.answer)
+            expect wrong to be 'TypeMismatch: value for column \'id\' does not match its type in table \'t\'.'
+            let update = propagate evaluate(created.state, 'UPDATE t SET id = false;')
+            let assignment = propagate render(update.answer)
+            expect assignment to be 'TypeMismatch: assignment to \'t.id\' must match its declared type.'
+            return void
+
+    it should report the declared type and permitted comparisons for predicates:
+        f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (active BOOL);')
+            let invalid = propagate evaluate(created.state, 'DELETE FROM t WHERE active = 1;')
+            let comparison = propagate render(invalid.answer)
+            expect comparison to be 'TypeMismatch: comparison with \'t.active\' expects BOOL.'
+            let query = propagate evaluate(created.state, 'SELECT * FROM t WHERE active > true;')
+            let operator = propagate render(query.answer)
+            expect operator to be 'UnsupportedOperator: column \'t.active\' of type BOOL supports only equality and inequality.'
+            return void
+
     it should preserve the interactive commands without accepting extra statements:
         f(): void errors inferred =>
             let created = propagate evaluate(empty_database(), 'CREATE TABLE t (id INT);')

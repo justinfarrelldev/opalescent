@@ -3,7 +3,7 @@ import type IndexAccessErrors, AllocationErrors from standard.errors
 import tokenize from ./lexer
 import parse_tokens from ./parser
 import execute_create, execute_insert, execute_select_all, execute_select_where, execute_delete, execute_update from ./database
-import format_schema from ./formatting
+import format_schema, type_label from ./formatting
 import type LexResult, LexErrorKind, Token, TokenKind from ./lexer.types
 import type ParseResult, Statement from ./query.types
 import type PredicateError from ./predicate.types
@@ -35,11 +35,21 @@ let changed = f(state: Database, operation: string, count: int64): Decision =>
         count: count
     return decide(state, answer)
 
+let missing_column = f(state: Database, table: string, column: string): Decision =>
+    return reject(state, new Problem.UnknownColumn, 'UnknownColumn: column \'{column}\' does not exist in table \'{table}\'.')
+
+let missing_table = f(state: Database, name: string): Decision =>
+    return reject(state, new Problem.UnknownTable, 'UnknownTable: table \'{name}\' does not exist.')
+
 let invalid_predicate = f(state: Database, table: string, problem: PredicateError): Decision =>
     if problem is PredicateError.UnknownColumn into missing:
-        return reject(state, new Problem.UnknownColumn, 'UnknownColumn: {table}.{missing.name}')
+        return missing_column(state, table, missing.name)
     if problem is PredicateError.TypeMismatch into wrong:
-        return reject(state, new Problem.TypeMismatch, 'TypeMismatch: {table}.{wrong.name}')
+        let label = type_label(wrong.expected)
+        return reject(state, new Problem.TypeMismatch, 'TypeMismatch: comparison with \'{table}.{wrong.name}\' expects {label}.')
+    if problem is PredicateError.UnsupportedOperator into unsupported:
+        let label = type_label(unsupported.column_type)
+        return reject(state, new Problem.UnsupportedOperator, 'UnsupportedOperator: column \'{table}.{unsupported.name}\' of type {label} supports only equality and inequality.')
     return reject(state, new Problem.UnsupportedOperator, 'UnsupportedOperator: invalid comparison in {table}.')
 
 let mutation = f(outcome: Mutation): Decision =>
@@ -49,14 +59,16 @@ let mutation = f(outcome: Mutation): Decision =>
     if result is MutationResult.Deleted into deleted:
         return changed(outcome.state, 'deleted', deleted.count)
     if result is MutationResult.UnknownColumn into missing:
-        return reject(outcome.state, new Problem.UnknownColumn, 'UnknownColumn: {missing.table_name}.{missing.column_name}')
+        return missing_column(outcome.state, missing.table_name, missing.column_name)
+    if result is MutationResult.UnknownTable into absent:
+        return missing_table(outcome.state, absent.name)
     if result is MutationResult.AssignmentTypeMismatch into wrong:
-        return reject(outcome.state, new Problem.TypeMismatch, 'TypeMismatch: {wrong.table_name}.{wrong.column_name}')
+        return reject(outcome.state, new Problem.TypeMismatch, 'TypeMismatch: assignment to \'{wrong.table_name}.{wrong.column_name}\' must match its declared type.')
     if result is MutationResult.DuplicateAssignment into duplicate:
-        return reject(outcome.state, new Problem.DuplicateAssignment, 'DuplicateAssignment: {duplicate.table_name}.{duplicate.column_name}')
+        return reject(outcome.state, new Problem.DuplicateAssignment, 'DuplicateAssignment: \'{duplicate.table_name}.{duplicate.column_name}\' is assigned more than once.')
     if result is MutationResult.InvalidPredicate into invalid:
         return invalid_predicate(outcome.state, invalid.table_name, invalid.problem)
-    return reject(outcome.state, new Problem.UnknownTable, 'UnknownTable: table does not exist.')
+    return reject(outcome.state, new Problem.Syntax, 'Query error: invalid mutation.')
 
 let selection = f(state: Database, result: SelectResult): Decision =>
     if result is SelectResult.Selected into selected:
@@ -65,11 +77,11 @@ let selection = f(state: Database, result: SelectResult): Decision =>
             rows: selected.rows
         return decide(state, answer)
     if result is SelectResult.UnknownColumn into missing:
-        return reject(state, new Problem.UnknownColumn, 'UnknownColumn: {missing.table_name}.{missing.column_name}')
+        return missing_column(state, missing.table_name, missing.column_name)
     if result is SelectResult.InvalidPredicate into invalid:
         return invalid_predicate(state, invalid.table_name, invalid.problem)
     if result is SelectResult.UnknownTable into absent:
-        return reject(state, new Problem.UnknownTable, 'UnknownTable: table \'{absent.name}\' does not exist.')
+        return missing_table(state, absent.name)
     return reject(state, new Problem.Syntax, 'Query error: invalid selection.')
 
 let apply = f(state: Database, statement: Statement): Decision errors IndexAccessErrors, AllocationErrors =>
@@ -82,8 +94,8 @@ let apply = f(state: Database, statement: Statement): Decision errors IndexAcces
         if result is CreateResult.DuplicateTable:
             return reject(state, new Problem.DuplicateTable, 'DuplicateTable: table \'{create.name}\' already exists.')
         if result is CreateResult.DuplicateColumn into duplicate:
-            return reject(state, new Problem.DuplicateColumn, 'DuplicateColumn: {duplicate.column_name}')
-        return reject(state, new Problem.EmptySchema, 'EmptySchema: {create.name}')
+            return reject(state, new Problem.DuplicateColumn, 'DuplicateColumn: column \'{duplicate.column_name}\' is repeated in table \'{duplicate.table_name}\'.')
+        return reject(state, new Problem.EmptySchema, 'EmptySchema: table \'{create.name}\' must have at least one column.')
     if statement is Statement.Insert into insert:
         let values = insert.values
         let candidate = propagate execute_insert(state, insert.name, ref values)
@@ -91,9 +103,11 @@ let apply = f(state: Database, statement: Statement): Decision errors IndexAcces
         if result is InsertResult.Inserted into inserted:
             return changed(candidate.state, 'inserted', inserted.count)
         if result is InsertResult.UnknownTable:
-            return reject(state, new Problem.UnknownTable, 'UnknownTable: table \'{insert.name}\' does not exist.')
+            return missing_table(state, insert.name)
         if result is InsertResult.IncorrectValueCount into mismatch:
-            return reject(state, new Problem.IncorrectValueCount, 'IncorrectValueCount: expected {mismatch.expected}, received {mismatch.actual}.')
+            return reject(state, new Problem.IncorrectValueCount, 'IncorrectValueCount: table \'{mismatch.table_name}\' expects {mismatch.expected} values, received {mismatch.actual}.')
+        if result is InsertResult.TypeMismatch into wrong:
+            return reject(state, new Problem.TypeMismatch, 'TypeMismatch: value for column \'{wrong.column_name}\' does not match its type in table \'{wrong.table_name}\'.')
         return reject(state, new Problem.TypeMismatch, 'TypeMismatch: invalid value for {insert.name}.')
     if statement is Statement.Update into update:
         let assignments = update.assignments

@@ -28,6 +28,11 @@ scenario bounded database envelopes:
             expect too_big to be the Invalid variant of Packet
             let exact = decode(data, 7)
             expect exact to be the Message variant of Packet
+            let multibyte = propagate encode(1, 'ë')
+            let fits = decode(multibyte, 4)
+            expect fits to be the Message variant of Packet
+            let short = decode(multibyte, 3)
+            expect short to be the Invalid variant of Packet
             return void
 
     it should require the full unicode scalar and reject binary suffixes:
