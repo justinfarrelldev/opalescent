@@ -1,4 +1,5 @@
 """Isolated Linux desktop locality provider. Only a coarse result leaves this process."""
+import hashlib
 import json
 import math
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import pwd
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -26,24 +28,30 @@ def dialog(command):
     previous = signal.signal(signal.SIGTERM, stop)
     try:
         if stopping:
-            return False
-        with subprocess.Popen(command) as child:
+            return ''
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
             deadline = time.monotonic() + 10
             while not stopping and time.monotonic() < deadline:
                 try:
-                    return child.wait(timeout=.05) == 0 and not stopping
+                    output, _ = child.communicate(timeout=.05)
+                    if stopping or child.returncode:
+                        return ''
+                    return output.decode('utf8').strip()
                 except subprocess.TimeoutExpired:
                     pass
             child.kill()
             child.wait()
-            return False
+            return ''
     finally:
         signal.signal(signal.SIGTERM, previous)
 
 
 # The catalog is local. Never send a fix out for reverse geocoding.
 def resolve(ask, fix, catalog):
-    if stopping or not ask() or stopping:
+    approved = False if stopping else ask()
+    if approved is None:
+        return 'unsupported'
+    if not approved or stopping:
         return 'denied'
     point = fix()
     if stopping or point is None:
@@ -106,6 +114,73 @@ def gps():
     return None
 
 
+def application_key(recipient):
+    # Bind permission to the running program, not argv[0], the interpreter,
+    # a mutable pathname alone, or another program naming the same service.
+    executable = Path('/proc') / str(os.getppid()) / 'exe'
+    location = os.readlink(executable)
+    digest = hashlib.sha256(os.fsencode(location) + b'\0')
+    with executable.open('rb') as binary:
+        for chunk in iter(lambda: binary.read(65536), b''):
+            digest.update(chunk)
+    return recipient + '-' + digest.hexdigest() + '.allow'
+
+
+def permission(home, name, save=False):
+    directory = home / '.opalescent-location'
+    if save:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(folder)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return False
+        flags = os.O_NONBLOCK | os.O_NOFOLLOW
+        flags |= os.O_CREAT | os.O_EXCL | os.O_WRONLY if save else os.O_RDONLY
+        fd = os.open(name, flags, 0o600, dir_fd=folder)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                return False
+            marker = ('allow-v1 ' + name + '\n').encode('ascii')
+            if save:
+                return os.write(fd, marker) == len(marker)
+            return os.read(fd, len(marker) + 1) == marker
+        finally:
+            os.close(fd)
+    finally:
+        os.close(folder)
+
+
+def consent(home, recipient):
+    name = None
+    try:
+        name = application_key(recipient)
+        if permission(home, name):
+            return True
+    except OSError:
+        pass  # An unreadable profile is never an implicit grant.
+    if not os.path.isfile('/usr/bin/zenity') or not (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')):
+        return None
+    question = ('Allow device location and share the nearest city with ' + recipient + '?\n'
+                'Always allow applies to this program and service until revoked.')
+    choices = ['TRUE', 'Deny', 'FALSE', 'Allow once']
+    if name:
+        choices.extend(['FALSE', 'Always allow'])
+    choice = dialog(['/usr/bin/zenity', '--list', '--radiolist', '--no-markup', '--timeout=8',
+                     '--text', question, '--column=Select', '--column=Permission', '--print-column=2',
+                     *choices])
+    if stopping:
+        return False
+    if choice == 'Always allow' and name:
+        try:
+            permission(home, name, save=True)
+        except OSError:
+            pass  # The user approved this launch even if persistence failed.
+        return True
+    return choice == 'Allow once'
+
+
 def desktop(recipient):
     if not recipient or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-' for c in recipient):
         return 'unsupported'
@@ -115,15 +190,9 @@ def desktop(recipient):
         path = Path('/usr/share/geonames/cities15000.txt')
     if not path.is_file():
         return 'unsupported'
-    question = 'Allow device location and share the nearest city with ' + recipient + '?'
-    # Only start a dialog that we can cancel and reap here. WSL's Windows
-    # relay cannot guarantee that the native child exits when the relay does.
-    if not os.path.isfile('/usr/bin/zenity') or not (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')):
-        return 'unsupported'
 
     def ask():
-        return dialog(['/usr/bin/zenity', '--question', '--no-markup', '--timeout=8',
-                       '--default-cancel', '--text', question])
+        return consent(home, recipient)
 
     def catalog():
         with path.open(encoding='utf8') as cities:

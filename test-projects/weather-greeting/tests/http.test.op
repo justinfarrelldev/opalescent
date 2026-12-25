@@ -59,9 +59,14 @@ scenario cold weather requests:
             expect sky.scene to be 'rain'
             return void
 
-    it should not send an absent or invalid locality or a preview choice:
+    it should resolve a missing live city only through consent and skip invalid or preview requests:
         async f(): void =>
-            let absent = await startup('--live', '', forbidden, rain)
+            let device = async f(): string => 'Orlando,FL'
+            let result = await startup('--live', '', device, rain)
+            expect result.locality to be 'Orlando,FL'
+            expect result.scene to be 'rain'
+            let denied = async f(): string => ''
+            let absent = await startup('--live', '', denied, rain)
             let invalid = await startup('--live', '51.5,0.1', forbidden, rain)
             let preview = await startup('snow', 'Paris', forbidden, rain)
             expect absent.scene to be 'neutral'

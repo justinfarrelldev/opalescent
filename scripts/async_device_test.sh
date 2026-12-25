@@ -8,6 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 ulimit -c 0
 /usr/bin/python3 -I -S -B "$root/tests/async_device.py"
 cp -r "$root/test-projects/weather-greeting/"{opal.toml,src} "$tmp/"
+cp "$root/test-projects/weather-greeting/host/permission.py" "$tmp/"
 export REAL_CC=$(command -v cc) FIXTURE="$root/tests/async_device_host.c" AUDIT="$root/tests/async_rc_audit.c"
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     'for arg in "$@"; do' \
@@ -33,6 +34,28 @@ PATH="$tmp:$PATH" timeout 30 "$compiler" build
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 timeout 5 target/program >result 2>audit
 awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+# Run the same executable repeatedly; each approved run needs a fresh fix.
+launch() {
+    FIXTURE_CHOICE="$1" timeout 5 "${3:-target/program}" >result 2>audit
+    awk -v expected="$2" 'index($0, expected) {ok=1} END {exit !ok || NR!=1}' result
+    awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+}
+launch 'Allow once' 'Orlando,FL: rain'
+launch 'Deny' 'Have a lovely'
+launch 'Always allow' 'Orlando,FL: rain'
+launch 'Deny' 'Orlando,FL: rain'
+FIXTURE_CHOICE=Deny timeout 5 target/program --live >result 2>audit
+awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+[[ $(wc -l <dialogs) == 3 && $(wc -l <fixes) == 4 ]]
+cp target/program target/other
+launch 'Deny' 'Have a lovely' target/other
+rm profile/.opalescent-location/wttr.in-*.allow
+launch 'Deny' 'Have a lovely'
+[[ $(wc -l <dialogs) == 5 && $(wc -l <fixes) == 4 ]]
+FIXTURE_OFFLINE=1 timeout 5 target/program --live '51.5,0.1' --plain >result 2>audit
+awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 FIXTURE_OVERRIDE=1 timeout 5 target/program --live 'Orlando,FL' --plain >result 2>audit
 awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result

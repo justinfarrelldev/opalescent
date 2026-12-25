@@ -1,6 +1,7 @@
 """Synthetic device fixes only. Never opens a dialog, GPS device or socket."""
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -24,8 +25,36 @@ class Device(unittest.TestCase):
                          'ready\tOslo\t')
         self.assertEqual(device.resolve(lambda: True, lambda: (0, 0), lambda: rows), 'unavailable')
 
+    def test_saved_consent_is_private_scoped_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(device.os.path, 'isfile', return_value=True), \
+                patch.dict(device.os.environ, DISPLAY=':fixture'), patch.object(device, 'dialog') as prompt:
+            home = Path(directory)
+            prompt.return_value = 'Always allow'
+            self.assertTrue(device.consent(home, 'wttr.in'))
+            grant = next((home / '.opalescent-location').iterdir())
+            self.assertEqual(grant.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(grant.read_text(), 'allow-v1 ' + grant.name + '\n')
+            prompt.return_value = 'Deny'
+            self.assertTrue(device.consent(home, 'wttr.in'))
+            self.assertFalse(device.consent(home, 'different.invalid'))
+            grant.chmod(0o644)
+            self.assertFalse(device.consent(home, 'wttr.in'))
+            grant.chmod(0o600)
+            other = grant.rename(home / 'other')
+            grant.symlink_to(other)
+            self.assertFalse(device.consent(home, 'wttr.in'))
+            grant.unlink()
+            grant.write_text('allow-v1 corrupt')
+            grant.chmod(0o600)
+            self.assertFalse(device.consent(home, 'wttr.in'))
+
+    def test_dialog_requires_success_and_exact_choice(self):
+        self.assertEqual(device.dialog(['/usr/bin/printf', 'Always allow\\n']), 'Always allow')
+        self.assertEqual(device.dialog(['/usr/bin/false']), '')
+
     def test_wsl_never_launches_an_unbounded_windows_relay(self):
         with patch.object(device.os, 'uname') as host, patch.object(Path, 'is_file', return_value=True), \
+                patch.object(device, 'permission', return_value=False), \
                 patch.object(device.os.path, 'isfile', side_effect=lambda name: name.endswith('.exe')), \
                 patch.object(device.subprocess, 'Popen', side_effect=AssertionError('started a relay')):
             host.return_value.release = 'microsoft-standard-WSL2'

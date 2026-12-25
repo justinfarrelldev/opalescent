@@ -23,9 +23,9 @@ public let request_weather = async f(uri: string, limit: int32): WeatherReply =>
 
 ## Description: Resolve one display outcome at startup. ##
 public let startup = async f(choice: string, place: string, locate: async f(): string, request: async f(string, int32): WeatherReply): Forecast =>
-    if choice is '--live':
+    if choice is '--live' and place is not '':
         return await fetch_forecast(place, request, 5000)
-    if choice is '':
+    if choice is '' or choice is '--live':
         # Only --live authorizes a supplied city. Reject ambiguous arguments
         # without opening a dialog or sending an implicit location request.
         if place is not '':

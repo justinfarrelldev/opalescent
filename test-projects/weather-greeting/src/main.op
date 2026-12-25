@@ -61,7 +61,7 @@ let once = async f(response: string, greeting: string, place: string, snapshot: 
 ## Description: Request the device city by default, or use a city override or offline preview. ##
 entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let greeting = guard current_greeting() into local else 'Hello'
-    let mutable response = ''
+    let mutable response = '--live'
     let mutable place = ''
     let mutable position: int64 = 0
     for argument in args:
@@ -76,6 +76,9 @@ entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedErr
         else if position is 2 and response is not '':
             if not string_starts_with(argument, '--') and weather_uri(argument) is not '':
                 place = argument
+            else if response is '--live':
+                # Never silently replace a rejected override with device access.
+                response = 'neutral'
         else:
             response = 'neutral'
             place = ''
