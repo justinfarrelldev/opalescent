@@ -196,6 +196,17 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
+    let function = if function.get_name().to_bytes() == b"opal_async_get" && args.len() == 2 {
+        let context = codegen_context.context;
+        let ptr = context.i8_type().ptr_type(inkwell::AddressSpace::default());
+        super::suspension::declare(
+            &codegen_context.module,
+            "opal_async_get_bounded",
+            ptr.fn_type(&[ptr.into(), context.i32_type().into()], false),
+        )
+    } else {
+        function
+    };
     let chunked_scan =
         super::suspension::scans::Scan::scheduled(codegen_context, env, function, callee)?;
     let scalar_scan = matches!(*callee.direct_callee(), Expr::Identifier { ref name, .. } if super::suspension::scans::standard_count(env, function, name));

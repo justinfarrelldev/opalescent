@@ -18,7 +18,7 @@ typedef struct {
 typedef struct {
     char *uri;
     unsigned char *headers, *body;
-    size_t header_length, body_length;
+    size_t header_length, body_length, body_limit;
     long status;
     const char *error;
     int stopped, done;
@@ -150,7 +150,7 @@ static size_t opal_http_header(char *bytes, size_t size, size_t count, void *dat
 static size_t opal_http_body(char *bytes, size_t size, size_t count, void *data) {
     OpalHttpPacket *packet = data;
     return opal_http_append(packet, &packet->body, &packet->body_length,
-                            OPAL_HTTP_BODY, bytes, size, count);
+                            packet->body_limit, bytes, size, count);
 }
 
 static int opal_http_progress(void *data, curl_off_t total, curl_off_t received,
@@ -209,6 +209,13 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
 
 static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
     OpalHttpLane *lane = data;
+#if !OPAL_WINDOWS
+    /* NOSIGNAL delegates broken-pipe handling to this worker. Never change
+     * the application's process-wide disposition or the owner thread mask. */
+    sigset_t blocked;
+    if (sigemptyset(&blocked) || sigaddset(&blocked, SIGPIPE) ||
+        pthread_sigmask(SIG_BLOCK, &blocked, NULL)) abort();
+#endif
 #ifdef OPAL_HAS_CURL
     OpalCurl api = {0};
     opal_http_open(&api);
@@ -316,18 +323,26 @@ static int32_t opal_http_step(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
-OpalAsyncTask *opal_async_get(const char *uri) {
+OpalAsyncTask *opal_async_get_bounded(const char *uri, int32_t limit) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalHttpExchange), opal_http_step);
     OpalHttpExchange *exchange = opal_async_frame(task);
     opal_async_set_cold_drop(task, opal_http_drop);
     size_t length = 0;
     while (length <= OPAL_HTTP_URI && uri[length]) ++length;
-    if (length > OPAL_HTTP_URI) exchange->error = "InvalidUriError";
+    if (limit < 0 || limit > OPAL_HTTP_BODY) exchange->error = "HttpResponseSizeError";
+    else if (length > OPAL_HTTP_URI) exchange->error = "InvalidUriError";
     else {
         exchange->packet = calloc(1, sizeof(OpalHttpPacket));
         if (exchange->packet) exchange->packet->uri = malloc(length + 1);
         if (!exchange->packet || !exchange->packet->uri) exchange->error = "AllocationFailureError";
-        else memcpy(exchange->packet->uri, uri, length + 1);
+        else {
+            exchange->packet->body_limit = (size_t)limit;
+            memcpy(exchange->packet->uri, uri, length + 1);
+        }
     }
     return task;
+}
+
+OpalAsyncTask *opal_async_get(const char *uri) {
+    return opal_async_get_bounded(uri, OPAL_HTTP_BODY);
 }

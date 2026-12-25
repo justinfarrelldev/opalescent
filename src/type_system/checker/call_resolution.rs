@@ -399,7 +399,8 @@ impl TypeChecker {
                 return_labels: Vec::new(),
             });
         }
-        let callee_type = self.check_direct_callee(callee)?;
+        let mut callee_type = self.check_direct_callee(callee)?;
+        self.apply_http_budget(callee, args.len(), &mut callee_type);
         let cold_factory = self.record_callee(callee, args, &callee_type)?;
         match callee_type {
             CoreType::Function {

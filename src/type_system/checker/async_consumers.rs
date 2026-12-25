@@ -17,6 +17,31 @@ impl TypeChecker {
         Some((name, kind))
     }
 
+    /// Only direct imports of GET have the optional byte budget. A stored
+    /// callable keeps its ordinary one-argument ABI, as does a lexical shadow.
+    pub(super) fn apply_http_budget(&self, callee: &Expr, count: usize, ty: &mut CoreType) {
+        let Expr::Identifier { ref name, .. } = *callee else {
+            return;
+        };
+        let Some(symbol) = self.symbol_table.lookup(name) else {
+            return;
+        };
+        if count == 2
+            && self.module_resolver.visible_builtin_export(
+                &self.current_module_path,
+                name,
+                symbol.source_location,
+            ) == Some("get")
+        {
+            if let CoreType::Function {
+                ref mut parameters, ..
+            } = *ty
+            {
+                parameters.push(CoreType::Int32);
+            }
+        }
+    }
+
     /// A direct call cannot be deferred or specialized through a type argument.
     fn consume_argument(
         &mut self,

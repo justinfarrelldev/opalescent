@@ -2,7 +2,9 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import os
+import ssl
 import subprocess
+import tempfile
 import threading
 
 
@@ -17,6 +19,8 @@ class Handler(BaseHTTPRequestHandler):
                 disconnected.set()
             return
         body = b'Rain' if self.path == '/rain' else b'\xff\x00'
+        if self.path in ('/limit', '/large'):
+            body = b'x' * (256 if self.path == '/limit' else 257)
         self.send_response(404 if self.path == '/missing' else 200)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -35,10 +39,31 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     try:
         base = f'http://127.0.0.1:{server.server_port}'
         output = subprocess.check_output([project / 'target/program', base], timeout=10)
-        assert output == b'200: 4\n404: 2\nTimeoutError\n200: 2\n', output
-        assert [path for path, _ in requests] == ['/rain', '/missing', '/slow', '/again']
+        assert output == b'200: 4\n404: 2\n200: 256\nHttpResponseSizeError\nTimeoutError\n200: 2\n', output
+        assert [path for path, _ in requests] == ['/rain', '/missing', '/limit', '/large', '/slow', '/again']
         assert requests[0][1] == requests[1][1], 'did not reuse a completed connection'
-        assert requests[2][1] != requests[3][1] and disconnected.wait(1)
+        assert requests[-2][1] != requests[-1][1] and disconnected.wait(1)
+    finally:
+        server.shutdown()
+        thread.join()
+
+# A private, self-signed certificate with the correct IP must not be accepted.
+# The application must fail through its typed result, without issuing any GET.
+requests.clear()
+with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+    key, cert = Path(directory) / 'key.pem', Path(directory) / 'cert.pem'
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+                    '-keyout', key, '-out', cert], check=True, timeout=15, stderr=subprocess.PIPE)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f'https://127.0.0.1:{server.server_port}'
+        output = subprocess.check_output([project / 'target/program', base], timeout=10)
+        assert output == b'HttpTlsError\n' * 6 and not requests, output
     finally:
         server.shutdown()
         thread.join()

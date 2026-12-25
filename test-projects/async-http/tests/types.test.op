@@ -9,6 +9,14 @@ let status = f(response: HttpResponse): int32 =>
     return response.status
 
 scenario HTTP type imports:
+    it should reject an invalid response budget before connecting:
+        async f(): void =>
+            guard await get('https://example.invalid/', -1) into reply else err =>
+                expect '{err}' to be 'HttpResponseSizeError'
+                return void
+            expect reply.status to be 0
+            return void
+
     it should forward a checked request through its public signature:
         async f(): void =>
             guard await read('bad') into response else err =>

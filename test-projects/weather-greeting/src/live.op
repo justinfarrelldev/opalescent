@@ -12,7 +12,7 @@ let unavailable = f(): WeatherReply =>
 
 ## Description: Keep transport errors and oversized responses out of the display layer. ##
 public let request_weather = async f(uri: string, limit: int32): WeatherReply =>
-    guard await get(uri) into response else _err =>
+    guard await get(uri, limit) into response else _err =>
         return unavailable()
     if bytes_length(response.body) > limit:
         return unavailable()

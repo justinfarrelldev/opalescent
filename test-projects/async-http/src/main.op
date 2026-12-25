@@ -4,7 +4,7 @@ import type StdoutWriteErrors from standard.errors
 import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
 
 let read = async f(uri: string): HttpResponse errors HttpRequestErrors =>
-    return propagate await get(uri)
+    return propagate await get(uri, 256)
 
 let status = f(response: HttpResponse): int32 =>
     let _headers: HttpHeaders = response.headers
@@ -13,7 +13,7 @@ let status = f(response: HttpResponse): int32 =>
 ## Description: Inspect buffered loopback responses and recover from a stalled exchange. ##
 entry main = async f(args: string[]): void errors StdoutWriteErrors =>
     let base = guard args.at(1) into uri: string else ''
-    for path in ['rain', 'missing', 'slow', 'again']:
+    for path in ['rain', 'missing', 'limit', 'large', 'slow', 'again']:
         let mutable budget: int32 = 3000
         if path is 'slow':
             budget = 100
