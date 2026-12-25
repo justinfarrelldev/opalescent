@@ -18,6 +18,9 @@ fn checked_reload_rechecks_callers_before_replacing_the_active_image() {
     )
     .expect("generation worker");
     let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+    if std::env::var_os("OPAL_TEST_HTTP_RELOAD_PORT").is_some() {
+        assert!(stdout.contains("TimeoutError\nTimeoutError\n"), "{stdout}");
+    }
     assert!(
         stdout.contains(concat!(
             "[9]\n[9]\n[10]\n[10]\nhost shutdown\nexpired\n",
@@ -238,6 +241,25 @@ entry main = async f(): void errors StdoutWriteErrors =>
     assert_eq!(listener.run_with_shutdown(&stop), 0_i32);
     assert_eq!(listener.run(), 0_i32);
     check_process_control(&mut listener);
+    if let Ok(port) = std::env::var("OPAL_TEST_HTTP_RELOAD_PORT") {
+        let port = port.parse::<u16>().expect("private test server port");
+        check_http_shutdown(&mut listener, port);
+    }
+}
+
+/// The separate loopback gate holds the listener and checks both disconnects.
+fn check_http_shutdown(host: &mut AsyncProjectHost, port: u16) {
+    let project = tempfile::tempdir().expect("HTTP project");
+    let src = project.path().join("src");
+    fs::create_dir_all(&src).expect("HTTP sources");
+    let source = include_str!("../../test-projects/async-http-reload/src/main.op")
+        .replace(":0/parked", &format!(":{port}/parked"));
+    fs::write(src.join("main.op"), source).expect("HTTP entry");
+    for _ in 0_u8..2 {
+        // SAFETY: Trusted loopback fixture using the runtime's joined HTTP workers.
+        unsafe { host.reload(project.path()) }.expect("HTTP generation");
+        assert_eq!(host.run(), 0_i32);
+    }
 }
 
 /// Replacing a checked image must leave both job-control dispositions alone.

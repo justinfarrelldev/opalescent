@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Count backend references at application exit, including initialization failure.
+set -euo pipefail
+ulimit -c 0
+root=$(cd "$(dirname "$0")/.." && pwd)
+compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -r "$root/test-projects/async-http/"{opal.toml,src} "$tmp/"
+export OPAL_TEST_ROOT="$root"
+export REAL_CC=$(command -v cc) FIXTURE="$root/tests/async_http_lifetime.c" AUDIT="$root/tests/async_rc_audit.c"
+printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
+    'for arg in "$@"; do' \
+    '  if [[ $arg == */opal_runtime.c ]]; then' \
+    '    printf "#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n" "$arg" "$FIXTURE" "$AUDIT" >transport.c' \
+    '    arg=transport.c' \
+    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose,--wrap=posix_spawn)' \
+    '  fi' \
+    '  args+=("$arg")' \
+    'done' 'exec "$REAL_CC" "${args[@]}"' >"$tmp/cc"
+chmod +x "$tmp/cc"
+cd "$tmp"
+PATH="$tmp:$PATH" timeout 30 "$compiler" build
+export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
+python3 - <<'PY'
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os, subprocess, threading
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/parked':
+            self.connection.settimeout(4)
+            assert not self.connection.recv(1)
+            joined.append(self.client_address)
+            return
+        assert self.path == '/parallel'
+        arrivals.wait(4)
+        self.send_response(200)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+arrivals = threading.Barrier(4)
+joined = []
+with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
+        for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
+            assert subprocess.check_output(args, timeout=10, env=env) == expected
+        args[1] = f'http://localhost:{server.server_port}'
+        assert subprocess.check_output(args, timeout=10, env=dict(os.environ, FIXTURE_NAME='1')) == b'joined\n'
+        args[2] = 'dns'
+        assert subprocess.check_output(args, timeout=3, env=dict(os.environ, FIXTURE_STALL='1')) == b'TimeoutError\n'
+        subprocess.run(['cargo', 'test', '--locked', '--offline', '--lib', 'checked_reload_rechecks'],
+                       cwd=os.environ['OPAL_TEST_ROOT'], check=True, timeout=150,
+                       env=dict(os.environ, OPAL_TEST_HTTP_RELOAD_PORT=str(server.server_port)))
+        assert len(joined) == 2, joined
+    finally:
+        server.shutdown()
+        thread.join()
+PY

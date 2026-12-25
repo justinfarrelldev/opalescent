@@ -1,0 +1,10 @@
+import get, timeout, print_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+## Description: Join an interrupted exchange before retiring this generation. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await timeout(get('http://127.0.0.1:0/parked'), 250) into reply else err =>
+        propagate await print_async('{err}')
+        return void
+    propagate await print_async('{reply.status}')
+    return void

@@ -16,11 +16,16 @@ typedef struct {
     HANDLE worker;
 } OpalWorker;
 #define OPAL_WORKER_ENTRY unsigned __stdcall
-static void opal_worker_start(OpalWorker *w, unsigned (__stdcall *run)(void *), void *arg) {
+static int opal_worker_try_start(OpalWorker *w, unsigned (__stdcall *run)(void *), void *arg) {
     InitializeCriticalSection(&w->lock);
     InitializeConditionVariable(&w->changed);
     w->worker = (HANDLE)_beginthreadex(NULL, 0, run, arg, 0, NULL);
-    if (!w->worker) abort();
+    if (w->worker) return 1;
+    DeleteCriticalSection(&w->lock);
+    return 0;
+}
+static void opal_worker_start(OpalWorker *w, unsigned (__stdcall *run)(void *), void *arg) {
+    if (!opal_worker_try_start(w, run, arg)) abort();
 }
 static void opal_worker_lock(OpalWorker *w) { EnterCriticalSection(&w->lock); }
 static void opal_worker_unlock(OpalWorker *w) { LeaveCriticalSection(&w->lock); }

@@ -1,0 +1,54 @@
+/* Linker-only observer. The normal application has no test backend or flags. */
+#include <assert.h>
+#include <stdatomic.h>
+static _Atomic unsigned opened, closed, resolved;
+static pid_t resolver;
+int __real_posix_spawn(pid_t *, const char *, const posix_spawn_file_actions_t *,
+                       const posix_spawnattr_t *, char *const[], char *const[]);
+int __wrap_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *actions,
+                       const posix_spawnattr_t *attr, char *const argv[], char *const env[]) {
+    assert(!strcmp(path, "/usr/bin/getent"));
+    assert(!strcmp(argv[1], "ahosts") && !strcmp(argv[2], "--"));
+    assert(!strcmp(argv[3], "localhost") && !argv[4]);
+    ++resolved;
+    if (getenv("FIXTURE_STALL")) {
+        char *sleep[] = {"/usr/bin/sleep", "60", NULL};
+        int result = __real_posix_spawn(pid, sleep[0], actions, attr, sleep, env);
+        assert(!result);
+        resolver = *pid;
+        return result;
+    }
+    return __real_posix_spawn(pid, path, actions, attr, argv, env);
+}
+static _Atomic(void *) backend;
+void *__real_dlopen(const char *, int);
+void *__real_dlsym(void *, const char *);
+int __real_dlclose(void *);
+
+void *__wrap_dlopen(const char *path, int mode) {
+    void *library = __real_dlopen(path, mode);
+    if (path && !strcmp(path, "libcurl.so.4")) {
+        assert(library);
+        backend = library;
+        ++opened;
+    }
+    return library;
+}
+void *__wrap_dlsym(void *library, const char *symbol) {
+    if (library == backend && !strcmp(symbol, "curl_version_info") && getenv("FIXTURE_REJECT"))
+        return NULL;
+    return __real_dlsym(library, symbol);
+}
+int __wrap_dlclose(void *library) {
+    if (library == backend) ++closed;
+    return __real_dlclose(library);
+}
+__attribute__((destructor)) static void balanced_http_lifetime(void) {
+    fprintf(stderr, "backend: %u opening(s), %u release(s)\n", opened, closed);
+    assert(opened == 1 && closed == opened);
+    if (getenv("FIXTURE_STALL")) {
+        assert(resolved == 1 && resolver > 0);
+        assert(waitpid(resolver, NULL, WNOHANG) == -1 && errno == ECHILD);
+    } else if (getenv("FIXTURE_NAME")) assert(resolved == 4);
+    else assert(!resolved);
+}
