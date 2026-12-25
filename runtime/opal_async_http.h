@@ -120,8 +120,9 @@ typedef struct OpalCurl {
 #endif
     void (*url_cleanup)(CURLU *);
     void (*deallocate)(void *);
-    struct curl_slist resolution;
-    char entry[512];
+    struct curl_slist resolution, target;
+    char entry[1024];
+    char mapping[160];
     int cares;
     CURL *(*init)(void);
     void (*cleanup)(CURL *);
@@ -261,10 +262,41 @@ static int opal_http_progress(void *data, curl_off_t total, curl_off_t received,
 #include <unistd.h>
 extern char **environ;
 
+/* Preserve resolver order, skipping duplicate datagram/raw rows. Bound both
+ * the helper output and the number of fallback addresses handed to curl. */
+static int opal_http_addresses(int fd, char *addresses, size_t capacity) {
+    char response[8193];
+    ssize_t count = read(fd, response, sizeof(response) - 1);
+    if (count <= 0) return 0;
+    response[count] = 0;
+    size_t used = 0, found = 0;
+    for (char *line = response; *line && found < 12;) {
+        char *end = strchr(line, '\n');
+        if (!end) break;
+        *end = 0;
+        char *ip = line;
+        line = end + 1;
+        char *kind = strpbrk(ip, " \t");
+        if (!kind) continue;
+        *kind++ = 0;
+        kind += strspn(kind, " \t");
+        if (strncmp(kind, "STREAM", 6)) continue;
+        unsigned char binary[16];
+        int ipv6 = inet_pton(AF_INET6, ip, binary) == 1;
+        if (!ipv6 && inet_pton(AF_INET, ip, binary) != 1) continue;
+        int size = snprintf(addresses + used, capacity - used, ipv6 ? "%s[%s]" : "%s%s",
+                            used ? "," : "", ip);
+        if (size <= 0 || (size_t)size >= capacity - used) return 0;
+        used += (size_t)size;
+        ++found;
+    }
+    return found != 0;
+}
+
 /* libc name service plugins have no portable stop operation. Run the system
  * lookup in a directly owned helper, never in a detached resolver thread.
  * Only a numeric address may enter the curl cache. */
-static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *address) {
+static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *address, size_t capacity) {
     const char *failure = "HttpResolutionError";
     int pipes[2];
     if (pipe2(pipes, O_CLOEXEC | O_NONBLOCK)) return failure;
@@ -285,18 +317,7 @@ static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *addres
         pid_t result = waitpid(pid, &status, WNOHANG);
         if (result == pid) {
             if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) break;
-            char response[128];
-            ssize_t count = read(pipes[0], response, sizeof(response));
-            if (count <= 0) break;
-            char *end = memchr(response, ' ', (size_t)count);
-            if (!end) break;
-            *end = 0;
-            unsigned char binary[16];
-            if (inet_pton(AF_INET, response, binary) == 1) strcpy(address, response);
-            else if (inet_pton(AF_INET6, response, binary) == 1 && strlen(response) < INET6_ADDRSTRLEN)
-                snprintf(address, INET6_ADDRSTRLEN + 2, "[%s]", response);
-            else break;
-            failure = NULL;
+            if (opal_http_addresses(pipes[0], address, capacity)) failure = NULL;
             break;
         }
         if (result < 0 && errno != EINTR) break;
@@ -335,21 +356,40 @@ static const char *opal_http_resolve(OpalCurl *api, OpalHttpLane *lane, OpalHttp
     if (!url) return "AllocationFailureError";
     char *host = NULL, *port = NULL;
     const char *error = "InvalidUriError";
-    if (api->url_set(url, CURLUPART_URL, packet->uri, 0) ||
-        api->url_get(url, CURLUPART_HOST, &host, 0) ||
-        api->url_get(url, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT)) goto done;
+    CURLUcode code = api->url_set(url, CURLUPART_URL, packet->uri, 0);
+    if (!code) code = api->url_get(url, CURLUPART_HOST, &host, 0);
+    if (!code) code = api->url_get(url, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT);
+    if (code) {
+        if (code == CURLUE_OUT_OF_MEMORY) error = "AllocationFailureError";
+        goto done;
+    }
     if (!*host || strlen(host) > 253 || *host == '-' || *host == '+') goto done;
-    for (const char *p = host; *p; ++p) {
+    int ipv6 = *host == '[' && host[strlen(host) - 1] == ']';
+    for (const char *p = host; !ipv6 && *p; ++p) {
         if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
               (*p >= '0' && *p <= '9') || *p == '.' || *p == '-')) goto done;
     }
     const char *address = host;
 #ifdef OPAL_HTTP_SYSTEM_RESOLVER
-    char resolved[INET6_ADDRSTRLEN + 2];
+    char resolved[640];
 #endif
-    if (!opal_http_ipv4(host)) {
+    const char *key = host;
+    api->target.data = NULL;
+    if (ipv6) {
+        /* Older curl releases cannot key RESOLVE by IPv6 literal. Use a
+         * private connection target without changing Host or TLS identity. */
+        if (strlen(host) > 48 || strspn(host + 1, "0123456789abcdefABCDEF:.") != strlen(host) - 2)
+            goto done;
+        strcpy(api->mapping, "::v6-");
+        size_t offset = strlen(api->mapping);
+        for (const char *p = host + 1; *p != ']'; ++p)
+            api->mapping[offset++] = *p == ':' ? '-' : *p;
+        strcpy(api->mapping + offset, ".invalid");
+        key = api->mapping + 2;
+        api->target.data = api->mapping;
+    } else if (!opal_http_ipv4(host)) {
 #ifdef OPAL_HTTP_SYSTEM_RESOLVER
-        error = opal_http_lookup(lane, host, resolved);
+        error = opal_http_lookup(lane, host, resolved, sizeof(resolved));
         if (error) goto done;
         address = resolved;
 #else
@@ -359,7 +399,8 @@ static const char *opal_http_resolve(OpalCurl *api, OpalHttpLane *lane, OpalHttp
 #endif
     }
     /* '+' makes the mapping expire rather than growing a permanent cache. */
-    int size = snprintf(api->entry, sizeof(api->entry), "+%s:%s:%s", host, port, address);
+    int size = snprintf(api->entry, sizeof(api->entry), "+%s:%s:%s", key, port, address);
+    if (ipv6) strcat(api->mapping, ":");
     if (size <= 0 || (size_t)size >= sizeof(api->entry)) {
         error = "InvalidUriError";
         goto done;
@@ -383,7 +424,11 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
     CURL *easy = api->easy;
     if (!easy) return "HttpConnectionError";
     api->reset(easy);
-#define OPAL_SET(option, value) do { if (api->set(easy, CURLOPT_##option, value)) return "HttpProtocolError"; } while (0)
+#define OPAL_SET(option, value) do { \
+    CURLcode status = api->set(easy, CURLOPT_##option, value); \
+    if (status == CURLE_OUT_OF_MEMORY) return "AllocationFailureError"; \
+    if (status != CURLE_OK) return "HttpProtocolError"; \
+} while (0)
     OPAL_SET(URL, packet->uri);
     /* c-ares is driven and cancelled by curl itself. Other builds must
      * consume a pre-resolved cache entry or fail before starting DNS. */
@@ -392,6 +437,7 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
         if (error) return error;
         OPAL_SET(DNS_CACHE_TIMEOUT, 1L);
         OPAL_SET(RESOLVE, &api->resolution);
+        if (api->target.data) OPAL_SET(CONNECT_TO, &api->target);
         OPAL_SET(RESOLVER_START_FUNCTION, opal_http_no_resolver);
     }
     OPAL_SET(NOSIGNAL, 1L);

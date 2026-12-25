@@ -24,7 +24,7 @@ PATH="$tmp:$PATH" timeout 30 "$compiler" build
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 python3 - <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os, subprocess, threading
+import os, socket, subprocess, threading
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -50,8 +50,30 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
+        failures = []
+        for fault in ('FIXTURE_URL_OOM', 'FIXTURE_OPTION_OOM'):
+            outcome = subprocess.check_output([args[0], args[1], 'dns'], timeout=5, env={**os.environ, fault: '1'})
+            if outcome != b'AllocationFailureError\n':
+                failures.append((fault, outcome))
+        if socket.has_ipv6:
+            class LocalV6(ThreadingHTTPServer):
+                address_family = socket.AF_INET6
+            with LocalV6(('::1', 0), Handler) as ipv6:
+                serving = threading.Thread(target=ipv6.serve_forever, daemon=True)
+                serving.start()
+                try:
+                    outcome = subprocess.check_output([args[0], f'http://[::1]:{ipv6.server_port}', 'parallel'], timeout=8)
+                    if outcome != b'joined\n':
+                        failures.append(('IPv6', outcome))
+                finally:
+                    ipv6.shutdown()
+                    serving.join()
         args[1] = f'http://localhost:{server.server_port}'
         assert subprocess.check_output(args, timeout=10, env=dict(os.environ, FIXTURE_NAME='1')) == b'joined\n'
+        outcome = subprocess.check_output(args, timeout=10, env=dict(os.environ, FIXTURE_NAME='1', FIXTURE_MULTIPLE='1'))
+        if outcome != b'joined\n':
+            failures.append(('address fallback', outcome))
+        assert not failures, failures
         args[2] = 'dns'
         assert subprocess.check_output(args, timeout=3, env=dict(os.environ, FIXTURE_STALL='1')) == b'TimeoutError\n'
         subprocess.run(['cargo', 'test', '--locked', '--offline', '--lib', 'checked_reload_rechecks'],

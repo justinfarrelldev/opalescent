@@ -18,6 +18,10 @@ int __wrap_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_acti
         resolver = *pid;
         return result;
     }
+    if (getenv("FIXTURE_MULTIPLE")) {
+        char *addresses[] = {"/usr/bin/printf", "127.0.0.2 STREAM a\n127.0.0.1 STREAM b\n", NULL};
+        return __real_posix_spawn(pid, addresses[0], actions, attr, addresses, env);
+    }
     return __real_posix_spawn(pid, path, actions, attr, argv, env);
 }
 static _Atomic(void *) backend;
@@ -34,7 +38,19 @@ void *__wrap_dlopen(const char *path, int mode) {
     }
     return library;
 }
+static CURLUcode exhausted_url(CURLU *url, CURLUPart part, const char *text, unsigned flags) {
+    (void)url; (void)part; (void)text; (void)flags;
+    return CURLUE_OUT_OF_MEMORY;
+}
+static CURLcode exhausted_option(CURL *easy, CURLoption option, ...) {
+    (void)easy; (void)option;
+    return CURLE_OUT_OF_MEMORY;
+}
 void *__wrap_dlsym(void *library, const char *symbol) {
+    if (library == backend && !strcmp(symbol, "curl_url_set") && getenv("FIXTURE_URL_OOM"))
+        return (void *)exhausted_url;
+    if (library == backend && !strcmp(symbol, "curl_easy_setopt") && getenv("FIXTURE_OPTION_OOM"))
+        return (void *)exhausted_option;
     if (library == backend && !strcmp(symbol, "curl_version_info") && getenv("FIXTURE_REJECT"))
         return NULL;
     return __real_dlsym(library, symbol);

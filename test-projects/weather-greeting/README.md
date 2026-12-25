@@ -33,7 +33,7 @@ The dialog and lookup share a 15-second deadline. The helper matches the device 
 ./target/program --live 'Tokyo' --plain
 ```
 
-`--live` sends the supplied city and optional region to **wttr.in** over HTTPS. Do not enter an address or coordinates. Missing or invalid localities skip the request; no IP lookup is used. This bypasses device lookup. Build with libcurl development headers and run with libcurl 7.84+ (thread-safe initialization, asynchronous DNS, HTTPS), system trust roots and network access. The lookup has a five-second deadline; cancellation waits for transport cleanup. Only a successful response of at most 256 bytes with a recognized condition selects a weather scene. Missing support, errors and unknown conditions give a neutral greeting.
+`--live` sends the supplied city and optional region to **wttr.in** over HTTPS. Do not enter an address or coordinates. Missing or invalid localities skip the request; no IP lookup is used. This bypasses device lookup. Build with libcurl 7.84+ development headers and run with libcurl 7.84+ (thread-safe initialization, asynchronous DNS, HTTPS), system trust roots and network access. For named hosts, use libcurl with c-ares or a standalone Linux build with `/usr/bin/getent`. The latter uses up to 12 addresses and requires a direct connection: named proxies cannot start a second, unowned DNS lookup. Checked reload images and other platforms require c-ares for named hosts. A missing resolver produces a neutral greeting. The lookup has a five-second deadline; cancellation waits for transport cleanup. Only a successful response of at most 256 bytes with a recognized condition selects a weather scene. Missing support, errors and unknown conditions give a neutral greeting.
 
 ### Preview and display
 
