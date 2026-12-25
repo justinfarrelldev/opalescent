@@ -84,6 +84,7 @@ void opal_async_request_stop(OpalAsyncTask *root) {
         next = opal_scope_next(root, node, !protected_wait);
         if (protected_wait || node->state == OPAL_COMPLETE || node->stop_requested) continue;
         node->stop_requested = 1;
+        if (node->notify_worker_stop) node->notify_worker_stop(node->frame);
         if (!node->activated && node->stop_before_dispatch) node->stop_before_dispatch(node->frame);
         if (node->cancel_wait) {
             if (!node->wait_queue || node->child) abort();

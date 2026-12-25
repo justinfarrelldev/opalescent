@@ -52,15 +52,23 @@ static void stop_copy(OpalAsyncTask *task, int point, size_t prefix) {
     }
     if (!point || point == READ_GATE) assert(read->copied == prefix);
     assert(opal_file_active == 1 && !task->result);
-    task->stop_requested = 1;
     if (point) {
         pthread_mutex_lock(&gate);
         while (!arrived) pthread_cond_wait(&event, &gate);
-        assert(opal_file_step(read) == OPAL_ASYNC_TIMER && opal_file_active == 1);
+        opal_async_request_stop(task);
+        assert(action == OPAL_ASYNC_TIMER && opal_file_active == 1);
         blocked = 0;
         pthread_cond_signal(&event);
         pthread_mutex_unlock(&gate);
-    }
+        // The worker reaches its commit decision before the next owner poll.
+        for (;;) {
+            opal_worker_lock(&read->packet->worker);
+            int done = read->packet->done;
+            opal_worker_unlock(&read->packet->worker);
+            if (done) break;
+            sched_yield();
+        }
+    } else opal_async_request_stop(task);
     do { action = opal_file_step(read); } while (action == OPAL_ASYNC_TIMER);
     assert(action == OPAL_ASYNC_CANCELLED && !opal_file_active && !task->result);
     assert(!read->packet && !read->poll.result.value);
@@ -88,6 +96,16 @@ int __wrap_main(int argc, char **argv) {
         assert(check && fread(content, 1, sizeof(content), check) == 3 && !fclose(check));
         assert(!strcmp(content, point == WRITE_GATE ? "old" : "new"));
     }
+    void *module = dlopen("./provider.so", RTLD_NOW);
+    assert(module);
+    char *(*literal)(void) = dlsym(module, "provider_text");
+    assert(literal);
+    OpalAsyncTask *cold = opal_async_write_text_atomic(argv[2], literal());
+    assert(dlclose(module) == 0);
+    void *pin = dlopen("./provider.so", RTLD_NOW | RTLD_NOLOAD);
+    assert(pin && dlclose(pin) == 0);
+    stop_copy(cold, WRITE_GATE, 0);
+    assert(!dlopen("./provider.so", RTLD_NOW | RTLD_NOLOAD));
     int status = __real_main(argc, argv);
     assert(!opal_file_active);
     fputs("storage owners retired\n", stderr);

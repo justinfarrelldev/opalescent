@@ -9,6 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 export OPAL_REAL_CC=$(command -v cc) OPAL_STORAGE_TESTS="$root/tests"
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 LSAN_OPTIONS=exitcode=86 UBSAN_OPTIONS=halt_on_error=1:exitcode=86
 cd "$tmp"
+cc -std=gnu11 -DPROVIDER -shared -fPIC "$root/tests/async_provider.c" -o provider.so
 cp -r "$root/test-projects/async-storage/"{opal.toml,src} .
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     'for arg in "$@"; do' \

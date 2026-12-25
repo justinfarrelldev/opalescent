@@ -79,6 +79,8 @@ struct OpalAsyncTask {
     /* A consumed capability can become externally visible at admission,
      * before the queued task has registered a wait. */
     void (*stop_before_dispatch)(void *);
+    /* Owner-side notification only: never disarm a join or run user code. */
+    void (*notify_worker_stop)(void *);
     void (*drop_captures)(void *);
     void (*dispose_result)(void *);
     /* Site strings are borrowed from the generating frame's pinned image.

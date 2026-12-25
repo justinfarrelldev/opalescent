@@ -142,6 +142,15 @@ static int32_t opal_file_finish(OpalFileRequest *read, const char *error, int st
     return OPAL_ASYNC_DONE;
 }
 
+/* Keep the notification installed even between a poll timer firing and
+ * its ready task running. Only the owner installs/removes this callback. */
+static void opal_file_stop(void *data) {
+    OpalFilePacket *packet = ((OpalFileRequest *)data)->packet;
+    opal_worker_lock(&packet->worker);
+    packet->stop = 1;
+    opal_worker_unlock(&packet->worker);
+}
+
 static int32_t opal_file_step(void *data) {
     OpalFileRequest *read = data;
     OpalFilePacket *packet = read->packet;
@@ -162,11 +171,12 @@ static int32_t opal_file_step(void *data) {
         }
         if (!opal_worker_try_start(&packet->worker, opal_file_worker, packet))
             return opal_file_finish(read, timer->result.error, 0);
+        opal_current_task->notify_worker_stop = opal_file_stop;
         timer->drain_on_stop = 1;
     }
     if (!read->joined) {
         opal_worker_lock(&packet->worker);
-        packet->stop = stop;
+        if (stop) packet->stop = 1;
         int done = packet->done;
         opal_worker_unlock(&packet->worker);
         if (!done) {
@@ -174,6 +184,7 @@ static int32_t opal_file_step(void *data) {
             timer->duration = 2;
             return OPAL_ASYNC_TIMER;
         }
+        opal_current_task->notify_worker_stop = NULL;
         opal_worker_join(&packet->worker);
         read->joined = 1;
         if (packet->operation == OPAL_FILE_EXISTS) read->presence.value = (int8_t)packet->exists;
@@ -206,8 +217,10 @@ static OpalAsyncTask *opal_file_request(const char *path, OpalFileOperation oper
         read->packet->text = text;
         read->packet->operation = operation;
         if (input) {
-            if (text) opal_string_retain(input);
-            else opal_rc_inc(input);
+            if (text) {
+                opal_async_pin_string(task, input);
+                opal_string_retain(input);
+            } else opal_rc_inc(input);
             read->input = input;
         }
     }
