@@ -33,7 +33,7 @@ enum Profile {
 /// Clear external definitions before the first runtime header is processed.
 fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()> {
     let mut source = std::fs::File::create(source_file)?;
-    source.write_all(b"#undef OPAL_CHECKED_IMAGE\n#undef OPAL_SCRIPTED_TERMINAL_FIXTURE\n#undef OPAL_VIRTUAL_TEST_REPLAY\n#undef OPAL_ENABLE_INTERNAL_TESTING\n")?;
+    source.write_all(b"#undef OPAL_DESKTOP_LOCATION\n#undef OPAL_CHECKED_IMAGE\n#undef OPAL_SCRIPTED_TERMINAL_FIXTURE\n#undef OPAL_VIRTUAL_TEST_REPLAY\n#undef OPAL_ENABLE_INTERNAL_TESTING\n")?;
     match profile {
         Profile::Ordinary => (),
         Profile::Reload => source.write_all(b"#define OPAL_CHECKED_IMAGE\n")?,
@@ -43,6 +43,16 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
     }
     if cfg!(debug_assertions) {
         source.write_all(b"#define OPAL_ASYNC_DEBUG\n")?;
+    }
+    // Keep the provider independent of the build directory and the caller's
+    // import path. Never include desktop code in an isolated test worker.
+    if matches!(profile, Profile::Ordinary) {
+        source.write_all(b"#if defined(__linux__)\nstatic const char opal_device_program[] =\n")?;
+        for line in include_str!("../../runtime/opal_device.py").lines() {
+            let escaped = line.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(source, "\"{escaped}\\n\"")?;
+        }
+        source.write_all(b";\n#define OPAL_DESKTOP_LOCATION 1\n#endif\n")?;
     }
     source.write_all(super::RUNTIME_SOURCE.as_bytes())?;
     for (name, contents) in [

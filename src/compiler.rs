@@ -87,8 +87,7 @@ const RUNTIME_SOURCE: &str = concat!(
     include_str!("../runtime/opal_rc.c"),
     "\n",
     include_str!("../runtime/opal_fs.c"),
-    "\n",
-    "#define OPAL_ASYNC_OUTPUT\n",
+    "\n#define OPAL_ASYNC_OUTPUT\n",
     include_str!("../runtime/opal_async.c"),
     "\n",
     include_str!("../runtime/opal_channel_owner.h"),
@@ -96,6 +95,8 @@ const RUNTIME_SOURCE: &str = concat!(
     include_str!("../runtime/opal_async_output.c"),
     "\n",
     include_str!("../runtime/opal_async_http.h"),
+    "\n",
+    include_str!("../runtime/opal_async_locality.h"),
 );
 
 mod embedded;

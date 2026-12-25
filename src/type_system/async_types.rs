@@ -126,6 +126,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "timeout",
     "sleep_ms",
     "wait_for_shutdown",
+    "request_locality",
     "get",
     "print_async",
     "diagnostic",
@@ -334,6 +335,25 @@ pub const HTTP_ERRORS: &[&str] = &[
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
+    if name == "request_locality" {
+        return callable(
+            CoreType::Function {
+                generic_params: Vec::new(),
+                parameters: vec![CoreType::String],
+                return_types: vec![CoreType::String],
+                error_types: [
+                    "LocalityDeniedError",
+                    "LocalityUnavailableError",
+                    "LocalityUnsupportedError",
+                    "AllocationFailureError",
+                ]
+                .into_iter()
+                .map(nominal)
+                .collect(),
+            },
+            true,
+        );
+    }
     if name == "get" {
         return callable(
             CoreType::Function {

@@ -2,7 +2,7 @@ import resolve_locality from ../src/location
 import local_forecast from ../src/forecast
 import mock_get from ./transport
 import double Requests from ./transport
-import sleep_ms, timeout from standard.async
+import sleep_ms, timeout, request_locality, discard_promise from standard.async
 
 let forbidden_prompt = async f(): boolean =>
     expect 'permission prompt' to be 'not invoked'
@@ -38,6 +38,15 @@ let stalled_lookup = async f(): string =>
     return 'Orlando,FL'
 
 scenario forecast privacy:
+    it should keep real desktop permission and location out of offline workers:
+        async f(): void =>
+            discard_promise(request_locality('wttr.in'))
+            guard await request_locality('wttr.in') into city else err =>
+                expect '{err}' to be 'LocalityUnsupportedError'
+                return void
+            expect city to be 'no device lookup'
+            return void
+
     it should disclose nothing when permission or location is missing:
         async f(): void =>
             let calls = new Requests
