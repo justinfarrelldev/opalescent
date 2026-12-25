@@ -40,10 +40,7 @@ impl Linker {
                 self.edge(resolver, module, &fields[0]),
                 self.edge(resolver, module, &fields[1]),
             ])),
-            Edge::Admission(owner, work) => Edge::Admission(
-                self.id(module, *owner),
-                Box::new(self.edge(resolver, module, work)),
-            ),
+            Edge::Admission(work) => Edge::Admission(Box::new(self.edge(resolver, module, work))),
             Edge::Local(node) => Edge::Local(self.id(module, *node)),
             Edge::Formal(slot) => Edge::Formal(self.id(module, *slot)),
             Edge::Forward(slot) => Edge::Forward(self.id(module, *slot)),

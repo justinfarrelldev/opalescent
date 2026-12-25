@@ -101,10 +101,7 @@ impl TypeChecker {
         use crate::type_system::async_types::Consumer;
         if let Some((_, "submit", _)) = self.group_receiver(callee) {
             let work = self.output_argument(args.first()?)?;
-            return Some(Edge::Admission(
-                self.effect_owner()?.start.offset,
-                Box::new(work),
-            ));
+            return Some(Edge::Admission(Box::new(work)));
         }
         match self.consumer(callee) {
             Some((_, Consumer::Batch(_) | Consumer::Timeout)) => {

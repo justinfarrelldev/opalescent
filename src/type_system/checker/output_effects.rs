@@ -106,7 +106,7 @@ enum Edge {
     ColdNative(String),
     /// A submission activates its input under the manager's body, not
     /// under a deadline protecting only the FIFO admission wait.
-    Admission(usize, Box<Edge>),
+    Admission(Box<Edge>),
     /// Projection reached an executed async body, not its cold constructor.
     Activated(usize),
     /// Zipping keeps the two element origins independent until selection.
@@ -513,10 +513,10 @@ impl Graph {
                         queue.push_back(call.scheduled(protected));
                     }
                 }
-                Edge::Admission(owner, work) => {
-                    // Scheduler checks always follow admitted work. A deadline
-                    // reaches it only through the body owning the manager.
-                    if deadline.is_some() || reached.contains(&owner) {
+                Edge::Admission(work) => {
+                    // Scheduler checks follow all jobs. A deadline owns only
+                    // managers instantiated inside this particular traversal.
+                    if deadline.is_some() || environment.timed {
                         for job in self.project(*work, None, environment, path) {
                             queue.push_back(job.scheduled(false));
                         }
@@ -525,6 +525,7 @@ impl Graph {
                 Edge::Local(node) if self.deadlines.bodies.contains(&node) => {}
                 Edge::Local(node) | Edge::Activated(node) => {
                     reached.insert(node);
+                    environment.timed = deadline.is_none();
                     self.bind_formals(node, &arguments, &mut environment.slots);
                     if let Some((ref mut contexts, caller)) = deadline {
                         self.deadlines.record(contexts, node, &environment, caller);

@@ -194,7 +194,32 @@ fn check_request_retention() {
     );
 }
 
+fn check_recursive_admission() {
+    let source =
+        include_str!("../../../../test-projects/small-database-mutations/tests/admission.test.op");
+    let (helpers, _) = source
+        .split_once("scenario acknowledgement ownership:")
+        .expect("recursive admission fixture");
+    let valid = format!("{helpers}\nentry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, StdoutWriteErrors, TimeoutError, InvalidDurationError =>
+    using initial = propagate await task_group(1)
+    let first = initial.submit(no_reply())
+    propagate await relay(first, print_async('OK INSERT'), true)
+    return void\n");
+    super::accepted(&valid);
+    for invalid in [
+        valid.replace("pending, no_reply()", "pending, print_async('inside')"),
+        valid.replace(
+            "relay(first, print_async('OK INSERT'), true)",
+            "timeout(relay(first, print_async('OK INSERT'), true), 100)",
+        ),
+    ] {
+        let error = check(&invalid).expect_err("the timed manager owns uninterruptible output");
+        assert!(error.contains("uninterruptible native work"), "{error}");
+    }
+}
+
 fn check_group() {
+    check_recursive_admission();
     check_request_retention();
     check_submissions();
     check_forward_group_errors();

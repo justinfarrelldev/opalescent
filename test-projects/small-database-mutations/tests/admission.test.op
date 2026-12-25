@@ -1,0 +1,28 @@
+import task_group, yield_now, print_async, timeout from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let no_reply = async f(): void errors StdoutWriteErrors =>
+    await yield_now()
+    return void
+
+# A nested admission budget covers waiting for the outer response slot,
+# not the output already assigned to the outer owner. Recursive invocations
+# have the same source locations but distinct task groups.
+let relay = async f(previous: Promise<void errors TaskGroupClosedError, TaskGroupReentryError, StdoutWriteErrors>, response: Promise<void errors StdoutWriteErrors>, forward: boolean): void errors TaskGroupClosedError, TaskGroupReentryError, StdoutWriteErrors, TimeoutError, InvalidDurationError =>
+    using replies = propagate await task_group(1)
+    propagate await previous
+    let pending = replies.submit(response)
+    if forward:
+        propagate await timeout(relay(pending, no_reply(), false), 50)
+    else:
+        propagate await pending
+    propagate await replies.finish()
+    return void
+
+scenario acknowledgement ownership:
+    it should time recursive admission without claiming the enclosing owners output:
+        async f(): void errors inferred =>
+            using initial = propagate await task_group(1)
+            let first = initial.submit(no_reply())
+            propagate await relay(first, print_async('OK INSERT'), true)
+            return void

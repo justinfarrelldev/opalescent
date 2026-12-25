@@ -8,17 +8,22 @@ use super::{Arguments, BTreeSet, Edge, Graph};
 pub(super) struct Environment {
     /// Visible lexical substitution at this point in the traversal.
     pub(super) slots: Arguments,
+    /// Relative to one deadline root. Its actual arguments are evaluated
+    /// outside; only entering an executed body creates timed managers.
+    /// This finite distinction survives recursive re-entry at the same site.
+    pub(super) timed: bool,
     /// Widening grows the solution, never the identity used for interning.
-    identities: super::BTreeMap<(Edge, Arguments), usize>,
-    /// Original expressions and their current capture solutions.
-    definitions: Vec<(Edge, Arguments)>,
+    identities: super::BTreeMap<(Edge, Arguments, bool), usize>,
+    /// Original expressions, capture solutions and manager provenance.
+    definitions: Vec<(Edge, Arguments, bool)>,
 }
 
 impl Environment {
     /// Restore only the defining slots. Actuals already evaluated by the
     /// caller may refer to later entries in the same arena.
     pub(super) fn restore(&mut self, id: usize) -> Edge {
-        let (edge, bindings) = &self.definitions[id];
+        let (edge, bindings, timed) = &self.definitions[id];
+        self.timed = *timed;
         self.slots.clone_from(bindings);
         edge.clone()
     }
@@ -54,7 +59,7 @@ impl Environment {
             _ => return value,
         }
         let captures = dependencies(graph, &value, &self.slots);
-        let identity = (value.clone(), captures.clone());
+        let identity = (value.clone(), captures.clone(), self.timed);
         if let Some(&index) = self.identities.get(&identity) {
             return Edge::Frozen(index);
         }
@@ -69,7 +74,7 @@ impl Environment {
         }
         let index = self.definitions.len();
         self.identities.insert(identity, index);
-        self.definitions.push((value, captures));
+        self.definitions.push((value, captures, self.timed));
         Edge::Frozen(index)
     }
 
@@ -81,8 +86,8 @@ impl Environment {
             match *edge {
                 Edge::Alternatives(ref options) => pending.extend(options),
                 Edge::Frozen(index) if seen.insert(index) => {
-                    let (expression, slots) = &self.definitions[index];
-                    if expression == value {
+                    let (expression, slots, timed) = &self.definitions[index];
+                    if expression == value && *timed == self.timed {
                         return Some(index);
                     }
                     pending.extend(slots.values());
@@ -113,7 +118,7 @@ fn dependencies(graph: &Graph, value: &Edge, slots: &Arguments) -> Arguments {
             }
             Edge::Alternatives(ref options) => pending.extend(options),
             Edge::Pair(ref fields) => pending.extend(fields.iter()),
-            Edge::Admission(_, ref work) => pending.push(work.as_ref()),
+            Edge::Admission(ref work) => pending.push(work.as_ref()),
             Edge::Header(site, slot) => pending.extend(graph.backedges.get(&(site, slot))),
             Edge::Forward(slot) => pending.extend(graph.initializers.get(&slot)),
             Edge::ResultOf(ref callee, site, _) => {
