@@ -20,9 +20,14 @@ fn pull<'ctx>(
     let b = &cg.builder;
     let ctx = cg.context;
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let peer = is_peer(item);
     let next = declare(
         &cg.module,
-        "opal_std_channel_pull",
+        if peer {
+            "opal_std_tcp_accept"
+        } else {
+            "opal_std_channel_pull"
+        },
         raw.fn_type(&[raw.into()], false),
     );
     let task = b
@@ -51,7 +56,11 @@ fn pull<'ctx>(
     let symbol = failure.map_or("opal_std_channel_take_item", |error| {
         parameters.push(error.get_type().into());
         arguments.push(error.into());
-        "opal_std_stream_take_item"
+        if peer {
+            "opal_std_tcp_take_peer"
+        } else {
+            "opal_std_stream_take_item"
+        }
     });
     let take = declare(&cg.module, symbol, word.fn_type(&parameters, false));
     let present = b
@@ -91,16 +100,24 @@ pub(in crate::codegen) fn iterate<'ctx>(
     item: &CoreType,
 ) -> Result<(), CodegenError> {
     let _scope = env.enter_scope();
-    let owner = expressions::codegen_expression(cg, env, source, Some(receiver))?;
-    let retain = binding_store::result_ownership(cg, env, source, receiver)
-        == binding_store::Ownership::Borrowed;
-    let local = env.next_name("channel.iterator");
-    bind(cg, env, &local, receiver, owner, retain)?;
-    env.defer_receiver_close(Expr::Identifier {
-        name: local,
-        span: source.span(),
-        id: source.node_id(),
-    })?;
+    let owner = if is_peer(item) {
+        let Expr::Member { ref object, .. } = *source.direct_callee() else {
+            return Err(CodegenError::new("missing listener for scoped TCP pull"));
+        };
+        super::borrow(cg, env, object)?
+    } else {
+        let value = expressions::codegen_expression(cg, env, source, Some(receiver))?;
+        let retain = binding_store::result_ownership(cg, env, source, receiver)
+            == binding_store::Ownership::Borrowed;
+        let local = env.next_name("channel.iterator");
+        bind(cg, env, &local, receiver, value, retain)?;
+        env.defer_receiver_close(Expr::Identifier {
+            name: local,
+            span: source.span(),
+            id: source.node_id(),
+        })?;
+        value
+    };
     let b = &cg.builder;
     let ctx = cg.context;
     let function = expressions::current_function(cg)?;
@@ -127,6 +144,9 @@ pub(in crate::codegen) fn iterate<'ctx>(
     let _iteration_scope = env.enter_scope();
     let value = suspension::captures::take(cg, slot, "pull.value")?;
     bind(cg, env, name, item, value, false)?;
+    if is_peer(item) {
+        env.register_using_cleanup_obligation(name, "tcp_close", &["TcpCloseError"], None);
+    }
     suspension::loop_checkpoint(cg, env)?;
     control_flow::emit_loop_body_with_targets(cg, env, body, header, exit, depth, &[], &[])?;
     if b.get_insert_block()
@@ -140,6 +160,11 @@ pub(in crate::codegen) fn iterate<'ctx>(
     b.position_at_end(exit);
     env.exit_scope_cleanup(cg, &[])?;
     suspension::loop_checkpoint(cg, env)
+}
+
+/// Only the runtime-owned connection layout has a per-item close obligation.
+fn is_peer(item: &CoreType) -> bool {
+    matches!(*item, CoreType::Generic { ref name, .. } if name == crate::type_system::async_types::TCP_CONNECTION)
 }
 
 /// Publish the slot only on the path that acquired the share.

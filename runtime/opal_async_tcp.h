@@ -257,6 +257,18 @@ OpalAsyncTask *opal_std_tcp_accept(OpalTcpHandle *listener) {
     return opal_tcp_operation(listener, OPAL_TCP_ACCEPT);
 }
 
+/* Transfer directly from the completed pull into the iteration slot.
+ * No checkpoint is legal until its implicit close has been registered. */
+int32_t opal_std_tcp_take_peer(OpalAsyncTask *pull, void *destination, size_t size, const char **failure) {
+    if (size != sizeof(OpalTcpHandle *) || pull->resume != opal_tcp_step) abort();
+    OpalAsyncVoidResult *result = opal_std_async_take_checked(pull, offsetof(OpalAsyncVoidResult, error));
+    *failure = result->error;
+    int32_t present = !result->error && result->value;
+    if (present) memcpy(destination, &result->value, size);
+    opal_async_release(pull);
+    return present;
+}
+
 OpalAsyncTask *opal_std_tcp_read_bytes(OpalTcpHandle *peer, int32_t maximum) {
     if (peer->address) abort();
     OpalAsyncTask *task = opal_tcp_operation(peer, OPAL_TCP_READ);

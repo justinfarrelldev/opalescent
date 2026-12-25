@@ -356,11 +356,18 @@ pub fn codegen_loop_statement<'context>(
             use crate::codegen::expressions_array::{
                 load_array_data_ptr_for_element_type, load_array_length_from_value,
             };
-            let iterable_type = crate::codegen::statements::inference::infer_core_type_from_expr(
-                codegen_context,
-                env,
-                iterable,
-            );
+            let iterable_type = env
+                .batch_layouts
+                .member(iterable)
+                .filter(|ty| **ty == crate::type_system::async_types::connections())
+                .cloned()
+                .unwrap_or_else(|| {
+                    crate::codegen::statements::inference::infer_core_type_from_expr(
+                        codegen_context,
+                        env,
+                        iterable,
+                    )
+                });
             if let Some(item) = crate::type_system::async_types::channels::received(&iterable_type)
             {
                 return super::suspension::channel::iteration::iterate(
