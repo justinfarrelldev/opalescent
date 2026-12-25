@@ -25,11 +25,30 @@ export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 timeout 5 target/program >result 2>audit
 awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+for flag in --plain --snapshot --reduced-motion; do
+    timeout 5 target/program "$flag" Paris >result 2>audit
+    awk '/Paris/ {exit 1}' result
+    awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+done
 FIXTURE_DENY=1 timeout 5 target/program >result 2>audit
 awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 python3 - <<'PY'
-import os, pathlib, signal, subprocess, time
+import os, pathlib, signal, subprocess, time, termios
+master, slave = os.openpty()
+try:
+    termios.tcsetwinsize(slave, (15, 54))
+    # Two small stills fit in the PTY buffer. The first is the loading frame;
+    # the second must contain both the approved city and the rain reveal.
+    result = subprocess.run(['target/program', '--reduced-motion'], env=dict(os.environ, TERM='xterm'),
+                            stdout=slave, stderr=subprocess.PIPE, timeout=6, check=True)
+    assert b'async RC audit passed' in result.stderr
+    frames = os.read(master, 4096).split(b'\x1b[H')[1:]
+    assert len(frames) == 2 and b'Orlando' not in frames[0]
+    assert b'Orlando,FL' in frames[1] and b'/' in frames[1]
+finally:
+    os.close(master)
+    os.close(slave)
 with subprocess.Popen(['target/program'], env=dict(os.environ, FIXTURE_STALL='1'),
                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as app:
     deadline = time.monotonic() + 4

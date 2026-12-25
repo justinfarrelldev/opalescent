@@ -1,5 +1,6 @@
 import resolve_locality from ../src/location
 import local_forecast from ../src/forecast
+import startup from ../src/live
 import mock_get from ./transport
 import double Requests from ./transport
 import sleep_ms, timeout, request_locality, discard_promise from standard.async
@@ -37,7 +38,46 @@ let stalled_lookup = async f(): string =>
     expect 'lookup' to be 'cancelled'
     return 'Orlando,FL'
 
+let waiting_for_permission = async f(): string =>
+    let allowed = await stalled_prompt()
+    if allowed:
+        return await forbidden_lookup()
+    return ''
+
+let waiting_for_location = async f(): string =>
+    let allowed = await delayed_prompt()
+    if allowed:
+        return await stalled_lookup()
+    return ''
+
 scenario forecast privacy:
+    it should never treat a display argument as consent to disclose a city:
+        async f(): void =>
+            let calls = new Requests
+            let result = await startup('', 'Paris', forbidden_lookup, mock_get)
+            expect result.locality to be ''
+            expect result.scene to be 'neutral'
+            expect calls to have been called exactly 0 times
+            verify calls
+            return void
+
+    it should bound both automatic startup stalls and wait for their cleanup:
+        async f(): void errors inferred =>
+            let calls = new Requests
+            let prompt = propagate await timeout(startup('', '', waiting_for_permission, mock_get), 15011)
+            let provider = propagate await timeout(startup('', '', waiting_for_location, mock_get), 15011)
+            expect prompt.scene to be 'neutral'
+            expect provider.scene to be 'neutral'
+            expect prompt.locality to be ''
+            expect provider.locality to be ''
+            guard await timeout(startup('', '', waiting_for_location, mock_get), 15005) into _result else err =>
+                expect '{err}' to be 'TimeoutError'
+                expect calls to have been called exactly 0 times
+                verify calls
+                return void
+            expect 'cleanup' to be 'joined'
+            return void
+
     it should keep real desktop permission and location out of offline workers:
         async f(): void =>
             discard_promise(request_locality('wttr.in'))

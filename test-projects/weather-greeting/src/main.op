@@ -1,5 +1,5 @@
 import string_starts_with, string_replace_all, string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
-import print_text_async, flush_standard_output_async, sleep_ms, wait_for_shutdown, race, timeout, request_locality from standard.async
+import print_text_async, flush_standard_output_async, sleep_ms, wait_for_shutdown, race, request_locality from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 import current_greeting from ./civil_time
 import startup, request_weather from ./live
@@ -34,8 +34,7 @@ let restore = async f(): void errors StdoutWriteErrors, StdoutFlushErrors =>
     return void
 
 let locate = async f(): string =>
-    # One budget covers the desktop consent dialog and the position lookup.
-    guard await timeout(request_locality('wttr.in'), 15000) into city else _err =>
+    guard await request_locality('wttr.in') into city else _err =>
         return ''
     return city
 
@@ -68,14 +67,25 @@ let once = async f(response: string, greeting: string, place: string, snapshot: 
 ## Description: Request the device city by default, or use a city override or offline preview. ##
 entry main = async f(args: string[]): void errors ChannelErrors, SenderClosedError, SendErrors, StdoutWriteErrors, StdoutFlushErrors =>
     let greeting = guard current_greeting() into local else 'Hello'
-    let first: string = guard args.at(1) into choice: string else ''
-    let mutable response = first
-    if first is '--plain' or first is '--snapshot' or first is '--reduced-motion':
-        response = ''
-    let city: string = guard args.at(2) into override: string else ''
+    let mutable response = ''
     let mutable place = ''
-    if not string_starts_with(city, '--') and weather_uri(city) is not '':
-        place = city
+    let mutable position: int64 = 0
+    for argument in args:
+        if position is 0:
+            position = 1
+            continue
+        if argument is '--plain' or argument is '--snapshot' or argument is '--reduced-motion':
+            continue
+        if position is 1:
+            # A positional value is an offline sky unless it names --live.
+            response = argument
+        else if position is 2 and response is not '':
+            if not string_starts_with(argument, '--') and weather_uri(argument) is not '':
+                place = argument
+        else:
+            response = 'neutral'
+            place = ''
+        position = position + 1
     let snapshot = string_array_contains(args, '--snapshot')
     if not snapshot and fits(stdout_columns(), stdout_rows()) and stdout_rows() >= 4 and not string_array_contains(args, '--plain'):
         let reduced = string_array_contains(args, '--reduced-motion')

@@ -37,6 +37,6 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
 PYTHON
 chmod +x "$tmp/inherit"
 run_native_fixture "$tmp" 30 "$tmp/inherit" "$root/test-projects/weather-greeting" >"$tmp/results" 2>&1 || { head -10 "$tmp/results"; exit 1; }
-awk '/^68 passed, 0 flaky, 0 failed/ {ok=1} END {exit !ok}' "$tmp/results"
-awk '$0 != "denied" {exit 1} END {if (NR != 68) exit 1}' "$tmp/attempts"
-echo 'weather: all 68 workers denied raw IPv4 and IPv6 TCP and UDP sockets'
+awk '/^70 passed, 0 flaky, 0 failed/ {ok=1} END {exit !ok}' "$tmp/results"
+awk '$0 != "denied" {exit 1} END {if (NR != 70) exit 1}' "$tmp/attempts"
+echo 'weather: all 70 workers denied raw IPv4 and IPv6 TCP and UDP sockets'
