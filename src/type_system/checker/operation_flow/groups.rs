@@ -1,77 +1,144 @@
-//! A cold request carries a borrow, not the manager's close authority.
-//! All visible managers are lexically nested, so the latest declaration
-//! is the shortest lifetime. No additional runtime owner is introduced.
-use super::{AstNode, BTreeMap, Expr, Flow, TypeError, invalid};
+//! Trace both lexical manager loans and symbolic input loans. A synchronous
+//! factory can drop a request and return unrelated work; an async constructor
+//! always keeps its inputs until the operation is activated or destroyed.
+use super::super::output_effects::Graph;
+use super::{AstNode, BTreeMap, BTreeSet, Expr, Flow, Slots, TypeError, invalid};
+use core::cell::RefCell;
 
-/// Sources are checked once per executable path, alongside affine moves.
-#[derive(Clone, Default)]
-pub(super) struct Loans {
-    /// Request or forwarding expression node to innermost manager offset.
-    values: BTreeMap<usize, usize>,
-    /// Declaration offsets survive lexical shadowing and conditional moves.
-    bindings: BTreeMap<usize, usize>,
+/// Binding offsets distinguish formal inputs from local managers even when
+/// their names shadow each other. A branch may retain several different inputs.
+type Sources = BTreeSet<usize>;
+
+#[derive(Clone)]
+/// Per-path values with a shared union of all completed return paths.
+pub(super) struct Loans<'body> {
+    /// Verified callees in this compilation unit.
+    graph: &'body Graph,
+    /// Current callable, for resolving call sites in the graph.
+    owner: usize,
+    /// Earlier returns contribute even when their paths never reach a join.
+    returned: &'body RefCell<Sources>,
+    /// Expressions that move or retain borrowed work.
+    values: BTreeMap<usize, Sources>,
+    /// Lexical variables carrying symbolic or concrete loans.
+    bindings: BTreeMap<usize, Sources>,
     /// Only a continuing expression arm may hand a borrow to its join.
-    pub(super) arm: Option<usize>,
+    pub(super) arm: Sources,
 }
 
-impl Loans {
+impl<'body> Loans<'body> {
+    /// Give each affine argument a distinct symbolic lifetime.
+    pub(super) fn new(
+        graph: &'body Graph,
+        owner: usize,
+        returned: &'body RefCell<Sources>,
+        params: &Slots,
+    ) -> Self {
+        Self {
+            graph,
+            owner,
+            returned,
+            values: BTreeMap::new(),
+            bindings: params
+                .keys()
+                .map(|&key| (key, Sources::from([key])))
+                .collect(),
+            arm: Sources::new(),
+        }
+    }
+
     /// Follow grouping without conflating a call with its callee.
-    pub(super) fn of(&self, expr: &Expr) -> Option<usize> {
-        self.values.get(&expr.node_id().0).copied()
+    pub(super) fn of(&self, expr: &Expr) -> Sources {
+        self.values
+            .get(&expr.node_id().0)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Retain provenance even when a forwarding call changes the result type.
     pub(super) fn bind(&mut self, offset: usize, source: &Expr) {
-        if let Some(owner) = self.of(source) {
-            self.bindings.insert(offset, owner);
+        if let Some(inputs) = self.values.get(&source.node_id().0) {
+            self.bindings.insert(offset, inputs.clone());
         }
+    }
+
+    /// The lexical group owns admitted input, so compare its lifetime before
+    /// replacing the input loans with the borrow of the manager itself.
+    fn call(
+        &self,
+        callee: &Expr,
+        args: &[Expr],
+        group: Option<usize>,
+    ) -> Result<Sources, TypeError> {
+        let mut inputs = Sources::new();
+        for (index, arg) in args.iter().enumerate() {
+            let Some(loans) = self.values.get(&arg.node_id().0) else {
+                continue;
+            };
+            if group.is_some()
+                || self
+                    .graph
+                    .retains_input(self.owner, callee.node_id().0, index)
+            {
+                inputs.extend(loans);
+            }
+        }
+        let Some(manager) = group else {
+            return Ok(inputs);
+        };
+        if inputs.last().is_some_and(|&key| key > manager) {
+            return Err(invalid(
+                callee.span(),
+                "a group request cannot escape into a longer-lived task group",
+            ));
+        }
+        Ok(Sources::from([manager]))
     }
 }
 
 impl Flow<'_> {
     /// Plain values returned after observation do not borrow the manager.
     pub(super) fn check_loan_return(&self, value: &Expr) -> Result<(), TypeError> {
-        if self.facts.producers.contains_key(&value.node_id().0) && self.loans.of(value).is_some() {
-            return Err(invalid(
-                value.span(),
-                "a group request cannot escape its lexical owner",
-            ));
+        if self.facts.producers.contains_key(&value.node_id().0) {
+            for key in self.loans.of(value) {
+                if !self.facts.parameters.contains_key(&key) {
+                    return Err(invalid(
+                        value.span(),
+                        "a group request cannot escape its lexical owner",
+                    ));
+                }
+                self.loans.returned.borrow_mut().insert(key);
+            }
         }
         Ok(())
     }
 
-    /// Compute the lifetime after visiting operands, but before the caller
-    /// binds the result. An await yielding plain data ends the borrow; a
-    /// nested operation result can still forward the original request.
+    /// Compute the lifetime after visiting operands, before binding the result.
     pub(super) fn record_loan(&mut self, expr: &Expr) -> Result<(), TypeError> {
-        if self.facts.requests.is_empty() {
+        if self.facts.requests.is_empty() && self.facts.parameters.is_empty() {
             return Ok(());
         }
-        let owner = match *expr {
+        let sources = match *expr {
             Expr::Identifier { span, .. } => self
                 .facts
                 .uses
                 .get(&span.start.offset)
                 .and_then(|key| self.loans.bindings.get(key))
-                .copied(),
+                .cloned()
+                .unwrap_or_default(),
             Expr::Call {
                 ref callee,
                 ref args,
                 ..
-            } => {
-                let input = args.iter().filter_map(|arg| self.loans.of(arg)).max();
-                let group = self.facts.requests.get(&callee.node_id().0).copied();
-                if group.is_some() && input > group {
-                    return Err(invalid(
-                        expr.span(),
-                        "a group request cannot escape into a longer-lived task group",
-                    ));
-                }
-                group.or(input)
-            }
-            Expr::Array { ref elements, .. } => {
-                elements.iter().filter_map(|item| self.loans.of(item)).max()
-            }
+            } => self.loans.call(
+                callee,
+                args,
+                self.facts.requests.get(&callee.node_id().0).copied(),
+            )?,
+            Expr::Array { ref elements, .. } => elements
+                .iter()
+                .flat_map(|item| self.loans.of(item))
+                .collect(),
             Expr::Parenthesized {
                 expr: ref inner, ..
             }
@@ -81,11 +148,11 @@ impl Flow<'_> {
             | Expr::Unary {
                 operand: ref inner, ..
             } => self.loans.of(inner),
-            Expr::If { .. } => self.loans.arm,
-            _ => None,
+            Expr::If { .. } => self.loans.arm.clone(),
+            _ => Sources::new(),
         };
-        if let Some(key) = owner {
-            self.loans.values.insert(expr.node_id().0, key);
+        if !sources.is_empty() {
+            self.loans.values.insert(expr.node_id().0, sources);
         }
         Ok(())
     }

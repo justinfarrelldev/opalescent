@@ -351,6 +351,7 @@ impl TypeChecker {
             } => self
                 .in_callable(
                     metadata.is_async,
+                    span,
                     params,
                     super::operation_flow::Body::Lambda(body, span),
                     |checker| {

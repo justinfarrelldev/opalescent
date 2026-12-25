@@ -127,6 +127,7 @@ impl TypeChecker {
     pub(super) fn in_callable<T>(
         &mut self,
         is_async: bool,
+        owner: Span,
         parameters: &[Parameter],
         body: super::operation_flow::Body<'_>,
         check: impl FnOnce(&mut Self) -> Result<T, TypeError>,
@@ -149,7 +150,11 @@ impl TypeChecker {
         let facts = core::mem::replace(&mut self.context.operations, enclosing);
         self.context.is_async = previous;
         let signature = result?;
-        facts.verify(body)?;
+        let graph = &mut self.context.output;
+        let released = facts.verify(body, graph, owner.start.offset)?;
+        if !is_async && !released.is_empty() {
+            graph.released_inputs.insert(owner.start.offset, released);
+        }
         // The callable owns its affine obligations, but captured producers
         // still depend on reaching definitions in any enclosing loop.
         if !self.context.output.loop_sites.is_empty() {

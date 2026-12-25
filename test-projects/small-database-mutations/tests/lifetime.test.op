@@ -1,0 +1,34 @@
+import discard_promise, task_group, yield_now from standard.async
+
+# Dropping a pending finish consumes its lease. The replacement has no
+# dependency on the old request and may outlive its manager.
+let replace_finish = f(request: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): Promise<void> =>
+    discard_promise(request)
+    return yield_now()
+
+let after_session = async f(): Promise<void> =>
+    using session = propagate await task_group(1)
+    return replace_finish(session.finish())
+
+let keep_first = f(first: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>, second: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): Promise<void errors TaskGroupClosedError, TaskGroupReentryError> =>
+    discard_promise(second)
+    let retained = first
+    return retained
+
+let retire_inner = async f(outer: Promise<void errors TaskGroupClosedError, TaskGroupReentryError>): Promise<void errors TaskGroupClosedError, TaskGroupReentryError> =>
+    using inner = propagate await task_group(1)
+    return keep_first(outer, inner.finish())
+
+scenario session lifetime:
+    it should retire a session before running unrelated replacement work:
+        async f(): void =>
+            let next = await after_session()
+            await next
+            return void
+
+    it should keep the outer request but not the discarded inner lease:
+        async f(): void errors TaskGroupClosedError, TaskGroupReentryError =>
+            using session = propagate await task_group(1)
+            let request = await retire_inner(session.finish())
+            propagate await request
+            return void

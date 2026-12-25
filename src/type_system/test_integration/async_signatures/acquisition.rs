@@ -169,7 +169,33 @@ entry main = f(): void =>
         .expect_err("final checking must reject a narrowed early annotation");
 }
 
+fn check_request_retention() {
+    let source =
+        include_str!("../../../../test-projects/small-database-mutations/tests/lifetime.test.op");
+    let (helpers, _) = source
+        .split_once("scenario session lifetime:")
+        .expect("session fixture");
+    let valid = format!("{helpers}\nentry main = f(): void =>\n    return void\n");
+    super::accepted(&valid);
+    let escaped = valid.replace(
+        "keep_first(outer, inner.finish())",
+        "keep_first(inner.finish(), outer)",
+    );
+    let error =
+        check(&escaped).expect_err("the first parameter reaches the result through an alias");
+    assert!(error.contains("group request cannot escape"), "{error}");
+    let captured = valid.replace("let replace_finish = f(", "let replace_finish = async f(")
+        .replace("ReentryError>): Promise<void> =>\n    discard_promise(request)\n    return yield_now()", "ReentryError>): void =>\n    discard_promise(request)\n    return void");
+    let capture_error = check(&captured)
+        .expect_err("a cold async constructor retains even an eventually discarded argument");
+    assert!(
+        capture_error.contains("group request cannot escape"),
+        "{capture_error}"
+    );
+}
+
 fn check_group() {
+    check_request_retention();
     check_submissions();
     check_forward_group_errors();
     let leak = "import task_group from standard.async\nlet leak = async f(): Promise<void> =>\n    using group = propagate await task_group(1)\n    return group.finish()\nentry main = f(): void =>\n    return void\n";

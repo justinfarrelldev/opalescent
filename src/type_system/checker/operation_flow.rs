@@ -34,15 +34,13 @@ pub(super) struct Facts {
     pub(super) batch_literals: BTreeSet<usize>,
     /// Promises transferred by the caller before the body begins.
     parameters: Slots,
-    /// Eventual labels for local promises and callable aliases, by binding
-    /// identity. Labels do not contribute to structural type or ABI identity.
+    /// Producer labels by binding identity, independent of structural type and ABI.
     pub(super) labels: BTreeMap<usize, Vec<String>>,
     /// Frozen producer labels keyed by callee node, before later operands run.
     pub(super) call_labels: BTreeMap<usize, super::async_effects::Producer>,
     /// Frozen reads follow affine bindings, but only an await observes them.
     pub(super) bound_reads: BTreeMap<usize, super::output_effects::branches::LabelRead>,
-    /// Ordered reads of labeled operations. A backedge may change the
-    /// shape seen at a use which was checked against the first iteration.
+    /// Ordered label reads for revalidation after resolving backedges.
     pub(super) label_reads: Vec<super::output_effects::branches::LabelRead>,
     /// Affine fields projected by labeled bindings and stream pulls.
     pub(super) destructured: BTreeMap<usize, Observation>,
@@ -207,7 +205,7 @@ struct Flow<'body> {
     /// Value handed out of a continuing arm before retiring its locals.
     result: Origins,
     /// Lexical capability borrows that accompany moved cold requests.
-    loans: groups::Loans,
+    loans: groups::Loans<'body>,
     /// False after a jump, return, or propagating exit.
     reachable: bool,
     /// Distinct break and continue targets for each enclosing loop.
@@ -215,8 +213,7 @@ struct Flow<'body> {
     /// Loop depths and collection descriptions for unread tails. Nested
     /// ordinary loops can still break without abandoning the outer batch.
     batches: Vec<(usize, String)>,
-    /// First open argument borrow in this evaluation prefix. Nested calls
-    /// inherit it; only returning from its owning call closes the borrow.
+    /// First open argument borrow; nested calls inherit but cannot close it.
     borrowed: Option<Span>,
 }
 
@@ -246,20 +243,26 @@ impl Facts {
         );
     }
 
-    /// Analyze the source body, not a synthesized call to the function itself.
-    pub(super) fn verify(&self, body: Body<'_>) -> Result<(), TypeError> {
+    /// Verify affine uses and return only tracked inputs absent from every result.
+    pub(super) fn verify(
+        &self,
+        body: Body<'_>,
+        graph: &super::output_effects::Graph,
+        owner: usize,
+    ) -> Result<BTreeSet<usize>, TypeError> {
         if self.parameters.is_empty()
-            && self.destructured.is_empty()
             && self.producers.is_empty()
             && self.uses.is_empty()
+            && self.destructured.is_empty()
         {
-            return Ok(());
+            return Ok(BTreeSet::new());
         }
+        let returned = core::cell::RefCell::default();
         let mut flow = Flow {
             facts: self,
             slots: self.parameters.clone(),
             result: Origins::default(),
-            loans: groups::Loans::default(),
+            loans: groups::Loans::new(graph, owner, &returned, &self.parameters),
             reachable: true,
             loops: Vec::new(),
             batches: Vec::new(),
@@ -275,7 +278,9 @@ impl Facts {
                 return Err(unobserved(slot, body.exit()));
             }
         }
-        Ok(())
+        let mut released: BTreeSet<_> = self.parameters.keys().copied().collect();
+        released.retain(|key| !returned.borrow().contains(key));
+        Ok(released)
     }
 }
 
@@ -351,7 +356,7 @@ impl Flow<'_> {
         consume: bool,
     ) -> Result<(), TypeError> {
         self.result = Origins::default();
-        self.loans.arm = None;
+        self.loans.arm.clear();
         let mut other = self.clone();
         self.arm(taken, consume)?;
         if let Some(stmt) = alternate {
@@ -363,7 +368,7 @@ impl Flow<'_> {
             self.compatible(&other.slots, span, "branch join")?;
             if consume {
                 self.result.0.append(&mut other.result.0);
-                self.loans.arm = self.loans.arm.max(other.loans.arm);
+                self.loans.arm.extend(other.loans.arm);
             }
         }
         Ok(())

@@ -691,6 +691,7 @@ impl TypeChecker {
                 let normalized = crate::ast::declaration_body(body, returns_value);
                 self.in_callable(
                     metadata.is_async,
+                    span,
                     parameters,
                     super::operation_flow::Body::Statement(normalized.as_ref()),
                     |checker| {

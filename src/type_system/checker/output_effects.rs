@@ -246,6 +246,9 @@ pub(in crate::type_system) struct Graph {
     returned: BTreeMap<(usize, Output), BTreeSet<Edge>>,
     /// Body to mutable formal argument positions and binding offsets.
     writable: BTreeMap<usize, BTreeMap<usize, usize>>,
+    /// Verified synchronous bodies only. An absent summary must never
+    /// discharge a loan at an async constructor or an unknown call.
+    pub(super) released_inputs: BTreeMap<usize, BTreeSet<usize>>,
     /// Arguments supplied at each invocation.
     arguments: BTreeMap<usize, Arguments>,
     /// Outgoing edges by caller and site, retaining the diagnostic span.
@@ -290,6 +293,21 @@ impl TypeChecker {
 }
 
 impl Graph {
+    /// Only a proven non-retaining argument can release the manager loan.
+    pub(super) fn retains_input(&self, owner: usize, site: usize, index: usize) -> bool {
+        let Some((Edge::Local(body), _)) =
+            self.calls.get(&owner).and_then(|calls| calls.get(&site))
+        else {
+            return true;
+        };
+        let Some(formal) = self.formals.get(body).and_then(|args| args.get(&index)) else {
+            return true;
+        };
+        self.released_inputs
+            .get(body)
+            .is_none_or(|inputs| !inputs.contains(formal))
+    }
+
     /// Seed each header with the incoming value. Reads, including arguments
     /// copied to another binding before a later assignment, keep a symbolic
     /// edge. Following these edges to a fixed point handles multiple trips.
