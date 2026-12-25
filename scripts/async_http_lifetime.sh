@@ -14,13 +14,14 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n" "$arg" "$FIXTURE" "$AUDIT" >transport.c' \
     '    arg=transport.c' \
-    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose,--wrap=posix_spawn)' \
+    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose,--wrap=posix_spawn,--wrap=calloc)' \
     '  fi' \
     '  args+=("$arg")' \
     'done' 'exec "$REAL_CC" "${args[@]}"' >"$tmp/cc"
 chmod +x "$tmp/cc"
 cd "$tmp"
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
+export NO_PROXY='127.0.0.1,localhost,::1' no_proxy='127.0.0.1,localhost,::1'
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 python3 - <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,7 +52,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
         failures = []
-        for fault in ('FIXTURE_URL_OOM', 'FIXTURE_OPTION_OOM'):
+        for fault in ('FIXTURE_BACKEND_OOM', 'FIXTURE_URL_OOM', 'FIXTURE_OPTION_OOM'):
             outcome = subprocess.check_output([args[0], args[1], 'dns'], timeout=5, env={**os.environ, fault: '1'})
             if outcome != b'AllocationFailureError\n':
                 failures.append((fault, outcome))
@@ -73,8 +74,17 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         outcome = subprocess.check_output(args, timeout=10, env=dict(os.environ, FIXTURE_NAME='1', FIXTURE_MULTIPLE='1'))
         if outcome != b'joined\n':
             failures.append(('address fallback', outcome))
-        assert not failures, failures
+        proxy_env = dict(os.environ, FIXTURE_PROXY='1', FIXTURE_NAME='1',
+                         http_proxy='http://127.0.0.1:1', NO_PROXY='weather.invalid', no_proxy='weather.invalid')
+        outcome = subprocess.check_output([args[0], f'http://weather.invalid:{server.server_port}', 'parallel'],
+                                          timeout=8, env=proxy_env)
+        if outcome != b'joined\n':
+            failures.append(('proxy exclusion', outcome))
         args[2] = 'dns'
+        ignored = subprocess.run(['/usr/bin/env', '--ignore-signal=CHLD', *args], stdout=subprocess.PIPE, timeout=5)
+        if ignored.returncode or ignored.stdout != b'HttpResolutionError\n':
+            failures.append(('inherited SIGCHLD', ignored.returncode, ignored.stdout))
+        assert not failures, failures
         assert subprocess.check_output(args, timeout=3, env=dict(os.environ, FIXTURE_STALL='1')) == b'TimeoutError\n'
         subprocess.run(['cargo', 'test', '--locked', '--offline', '--lib', 'checked_reload_rechecks'],
                        cwd=os.environ['OPAL_TEST_ROOT'], check=True, timeout=150,

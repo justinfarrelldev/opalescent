@@ -42,6 +42,9 @@ for flag in --plain --snapshot --reduced-motion; do
     awk '/Paris/ {exit 1}' result
     awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 done
+FIXTURE_OFFLINE=1 timeout 5 /usr/bin/env --ignore-signal=CHLD target/program >result 2>audit
+awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 FIXTURE_DENY=1 timeout 5 target/program >result 2>audit
 awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit

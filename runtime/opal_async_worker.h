@@ -44,6 +44,17 @@ static void opal_worker_join(OpalWorker *w) {
 #include <signal.h>
 #include <time.h>
 
+#if defined(__linux__) && !defined(OPAL_CHECKED_IMAGE)
+/* Numeric child identity remains reserved through waitpid only when the
+ * standalone runtime is its sole reaper. SIG_IGN can survive exec. Never
+ * change an inherited disposition just to enable an optional provider. */
+static inline int opal_worker_can_reap(void) {
+    struct sigaction action;
+    return !sigaction(SIGCHLD, NULL, &action) && action.sa_handler == SIG_DFL &&
+           !(action.sa_flags & SA_NOCLDWAIT);
+}
+#endif
+
 typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t changed;

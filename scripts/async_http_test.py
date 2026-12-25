@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+# Never route the private test server through an ambient proxy.
+os.environ['no_proxy'] = os.environ['NO_PROXY'] = '127.0.0.1,localhost,::1'
 requests = []
 disconnected = threading.Event()
 root = Path(__file__).resolve().parents[1]

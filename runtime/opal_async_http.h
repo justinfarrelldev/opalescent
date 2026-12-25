@@ -37,6 +37,7 @@ typedef struct OpalHttpPool {
     OpalHttpLane lanes[OPAL_HTTP_WORKERS];
 #ifdef OPAL_HAS_CURL
     struct OpalCurl *backend;
+    const char *startup_error;
     int attempted;
 #ifdef OPAL_CHECKED_IMAGE
     OpalHostSerialize serialize;
@@ -146,9 +147,13 @@ static void opal_http_close(OpalCurl *api) {
     free(api);
 }
 
-static OpalCurl *opal_http_open(void) {
+static OpalCurl *opal_http_open(const char **error) {
     OpalCurl *api = calloc(1, sizeof(*api));
-    if (!api) return NULL;
+    if (!api) {
+        *error = "AllocationFailureError";
+        return NULL;
+    }
+    *error = "HttpConnectionError";
 #if OPAL_WINDOWS
     HMODULE library = LoadLibraryExW(L"libcurl.dll", NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 #define OPAL_CURL_SYMBOL(name) GetProcAddress(library, name)
@@ -184,8 +189,11 @@ static OpalCurl *opal_http_open(void) {
     api->perform = (void *)OPAL_CURL_SYMBOL("curl_easy_perform");
 #undef OPAL_CURL_SYMBOL
     if (!api->url || !api->url_set || !api->url_get || !api->url_cleanup || !api->deallocate ||
-        !api->init || !api->cleanup || !api->reset || !api->set || !api->info || !api->perform ||
-        initialize(CURL_GLOBAL_DEFAULT) != CURLE_OK) goto failed;
+        !api->init || !api->cleanup || !api->reset || !api->set || !api->info || !api->perform) goto failed;
+    CURLcode initialized = initialize(CURL_GLOBAL_DEFAULT);
+    if (initialized == CURLE_OUT_OF_MEMORY) *error = "AllocationFailureError";
+    if (initialized != CURLE_OK) goto failed;
+    *error = NULL;
     api->release = release;
     return api;
 failed:
@@ -197,7 +205,7 @@ static void opal_http_acquire_backend(void *data) {
     OpalHttpPool *pool = data;
     if (!pool->attempted) {
         pool->attempted = 1;
-        pool->backend = opal_http_open();
+        pool->backend = opal_http_open(&pool->startup_error);
     }
 }
 
@@ -298,6 +306,7 @@ static int opal_http_addresses(int fd, char *addresses, size_t capacity) {
  * Only a numeric address may enter the curl cache. */
 static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *address, size_t capacity) {
     const char *failure = "HttpResolutionError";
+    if (!opal_worker_can_reap()) return failure;
     int pipes[2];
     if (pipe2(pipes, O_CLOEXEC | O_NONBLOCK)) return failure;
     posix_spawn_file_actions_t actions;
@@ -422,7 +431,7 @@ static int opal_http_no_resolver(void *resolver, void *reserved, void *data) {
 
 static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHttpPacket *packet) {
     CURL *easy = api->easy;
-    if (!easy) return "HttpConnectionError";
+    if (!easy) return lane->pool->startup_error ? lane->pool->startup_error : "AllocationFailureError";
     api->reset(easy);
 #define OPAL_SET(option, value) do { \
     CURLcode status = api->set(easy, CURLOPT_##option, value); \
@@ -439,9 +448,13 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
         OPAL_SET(RESOLVE, &api->resolution);
         if (api->target.data) OPAL_SET(CONNECT_TO, &api->target);
         OPAL_SET(RESOLVER_START_FUNCTION, opal_http_no_resolver);
+        /* The joined fallback resolves the origin only. Never hand a proxy
+         * hostname to the library's threaded resolver. */
+        OPAL_SET(PROXY, "");
+    } else if (!getenv("no_proxy") && !getenv("NO_PROXY")) {
+        OPAL_SET(NOPROXY, "127.0.0.1,localhost,::1");
     }
     OPAL_SET(NOSIGNAL, 1L);
-    OPAL_SET(NOPROXY, "127.0.0.1,localhost,::1");
     OPAL_SET(CONNECTTIMEOUT_MS, 4000L);
     OPAL_SET(TIMEOUT_MS, 10000L);
     OPAL_SET(MAXCONNECTS, 4L);

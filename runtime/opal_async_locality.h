@@ -45,6 +45,10 @@ static int opal_device_launch(OpalDevicePacket *packet, int pipes[2], pid_t *pid
 }
 
 static void opal_device_query(OpalDevicePacket *packet) {
+    if (!opal_worker_can_reap()) {
+        strcpy(packet->answer, "unsupported");
+        return;
+    }
     int pipes[2];
     if (pipe2(pipes, O_CLOEXEC | O_NONBLOCK)) return;
     pid_t pid;
