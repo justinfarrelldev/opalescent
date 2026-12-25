@@ -1,35 +1,46 @@
 import bytes_length, bytes_at, bytes_concatenate from standard
+import int64_to_int32 from standard.numeric
 import type Frame from ./frame.types
+
+let snapshot = f(header: Bytes, body: Bytes, remaining: int32, rejected: boolean): Frame =>
+    return new Frame:
+        header: header
+        body: body
+        remaining: remaining
+        rejected: rejected
 
 ## Description: Request only the fixed-size header until the length is known. ##
 public let begin_frame = f(): Frame =>
-    let frame: Frame = new Frame:
-        header: new Bytes
-        body: new Bytes
-        remaining: 4
-        rejected: false
-    return frame
+    return snapshot(new Bytes, new Bytes, 4, false)
 
-## Description: Accept a short read no longer than the current read budget. ##
+# A zero result rejects the header before any body allocation. Even four
+# high-bit octets fit in the accumulator without signed overflow.
+let body_budget = f(header: Bytes): int32 errors IndexOutOfBoundsError =>
+    let mutable size: int64 = 0
+    let mutable index: int64 = 0
+    while index < 4:
+        let part = propagate bytes_at(header, index)
+        size = size * 256 + (part as int64)
+        index = index + 1
+    if size > 4096:
+        return 0
+    let budget: int32 = guard int64_to_int32(size) into value: int32 else 0
+    return budget
+
+## Description: Publish one complete decoder snapshot for each bounded short read. ##
 public let feed = f(mutable ref frame: Frame, chunk: Bytes): void errors IndexOutOfBoundsError =>
-    if chunk.length > frame.remaining:
-        frame.rejected = true
-        frame.remaining = 0
+    if frame.rejected or chunk.length > frame.remaining:
+        frame = snapshot(frame.header, frame.body, 0, true)
         return void
-    frame.remaining = frame.remaining - chunk.length
+    let remaining = frame.remaining - chunk.length
     if bytes_length(frame.header) < 4:
-        frame.header = bytes_concatenate(frame.header, chunk)
-        if frame.remaining is 0:
-            let mutable size: int64 = 0
-            let mutable index: int64 = 0
-            while index < 4:
-                let part = propagate bytes_at(frame.header, index)
-                size = size * 256 + (part as int64)
-                index = index + 1
-            if size is 0 or size > 4096:
-                frame.rejected = true
-                return void
-            frame.remaining = size as int32
+        let header = bytes_concatenate(frame.header, chunk)
+        if remaining is 0:
+            let budget = propagate body_budget(header)
+            frame = snapshot(header, frame.body, budget, budget is 0)
+        else:
+            frame = snapshot(header, frame.body, remaining, false)
     else:
-        frame.body = bytes_concatenate(frame.body, chunk)
+        let body = bytes_concatenate(frame.body, chunk)
+        frame = snapshot(frame.header, body, remaining, false)
     return void

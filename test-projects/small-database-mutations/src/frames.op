@@ -11,9 +11,8 @@ public let dispatch = f(mutable ref state: Database, ref frame: Frame): string e
         return ''
     if frame.remaining is not 0:
         return 'ERR TRUNCATED'
-    # The checked decoder rejects embedded NUL as well as invalid UTF-8.
-    # Empty payloads are impossible after length validation.
     let query = loop =>
+        # The decoder rejects embedded NUL and invalid UTF-8. Empty frames are invalid.
         guard bytes_decode_utf8(frame.body) into text else _err =>
             break result: ''
         break result: text

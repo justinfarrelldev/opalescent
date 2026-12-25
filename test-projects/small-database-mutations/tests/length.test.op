@@ -18,6 +18,23 @@ scenario unsigned frame lengths:
             expect valid.rejected to be false
             return void
 
+    it should preserve the previous decoder snapshot while publishing each short read:
+        f(): void errors inferred =>
+            let mutable frame = begin_frame()
+            let before = frame
+            let header = propagate bytes_from_hex('00000002')
+            propagate feed(mutable ref frame, header)
+            let ready = frame
+            let body = propagate bytes_from_hex('41')
+            propagate feed(mutable ref frame, body)
+            expect before.remaining to be 4
+            expect bytes_length(before.header) to be 0
+            expect ready.remaining to be 2
+            expect bytes_length(ready.body) to be 0
+            expect frame.remaining to be 1
+            expect bytes_length(frame.body) to be 1
+            return void
+
     it should refuse an oversized read before appending to the frame:
         f(): void errors inferred =>
             let mutable frame = begin_frame()

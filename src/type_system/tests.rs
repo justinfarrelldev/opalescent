@@ -7464,6 +7464,23 @@ fn test_unsafe_cast_float_to_integer() {
 #[test]
 fn test_unsafe_cast_signed_unsigned_conversion() {
     let span = test_span();
+    for (source, target, warns) in [
+        (CoreType::UInt8, CoreType::Int64, false),
+        (CoreType::UInt32, CoreType::Int64, false),
+        (CoreType::UInt32, CoreType::Int32, true),
+        (CoreType::UInt64, CoreType::Int32, true),
+        (CoreType::Int8, CoreType::UInt64, true),
+    ] {
+        let mut checker = TypeChecker::new();
+        checker
+            .validate_cast_with_warnings(&source, &target, span)
+            .expect("numeric cast");
+        assert_eq!(
+            !checker.warnings().is_empty(),
+            warns,
+            "{source} -> {target}"
+        );
+    }
 
     assert!(
         TypeChecker::validate_cast(&CoreType::Int32, &CoreType::UInt32, span).is_ok(),

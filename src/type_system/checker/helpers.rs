@@ -464,7 +464,7 @@ pub(super) const fn numeric_bit_width(core_type: &CoreType) -> Option<(NumericKi
 /// to classify casts and determine the appropriate behavior.
 ///
 /// Safe casts are those that:
-/// - Widen within the same numeric family (e.g., int32 -> int64)
+/// - Widen within one numeric family, or from unsigned to a strictly wider signed integer
 /// - Convert from integer to float (may lose precision for very large integers, but no overflow)
 /// - Are identity casts (same type)
 ///
@@ -477,6 +477,7 @@ pub(super) const fn numeric_bit_width(core_type: &CoreType) -> Option<(NumericKi
 /// - `uint8` -> `uint16`, `uint32`, `uint64`
 /// - `uint16` -> `uint32`, `uint64`
 /// - `uint32` -> `uint64`
+/// - Unsigned integer -> strictly wider signed integer
 /// - `float32` -> `float64`
 /// - Any integer type -> any float type (may lose precision for very large integers)
 ///
@@ -489,7 +490,7 @@ pub(super) const fn numeric_bit_width(core_type: &CoreType) -> Option<(NumericKi
 /// - `uint16` -> `uint8`
 /// - `float64` -> `float32`
 /// - Any float type -> any integer type
-/// - Signed <-> unsigned conversions
+/// - Signed to unsigned, or unsigned to signed without widening
 ///
 /// # Overflow Detection Strategy
 ///
@@ -527,6 +528,14 @@ pub(super) fn is_safe_cast(from: &CoreType, to: &CoreType) -> bool {
         return true;
     }
 
+    // The extra destination bit holds the sign without losing an input bit.
+    if from_kind == NumericKind::UnsignedInt
+        && to_kind == NumericKind::SignedInt
+        && from_bits < to_bits
+    {
+        return true;
+    }
+
     // Safe casts from integer to float (may lose precision but no overflow)
     if matches!(from_kind, NumericKind::SignedInt | NumericKind::UnsignedInt)
         && matches!(to_kind, NumericKind::Float)
@@ -543,7 +552,7 @@ pub(super) fn is_safe_cast(from: &CoreType, to: &CoreType) -> bool {
 /// Valid but unsafe casts include:
 /// - Narrowing within same family (int64 -> int32)
 /// - Float to integer conversions
-/// - Signed <-> unsigned conversions
+/// - Signed to unsigned, or unsigned to signed without widening
 /// - Float narrowing (float64 -> float32)
 pub(super) fn is_valid_cast(from: &CoreType, to: &CoreType) -> bool {
     // Structural function equality does not include borrow modes. The
