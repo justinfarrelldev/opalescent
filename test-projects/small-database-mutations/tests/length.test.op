@@ -1,0 +1,31 @@
+import begin_frame, feed from ../src/decoder
+import bytes_from_hex, bytes_length from standard
+
+scenario unsigned frame lengths:
+    it should widen high-bit octets without sign extension in every header position:
+        f(): void errors inferred =>
+            for header in ['80000000', '00800000', '00008000', 'ffffffff']:
+                let mutable frame = begin_frame()
+                let data = propagate bytes_from_hex(header)
+                propagate feed(mutable ref frame, data)
+                expect frame.rejected to be true
+                expect frame.remaining to be 0
+                expect bytes_length(frame.body) to be 0
+            let mutable valid = begin_frame()
+            let last = propagate bytes_from_hex('000000ff')
+            propagate feed(mutable ref valid, last)
+            expect valid.remaining to be 255
+            expect valid.rejected to be false
+            return void
+
+    it should refuse an oversized read before appending to the frame:
+        f(): void errors inferred =>
+            let mutable frame = begin_frame()
+            let header = propagate bytes_from_hex('00000001')
+            let extra = propagate bytes_from_hex('4142')
+            propagate feed(mutable ref frame, header)
+            propagate feed(mutable ref frame, extra)
+            expect frame.rejected to be true
+            expect frame.remaining to be 0
+            expect bytes_length(frame.body) to be 0
+            return void

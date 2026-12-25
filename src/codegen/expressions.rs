@@ -647,7 +647,8 @@ fn codegen_cast<'context>(
                     .builder
                     .build_int_truncate(int_value, out_type, "trunc")?,
                 core::cmp::Ordering::Less => {
-                    if is_signed_core_type(&target_type) {
+                    // Unsigned octets must zero-extend even into a wider signed type.
+                    if source_signed && target_signed {
                         codegen_context
                             .builder
                             .build_int_s_extend(int_value, out_type, "sext")?

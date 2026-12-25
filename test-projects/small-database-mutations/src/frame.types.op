@@ -1,0 +1,9 @@
+##
+  Description: Incremental reader for a single length-prefixed request.
+    A zero remaining count ends reads, including rejected lengths.
+##
+public type Frame:
+    header: Bytes
+    body: Bytes
+    remaining: int32
+    rejected: boolean

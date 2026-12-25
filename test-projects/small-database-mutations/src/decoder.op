@@ -1,0 +1,35 @@
+import bytes_length, bytes_at, bytes_concatenate from standard
+import type Frame from ./frame.types
+
+## Description: Request only the fixed-size header until the length is known. ##
+public let begin_frame = f(): Frame =>
+    let frame: Frame = new Frame:
+        header: new Bytes
+        body: new Bytes
+        remaining: 4
+        rejected: false
+    return frame
+
+## Description: Accept a short read no longer than the current read budget. ##
+public let feed = f(mutable ref frame: Frame, chunk: Bytes): void errors IndexOutOfBoundsError =>
+    if chunk.length > frame.remaining:
+        frame.rejected = true
+        frame.remaining = 0
+        return void
+    frame.remaining = frame.remaining - chunk.length
+    if bytes_length(frame.header) < 4:
+        frame.header = bytes_concatenate(frame.header, chunk)
+        if frame.remaining is 0:
+            let mutable size: int64 = 0
+            let mutable index: int64 = 0
+            while index < 4:
+                let part = propagate bytes_at(frame.header, index)
+                size = size * 256 + (part as int64)
+                index = index + 1
+            if size is 0 or size > 4096:
+                frame.rejected = true
+                return void
+            frame.remaining = size as int32
+    else:
+        frame.body = bytes_concatenate(frame.body, chunk)
+    return void
