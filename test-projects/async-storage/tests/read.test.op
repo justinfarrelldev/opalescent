@@ -1,7 +1,19 @@
 import path_from from standard
-import read_contents, read_text, discard_promise, yield_now from standard.async
+import read_contents, read_text, path_exists, discard_promise, yield_now from standard.async
 
 scenario owned snapshot reads:
+    it should distinguish a missing initial snapshot from a directory and an invalid path:
+        async f(): void errors inferred =>
+            let present = propagate await path_exists(path_from('.'))
+            expect present to be true
+            let absent = propagate await path_exists(path_from('missing-snapshot.odb'))
+            expect absent to be false
+            guard await path_exists(path_from('')) into unexpected else err =>
+                expect '{err}' to be 'InvalidPathError'
+                return void
+            expect true to be false
+            return void
+
     it should discard a cold read before accessing its path:
         async f(): void =>
             let pending = read_contents(path_from('unused{42}.odb'))

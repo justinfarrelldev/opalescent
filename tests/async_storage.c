@@ -75,9 +75,9 @@ int __real_main(int, char **);
 int __wrap_main(int argc, char **argv) {
     assert(argc == 3);
     for (int text = 0; text <= 1; ++text) {
-        stop_copy(opal_file_request(argv[1], text, NULL), READ_GATE, 0);
-        stop_copy(opal_file_request(argv[1], text, NULL), 0, OPAL_FILE_CHUNK);
-        stop_copy(opal_file_request(argv[1], text, NULL), 0, 2 * OPAL_FILE_CHUNK);
+        stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), READ_GATE, 0);
+        stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), 0, OPAL_FILE_CHUNK);
+        stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), 0, 2 * OPAL_FILE_CHUNK);
     }
     FILE *old = fopen(argv[2], "wb");
     assert(old && fputs("old", old) >= 0 && !fclose(old));

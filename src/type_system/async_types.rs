@@ -130,6 +130,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "read_contents",
     "write_text_atomic",
     "write_contents_atomic",
+    "path_exists",
     "request_locality",
     "get",
     "print_async",
@@ -400,6 +401,7 @@ pub const TCP_BIND_ERRORS: &[&str] = &[
 fn storage_signature(name: &str) -> Option<CoreType> {
     let mut parameters = vec![nominal("FilesystemPath")];
     let (result, family) = match name {
+        "path_exists" => (CoreType::Boolean, "FilesystemPathErrors"),
         "read_text" => (CoreType::String, "FilesystemTextReadErrors"),
         "read_contents" => (nominal("Bytes"), "FilesystemRawReadErrors"),
         "write_text_atomic" | "write_contents_atomic" => {
@@ -414,12 +416,17 @@ fn storage_signature(name: &str) -> Option<CoreType> {
     };
     let errors = super::error_families::stdlib_error_family(family)
         .expect("registered filesystem family");
+    let mut error_types: Vec<_> = errors.members.iter().map(|error| nominal(error)).collect();
+    if name == "path_exists" {
+        // Exhaustion or an I/O error must never look like a missing snapshot.
+        error_types.push(nominal("ReadFailureError"));
+    }
     Some(callable(
         CoreType::Function {
             generic_params: Vec::new(),
             parameters,
             return_types: vec![result],
-            error_types: errors.members.iter().map(|error| nominal(error)).collect(),
+            error_types,
         },
         true,
     ))
