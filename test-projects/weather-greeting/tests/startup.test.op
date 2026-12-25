@@ -1,4 +1,4 @@
-import frame, title, summary from ../src/scene
+import frame, compose, title, summary from ../src/scene
 import animate from ../src/animation
 import sleep_ms, cancel_operation, timeout, terminal_draw_grid_async, discard_promise from standard.async
 import string_repeat, string_contains, string_count from standard
@@ -61,6 +61,12 @@ let inspect = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushE
         expect string_contains(grid, 'Orlando,FL') to be true
     return void
 
+let failed_request = async f(uri: string, limit: int32): WeatherReply =>
+    let reply: WeatherReply = new WeatherReply:
+        status: 0
+        body: new Bytes
+    return reply
+
 let fixed_time = f(): int64 =>
     return 18307
 
@@ -71,6 +77,17 @@ scenario startup from loading to weather:
             let denied = async f(): string => ''
             let live = await timed_startup('--live', '', approved, scripted, fixed_time)
             expect live.detail to be 'LIVE  /  sent 05:05:07'
+            let small = compose(24, 9, 8, 8, live.scene, 'Good afternoon', live.locality, live.detail, false)
+            expect string_contains(small, 'Orlando,FL') to be true
+            expect string_contains(small, '05:05:07') to be true
+            let narrow = compose(15, 9, 8, 8, 'rain', 'Hello', 'Tokyo', live.detail, false)
+            expect string_contains(narrow, 'LIVE 05:05:07') to be true
+            let short = compose(54, 4, 8, 8, live.scene, 'Hello', live.locality, live.detail, false)
+            expect string_contains(short, 'LIVE') to be true
+            expect string_contains(short, '05:05:07') to be true
+            expect string_contains(short, 'Orlando,FL') to be true
+            let failed = await timed_startup('--live', '', approved, failed_request, fixed_time)
+            expect failed.detail to be 'UNAVAILABLE  /  tried 05:05:07'
             let missing = await timed_startup('--live', '', denied, scripted, fixed_time)
             expect missing.detail to be 'OFFLINE  /  no request'
             let preview = await timed_startup('rain', 'Orlando', denied, scripted, fixed_time)

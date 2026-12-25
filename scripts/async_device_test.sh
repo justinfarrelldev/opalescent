@@ -84,7 +84,7 @@ FIXTURE_DENY=1 timeout 5 target/program >result 2>audit
 awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 python3 - <<'PY'
-import ctypes, os, pathlib, signal, subprocess, time, termios
+import ctypes, os, pathlib, re, signal, subprocess, time, termios
 # Take responsibility for any orphan if the regression recurs.
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
 os.mkfifo('catalog.fifo')
@@ -107,9 +107,12 @@ try:
     result = subprocess.run(['target/program', '--reduced-motion'], env=dict(os.environ, TERM='xterm'),
                             stdout=slave, stderr=subprocess.PIPE, timeout=6, check=True)
     assert b'async RC audit passed' in result.stderr
-    frames = os.read(master, 4096).split(b'\x1b[H')[1:]
+    animation, retained = os.read(master, 4096).split(b'\x1b[?1049l')
+    frames = animation.split(b'\x1b[H')[1:]
     assert len(frames) == 2 and b'Orlando' not in frames[0]
-    assert b'Orlando,FL' in frames[1] and b'/' in frames[1]
+    assert b'Orlando,FL' in frames[1] and b'/' in frames[1].split(b'\x1b[E')[-6]
+    assert re.search(rb'LIVE  /  sent [0-2][0-9]:[0-5][0-9]:[0-5][0-9]', retained)
+    assert retained.replace(b'\r', b'') == b'\n' + frames[1].replace(b'\x1b[E', b'\n') + b'\n'
 finally:
     os.close(master)
     os.close(slave)

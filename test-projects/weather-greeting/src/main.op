@@ -53,7 +53,7 @@ let show = async f(choice: string, greeting: string, place: string, reduced: boo
         guard string_replace_all(result.grid, '\n', '\r\n') into positioned else _err =>
             break result: result.grid
         break result: positioned
-    propagate await print_text_async('{text}\r\n')
+    propagate await print_text_async('\r\n{text}\r\n')
     propagate await flush_standard_output_async()
     return true
 

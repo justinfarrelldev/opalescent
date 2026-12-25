@@ -94,17 +94,35 @@ public let compose = f(width: int64, height: int64, tick: int64, reveal: int64, 
         return ''
     let mutable label = place
     let mutable status = detail
+    let mutable second = ''
     if detail is not '':
         if label is '':
             label = 'No location'
         let full = '{scene}  |  {label}'
         if terminal_text_cell_width(full) + greeting.length < width:
             label = full
+        if terminal_text_cell_width(label) + greeting.length >= width and height >= 6:
+            second = label
+            label = ''
         if width < detail.length and scene is not '':
             if string_contains(detail, 'sent '):
                 status = compact(detail, '  /  sent ', ' ')
+            else if string_contains(detail, 'tried '):
+                status = compact(detail, 'UNAVAILABLE  /  tried ', 'FAIL ')
             else:
                 status = compact(detail, '  /  no request', '')
+            if status.length > width:
+                status = slice(status, 0, width)
+        if height is 4:
+            let combined = '{place}  |  {status}'
+            if greeting.length + terminal_text_cell_width(combined) < width:
+                label = combined
+                status = ''
+    let mutable header: int64 = 1
+    if status is not '':
+        header = 2
+    if second is not '':
+        header = 3
     let mutable phase = tick
     if reduced:
         phase = 0
@@ -113,12 +131,12 @@ public let compose = f(width: int64, height: int64, tick: int64, reveal: int64, 
     while y < height:
         if y is 0 and greeting is not '' and (height >= 4 or reveal >= 8):
             rows.push(title(width, greeting, label))
-        else if y is 1 and height >= 5 and status is not '':
+        else if y is 1 and second is not '':
+            rows.push(title(width, '', second))
+        else if y < header and status is not '':
             rows.push(title(width, '', status))
-        else if height >= 5 and height <= 8 and status is not '':
-            rows.push(paint(width, height - 2, phase, reveal, scene, y - 2))
-        else if greeting is not '' and height >= 4 and height <= 6:
-            rows.push(paint(width, height - 1, phase, reveal, scene, y - 1))
+        else if greeting is not '' and height >= 4 and height < 5 + header * 2:
+            rows.push(paint(width, height - header, phase, reveal, scene, y - header))
         else:
             rows.push(paint(width, height, phase, reveal, scene, y))
         y = y + 1

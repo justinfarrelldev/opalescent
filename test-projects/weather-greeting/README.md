@@ -49,7 +49,11 @@ The dialog and lookup share a 15-second deadline. The helper matches the device 
 
 Choose `clear`, `partly cloudy`, `overcast`, `rain`, `thunder`, `snow` or `fog`. Unknown conditions give a neutral sky. Use an empty second argument if you want a flag without a locality, e.g. `./target/program clear '' --snapshot`.
 
-In an interactive ANSI terminal the little cloud bobs for about half a second, then the scene opens around it. Try resizing during the reveal: the cloud should stay centered and keep moving without a restart. The previous screen returns at the end. Reduced motion shows two stills and redraws them on resize. Viewports under four rows or over 320 columns, 160 rows or 20,000 cells fall back to plain text to bound the work per frame. Redirected output and `--plain` give a one-line greeting; `--snapshot` prints a full 54 by 15 grid without cursor controls.
+In an interactive ANSI terminal the little cloud bobs for about half a second, then the scene opens around it. Try resizing during the reveal: the cloud should stay centered and keep moving without a restart. On completion, the app restores the previous screen and prints one copy of the final frame in normal scrollback, with your prompt underneath. Ctrl+C restores the screen without leaving a partial frame. Reduced motion shows two stills and redraws them on resize.
+
+The upper right shows the condition and locality. **LIVE** gives the local time the app dispatched its GET (24-hour clock, not the time the animation finished). **UNAVAILABLE** gives the attempt time when no usable forecast came back. **PREVIEW** and **OFFLINE** mean no request was made. Narrow windows use shorter labels; the greeting takes priority. Try `./target/program thunder London` for forked lightning or `./target/program rain Tokyo` for lighter showers.
+
+ Viewports under four rows or over 320 columns, 160 rows or 20,000 cells fall back to plain text to bound the work per frame. Redirected output and `--plain` give a one-line greeting; `--snapshot` prints a full 54 by 15 grid without cursor controls.
 
 `src/animation.op` starts the clock and forecast **after** the first write. Both send to one capacity-one mailbox. Only the renderer writes frames, and it joins the producers on exit. `src/live.op` selects the preview or passes a request adapter to `src/lookup.op`. Tests exercise the same request boundary and the consent pipeline with scripted transports.
 

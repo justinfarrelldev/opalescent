@@ -26,6 +26,8 @@ def play(*args, interrupt=False, fallback=None):
         initial[1] &= ~termios.ONLCR
         termios.tcsetattr(slave, termios.TCSANOW, initial)
     resize(slave, 54, 15)
+    os.write(slave, b'prefix')
+    assert os.read(master, 6) == b'prefix'
     output = bytearray()
     child = subprocess.Popen([PROGRAM, 'rain', 'Orlando', *args], stdout=slave,
                              env=dict(os.environ, TERM='xterm'))
@@ -71,7 +73,8 @@ def play(*args, interrupt=False, fallback=None):
     final = grids[-1].replace(b'\x1b[E', b'\n')
     # The adapter supplies CR for terminals with ONLCR disabled. A normal
     # PTY may add another CR before LF; both return to the same column.
-    assert retained.replace(b'\r\r\n', b'\n').replace(b'\r\n', b'\n') == final + b'\n', 'last frame lost from scrollback'
+    assert retained.startswith(b'\r'), 'first row could wrap at the restored cursor'
+    assert retained.replace(b'\r\r\n', b'\n').replace(b'\r\n', b'\n') == b'\n' + final + b'\n', 'last frame lost from scrollback'
     assert b'PREVIEW' in final and b'Orlando' in final and b'rain' in final
     assert b'\x1b' not in retained
     if args:

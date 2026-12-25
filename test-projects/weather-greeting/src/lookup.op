@@ -17,7 +17,7 @@ let digits = f(value: int64): string =>
 let stamp = f(seconds: int64): string =>
     if seconds < 0 or seconds >= 86400:
         return 'time unknown'
-    return 'sent {digits(seconds / 3600)}:{digits(seconds / 60 % 60)}:{digits(seconds % 60)}'
+    return '{digits(seconds / 3600)}:{digits(seconds / 60 % 60)}:{digits(seconds % 60)}'
 
 ##
   Description: Issue at most one bounded GET through the supplied transport.
@@ -29,13 +29,13 @@ public let fetch_at = async f(place: string, get: async f(string, int32): Weathe
         return forecast('', 'neutral', 'OFFLINE  /  no request')
     let limit: int32 = 256
     # Read civil time once, after permission and validation, at GET dispatch.
-    let sent = stamp(clock())
+    let started = stamp(clock())
     guard await timeout(get(uri, limit), budget_ms) into reply else _err =>
-        return forecast(place, 'neutral', 'UNAVAILABLE  /  {sent}')
+        return forecast(place, 'neutral', 'UNAVAILABLE  /  tried {started}')
     let scene = response_scene(reply.status, reply.body, limit)
     if scene is 'neutral':
-        return forecast(place, scene, 'UNAVAILABLE  /  {sent}')
-    return forecast(place, scene, 'LIVE  /  {sent}')
+        return forecast(place, scene, 'UNAVAILABLE  /  tried {started}')
+    return forecast(place, scene, 'LIVE  /  sent {started}')
 
 let unknown = f(): int64 =>
     return 86400
