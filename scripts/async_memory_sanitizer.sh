@@ -136,7 +136,7 @@ for project in "$@"; do
     fi
     case "$project" in
         tcp) awk 'NR==1 && $0=="target/program" {built=1} NR==2 && /^127\.0\.0\.1:[1-9][0-9]*$/ {bound=1} END{exit !(built && bound && NR==2)}' output.log ;;
-        frame-lexeme) printf 'target/program\nname42: 0\n' | cmp - output.log ;;
+        frame-lexeme) printf 'target/program\nname42: 0 at 7\n' | cmp - output.log ;;
         channel) printf 'target/program\nAda\nGrace\n' | cmp - output.log ;;
         dynamic-choice) printf 'target/program\nitem 3: EmptyBatchError\n' | cmp - output.log ;;
         each) printf 'target/program\nfirst 1\nsecond 2\n' | cmp - output.log ;;

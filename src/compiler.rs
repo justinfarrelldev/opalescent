@@ -30,9 +30,7 @@ use crate::parser::errors::ParseError;
 use crate::token::Position;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::errors::TypeError;
-use crate::type_system::types::CoreType;
-use alloc::string::String;
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use compiler_helpers::{
     collect_imported_adt_field_layouts, collect_imported_adt_layout_aliases,
     collect_imported_symbol_signatures, collect_module_symbol_signatures,
@@ -788,8 +786,7 @@ fn compile_project_with_linker(
     let mut discovered_interfaces = BTreeMap::new();
     let mut scheduled = compiler_helpers::Scheduled::default();
     let mut imported_signatures_by_module = BTreeMap::new();
-    let mut imported_adt_aliases_by_module: BTreeMap<PathBuf, BTreeMap<String, String>> =
-        BTreeMap::new();
+    let mut imported_adt_aliases_by_module = BTreeMap::new();
     if let Some(first_module_path) = discovered_module_paths.first() {
         let Some(first_program) = parsed_programs.get(first_module_path) else {
             return Err(CompileError::Type(TypeError::ConstraintSolvingFailed {
@@ -872,6 +869,7 @@ fn compile_project_with_linker(
         };
         let mut checker = TypeChecker::new();
         checker.set_current_module_path(module_path.display().to_string());
+        let mut provider_aliases = BTreeMap::new();
         for discovered_interface in discovered_interfaces.values() {
             checker.register_module_interface(discovered_interface.clone());
         }
@@ -884,11 +882,13 @@ fn compile_project_with_linker(
                 if matches!(import_source.as_str(), "standard" | "math" | "process") {
                     continue;
                 }
-                let resolved_path_result = resolve_import_path(module_path, import_source.as_str());
-                let Ok(resolved_path) = resolved_path_result else {
+                let Ok(resolved_path) = resolve_import_path(module_path, import_source) else {
                     continue;
                 };
                 if let Some(discovered_interface) = discovered_interfaces.get(&resolved_path) {
+                    if let Some(aliases) = imported_adt_aliases_by_module.get(&resolved_path) {
+                        provider_aliases.insert(import_source, aliases);
+                    }
                     let mut source_keyed_interface = discovered_interface.clone();
                     source_keyed_interface.module_path.clone_from(import_source);
                     checker.register_module_interface(source_keyed_interface);
@@ -945,16 +945,16 @@ fn compile_project_with_linker(
         };
         scheduled.include(&checker);
         discovered_interfaces.insert(module_path.clone(), module_interface);
-
-        let imported_signatures = collect_imported_symbol_signatures(&checker, program);
+        let mut imported_signatures = collect_imported_symbol_signatures(&checker, program);
+        imported_signatures.qualify_imports(&provider_aliases);
         let imported_adt_aliases = collect_imported_adt_layout_aliases(&checker, program);
         imported_signatures_by_module.insert(module_path.clone(), imported_signatures);
         imported_adt_aliases_by_module.insert(module_path.clone(), imported_adt_aliases);
     }
 
-    let mut global_adt_field_indices: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
-    let mut global_adt_field_layouts: BTreeMap<String, Vec<(String, CoreType)>> = BTreeMap::new();
-    let mut global_adt_variant_discriminants: BTreeMap<String, i64> = BTreeMap::new();
+    let mut global_adt_field_indices = BTreeMap::new();
+    let mut global_adt_field_layouts = BTreeMap::new();
+    let mut global_adt_variant_discriminants = BTreeMap::new();
     for interface in discovered_interfaces.values() {
         merge_interface_adt_field_layouts(interface, &mut global_adt_field_layouts);
         merge_interface_adt_variant_discriminants(interface, &mut global_adt_variant_discriminants);
@@ -1001,7 +1001,6 @@ fn compile_project_with_linker(
         let adt_layout_aliases = imported_adt_aliases_by_module
             .remove(module_path)
             .unwrap_or_default();
-
         let context = Context::create();
         let llvm_module = compile_checked_program_to_module(
             &context,

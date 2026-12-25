@@ -577,21 +577,14 @@ pub fn collect_imported_symbol_signatures(
                                 }
                             }
                             if let Some(exported_symbol) = interface.exports.get(name) {
-                                if source_abi && interface.callable_values.contains(name) {
-                                    let binding = ValueAccessorBinding {
-                                        accessor_name: top_level_value_accessor_name(name),
-                                        core_type: exported_symbol.core_type.clone(),
-                                    };
-                                    imported_signatures
-                                        .callable_values
-                                        .insert(import_name.clone(), binding);
-                                }
-                                if let Some(modes) =
-                                    interface.function_borrow_kinds(name).filter(|_| source_abi)
-                                {
-                                    imported_signatures
-                                        .borrow_modes
-                                        .insert(import_name.clone(), modes.to_vec());
+                                if source_abi {
+                                    imported_signatures.record_provider(
+                                        &interface,
+                                        name,
+                                        &import_name,
+                                        import_source,
+                                        &exported_symbol.core_type,
+                                    );
                                 }
                                 imported_signatures
                                     .types
@@ -600,13 +593,14 @@ pub fn collect_imported_symbol_signatures(
                         }
                         &ImportItem::Glob { .. } => {
                             for (export_name, exported_symbol) in &interface.exports {
-                                if let Some(modes) = interface
-                                    .function_borrow_kinds(export_name)
-                                    .filter(|_| source_abi)
-                                {
-                                    imported_signatures
-                                        .borrow_modes
-                                        .insert(export_name.clone(), modes.to_vec());
+                                if source_abi {
+                                    imported_signatures.record_provider(
+                                        &interface,
+                                        export_name,
+                                        export_name,
+                                        import_source,
+                                        &exported_symbol.core_type,
+                                    );
                                 }
                                 imported_signatures
                                     .types
@@ -620,6 +614,33 @@ pub fn collect_imported_symbol_signatures(
     }
 
     imported_signatures
+}
+
+/// Canonical names, unlike short layout fallbacks, can safely select RC
+/// destructors even when the consumer never imported the type by name.
+fn qualify_signature(ty: &mut CoreType, aliases: &BTreeMap<String, String>) {
+    match ty {
+        CoreType::Generic { name, type_args } => {
+            if let Some(key) = aliases.get(name) {
+                name.clone_from(key);
+            }
+            for arg in type_args {
+                qualify_signature(arg, aliases);
+            }
+        }
+        CoreType::Array(element) => qualify_signature(element, aliases),
+        CoreType::Function {
+            parameters,
+            return_types,
+            error_types,
+            ..
+        } => {
+            for part in parameters.iter_mut().chain(return_types).chain(error_types) {
+                qualify_signature(part, aliases);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Union scheduler demand before emitting any provider, including those
@@ -654,6 +675,8 @@ pub(super) fn local_helpers(checker: &TypeChecker, module: &Path) -> BTreeSet<St
 /// Types and passing modes captured from imported module interfaces.
 #[derive(Clone, Default)]
 pub struct ImportedSymbolSignatures {
+    /// Source imports still carrying the defining module's type spellings.
+    pub providers: BTreeMap<String, String>,
     /// Unambiguous transitive signature layouts, not lexical type bindings.
     pub transitive_layouts: BTreeMap<String, String>,
     /// Local checked member types for this module's code generation.
@@ -679,6 +702,49 @@ pub struct ImportedSymbolSignatures {
 }
 
 impl ImportedSymbolSignatures {
+    /// Preserve the provider ABI under named, aliased and wildcard imports.
+    fn record_provider(
+        &mut self,
+        interface: &crate::type_system::ModuleInterface,
+        name: &str,
+        local: &str,
+        source: &str,
+        ty: &CoreType,
+    ) {
+        self.providers.insert(local.to_owned(), source.to_owned());
+        if interface.callable_values.contains(name) {
+            self.callable_values.insert(
+                local.to_owned(),
+                ValueAccessorBinding {
+                    accessor_name: top_level_value_accessor_name(name),
+                    core_type: ty.clone(),
+                },
+            );
+        }
+        if let Some(modes) = interface.function_borrow_kinds(name) {
+            self.borrow_modes.insert(local.to_owned(), modes.to_vec());
+        }
+    }
+
+    /// Resolve each signature where it was declared, not where it will be used.
+    /// The caller may have imported a different product with the same spelling.
+    pub(super) fn qualify_imports(
+        &mut self,
+        modules: &BTreeMap<&String, &BTreeMap<String, String>>,
+    ) {
+        for (local, source) in &self.providers {
+            let Some(aliases) = modules.get(source) else {
+                continue;
+            };
+            if let Some(ty) = self.types.get_mut(local) {
+                qualify_signature(ty, aliases);
+                if let Some(accessor) = self.callable_values.get_mut(local) {
+                    accessor.core_type.clone_from(ty);
+                }
+            }
+        }
+    }
+
     /// Bind whole-program facts before emitting any accessors or functions.
     fn configure(&mut self, cg: &mut CodegenContext<'_>) {
         cg.weak_free = self.weak_free;
@@ -739,23 +805,30 @@ pub(super) fn excludes_weak_construction(program: &Program) -> bool {
 /// A callable may expose a record without the caller importing the type.
 /// Retain both names so allocation and drop agree across module boundaries.
 fn include_managed_aliases(managed: &mut BTreeSet<String>, env: &CodegenEnv<'_>) {
+    // A generic provider may receive a caller's canonical type without any
+    // lexical import of its own. Share canonical owners, never short aliases.
+    let families = env
+        .adt_variant_discriminants
+        .keys()
+        .filter_map(|key| key.rsplit_once('.').map(|(family, _)| family));
+    for key in env
+        .adt_field_layouts
+        .keys()
+        .map(String::as_str)
+        .chain(families)
+    {
+        if key.contains("::") && !key.starts_with("standard") {
+            managed.insert(key.to_owned());
+        }
+    }
     for (alias, canonical) in &env.adt_layout_aliases {
         use crate::type_system::async_types::{HTTP_HEADERS, HTTP_RESPONSE};
         if matches!(canonical.as_str(), HTTP_RESPONSE | HTTP_HEADERS) {
             managed.insert(alias.clone());
             continue;
         }
-        if canonical.contains("::")
-            && !canonical.starts_with("standard")
-            && (env.adt_field_layouts.contains_key(canonical)
-                || env.adt_variant_discriminants.keys().any(|variant| {
-                    variant
-                        .rsplit_once('.')
-                        .is_some_and(|(family, _)| family == canonical)
-                }))
-        {
+        if managed.contains(canonical) {
             managed.insert(alias.clone());
-            managed.insert(canonical.clone());
         }
     }
 }

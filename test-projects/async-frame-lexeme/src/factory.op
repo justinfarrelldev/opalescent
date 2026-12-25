@@ -1,0 +1,9 @@
+import type Token, Kind from ./token.types
+
+## Description: Return a managed product without exporting its local type spelling. ##
+public let make_token = f(): Token =>
+    let kind: Kind = new Kind.Identifier:
+        name: 'via{42}'
+    return new Token:
+        kind: kind
+        line: 7
