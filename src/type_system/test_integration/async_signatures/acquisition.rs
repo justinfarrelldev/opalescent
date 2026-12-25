@@ -34,7 +34,7 @@ fn check_scoped_connections() {
             "let saved = peer.read_bytes(maximum)\n            let part = propagate await timeout(saved, 5000)"),
         echo.replace("propagate await peer.write_all(part)",
             "let pending = start propagate peer.write_all(part)\n            await pending"),
-        echo.replace("let maximum =", "let copied = peer\n        let maximum ="),
+        echo.replace("let maximum:", "let copied = peer\n        let maximum:"),
     ] {
         check(&invalid).expect_err("an exclusive peer is borrowed only by an immediately awaited operation");
     }

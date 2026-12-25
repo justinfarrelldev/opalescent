@@ -463,7 +463,11 @@ pub(super) fn producer_types<'ctx>(
             if env.batch_layouts.bound_address(callee) {
                 return Some(vec![CoreType::String]);
             }
-            if let Some(request) = env.batch_layouts.group_request(callee) {
+            if let Some(request) = env
+                .batch_layouts
+                .group_request(callee)
+                .or_else(|| env.batch_layouts.peer_operation(callee))
+            {
                 return Some(vec![request.clone()]);
             }
             if consumer == Some(crate::type_system::async_types::Consumer::Group) {

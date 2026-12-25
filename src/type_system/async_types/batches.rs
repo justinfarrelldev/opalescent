@@ -35,6 +35,17 @@ impl Layouts {
         self.member(callee).filter(|ty| outcome(ty).is_some())
     }
 
+    /// A peer method has a checked cold packet, not a callable field layout.
+    pub fn peer_operation(&self, callee: &Expr) -> Option<&CoreType> {
+        let Expr::Member { ref member, .. } = *callee.direct_callee() else {
+            return None;
+        };
+        if !matches!(member.as_str(), "read_bytes" | "write_all") {
+            return None;
+        }
+        self.member(callee).filter(|ty| outcome(ty).is_some())
+    }
+
     /// Only a checker-certified listener method produces this result marker.
     pub fn bound_address(&self, callee: &Expr) -> bool {
         matches!(*callee.direct_callee(), Expr::Member { ref member, .. } if member == "bound_address")

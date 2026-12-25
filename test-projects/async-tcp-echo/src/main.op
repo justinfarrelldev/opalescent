@@ -12,7 +12,7 @@ entry main = async f(): void errors TcpServerErrors, TcpReadErrors, TcpWriteErro
     propagate await println_async(listener.bound_address())
     propagate await flush_standard_output_async()
     for await peer in propagate listener.connections:
-        let maximum = 2 as int32
+        let maximum: int32 = 2
         while true:
             let part = propagate await timeout(peer.read_bytes(maximum), 5000)
             if bytes_length(part) is 0:
