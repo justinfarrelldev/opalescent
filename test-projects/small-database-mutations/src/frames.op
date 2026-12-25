@@ -1,0 +1,22 @@
+import bytes_length, bytes_decode_utf8 from standard
+import type Frame from ./frame.types
+import type Database from ./database.types
+import mutate from ./handler
+
+## Description: A clean EOF requires no response. Never parse a partial or binary request. ##
+public let dispatch = f(mutable ref state: Database, ref frame: Frame): string errors IndexOutOfBoundsError, AllocationFailureError =>
+    if frame.rejected:
+        return 'ERR SIZE'
+    if bytes_length(frame.header) is 0:
+        return ''
+    if frame.remaining is not 0:
+        return 'ERR TRUNCATED'
+    # The checked decoder rejects embedded NUL as well as invalid UTF-8.
+    # Empty payloads are impossible after length validation.
+    let query = loop =>
+        guard bytes_decode_utf8(frame.body) into text else _err =>
+            break result: ''
+        break result: text
+    if query is '':
+        return 'ERR TEXT'
+    return propagate mutate(mutable ref state, query)

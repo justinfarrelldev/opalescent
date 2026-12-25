@@ -1,0 +1,77 @@
+import bytes_from_hex, bytes_length from standard
+import check_original from ./state
+import empty_database from ../src/database
+import mutate from ../src/handler
+import begin_frame, feed from ../src/decoder
+import dispatch from ../src/frames
+import type Database, Table from ../src/database.types
+import type Value from ../src/value.types
+
+# Each element is one successful short read. End of script is peer EOF.
+let exchange = f(mutable ref state: Database, reads: string[]): string errors IndexOutOfBoundsError, AllocationFailureError, HexDecodeError =>
+    let mutable frame = begin_frame()
+    for chunk in reads:
+        let bytes = propagate bytes_from_hex(chunk)
+        propagate feed(mutable ref frame, bytes)
+    return propagate dispatch(mutable ref state, ref frame)
+
+let unchanged_empty = f(ref state: Database): boolean =>
+    let tables: Table[] = state.tables
+    return tables.length is 0 and not state.dirty
+
+scenario framed requests:
+    it should assemble a split header and a split UTF-8 scalar before acknowledging one insert:
+        f(): void errors inferred =>
+            let mutable state = empty_database()
+            expect propagate mutate(mutable ref state, 'CREATE TABLE users (id INT, name TEXT);') to be 'OK CREATE'
+            let reads = ['00', '0000', '25', '494e5345525420494e544f2075736572732056414c5545532028312c20275a6fc3', 'ab27293b']
+            expect propagate exchange(mutable ref state, reads) to be 'OK INSERT'
+            let tables: Table[] = state.tables
+            let table = propagate tables.at(0)
+            let rows: Value[][] = table.rows
+            expect rows.length to be 1
+            let row = propagate rows.at(0)
+            let name = propagate row.at(1)
+            expect name to be the Text variant of Value
+            if name is Value.Text into text:
+                expect text.content to be 'Zoë'
+            return void
+
+    it should reject lengths before accepting body bytes and distinguish clean EOF from truncation:
+        f(): void errors inferred =>
+            let mutable state = empty_database()
+            let none: string[] = []
+            expect propagate exchange(mutable ref state, none) to be ''
+            expect unchanged_empty(ref state) to be true
+            expect propagate exchange(mutable ref state, ['0000']) to be 'ERR TRUNCATED'
+            expect unchanged_empty(ref state) to be true
+            for header in ['00000000', '00001001', 'ffffffff']:
+                let mutable frame = begin_frame()
+                let bytes = propagate bytes_from_hex(header)
+                propagate feed(mutable ref frame, bytes)
+                expect frame.remaining to be 0
+                expect bytes_length(frame.body) to be 0
+                expect propagate dispatch(mutable ref state, ref frame) to be 'ERR SIZE'
+                expect unchanged_empty(ref state) to be true
+            expect propagate exchange(mutable ref state, ['00001000']) to be 'ERR TRUNCATED'
+            expect unchanged_empty(ref state) to be true
+            return void
+
+    it should never execute a complete DELETE prefix before validating every declared byte:
+        f(): void errors inferred =>
+            let mutable state = empty_database()
+            expect propagate mutate(mutable ref state, 'CREATE TABLE users (id INT);') to be 'OK CREATE'
+            expect propagate mutate(mutable ref state, 'INSERT INTO users VALUES (42);') to be 'OK INSERT'
+            state.dirty = false
+            let prefix = '44454c4554452046524f4d2075736572733b'
+            expect propagate exchange(mutable ref state, ['00000013', prefix]) to be 'ERR TRUNCATED'
+            expect propagate check_original(ref state, 42) to be true
+            for suffix in ['00', 'ff', 'c3']:
+                expect propagate exchange(mutable ref state, ['00000013', prefix, suffix]) to be 'ERR TEXT'
+                expect propagate check_original(ref state, 42) to be true
+            expect propagate exchange(mutable ref state, ['00000012', prefix]) to be 'OK DELETE'
+            let tables: Table[] = state.tables
+            let table = propagate tables.at(0)
+            let rows: Value[][] = table.rows
+            expect rows.length to be 0
+            return void
