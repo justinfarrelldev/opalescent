@@ -1,0 +1,27 @@
+import path_from from standard
+import read_contents, read_text, discard_promise, yield_now from standard.async
+
+scenario owned snapshot reads:
+    it should discard a cold read before accessing its path:
+        async f(): void =>
+            let pending = read_contents(path_from('unused{42}.odb'))
+            await yield_now()
+            discard_promise(pending)
+            return void
+
+    it should surface a missing snapshot without fabricating an empty database:
+        async f(): void =>
+            guard await read_text(path_from('missing-snapshot.odb')) into text else err =>
+                expect '{err}' to be 'FileNotFoundError'
+                return void
+            expect text to be 'unreachable'
+            return void
+
+    it should reject an empty path before starting a worker:
+        async f(): void =>
+            guard await read_contents(path_from('')) into data else err =>
+                expect '{err}' to be 'InvalidPathError'
+                return void
+            expect data.length to be 0
+            expect true to be false
+            return void

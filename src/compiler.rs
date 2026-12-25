@@ -95,6 +95,7 @@ const RUNTIME_SOURCE: &str = concat!(
     include_str!("../runtime/opal_async_http.h"),
     "\n",
     include_str!("../runtime/opal_async_locality.h"),
+    include_str!("../runtime/opal_async_storage.h"),
 );
 
 mod embedded;

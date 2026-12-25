@@ -22,7 +22,7 @@ if [[ $(uname -s) == Linux ]]; then
     ln -s "$PWD/scripts/async_fixture_link.py" "$gate/cc"
     export PATH="$gate:$PATH"
 fi
-for suite in provider_test diagnostics_test supervision_test native_owners native_cancel_test native_leak_test offline_test output_test output_parity perceus_differential memory_sanitizer; do
+for suite in provider_test diagnostics_test supervision_test storage_test native_owners native_cancel_test native_leak_test offline_test output_test output_parity perceus_differential memory_sanitizer; do
     # memory_sanitizer also runs the independent scheduler and loader cases.
     if "scripts/async_$suite.sh"; then
         echo "verified $suite"

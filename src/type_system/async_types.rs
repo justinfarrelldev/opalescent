@@ -126,6 +126,8 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "timeout",
     "sleep_ms",
     "wait_for_shutdown",
+    "read_text",
+    "read_contents",
     "request_locality",
     "get",
     "print_async",
@@ -392,8 +394,33 @@ pub const TCP_BIND_ERRORS: &[&str] = &[
     "AllocationFailureError",
 ];
 
+/// Reuse the checked synchronous error families, deferring them until await.
+fn storage_signature(name: &str) -> Option<CoreType> {
+    let (result, family) = if name == "read_text" {
+        (CoreType::String, "FilesystemTextReadErrors")
+    } else if name == "read_contents" {
+        (nominal("Bytes"), "FilesystemRawReadErrors")
+    } else {
+        return None;
+    };
+    let errors = super::error_families::stdlib_error_family(family)
+        .expect("registered filesystem read family");
+    Some(callable(
+        CoreType::Function {
+            generic_params: Vec::new(),
+            parameters: vec![nominal("FilesystemPath")],
+            return_types: vec![result],
+            error_types: errors.members.iter().map(|error| nominal(error)).collect(),
+        },
+        true,
+    ))
+}
+
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
+    if let Some(signature) = storage_signature(name) {
+        return signature;
+    }
     if matches!(name, "listen_tcp" | "get") {
         let (result, errors) = if name == "listen_tcp" {
             (TCP_LISTENER, TCP_BIND_ERRORS)

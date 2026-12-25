@@ -1,0 +1,15 @@
+import path_from, bytes_decode_utf8 from standard
+import read_text, read_contents, print_text_async from standard.async
+import type FilesystemTextReadErrors, StdoutWriteErrors from standard.errors
+
+## Description: Read the same owned snapshot concurrently as text and as raw bytes. ##
+entry main = async f(args: string[]): void errors FilesystemTextReadErrors, StdoutWriteErrors, IndexOutOfBoundsError, EmbeddedNulError, AllocationFailureError =>
+    let filename = propagate args.at(1)
+    let first = start propagate read_text(path_from(filename))
+    let second = start propagate read_contents(path_from(filename))
+    let text = await first
+    let bytes = await second
+    let decoded = propagate bytes_decode_utf8(bytes)
+    if decoded is text:
+        propagate await print_text_async(text)
+    return void
