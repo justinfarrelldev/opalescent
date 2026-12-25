@@ -17,7 +17,7 @@ typedef struct { void *value; const char *error; } OpalAsyncVoidResult;
 enum { OPAL_READY_BUDGET = 32, OPAL_TIMER_BATCH = 32 };
 
 typedef int32_t (*OpalAsyncResume)(void *frame);
-enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT, OPAL_ASYNC_CHANNEL_WAIT, OPAL_ASYNC_GROUP_WAIT };
+enum { OPAL_ASYNC_DONE, OPAL_ASYNC_YIELD, OPAL_ASYNC_WAIT, OPAL_ASYNC_TIMER, OPAL_ASYNC_OUTPUT_WAIT, OPAL_ASYNC_CANCELLED, OPAL_ASYNC_MAP_WAIT, OPAL_ASYNC_CHANNEL_WAIT, OPAL_ASYNC_GROUP_WAIT, OPAL_ASYNC_IO_WAIT };
 typedef enum { OPAL_COLD, OPAL_READY, OPAL_RUNNING, OPAL_WAITING, OPAL_COMPLETE } OpalAsyncState;
 typedef struct OpalAsyncTask OpalAsyncTask;
 typedef struct OpalAsyncQueue OpalAsyncQueue;
@@ -121,6 +121,7 @@ struct OpalAsyncQueue {
     int64_t slow_ms, longest_ms;
     int virtual_time, shutdown_subscribed;
     int64_t virtual_ms;
+    struct OpalIoSet *io;
     struct OpalOutputService *output;
     struct OpalHttpPool *http;
     void (*finish_http)(struct OpalHttpPool *);
@@ -857,6 +858,7 @@ static void opal_choice_diagnostics(OpalAsyncTask *task) {
 #include "opal_async_map.h"
 #include "opal_async_channel.h"
 #include "opal_async_channel_wait.h"
+#include "opal_async_readiness.h"
 
 static void opal_timer_poll(OpalAsyncQueue *q) {
     if (!q->timer_count) return;
@@ -867,6 +869,7 @@ static void opal_timer_poll(OpalAsyncQueue *q) {
         if (timer->deadline > now) {
             if (q->head) break;
             if (q->virtual_time) q->virtual_ms = timer->deadline;
+            else if (opal_io_pending(q)) opal_io_poll(q, timer->deadline - now);
             else if (opal_output_pending(q)) opal_output_poll(q, timer->deadline - now);
             else if (opal_sleep_ms((int32_t)(timer->deadline - now)) != 0) abort();
             now = opal_queue_now(q);
@@ -942,9 +945,10 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
     opal_terminal_output_barrier = opal_output_barrier;
 #endif
     unsigned remaining = opal_next_budget(queue);
-    while (queue->head || queue->timer_count || opal_output_pending(queue)) {
+    while (queue->head || queue->timer_count || opal_output_pending(queue) || opal_io_pending(queue)) {
         if (!remaining || !queue->head) {
-            opal_output_poll(queue, queue->head || queue->timer_count ? 0 : -1);
+            opal_output_poll(queue, queue->head || queue->timer_count || opal_io_pending(queue) ? 0 : -1);
+            opal_io_poll(queue, queue->head || queue->timer_count ? 0 : -1);
             opal_timer_poll(queue);
             remaining = opal_next_budget(queue);
             if (!queue->head) continue;
@@ -963,6 +967,9 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
             case OPAL_ASYNC_YIELD: opal_async_schedule(queue, task); break;
             case OPAL_ASYNC_WAIT:
                 opal_scope_park(queue, task);
+                break;
+            case OPAL_ASYNC_IO_WAIT:
+                if (task->state != OPAL_WAITING || !task->registration.generation) abort();
                 break;
             case OPAL_ASYNC_CHANNEL_WAIT:
                 opal_channel_park(queue, task);
@@ -995,6 +1002,8 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
             default: abort();
         }
     }
+    free(queue->io);
+    queue->io = NULL;
     opal_output_finish(queue);
     if (queue->http) queue->finish_http(queue->http);
     opal_running_queue = previous;

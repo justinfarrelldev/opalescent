@@ -1,0 +1,125 @@
+/* A readable socket, a timer and a ready peer must all progress while a
+ * producer keeps the FIFO nonempty. No wall-clock sleeps or external peers. */
+#include "../runtime/opal_portability.h"
+#include <assert.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include "../runtime/opal_async.c"
+
+static OpalAsyncQueue q;
+static int pair_fd[2];
+static unsigned turns, peers;
+static OpalAsyncTask *reader, *timer;
+
+static int32_t read_step(void *frame) {
+    OpalIoWait *wait = frame;
+    if (opal_current_task->stop_requested) return OPAL_ASYNC_CANCELLED;
+    if (!wait->events) return opal_io_wait(wait, pair_fd[0], POLLIN);
+    assert(wait->events & POLLIN);
+    char value;
+    assert(recv(pair_fd[0], &value, 1, MSG_DONTWAIT) == 1 && value == 'Q');
+    return OPAL_ASYNC_DONE;
+}
+
+static int32_t peer(void *frame) {
+    (void)frame;
+    ++peers;
+    return OPAL_ASYNC_DONE;
+}
+
+static int32_t flood(void *frame) {
+    (void)frame;
+    assert(++turns <= 8);
+    if (turns == 1) {
+        assert(reader->state == OPAL_WAITING);
+        assert(write(pair_fd[1], "Q", 1) == 1);
+    }
+    if (reader->state == OPAL_COMPLETE && timer->state == OPAL_COMPLETE && peers) return OPAL_ASYNC_DONE;
+    return OPAL_ASYNC_YIELD;
+}
+
+static void fairness(void) {
+    q.ready_budget = 4;
+    reader = opal_async_new(sizeof(OpalIoWait), read_step);
+    timer = opal_async_sleep_ms(0);
+    OpalAsyncTask *busy = opal_async_new(1, flood);
+    OpalAsyncTask *other = opal_async_new(1, peer);
+    opal_async_schedule(&q, reader);
+    opal_async_schedule(&q, timer);
+    opal_async_schedule(&q, busy);
+    opal_async_schedule(&q, other);
+    opal_async_drain(&q);
+    assert(peers == 1 && !q.io && !q.registrations.live);
+    assert(opal_async_take(timer));
+    opal_async_release(timer);
+    opal_async_release(reader);
+    opal_async_release(other);
+    opal_async_release(busy);
+}
+
+static void disarm(void) {
+    OpalAsyncQueue *previous = opal_running_queue;
+    opal_running_queue = &q;
+    OpalAsyncTask *first = opal_async_new(sizeof(OpalIoWait), read_step);
+    OpalAsyncTask *second = opal_async_new(sizeof(OpalIoWait), read_step);
+    opal_async_schedule(&q, first);
+    opal_async_schedule(&q, second);
+    opal_current_task = opal_async_take_ready(&q);
+    assert(opal_async_dispatch(first) == OPAL_ASYNC_IO_WAIT);
+    OpalAsyncTicket stale = first->registration;
+    opal_async_request_stop(first);
+    assert(first->state == OPAL_READY && !q.registrations.live);
+    opal_current_task = opal_async_take_ready(&q);
+    assert(opal_async_dispatch(second) == OPAL_ASYNC_IO_WAIT);
+    assert(second->registration.index == stale.index && !opal_async_lookup(&q, stale));
+    opal_current_task = NULL;
+    assert(write(pair_fd[1], "Q", 1) == 1);
+    opal_async_drain(&q);
+    assert(first->cancelled && !second->cancelled && !q.io);
+    opal_async_release(first);
+    opal_async_release(second);
+    opal_running_queue = previous;
+}
+
+static int32_t watch(void *frame) {
+    OpalIoWait *wait = frame;
+    if (opal_current_task->stop_requested) return OPAL_ASYNC_CANCELLED;
+    return wait->events ? OPAL_ASYNC_DONE : opal_io_wait(wait, pair_fd[0], POLLOUT);
+}
+
+static void bounded(void) {
+    OpalAsyncTask *tasks[OPAL_IO_LIMIT + 1];
+    opal_running_queue = &q;
+    for (unsigned i = 0; i <= OPAL_IO_LIMIT; ++i) {
+        tasks[i] = opal_async_new(sizeof(OpalIoWait), watch);
+        opal_async_schedule(&q, tasks[i]);
+        opal_current_task = opal_async_take_ready(&q);
+        int action = opal_async_dispatch(tasks[i]);
+        if (i < OPAL_IO_LIMIT) assert(action == OPAL_ASYNC_IO_WAIT);
+        else {
+            OpalIoWait *wait = opal_async_frame(tasks[i]);
+            assert(action == OPAL_ASYNC_DONE && !strcmp(wait->error, "TcpCapacityError"));
+            assert(!tasks[i]->registration.generation);
+            opal_async_complete(&q, tasks[i]);
+        }
+    }
+    opal_current_task = NULL;
+    opal_io_poll(&q, 0);
+    assert(q.io->count == OPAL_IO_LIMIT - OPAL_IO_BATCH);
+    assert(q.head == tasks[0] && q.tail == tasks[OPAL_IO_BATCH - 1]);
+    opal_async_request_stop(tasks[OPAL_IO_BATCH + 1]);
+    opal_async_drain(&q);
+    assert(tasks[OPAL_IO_BATCH + 1]->cancelled && !q.io && !q.registrations.live);
+    for (unsigned i = 0; i <= OPAL_IO_LIMIT; ++i) opal_async_release(tasks[i]);
+    opal_running_queue = NULL;
+}
+
+int main(void) {
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair_fd) == 0);
+    fairness();
+    disarm();
+    bounded();
+    close(pair_fd[0]);
+    close(pair_fd[1]);
+    return 0;
+}
