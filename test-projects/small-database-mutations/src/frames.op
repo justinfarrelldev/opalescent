@@ -11,11 +11,14 @@ public let dispatch = f(mutable ref state: Database, ref frame: Frame): string e
         return ''
     if frame.remaining is not 0:
         return 'ERR TRUNCATED'
+    let mutable failure = ''
     let query = loop =>
-        # The decoder rejects embedded NUL and invalid UTF-8. Empty frames are invalid.
-        guard bytes_decode_utf8(frame.body) into text else _err =>
+        guard bytes_decode_utf8(frame.body) into text else err =>
+            failure = '{err}'
             break result: ''
         break result: text
     if query is '':
+        if failure is 'AllocationFailureError':
+            return 'ERR MEMORY'
         return 'ERR TEXT'
     return propagate mutate(mutable ref state, query)

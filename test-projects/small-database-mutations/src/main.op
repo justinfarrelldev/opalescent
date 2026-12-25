@@ -1,0 +1,43 @@
+import bytes_encode_utf8 from standard
+import println_async, flush_standard_output_async, wait_for_shutdown, race, timeout from standard.async
+import listen_tcp from standard.async.tcp
+import type TcpConnection, TcpServerErrors, TcpReadErrors from standard.async.tcp
+import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
+import empty_database from ./database
+import begin_frame, feed from ./decoder
+import dispatch from ./frames
+import type Frame from ./frame.types
+
+# One budget for the complete frame, not a fresh timeout per fragment.
+let receive = async f(peer: TcpConnection): Frame errors TcpReadErrors, IndexOutOfBoundsError =>
+    let mutable frame = begin_frame()
+    while frame.remaining > 0:
+        let chunk = propagate await peer.read_bytes(frame.remaining)
+        if chunk.length is 0:
+            break
+        propagate feed(mutable ref frame, chunk)
+    return frame
+
+let serve = async f(): void errors TcpServerErrors, StdoutWriteErrors, StdoutFlushErrors, IndexOutOfBoundsError =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    propagate await println_async(listener.bound_address())
+    propagate await flush_standard_output_async()
+    let mutable state = empty_database()
+    for await peer in propagate listener.connections:
+        guard await timeout(receive(peer), 5000) into frame else _read_error =>
+            continue
+        let reply = propagate dispatch(mutable ref state, ref frame)
+        if reply is not '':
+            let bytes = propagate bytes_encode_utf8('{reply}\n')
+            # State is already published. Losing an acknowledgement must
+            # never cause the owner to undo or replay this statement.
+            guard await timeout(peer.write_all(bytes), 5000) else _write_error =>
+                continue
+    return void
+
+##
+  Description: Serve framed mutations until shutdown joins the listener and its current peer.
+##
+entry main = async f(): void errors TcpServerErrors, StdoutWriteErrors, StdoutFlushErrors, IndexOutOfBoundsError =>
+    propagate await race([wait_for_shutdown(), serve()])
+    return void

@@ -32,16 +32,26 @@ static int32_t flood(void *frame) {
     assert(++turns <= 8);
     if (turns == 1) {
         assert(reader->state == OPAL_WAITING);
+        assert(timer->state == OPAL_WAITING && q.timer_count == 1);
         assert(write(pair_fd[1], "Q", 1) == 1);
     }
     if (reader->state == OPAL_COMPLETE && timer->state == OPAL_COMPLETE && peers) return OPAL_ASYNC_DONE;
     return OPAL_ASYNC_YIELD;
 }
 
+/* Unlike sleep_ms(0), enter the timer heap even for an immediately due
+ * alarm. Its second turn must come from polling, not a ready-queue yield. */
+static int32_t due_alarm(void *frame) {
+    OpalAsyncTimer *alarm = frame;
+    if (!alarm->armed) return OPAL_ASYNC_TIMER;
+    assert(turns && q.timer_count == 0);
+    return opal_timer_step(frame);
+}
+
 static void fairness(void) {
     q.ready_budget = 4;
     reader = opal_async_new(sizeof(OpalIoWait), read_step);
-    timer = opal_async_sleep_ms(0);
+    timer = opal_async_new(sizeof(OpalAsyncTimer), due_alarm);
     OpalAsyncTask *busy = opal_async_new(1, flood);
     OpalAsyncTask *other = opal_async_new(1, peer);
     opal_async_schedule(&q, reader);

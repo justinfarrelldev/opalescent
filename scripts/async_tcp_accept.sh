@@ -17,6 +17,9 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '    if [[ ${CHECK_ACCEPT:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_accept.c" >>audit.c' \
     '      args+=(-Wl,--wrap=opal_async_child_cancelled,--wrap=__opal_using_cleanup_tcp_close)' \
+    '    elif [[ ${CHECK_MUTATIONS:-} == 1 ]]; then' \
+    '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_mutations.c" >>audit.c' \
+    '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=opal_std_bytes_decode_utf8_chunked)' \
     '    fi' \
     '    arg=audit.c' \
     '  fi' \
@@ -37,3 +40,10 @@ CHECK_ACCEPT=0 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 timeout 25 python3 loopback.py 2>log || { head -60 log; exit 1; }
 awk '/^async RC audit passed$/{rc++} END{exit rc!=1}' log || { head -60 log; exit 1; }
 echo 'TCP echo: balanced borrowed and temporary buffers'
+mkdir "$tmp/mutations"
+cd "$tmp/mutations"
+cp -r "$root/test-projects/small-database-mutations/"{opal.toml,src} .
+CHECK_ACCEPT=0 CHECK_MUTATIONS=1 PATH="$tmp:$PATH" timeout 30 "$compiler" build
+timeout 30 python3 "$root/tests/async_tcp_mutations.py" --audit 2>log || { head -60 log; exit 1; }
+awk '/^mutation transport audit passed$/{db++} /^async RC audit passed$/{rc++} END{exit !(db==1 && rc==1)}' log || { head -60 log; exit 1; }
+echo 'TCP mutations: partial reply, whole-frame expiry and shutdown balanced'
