@@ -6,7 +6,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include "../runtime/opal_async.c"
-#include "../runtime/opal_rc.h"
+#include "../runtime/opal_bytes.c"
 #include "../runtime/opal_async_tcp.h"
 
 static int fail_handle;
@@ -66,6 +66,82 @@ static void interrupt_accept(OpalTcpHandle *listener, int stop_accepting) {
     opal_running_queue = NULL;
 }
 
+/* Force genuine short sends and a subsequent would-block boundary. */
+static int sends, stall;
+ssize_t __real_send(int, const void *, size_t, int);
+ssize_t __wrap_send(int fd, const void *data, size_t size, int flags) {
+    if (++sends == 2 && stall) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return __real_send(fd, data, size > 2 ? 2 : size, flags);
+}
+
+static OpalAsyncTask *ack(OpalTcpHandle *peer) {
+    OpalBytes *bytes = opal_bytes_try_storage(5, 1);
+    memcpy(bytes->data, "OK 1\n", 5);
+    OpalAsyncTask *task = opal_std_tcp_write_all(peer, bytes);
+    opal_rc_dec(bytes);
+    return task;
+}
+
+static void exchange(OpalTcpHandle *peer, int client) {
+    complete(opal_std_tcp_read_bytes(peer, 0), "InvalidTcpReadSizeError");
+    complete(opal_std_tcp_read_bytes(peer, INT32_MAX), "InvalidTcpReadSizeError");
+    opal_async_drop_cold(ack(peer));
+    assert(!sends && !peer->active);
+    assert(write(client, "a\0b", 3) == 3 && !shutdown(client, SHUT_WR));
+    OpalBytes *part = complete(opal_std_tcp_read_bytes(peer, 2), NULL);
+    assert(part->length == 2 && !memcmp(part->data, "a\0", 2));
+    opal_rc_dec(part);
+    part = complete(opal_std_tcp_read_bytes(peer, 4096), NULL);
+    assert(part->length == 1 && part->data[0] == 'b');
+    opal_rc_dec(part);
+    part = complete(opal_std_tcp_read_bytes(peer, 1), NULL);
+    assert(!part->length);
+    opal_rc_dec(part);
+    stall = 1;
+    complete(ack(peer), NULL);
+    char buffer[5];
+    assert(sends == 4 && recv(client, buffer, 5, MSG_WAITALL) == 5 && !memcmp(buffer, "OK 1\n", 5));
+}
+
+static void interrupted(OpalTcpHandle *peer, int client) {
+    OpalAsyncQueue queue = {0};
+    opal_running_queue = &queue;
+    for (int writing = 0; writing <= 1; ++writing) {
+        sends = 0;
+        OpalAsyncTask *task = writing ? ack(peer) : opal_std_tcp_read_bytes(peer, 16);
+        opal_async_schedule(&queue, task);
+        opal_current_task = opal_async_take_ready(&queue);
+        if (writing) {
+            assert(opal_async_dispatch(task) == OPAL_ASYNC_YIELD);
+            opal_async_schedule(&queue, task);
+            opal_current_task = opal_async_take_ready(&queue);
+        }
+        assert(opal_async_dispatch(task) == OPAL_ASYNC_IO_WAIT);
+        OpalAsyncTask *conflict = ack(peer);
+        opal_async_schedule(&queue, conflict);
+        opal_current_task = opal_async_take_ready(&queue);
+        assert(opal_async_dispatch(conflict) == OPAL_ASYNC_DONE);
+        opal_async_complete(&queue, conflict);
+        opal_current_task = NULL;
+        OpalAsyncVoidResult *busy = opal_async_take(conflict);
+        assert(!strcmp(busy->error, "TcpBusyError") && peer->active == task);
+        opal_async_release(conflict);
+        opal_async_request_stop(task);
+        opal_async_drain(&queue);
+        assert(task->cancelled && !peer->active && !queue.io);
+        opal_async_release(task);
+        if (!writing) assert(peer->fd >= 0);
+    }
+    opal_running_queue = NULL;
+    assert(peer->fd < 0);
+    char buffer[5];
+    assert(recv(client, buffer, 5, MSG_WAITALL) == 2 && !memcmp(buffer, "OK", 2));
+    complete(ack(peer), "TcpWriteError");
+}
+
 int main(void) {
     const char *local = "127.0.0.1:0";
     OpalAsyncTask *offline = opal_async_listen_tcp(local);
@@ -95,15 +171,14 @@ int main(void) {
         int client = dial(address);
         OpalTcpHandle *peer = complete(opal_std_tcp_accept(listener), NULL);
         check_fd(peer->fd);
-        if (i) {
+        int fd = peer->fd;
+        if (!i) exchange(peer, client);
+        else {
             interrupt_accept(listener, 1);
             assert(!opal_std_tcp_close(listener));
             complete(opal_std_tcp_accept(listener), NULL);
-            assert(write(peer->fd, "x", 1) == 1);
-            char byte;
-            assert(read(client, &byte, 1) == 1 && byte == 'x');
+            interrupted(peer, client);
         }
-        int fd = peer->fd;
         opal_rc_dec(peer);
         assert(fcntl(fd, F_GETFD) < 0 && errno == EBADF);
         close(client);

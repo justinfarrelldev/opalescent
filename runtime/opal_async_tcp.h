@@ -19,10 +19,16 @@ typedef struct {
     OpalAsyncTask *active;
 } OpalTcpHandle;
 
+typedef enum { OPAL_TCP_ACCEPT, OPAL_TCP_READ, OPAL_TCP_WRITE } OpalTcpKind;
+
 typedef struct {
     OpalIoWait wait;
+    OpalTcpKind kind;
     OpalAsyncVoidResult result;
     OpalTcpHandle *handle;
+    OpalBytes *bytes;
+    size_t written;
+    int32_t maximum;
     char address[OPAL_TCP_ADDRESS];
 } OpalTcpOperation;
 
@@ -130,11 +136,15 @@ OpalAsyncTask *opal_async_listen_tcp(const char *address) {
 static void opal_tcp_release_operation(void *data) {
     OpalTcpOperation *op = data;
     if (op->handle->active == opal_async_owner(data)) op->handle->active = NULL;
+    if (op->bytes) opal_rc_dec(op->bytes);
+    op->bytes = NULL;
     opal_rc_dec(op->handle);
     op->handle = NULL;
 }
 
 static int32_t opal_tcp_finish(OpalTcpOperation *op, const char *error) {
+    /* No replay after partial progress, even on registration failure. */
+    if (error && op->written) (void)opal_std_tcp_close(op->handle);
     opal_tcp_release_operation(op);
     op->result.error = error;
     opal_async_publish(op, &op->result);
@@ -146,19 +156,68 @@ static int32_t opal_tcp_park(OpalTcpOperation *op, short events) {
     return action == OPAL_ASYNC_IO_WAIT ? action : opal_tcp_finish(op, op->wait.error);
 }
 
-static int32_t opal_tcp_accept_step(void *data) {
+enum { OPAL_TCP_CHUNK = 65536 };
+
+static int32_t opal_tcp_read(OpalTcpOperation *op) {
+    if (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK)
+        return opal_tcp_finish(op, "InvalidTcpReadSizeError");
+    if (!op->bytes) op->bytes = opal_bytes_try_storage((size_t)op->maximum, 1);
+    if (!op->bytes) return opal_tcp_finish(op, "AllocationFailureError");
+    ssize_t n = recv(op->handle->fd, op->bytes->data, (size_t)op->maximum, 0);
+    if (n < 0) {
+        if ((errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
+            return opal_tcp_park(op, POLLIN);
+        return opal_tcp_finish(op, "TcpReadError");
+    }
+    /* The private tail never becomes part of the observable slice. EOF is
+     * an initialized empty buffer, not a missing success packet. */
+    op->bytes->length = (size_t)n;
+    op->result.value = op->bytes;
+    op->bytes = NULL;
+    return opal_tcp_finish(op, NULL);
+}
+
+static int32_t opal_tcp_write(OpalTcpOperation *op) {
+    size_t remaining = op->bytes->length - op->written;
+    if (!remaining) return opal_tcp_finish(op, NULL);
+    size_t amount = remaining < OPAL_TCP_CHUNK ? remaining : OPAL_TCP_CHUNK;
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    ssize_t n = send(op->handle->fd, op->bytes->data + op->written, amount, flags);
+    if (n <= 0) {
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
+            return opal_tcp_park(op, POLLOUT);
+        return opal_tcp_finish(op, "TcpWriteError");
+    }
+    op->written += (size_t)n;
+    /* At most one syscall per turn, including continuously writable peers. */
+    return op->written == op->bytes->length ? opal_tcp_finish(op, NULL) : OPAL_ASYNC_YIELD;
+}
+
+/* Exclusivity starts with activation, never at cold construction. The
+ * non-owning active link is cleared before dropping the operation's share. */
+static int32_t opal_tcp_step(void *data) {
     OpalTcpOperation *op = data;
     OpalTcpHandle *handle = op->handle;
     if (opal_current_task->deadline_owner && !opal_current_task->stop_requested)
         opal_deadline_poll(opal_current_task);
     if (opal_current_task->stop_requested) {
+        if (op->written) (void)opal_std_tcp_close(handle);
         opal_tcp_release_operation(op);
         return OPAL_ASYNC_CANCELLED;
     }
-    if (handle->fd < 0) return opal_tcp_finish(op, NULL);
+    if (handle->fd < 0) {
+        const char *failure = op->kind == OPAL_TCP_ACCEPT ? NULL :
+            (op->kind == OPAL_TCP_READ ? "TcpReadError" : "TcpWriteError");
+        return opal_tcp_finish(op, failure);
+    }
     if (handle->active && handle->active != opal_current_task) return opal_tcp_finish(op, "TcpBusyError");
     handle->active = opal_current_task;
     if (opal_running_queue->virtual_time) return opal_tcp_finish(op, "TcpUnavailableError");
+    if (op->kind == OPAL_TCP_READ) return opal_tcp_read(op);
+    if (op->kind == OPAL_TCP_WRITE) return opal_tcp_write(op);
     if (op->wait.events & (POLLERR | POLLNVAL)) return opal_tcp_finish(op, "TcpAcceptError");
 #if defined(__linux__)
     int fd = accept4(handle->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -175,12 +234,35 @@ static int32_t opal_tcp_accept_step(void *data) {
     return opal_tcp_finish(op, error);
 }
 
-OpalAsyncTask *opal_std_tcp_accept(OpalTcpHandle *listener) {
-    OpalAsyncTask *task = opal_async_new(sizeof(OpalTcpOperation), opal_tcp_accept_step);
+static OpalAsyncTask *opal_tcp_operation(OpalTcpHandle *handle, OpalTcpKind kind) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalTcpOperation), opal_tcp_step);
     OpalTcpOperation *op = opal_async_frame(task);
-    opal_rc_inc(listener);
-    op->handle = listener;
+    opal_rc_inc(handle);
+    op->handle = handle;
+    op->kind = kind;
     opal_async_set_cold_drop(task, opal_tcp_release_operation);
+    return task;
+}
+
+OpalAsyncTask *opal_std_tcp_accept(OpalTcpHandle *listener) {
+    if (!listener->address) abort();
+    return opal_tcp_operation(listener, OPAL_TCP_ACCEPT);
+}
+
+OpalAsyncTask *opal_std_tcp_read_bytes(OpalTcpHandle *peer, int32_t maximum) {
+    if (peer->address) abort();
+    OpalAsyncTask *task = opal_tcp_operation(peer, OPAL_TCP_READ);
+    OpalTcpOperation *op = opal_async_frame(task);
+    op->maximum = maximum;
+    return task;
+}
+
+OpalAsyncTask *opal_std_tcp_write_all(OpalTcpHandle *peer, OpalBytes *bytes) {
+    if (peer->address) abort();
+    OpalAsyncTask *task = opal_tcp_operation(peer, OPAL_TCP_WRITE);
+    OpalTcpOperation *op = opal_async_frame(task);
+    opal_rc_inc(bytes);
+    op->bytes = bytes;
     return task;
 }
 #endif
