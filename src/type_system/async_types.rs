@@ -128,6 +128,8 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "wait_for_shutdown",
     "read_text",
     "read_contents",
+    "write_text_atomic",
+    "write_contents_atomic",
     "request_locality",
     "get",
     "print_async",
@@ -396,19 +398,26 @@ pub const TCP_BIND_ERRORS: &[&str] = &[
 
 /// Reuse the checked synchronous error families, deferring them until await.
 fn storage_signature(name: &str) -> Option<CoreType> {
-    let (result, family) = if name == "read_text" {
-        (CoreType::String, "FilesystemTextReadErrors")
-    } else if name == "read_contents" {
-        (nominal("Bytes"), "FilesystemRawReadErrors")
-    } else {
-        return None;
+    let mut parameters = vec![nominal("FilesystemPath")];
+    let (result, family) = match name {
+        "read_text" => (CoreType::String, "FilesystemTextReadErrors"),
+        "read_contents" => (nominal("Bytes"), "FilesystemRawReadErrors"),
+        "write_text_atomic" | "write_contents_atomic" => {
+            parameters.push(if name == "write_text_atomic" {
+                CoreType::String
+            } else {
+                nominal("Bytes")
+            });
+            (CoreType::Unit, "FilesystemOverwriteErrors")
+        }
+        _ => return None,
     };
     let errors = super::error_families::stdlib_error_family(family)
-        .expect("registered filesystem read family");
+        .expect("registered filesystem family");
     Some(callable(
         CoreType::Function {
             generic_params: Vec::new(),
-            parameters: vec![nominal("FilesystemPath")],
+            parameters,
             return_types: vec![result],
             error_types: errors.members.iter().map(|error| nominal(error)).collect(),
         },

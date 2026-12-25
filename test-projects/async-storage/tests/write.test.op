@@ -1,0 +1,30 @@
+import path_from, bytes_from_hex from standard
+import write_text_atomic, write_contents_atomic, discard_promise, yield_now from standard.async
+
+scenario owned atomic replacements:
+    it should release both managed input captures without opening a file:
+        async f(): void errors inferred =>
+            let bytes = propagate bytes_from_hex('00ff01')
+            let abandoned = write_contents_atomic(path_from(''), bytes)
+            let text = write_text_atomic(path_from(''), 'snapshot {42}')
+            await yield_now()
+            discard_promise(text)
+            discard_promise(abandoned)
+            expect bytes.length to be 3
+            return void
+
+    it should refuse a directory without publishing a sibling temporary:
+        async f(): void =>
+            guard await write_text_atomic(path_from('.'), 'no') else err =>
+                expect '{err}' to be 'IsADirectoryError'
+                return void
+            expect true to be false
+            return void
+
+    it should reject an empty destination before admitting a worker:
+        async f(): void =>
+            guard await write_contents_atomic(path_from(''), new Bytes) else err =>
+                expect '{err}' to be 'InvalidPathError'
+                return void
+            expect true to be false
+            return void

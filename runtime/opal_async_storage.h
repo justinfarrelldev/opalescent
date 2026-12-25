@@ -8,7 +8,7 @@ static OPAL_THREAD_LOCAL unsigned opal_file_active;
 typedef struct {
     OpalWorker worker;
     char path[OPAL_FILE_PATH];
-    int text, stop, done;
+    int text, writing, stop, done;
     unsigned char *data;
     size_t length;
     const char *error;
@@ -18,8 +18,11 @@ typedef struct {
     OpalAsyncTimer poll;
     OpalFilePacket *packet;
     size_t copied;
-    int joined;
-} OpalFileRead;
+    void *input;
+    int admitted, joined;
+} OpalFileRequest;
+
+#include "opal_async_replace.h"
 
 static const char *opal_file_read_error(int code) {
     switch (code) {
@@ -88,7 +91,7 @@ static const char *opal_file_read_raw(OpalFilePacket *packet) {
 
 static OPAL_WORKER_ENTRY opal_file_worker(void *data) {
     OpalFilePacket *packet = data;
-    packet->error = opal_file_read_raw(packet);
+    packet->error = packet->writing ? opal_replace_raw(packet) : opal_file_read_raw(packet);
     opal_worker_lock(&packet->worker);
     packet->done = 1;
     opal_worker_unlock(&packet->worker);
@@ -96,14 +99,19 @@ static OPAL_WORKER_ENTRY opal_file_worker(void *data) {
 }
 
 static void opal_file_drop(void *data) {
-    OpalFileRead *read = data;
+    OpalFileRequest *read = data;
+    if (read->input) {
+        if (read->packet->text) opal_string_release(read->input);
+        else opal_rc_dec(read->input);
+        read->input = NULL;
+    }
     if (read->packet) free(read->packet->data);
     free(read->packet);
     read->packet = NULL;
 }
 
-static int32_t opal_file_finish(OpalFileRead *read, const char *error, int stop) {
-    if (read->joined) --opal_file_active;
+static int32_t opal_file_finish(OpalFileRequest *read, const char *error, int stop) {
+    if (read->admitted) --opal_file_active;
     if (stop && read->poll.result.value) {
         if (read->packet->text) opal_string_release(read->poll.result.value);
         else opal_rc_dec(read->poll.result.value);
@@ -117,17 +125,25 @@ static int32_t opal_file_finish(OpalFileRead *read, const char *error, int stop)
 }
 
 static int32_t opal_file_step(void *data) {
-    OpalFileRead *read = data;
+    OpalFileRequest *read = data;
     OpalFilePacket *packet = read->packet;
     OpalAsyncTimer *timer = &read->poll;
     int stop = opal_async_cancel_requested();
     if (!timer->drain_on_stop) {
-        if (!packet || stop) return opal_file_finish(read, "ReadFailureError", stop);
+        if (!packet || stop) return opal_file_finish(read, timer->result.error, stop);
         if (!packet->path[0]) return opal_file_finish(read, "InvalidPathError", 0);
-        if (opal_file_active >= OPAL_FILE_LANES ||
-            !opal_worker_try_start(&packet->worker, opal_file_worker, packet))
-            return opal_file_finish(read, "ReadFailureError", 0);
-        ++opal_file_active;
+        if (!read->admitted) {
+            if (opal_file_active >= OPAL_FILE_LANES) return opal_file_finish(read, timer->result.error, 0);
+            ++opal_file_active;
+            read->admitted = 1;
+        }
+        if (packet->writing) {
+            int prepared = opal_replace_copy(read);
+            if (prepared < 0) return opal_file_finish(read, "WriteFailureError", 0);
+            if (!prepared) return OPAL_ASYNC_YIELD;
+        }
+        if (!opal_worker_try_start(&packet->worker, opal_file_worker, packet))
+            return opal_file_finish(read, timer->result.error, 0);
         timer->drain_on_stop = 1;
     }
     if (!read->joined) {
@@ -142,7 +158,7 @@ static int32_t opal_file_step(void *data) {
         }
         opal_worker_join(&packet->worker);
         read->joined = 1;
-        if (packet->error || stop) return opal_file_finish(read, packet->error, stop);
+        if (packet->error || stop || packet->writing) return opal_file_finish(read, packet->error, stop);
         if (packet->text) timer->result.value = opal_std_string_alloc_private(packet->length + 1);
         else timer->result.value = opal_bytes_try_storage(packet->length, 1);
         if (!timer->result.value) return opal_file_finish(read, "ReadFailureError", 0);
@@ -158,18 +174,31 @@ static int32_t opal_file_step(void *data) {
     return opal_file_finish(read, NULL, 0);
 }
 
-static OpalAsyncTask *opal_file_read(const char *path, int text) {
-    OpalAsyncTask *task = opal_async_new(sizeof(OpalFileRead), opal_file_step);
-    OpalFileRead *read = opal_async_frame(task);
+static OpalAsyncTask *opal_file_request(const char *path, int text, void *input) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalFileRequest), opal_file_step);
+    OpalFileRequest *read = opal_async_frame(task);
+    read->poll.result.error = input ? "WriteFailureError" : "ReadFailureError";
     read->packet = calloc(1, sizeof(*read->packet));
     if (read->packet) {
         size_t n = strnlen(path, OPAL_FILE_PATH);
         if (n < OPAL_FILE_PATH) memcpy(read->packet->path, path, n + 1);
         read->packet->text = text;
+        read->packet->writing = input != NULL;
+        if (input) {
+            if (text) opal_string_retain(input);
+            else opal_rc_inc(input);
+            read->input = input;
+        }
     }
     opal_async_set_cold_drop(task, opal_file_drop);
     return task;
 }
 
-OpalAsyncTask *opal_async_read_contents(const char *path) { return opal_file_read(path, 0); }
-OpalAsyncTask *opal_async_read_text(const char *path) { return opal_file_read(path, 1); }
+OpalAsyncTask *opal_async_read_contents(const char *path) { return opal_file_request(path, 0, NULL); }
+OpalAsyncTask *opal_async_read_text(const char *path) { return opal_file_request(path, 1, NULL); }
+OpalAsyncTask *opal_async_write_contents_atomic(const char *path, OpalBytes *data) {
+    return opal_file_request(path, 0, data);
+}
+OpalAsyncTask *opal_async_write_text_atomic(const char *path, char *text) {
+    return opal_file_request(path, 1, text);
+}

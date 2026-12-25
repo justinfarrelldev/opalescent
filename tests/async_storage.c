@@ -5,37 +5,55 @@
 /* Hold the first worker at the read until the owner requests stop. */
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t event = PTHREAD_COND_INITIALIZER;
+enum { READ_GATE = 1, WRITE_GATE, PUBLISHED_GATE };
 static int blocked, arrived;
-size_t __real_fread(void *, size_t, size_t, FILE *);
-size_t __wrap_fread(void *buffer, size_t width, size_t count, FILE *file) {
+static void at_gate(int point) {
     pthread_mutex_lock(&gate);
-    if (blocked) {
+    if (blocked == point) {
         arrived = 1;
         pthread_cond_signal(&event);
         while (blocked) pthread_cond_wait(&event, &gate);
     }
     pthread_mutex_unlock(&gate);
+}
+
+size_t __real_fread(void *, size_t, size_t, FILE *);
+size_t __wrap_fread(void *buffer, size_t width, size_t count, FILE *file) {
+    at_gate(READ_GATE);
     return __real_fread(buffer, width, count, file);
 }
 
-static void stop_copy(const char *path, int text, size_t prefix) {
+size_t __real_fwrite(const void *, size_t, size_t, FILE *);
+size_t __wrap_fwrite(const void *buffer, size_t width, size_t count, FILE *file) {
+    size_t n = __real_fwrite(buffer, width, count, file);
+    at_gate(WRITE_GATE);
+    return n;
+}
+
+int __real_rename(const char *, const char *);
+int __wrap_rename(const char *from, const char *to) {
+    int result = __real_rename(from, to);
+    at_gate(PUBLISHED_GATE);
+    return result;
+}
+
+static void stop_copy(OpalAsyncTask *task, int point, size_t prefix) {
     OpalAsyncQueue queue = {0};
-    OpalAsyncTask *task = opal_file_read(path, text);
-    OpalFileRead *read = opal_async_frame(task);
+    OpalFileRequest *read = opal_async_frame(task);
     opal_running_queue = &queue;
     opal_current_task = task;
     task->state = OPAL_RUNNING;
-    blocked = prefix == 0;
+    blocked = point;
     arrived = 0;
     int action = opal_file_step(read);
     while (read->copied < prefix) {
         assert(action == OPAL_ASYNC_TIMER || action == OPAL_ASYNC_YIELD);
         action = opal_file_step(read);
     }
-    assert(read->copied == prefix);
+    if (!point || point == READ_GATE) assert(read->copied == prefix);
     assert(opal_file_active == 1 && !task->result);
     task->stop_requested = 1;
-    if (!prefix) {
+    if (point) {
         pthread_mutex_lock(&gate);
         while (!arrived) pthread_cond_wait(&event, &gate);
         assert(opal_file_step(read) == OPAL_ASYNC_TIMER && opal_file_active == 1);
@@ -55,11 +73,20 @@ static void stop_copy(const char *path, int text, size_t prefix) {
 
 int __real_main(int, char **);
 int __wrap_main(int argc, char **argv) {
-    assert(argc == 2);
+    assert(argc == 3);
     for (int text = 0; text <= 1; ++text) {
-        stop_copy(argv[1], text, 0);
-        stop_copy(argv[1], text, OPAL_FILE_CHUNK);
-        stop_copy(argv[1], text, 2 * OPAL_FILE_CHUNK);
+        stop_copy(opal_file_request(argv[1], text, NULL), READ_GATE, 0);
+        stop_copy(opal_file_request(argv[1], text, NULL), 0, OPAL_FILE_CHUNK);
+        stop_copy(opal_file_request(argv[1], text, NULL), 0, 2 * OPAL_FILE_CHUNK);
+    }
+    FILE *old = fopen(argv[2], "wb");
+    assert(old && fputs("old", old) >= 0 && !fclose(old));
+    for (int point = WRITE_GATE; point <= PUBLISHED_GATE; ++point) {
+        stop_copy(opal_async_write_text_atomic(argv[2], "new"), point, 0);
+        FILE *check = fopen(argv[2], "rb");
+        char content[4] = {0};
+        assert(check && fread(content, 1, sizeof(content), check) == 3 && !fclose(check));
+        assert(!strcmp(content, point == WRITE_GATE ? "old" : "new"));
     }
     int status = __real_main(argc, argv);
     assert(!opal_file_active);

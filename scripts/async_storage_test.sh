@@ -18,11 +18,15 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  fi' \
     '  args+=("$arg")' \
     'done' \
-    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=main,--wrap=fread "${args[@]}"' >cc
+    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=main,--wrap=fread,--wrap=fwrite,--wrap=rename "${args[@]}"' >cc
 chmod +x cc
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 printf '%065535dë%065535d\n' 1 2 >snapshot
-timeout 15 target/program snapshot >actual 2>log || { head -50 log; exit 1; }
-cmp snapshot actual
+printf 'saved: ' >expected
+printf '%065535dë%065535d\n' 1 2 >>expected
+timeout 15 target/program snapshot destination >actual 2>log || { head -50 log; exit 1; }
+cmp expected actual
+cmp expected destination
+if compgen -G 'destination.tmp.*' >/dev/null; then exit 1; fi
 awk '/^storage owners retired$/{owners++} /^async RC audit passed$/{rc++} END{exit !(owners==1 && rc==1)}' log || { head -50 log; exit 1; }
-echo 'Storage: concurrent reads and six cancellation boundaries balanced'
+echo 'Storage: concurrent reads, six read stops and both replacement commit boundaries balanced'
