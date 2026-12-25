@@ -1,0 +1,23 @@
+import listen_tcp from standard.async.tcp
+import type TcpServerErrors from standard.async.tcp
+import println_async, flush_standard_output_async, yield_now from standard.async
+import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
+
+##
+  Description: Close each accepted peer on continue, break and early return.
+##
+entry main = async f(): void errors TcpServerErrors, StdoutWriteErrors, StdoutFlushErrors =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    propagate await println_async(listener.bound_address())
+    propagate await flush_standard_output_async()
+    let mutable count = 0
+    for await _peer in propagate listener.connections:
+        count = count + 1
+        await yield_now()
+        if count is 1:
+            continue
+        break
+    for await _next in propagate listener.connections:
+        await yield_now()
+        return void
+    return void

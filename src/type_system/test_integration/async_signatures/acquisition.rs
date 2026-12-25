@@ -23,7 +23,24 @@ fn check_send_receiver_lifetime() {
     assert!(error.contains("already consumed"), "{error}");
 }
 
+fn check_scoped_connections() {
+    let source = include_str!("../../../../test-projects/async-tcp-accept/src/main.op");
+    accepted(source);
+    let copy = source.replace("count = count + 1", "let duplicate = _peer");
+    let error = check(&copy).expect_err("only the iteration owns this connection");
+    assert!(error.contains("scoped TCP peer"), "{error}");
+    for invalid in [
+        source.replace("in propagate listener", "in listener"),
+        source.replace("using listener", "let listener"),
+        source.replace("    let mutable count", "    let saved = listener.connections\n    let mutable count"),
+        source.replace("TcpServerErrors, StdoutWriteErrors", "TcpBindError, TcpUnavailableError, InvalidTcpAddressError, AllocationFailureError, TcpCloseError, StdoutWriteErrors"),
+    ] {
+        check(&invalid).expect_err("checked pulls require a scoped owner and propagation");
+    }
+}
+
 fn check_each() {
+    check_scoped_connections();
     let source = include_str!("../../../../test-projects/async-each/src/main.op");
     super::accepted(source);
     let gated = source

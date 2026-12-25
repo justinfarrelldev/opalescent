@@ -143,7 +143,7 @@ impl TypeChecker {
                 span,
                 ..
             } => {
-                let iterable_type = self.type_check_expr(iterable)?;
+                let iterable_type = self.check_iteration_source(iterable, iteration)?;
                 let element = if iteration == crate::ast::Iteration::Sync {
                     self.iterable_element_type_for(&iterable_type)
                 } else {

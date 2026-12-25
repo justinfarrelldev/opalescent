@@ -81,7 +81,9 @@ fn register_async_module(resolver: &mut ModuleResolver) {
 
 /// Register the listener factory and its complete acquisition/cleanup contract.
 fn register_tcp_module(resolver: &mut ModuleResolver) {
-    use crate::type_system::async_types::{TCP_BIND_ERRORS, scheduler_signature};
+    use crate::type_system::async_types::{
+        TCP_ACCEPT_ERRORS, TCP_BIND_ERRORS, scheduler_signature,
+    };
     let mut interface = ModuleInterface::new(String::from("standard.async.tcp"));
     let family = "TcpServerErrors";
     for symbol in [
@@ -108,8 +110,11 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
     let members: Vec<_> = TCP_BIND_ERRORS
         .iter()
         .copied()
+        .chain(TCP_ACCEPT_ERRORS.iter().copied())
         .chain(["TcpCloseError"])
         .map(str::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
     interface.register_error_set_declaration(ModuleErrorSetDeclaration {
         name: family.to_owned(),

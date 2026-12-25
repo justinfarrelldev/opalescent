@@ -6,6 +6,36 @@ use crate::type_system::{async_types, types::CoreType};
 use alloc::collections::BTreeSet;
 
 impl TypeChecker {
+    /// The projected stream cannot outlive its listener. Do not materialize a
+    /// second close authority or offer the stream as an ordinary value.
+    pub(super) fn check_iteration_source(
+        &mut self,
+        source: &crate::ast::Expr,
+        iteration: crate::ast::Iteration,
+    ) -> Result<CoreType, TypeError> {
+        use crate::ast::Expr;
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *source.direct_callee()
+        else {
+            return self.type_check_expr(source);
+        };
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return self.type_check_expr(source);
+        };
+        if member != "connections" || iteration == crate::ast::Iteration::Sync
+            || !self.symbol_table.lookup(name).is_some_and(|symbol| matches!(symbol.core_type,
+                CoreType::Generic { name: ref identity, .. } if identity == async_types::TCP_LISTENER)) {
+            return self.type_check_expr(source);
+        }
+        self.type_check_expr(object)?;
+        let stream = async_types::connections();
+        self.context.batch_layouts.record(source, stream.clone());
+        Ok(stream)
+    }
+
     /// `send_reply` has already inferred its second parameter from the
     /// sender. Use that exact type for contextual literal typing and width.
     pub(super) fn reply_argument(

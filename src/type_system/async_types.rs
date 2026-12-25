@@ -336,6 +336,27 @@ pub const HTTP_ERRORS: &[&str] = &[
 
 /// Private identity for the sole lexical owner of a listening socket.
 pub const TCP_LISTENER: &str = "$TcpListener";
+/// The iteration scope, not an application variable, owns the accepted peer.
+pub const TCP_CONNECTION: &str = "$TcpConnection";
+/// Checked failures while waiting for the next connection.
+pub const TCP_ACCEPT_ERRORS: &[&str] = &[
+    "TcpAcceptError",
+    "TcpCapacityError",
+    "TcpBusyError",
+    "TcpUnavailableError",
+    "AllocationFailureError",
+];
+
+/// Only a direct listener projection may create this scoped iterator layout.
+pub fn connections() -> CoreType {
+    CoreType::Generic {
+        name: "AsyncStream".to_owned(),
+        type_args: core::iter::once(nominal(TCP_CONNECTION))
+            .chain(TCP_ACCEPT_ERRORS.iter().map(|error| nominal(error)))
+            .collect(),
+    }
+}
+
 /// Checked failures before a listener enters the using scope.
 pub const TCP_BIND_ERRORS: &[&str] = &[
     "InvalidTcpAddressError",
