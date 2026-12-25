@@ -91,7 +91,7 @@ const RUNTIME_SOURCE: &str = concat!(
     include_str!("../runtime/opal_async.c"),
     "\n",
     include_str!("../runtime/opal_channel_owner.h"),
-    "\n",
+    include_str!("../runtime/opal_async_tcp.h"),
     include_str!("../runtime/opal_async_output.c"),
     "\n",
     include_str!("../runtime/opal_async_http.h"),
