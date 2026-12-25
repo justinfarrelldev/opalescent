@@ -1,0 +1,68 @@
+import type Kind, Token from ../src/token.types
+import yield_now, sleep_ms, timeout from standard.async
+
+let token_at = f(kind: Kind): Token =>
+    return new Token:
+        kind: kind
+        line: 1
+
+let inspect = async f(): string =>
+    let kind: Kind = new Kind.Identifier:
+        name: 'name{42}'
+    if kind is Kind.Identifier into payload:
+        await yield_now()
+        return payload.name
+    return ''
+
+let parked = async f(): void errors InvalidDurationError =>
+    let kind: Kind = new Kind.Identifier:
+        name: 'waiting{42}'
+    let mutable tokens: Token[] = []
+    tokens.push(token_at(kind))
+    if kind is Kind.Identifier into payload:
+        propagate await sleep_ms(10000)
+        expect payload.name to be 'unreachable'
+    expect tokens.length to be 1
+    return void
+
+scenario query token ownership:
+    it should retire both refinement shares and the token buffer on a deadline:
+        async f(): void =>
+            guard await timeout(parked(), 10) else err =>
+                expect '{err}' to be 'TimeoutError'
+                return void
+            expect true to be false
+            return void
+
+    it should drop a narrowed sum on an early return after suspension:
+        async f(): void =>
+            let value = await inspect()
+            expect value to be 'name42'
+            return void
+
+    it should retire a named token after a suspension:
+        async f(): void =>
+            let kind: Kind = new Kind.End
+            let token = token_at(kind)
+            await yield_now()
+            expect token.line to be 1
+            return void
+
+    it should drop an array containing a borrowed token:
+        async f(): void =>
+            let kind: Kind = new Kind.Identifier:
+                name: 'user{42}'
+            let token = token_at(kind)
+            let mutable tokens: Token[] = []
+            tokens.push(token)
+            await yield_now()
+            expect tokens.length to be 1
+            return void
+
+    it should transfer a temporary token into the buffer before suspension:
+        async f(): void =>
+            let mutable tokens: Token[] = []
+            tokens.push(token_at(new Kind.End))
+            await yield_now()
+            expect tokens.length to be 1
+            return void

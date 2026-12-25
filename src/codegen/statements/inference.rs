@@ -91,7 +91,10 @@ pub(super) fn lower_let_annotation(
     annotation: &Type,
 ) -> Result<CoreType, CodegenError> {
     if env.native_type_arguments.is_empty() {
-        ast_type_to_core_type_for_let(annotation)
+        // Non-generic callbacks still import nominal owners. The slot and
+        // its destructor must agree with the canonical initializer layout.
+        let ty = ast_type_to_core_type_for_let(annotation)?;
+        Ok(crate::codegen::native_generics::resolve(env, ty))
     } else {
         crate::codegen::native_generics::annotation(env, annotation)
     }

@@ -42,7 +42,9 @@ fn variant_type_expression_name(env: &CodegenEnv<'_>, expr: &Expr) -> Option<Str
     {
         return None;
     }
-    Some(variant_owner)
+    // Refinement changes the field layout, not the family's ownership.
+    // A return inside the arm cleans up before lexical types are restored.
+    Some(env.adt_layout_key(&variant_owner).to_owned())
 }
 
 pub(super) fn variant_refinement_request(

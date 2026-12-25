@@ -1,0 +1,8 @@
+public type Kind:
+    Identifier:
+        name: string
+    End
+
+public type Token:
+    kind: Kind
+    line: int64
