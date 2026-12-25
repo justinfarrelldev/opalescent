@@ -1,0 +1,23 @@
+import type Database, Table from ../src/database.types
+import type Column, ColumnType from ../src/schema.types
+import type Value from ../src/value.types
+
+## Description: Inspect the entire one-column fixture, including its clean flag. ##
+public let check_original = f(ref state: Database, id: int64): boolean errors IndexOutOfBoundsError =>
+    let tables: Table[] = state.tables
+    if state.dirty or tables.length is not 1:
+        return false
+    let table = propagate tables.at(0)
+    let columns: Column[] = table.columns
+    let rows: Value[][] = table.rows
+    if table.name is not 'users' or columns.length is not 1 or rows.length is not 1:
+        return false
+    let column = propagate columns.at(0)
+    let kind: ColumnType = column.column_type
+    let row = propagate rows.at(0)
+    if column.name is not 'id' or kind is not ColumnType.Integer or row.length is not 1:
+        return false
+    let value = propagate row.at(0)
+    if value is Value.Integer into number:
+        return number.content is id
+    return false

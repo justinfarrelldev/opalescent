@@ -1,0 +1,46 @@
+import parse_query from ./parser
+import execute_create, execute_insert, execute_update, execute_delete from ./database
+import type Database, CreateResult, InsertResult, MutationResult from ./database.types
+import type ParseResult, Statement, PredicateNode, Assignment from ./query.types
+import type Column from ./schema.types
+import type Value from ./value.types
+import type IndexAccessErrors, AllocationErrors from standard.errors
+
+##
+  Description: Apply one complete statement. Only successful candidates
+    replace the owner's state; the caller performs all network I/O later.
+##
+public let mutate = f(mutable ref state: Database, source: string): string errors IndexAccessErrors, AllocationErrors =>
+    let query = propagate parse_query(source)
+    if query is ParseResult.Parsed into parsed:
+        let statement: Statement = parsed.statement
+        if statement is Statement.CreateTable into create:
+            let columns: Column[] = create.columns
+            let candidate = propagate execute_create(state, create.name, ref columns)
+            let result: CreateResult = candidate.result
+            if result is CreateResult.Created:
+                state = candidate.state
+                return 'OK CREATE'
+        if statement is Statement.Insert into insert:
+            let values: Value[] = insert.values
+            let candidate = propagate execute_insert(state, insert.name, ref values)
+            let result: InsertResult = candidate.result
+            if result is InsertResult.Inserted:
+                state = candidate.state
+                return 'OK INSERT'
+        if statement is Statement.Update into update:
+            let assignments: Assignment[] = update.assignments
+            let predicate: PredicateNode[] = update.predicate
+            let candidate = propagate execute_update(state, update.name, ref assignments, ref predicate)
+            let result: MutationResult = candidate.result
+            if result is MutationResult.Updated:
+                state = candidate.state
+                return 'OK UPDATE'
+        if statement is Statement.Delete into delete:
+            let predicate: PredicateNode[] = delete.predicate
+            let candidate = propagate execute_delete(state, delete.name, ref predicate)
+            let result: MutationResult = candidate.result
+            if result is MutationResult.Deleted:
+                state = candidate.state
+                return 'OK DELETE'
+    return 'ERR QUERY'

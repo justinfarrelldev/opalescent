@@ -1,0 +1,45 @@
+import empty_database from ../src/database
+import mutate from ../src/handler
+import check_original from ./state
+import type Table from ../src/database.types
+import type Value from ../src/value.types
+
+scenario one in-memory mutation owner:
+    it should apply only the four mutations and retain independent rows between requests:
+        f(): void errors inferred =>
+            let mutable state = empty_database()
+            expect propagate mutate(mutable ref state, 'CREATE TABLE users (id INT, name TEXT);') to be 'OK CREATE'
+            expect propagate mutate(mutable ref state, 'INSERT INTO users VALUES (1, \'Ada\');') to be 'OK INSERT'
+            expect propagate mutate(mutable ref state, 'INSERT INTO users VALUES (2, \'Lin\');') to be 'OK INSERT'
+            expect propagate mutate(mutable ref state, 'UPDATE users SET name = \'Grace\' WHERE id = 2;') to be 'OK UPDATE'
+            expect propagate mutate(mutable ref state, 'DELETE FROM users WHERE id = 1;') to be 'OK DELETE'
+            let tables: Table[] = state.tables
+            expect tables.length to be 1
+            let table = propagate tables.at(0)
+            let rows: Value[][] = table.rows
+            expect rows.length to be 1
+            let row = propagate rows.at(0)
+            let name = propagate row.at(1)
+            expect name to be the Text variant of Value
+            if name is Value.Text into text:
+                expect text.content to be 'Grace'
+            expect state.dirty to be true
+            return void
+
+    it should reject duplicate tables and invalid or unsupported requests without publishing any state:
+        f(): void errors inferred =>
+            let mutable state = empty_database()
+            expect propagate mutate(mutable ref state, 'CREATE TABLE users (id INT);') to be 'OK CREATE'
+            expect propagate mutate(mutable ref state, 'INSERT INTO users VALUES (7);') to be 'OK INSERT'
+            state.dirty = false
+            let invalid = [
+                'CREATE TABLE USERS (other BOOL);', 'CREATE TABLE bad (id INT, id TEXT);',
+                'INSERT INTO absent VALUES (1);', 'INSERT INTO users VALUES (true);',
+                'UPDATE users SET id = 8, missing = 0;', 'DELETE FROM users WHERE id = 7 OR missing = 9;',
+                'DELETE FROM users; INSERT INTO users VALUES (8);', 'DELETE FROM users',
+                'DELETE FROM users; @', 'SELECT * FROM users;', 'SHOW TABLES;', 'SAVE;', 'LOAD;', 'QUIT;', ''
+            ]
+            for query in invalid:
+                expect propagate mutate(mutable ref state, query) to be 'ERR QUERY'
+                expect propagate check_original(ref state, 7) to be true
+            return void
