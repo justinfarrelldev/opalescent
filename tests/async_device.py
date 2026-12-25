@@ -24,27 +24,14 @@ class Device(unittest.TestCase):
                          'ready\tOslo\t')
         self.assertEqual(device.resolve(lambda: True, lambda: (0, 0), lambda: rows), 'unavailable')
 
-    def test_wait_for_windows_dialog_acknowledgment(self):
-        events = []
-
-        def relay(*args, **options):
-            self.assertNotIn('timeout', options)
-            device.stop(None, None)
-            events.append('dialog closed')
-            return b'6'
-
-        with patch.object(device, 'stopping', False), patch.object(device.subprocess, 'check_output', relay):
-            result = device.resolve(lambda: device.powershell('prompt') == '6',
-                                    lambda: self.fail('location after stop'), lambda: [])
-            self.assertEqual(result, 'denied')
-            self.assertEqual(events, ['dialog closed'])
-            self.assertEqual(device.powershell('locate'), '')
-            self.assertEqual(events, ['dialog closed'])
+    def test_wsl_never_launches_an_unbounded_windows_relay(self):
+        with patch.object(device.os, 'uname') as host, patch.object(Path, 'is_file', return_value=True), \
+                patch.object(device.os.path, 'isfile', side_effect=lambda name: name.endswith('.exe')), \
+                patch.object(device.subprocess, 'Popen', side_effect=AssertionError('started a relay')):
+            host.return_value.release = 'microsoft-standard-WSL2'
+            self.assertEqual(device.desktop('wttr.in'), 'unsupported')
 
     def test_no_guess(self):
-        for source in ('IPAddress', 'Unknown', 'Default', 'Obfuscated'):
-            self.assertIsNone(device.windows_fix(f'{source} 28.54 -81.38'))
-        self.assertEqual(device.windows_fix('Satellite 28.54 -81.38'), (28.54, -81.38))
         self.assertIsNone(device.gps_fix({'class': 'TPV', 'mode': 1, 'lat': 12, 'lon': 34}))
         self.assertEqual(device.gps_fix({'class': 'TPV', 'mode': 3, 'lat': 12, 'lon': 34}), (12, 34))
 

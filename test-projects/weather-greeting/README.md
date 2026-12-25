@@ -22,10 +22,7 @@ For interactive use, build and launch the executable directly so your shell wait
 
 ### Automatic location
 
-The Linux build needs `/usr/bin/python3` and the unzipped [GeoNames cities15000.txt](https://download.geonames.org/export/dump/cities15000.zip) at `~/.local/share/opalescent/cities15000.txt` or `/usr/share/geonames/cities15000.txt` (GeoNames, CC BY 4.0). No data is downloaded by the app. The device provider uses:
-
-- Linux: Zenity on a graphical desktop and a local GPS receiver served by gpsd on loopback.
-- WSL: Windows PowerShell at the usual `/mnt/c` path and enabled Windows Location Services with a satellite, Wi-Fi or cellular fix. This path has not been verified on a live Windows device.
+The Linux build needs `/usr/bin/python3` and the unzipped [GeoNames cities15000.txt](https://download.geonames.org/export/dump/cities15000.zip) at `~/.local/share/opalescent/cities15000.txt` or `/usr/share/geonames/cities15000.txt` (GeoNames, CC BY 4.0). No data is downloaded by the app. The Linux provider requires Zenity on a graphical desktop and a local GPS receiver served by gpsd on loopback. Under WSL the same Linux prerequisites apply. Windows Location Services via PowerShell are not used: the Linux process cannot reliably stop and join a Windows dialog.
 
 The dialog and lookup share a 15-second deadline. The helper matches the device fix locally to a city within 30 km; coordinates are never sent to the weather service. Other hosts, missing prerequisites and unsupported fixes fall back to a greeting. `--plain` and `--reduced-motion` alone still use automatic location.
 

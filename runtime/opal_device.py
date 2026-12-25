@@ -100,46 +100,6 @@ def gps():
     return None
 
 
-def windows_fix(line):
-    words = line.split()
-    if len(words) != 3 or words[0] not in ('Satellite', 'WiFi', 'Cellular'):
-        return None
-    return float(words[1]), float(words[2])
-
-
-# Use Windows Location Services on WSL. No geocoding API or fallback to IP.
-# Fixed commands only; recipient text is supplied separately as data.
-SHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
-POSITION = r'''
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Devices.Geolocation.Geolocator,Windows.Devices.Geolocation,ContentType=WindowsRuntime]
-$locator = New-Object Windows.Devices.Geolocation.Geolocator
-$operation = $locator.GetGeopositionAsync([TimeSpan]::FromMinutes(2), [TimeSpan]::FromSeconds(4))
-$type = [Windows.Devices.Geolocation.Geoposition,Windows.Devices.Geolocation,ContentType=WindowsRuntime]
-$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 -and
-    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-} | Select-Object -First 1
-$task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
-if (-not $task.Wait(4500)) { $operation.Cancel(); exit 1 }
-$fix = $task.Result.Coordinate
-$p = $fix.Point.Position
-[Console]::WriteLine([string]::Format([cultureinfo]::InvariantCulture, '{0} {1} {2}', $fix.PositionSource, $p.Latitude, $p.Longitude))
-'''
-
-
-def powershell(script):
-    # Killing a WSL relay does not join the Windows process. Both Windows
-    # operations carry their own timeout; wait for actual process exit even
-    # after cancellation, then discard its result instead of starting more work.
-    if stopping:
-        return ''
-    output = subprocess.check_output([SHELL, '-NoProfile', '-NonInteractive', '-Command', script],
-                                     stderr=subprocess.DEVNULL)
-    return '' if stopping else output.decode('ascii').strip()
-
-
 def desktop(recipient):
     if not recipient or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-' for c in recipient):
         return 'unsupported'
@@ -150,28 +110,19 @@ def desktop(recipient):
     if not path.is_file():
         return 'unsupported'
     question = 'Allow device location and share the nearest city with ' + recipient + '?'
-    if 'microsoft' in os.uname().release.lower() and os.path.isfile(SHELL):
-        def ask():
-            # Only ASCII DNS labels are accepted by the runtime. Quote again
-            # here so changing the display text cannot change the command.
-            text = question.replace("'", "''")
-            return powershell("(New-Object -ComObject WScript.Shell).Popup('" + text +
-                              "', 8, 'Location permission', 292)") == '6'
-
-        def locate():
-            return windows_fix(powershell(POSITION))
-    elif os.path.isfile('/usr/bin/zenity') and (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')):
-        def ask():
-            return dialog(['/usr/bin/zenity', '--question', '--no-markup', '--timeout=8',
-                           '--default-cancel', '--text', question])
-        locate = gps
-    else:
+    # Only start a dialog that we can cancel and reap here. WSL's Windows
+    # relay cannot guarantee that the native child exits when the relay does.
+    if not os.path.isfile('/usr/bin/zenity') or not (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')):
         return 'unsupported'
+
+    def ask():
+        return dialog(['/usr/bin/zenity', '--question', '--no-markup', '--timeout=8',
+                       '--default-cancel', '--text', question])
 
     def catalog():
         with path.open(encoding='utf8') as cities:
             yield from cities
-    return resolve(ask, locate, catalog)
+    return resolve(ask, gps, catalog)
 
 
 if __name__ == '__main__':

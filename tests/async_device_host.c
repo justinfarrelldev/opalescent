@@ -12,6 +12,7 @@ int __real_posix_spawn(pid_t *, const char *, const posix_spawn_file_actions_t *
                        const posix_spawnattr_t *, char *const[], char *const[]);
 int __wrap_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *actions,
                        const posix_spawnattr_t *attr, char *const argv[], char *const env[]) {
+    assert(!getenv("FIXTURE_OFFLINE"));
     assert(++device_calls == 1 && !strcmp(path, "/usr/bin/python3"));
     assert(!strcmp(argv[6], "wttr.in") && !argv[7]);
     char *script = "import sys; sys.stdout.write('ready\\tOrlando\\tFL')";
@@ -36,6 +37,7 @@ static int32_t fixture_weather(void *data) {
     return OPAL_ASYNC_DONE;
 }
 OpalAsyncTask *__wrap_opal_async_get_bounded(const char *uri, int32_t limit) {
+    assert(!getenv("FIXTURE_OFFLINE"));
     assert(!strcmp(uri, "https://wttr.in/Orlando%2CFL?format=%25C&lang=en"));
     assert(limit == 256);
     return opal_async_new(sizeof(OpalAsyncTimer), fixture_weather);

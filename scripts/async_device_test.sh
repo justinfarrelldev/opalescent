@@ -35,7 +35,7 @@ timeout 5 target/program >result 2>audit
 awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 for flag in --plain --snapshot --reduced-motion; do
-    timeout 5 target/program "$flag" Paris >result 2>audit
+    FIXTURE_OFFLINE=1 timeout 5 target/program "$flag" Paris >result 2>audit
     awk '/Paris/ {exit 1}' result
     awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 done
