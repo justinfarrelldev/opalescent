@@ -92,7 +92,16 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
         scheduler_signature("listen_tcp"),
         Visibility::Public,
     );
-    if interface.register_symbol(factory).is_err() {
+    let peer = ModuleResolver::module_symbol(
+        "TcpConnection".to_owned(),
+        SymbolType::Type,
+        CoreType::Generic {
+            name: crate::type_system::async_types::TCP_CONNECTION.to_owned(),
+            type_args: Vec::new(),
+        },
+        Visibility::Public,
+    );
+    if interface.register_symbol(peer).is_err() || interface.register_symbol(factory).is_err() {
         return;
     }
     for (family, common, extra) in [

@@ -302,9 +302,9 @@ pub const HTTP_RESPONSE: &str = "$HttpResponse";
 pub const HTTP_HEADERS: &str = "$HttpHeaders";
 
 /// Identify an imported runtime product by its private key, never its alias.
-pub fn http_identity(ty: &CoreType) -> Option<&str> {
+pub fn transport_identity(ty: &CoreType) -> Option<&str> {
     if let CoreType::Generic { name, .. } = ty {
-        if matches!(name.as_str(), HTTP_RESPONSE | HTTP_HEADERS) {
+        if matches!(name.as_str(), HTTP_RESPONSE | HTTP_HEADERS | TCP_CONNECTION) {
             return Some(name);
         }
     }

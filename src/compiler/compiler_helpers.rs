@@ -435,7 +435,7 @@ fn register_imported_type_alias(
     if let Some(identity) = interface
         .exports
         .get(imported_name)
-        .and_then(|symbol| crate::type_system::async_types::http_identity(&symbol.core_type))
+        .and_then(|symbol| crate::type_system::async_types::transport_identity(&symbol.core_type))
     {
         aliases.insert(
             alias.unwrap_or(imported_name).to_owned(),

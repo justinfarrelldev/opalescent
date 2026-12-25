@@ -37,16 +37,78 @@ impl TypeChecker {
                 };
                 expr = inner.direct_callee();
             } else {
-                if matches!(*callee.direct_callee(), Expr::Member { .. }) {
-                    self.context
-                        .operations
-                        .sockets
-                        .awaited
-                        .insert(callee.node_id().0);
-                }
+                self.context
+                    .operations
+                    .sockets
+                    .awaited
+                    .insert(callee.node_id().0);
                 return;
             }
         }
+    }
+
+    /// Only a concrete async declaration may receive a peer. The operation
+    /// is joined immediately, so its frame borrows the iteration's live slot.
+    pub(super) fn lend_peer(
+        &mut self,
+        callee: &Expr,
+        index: usize,
+        argument: &Expr,
+        ty: &CoreType,
+    ) -> Result<CoreType, TypeError> {
+        use crate::type_system::symbol_table::SymbolType;
+        let denied = || {
+            invalid(
+                argument.span(),
+                "lend a scoped TCP peer only to a directly awaited async helper",
+            )
+        };
+        let Expr::Identifier {
+            name: ref helper, ..
+        } = *callee.direct_callee()
+        else {
+            return Err(denied());
+        };
+        let Expr::Identifier { ref name, .. } = *argument.direct_callee() else {
+            return Err(denied());
+        };
+        let Some(function) = self.symbol_table.lookup(helper) else {
+            return Err(denied());
+        };
+        let CoreType::Function { ref parameters, .. } = function.core_type else {
+            return Err(denied());
+        };
+        if !async_types::is_async_callable(&function.core_type)
+            || !matches!(
+                function.symbol_type,
+                SymbolType::Function | SymbolType::Constant
+            )
+            || parameters.get(index) != Some(ty)
+            || parameters.iter().filter(|p| *p == ty).count() != 1
+            || !self
+                .context
+                .operations
+                .sockets
+                .awaited
+                .contains(&callee.node_id().0)
+        {
+            return Err(denied());
+        }
+        let peer = self.symbol_table.lookup(name).ok_or_else(denied)?;
+        if peer.core_type != *ty
+            || !self
+                .context
+                .operations
+                .sockets
+                .owners
+                .contains(&peer.source_location.start.offset)
+        {
+            return Err(denied());
+        }
+        if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
+            binding.read_count = binding.read_count.saturating_add(1);
+        }
+        Ok(ty.clone())
     }
 
     /// Return the lexical key and the intrinsic it denotes, if any.

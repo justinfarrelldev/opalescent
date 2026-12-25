@@ -191,6 +191,20 @@ impl TypeChecker {
         core_type: &CoreType,
     ) -> Result<(), TypeError> {
         self.validate_native_world_parameter_mode(parameter, core_type)?;
+        if matches!(*core_type, CoreType::Generic {ref name, ..} if name == crate::type_system::async_types::TCP_CONNECTION)
+        {
+            if !self.context.is_async || parameter.borrow_kind != BorrowKind::Owned {
+                return Err(super::async_effects::invalid(
+                    parameter.span,
+                    "a TCP peer requires an async scoped helper",
+                ));
+            }
+            self.context
+                .operations
+                .sockets
+                .owners
+                .insert(parameter.span.start.offset);
+        }
         if super::using_cleanup::acquisition_operation(core_type) {
             return Err(super::async_effects::invalid(
                 parameter.span,
@@ -336,6 +350,10 @@ impl TypeChecker {
             ));
         }
 
+        if matches!(*parameter_type, CoreType::Generic {ref name, ..} if name == crate::type_system::async_types::TCP_CONNECTION)
+        {
+            return self.lend_peer(callee, index, argument, parameter_type);
+        }
         let argument_type = self.type_check_expr(argument)?;
         self.validate_callback_value(argument, &argument_type)?;
         self.validate_native_owned_world_argument(&argument_type, argument.span())?;

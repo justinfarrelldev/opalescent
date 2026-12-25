@@ -26,6 +26,25 @@ fn check_send_receiver_lifetime() {
 fn check_scoped_connections() {
     let echo = include_str!("../../../../test-projects/async-tcp-echo/src/main.op");
     accepted(echo);
+    let call = "propagate await timeout(acknowledge(peer), 5000)";
+    for replacement in [
+        "let work = acknowledge(peer)\n        propagate await timeout(work, 5000)",
+        "let work = start propagate acknowledge(peer)\n        await work",
+    ] {
+        let error = check(&echo.replace(call, replacement)).expect_err("a peer loan must join");
+        assert!(error.contains("directly awaited async helper"), "{error}");
+    }
+    let duplicate = echo
+        .replace(
+            "f(peer: TcpConnection)",
+            "f(peer: TcpConnection, other: TcpConnection)",
+        )
+        .replace("acknowledge(peer)", "acknowledge(peer, peer)");
+    let duplicate_error = check(&duplicate).expect_err("no duplicate peer authority");
+    assert!(
+        duplicate_error.contains("directly awaited async helper"),
+        "{duplicate_error}"
+    );
     accepted(&echo.replace("peer.read_bytes(maximum)", "peer.read_bytes(1)"));
     for invalid in [
         echo.replace("peer.read_bytes(maximum)", "peer.read_bytes('two')"),

@@ -267,7 +267,7 @@ impl TypeChecker {
         if !self.native_testing.enabled && self.native_testing.source_types.is_none() {
             let symbol = self.symbol_table().lookup(local_name)?;
             if symbol.symbol_type == SymbolType::Type
-                && crate::type_system::async_types::http_identity(&symbol.core_type).is_some()
+                && crate::type_system::async_types::transport_identity(&symbol.core_type).is_some()
             {
                 return Some(symbol.core_type.clone());
             }

@@ -1,8 +1,12 @@
 import listen_tcp from standard.async.tcp
-import type TcpServerErrors, TcpReadErrors, TcpWriteErrors from standard.async.tcp
+import type TcpConnection, TcpServerErrors, TcpReadErrors, TcpWriteErrors from standard.async.tcp
 import println_async, flush_standard_output_async, timeout from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 import bytes_length, bytes_encode_utf8 from standard
+
+let acknowledge = async f(peer: TcpConnection): void errors TcpWriteErrors =>
+    propagate await peer.write_all(propagate bytes_encode_utf8('done\n'))
+    return void
 
 ##
   Description: Exercise short binary reads and managed acknowledgement writes on a scoped peer.
@@ -18,6 +22,6 @@ entry main = async f(): void errors TcpServerErrors, TcpReadErrors, TcpWriteErro
             if bytes_length(part) is 0:
                 break
             propagate await peer.write_all(part)
-        propagate await timeout(peer.write_all(propagate bytes_encode_utf8('done\n')), 5000)
+        propagate await timeout(acknowledge(peer), 5000)
         break
     return void
