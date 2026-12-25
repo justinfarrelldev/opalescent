@@ -16,7 +16,21 @@ let managed_result = async f(): string =>
         return 'unexpected refusal'
     return 'unpublished {42}'
 
+let nested_result = async f(): string =>
+    let owned = 'outer {42}'
+    using group = propagate await task_group(1):
+        guard await group.submit(member()) else _err =>
+            return 'unexpected refusal'
+    expect 'after close' to be 'unreachable'
+    return owned
+
 scenario task group assertions:
+    it should unwind the outer scope before resuming after a joined assertion:
+        async f(): void =>
+            let result = await nested_result()
+            expect result to be 'unreachable'
+            return void
+
     it should retire a staged managed success when a joined member asserts:
         async f(): void =>
             let result = await managed_result()

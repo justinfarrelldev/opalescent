@@ -225,7 +225,7 @@ pub fn emit_cleanup_aware_error_return<'context>(
     body_error: Option<PointerValue<'context>>,
     transferred_names: &[String],
 ) -> Result<(), CodegenError> {
-    if body_error.is_some() && (env.has_checked_cleanup(0) || env.joins_managers()) {
+    if body_error.is_some() && env.stages_body_error() {
         let primary = env.checked_return(codegen_context, transferred_names, body_error)?;
         return emit_function_default_return(codegen_context, current_fn, Some(primary));
     }

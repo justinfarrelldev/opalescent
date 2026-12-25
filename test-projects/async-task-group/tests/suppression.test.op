@@ -54,7 +54,24 @@ let body_failure = async f(): void errors TaskGroupClosedError, TaskGroupReentry
     let _number = propagate string_to_int64('zero')
     return void
 
+let forward_failure = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, ParseError =>
+    using group = propagate await task_group(1)
+    propagate await group.submit(infallible_wait())
+    await yield_now()
+    guard string_to_int64('zero') into _number else err =>
+        expect '{err}' to be 'invalid digit \'z\' in input'
+        propagate err
+    return void
+
 scenario group failure precedence:
+    it should cancel infallible members when forwarding a guard failure:
+        async f(): void =>
+            guard await forward_failure() else err =>
+                expect '{err}' to be 'invalid digit \'z\' in input'
+                return void
+            expect false to be true
+            return void
+
     it should cancel infallible members on an exceptional body exit:
         async f(): void =>
             guard await body_failure() else err =>

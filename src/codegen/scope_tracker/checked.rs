@@ -102,6 +102,12 @@ impl<'ctx> CodegenEnv<'ctx> {
         self.any_close(0, |close| close.cleanup_operation == "task_group_close")
     }
 
+    /// Both direct propagation and guard forwarding must preserve the primary
+    /// through even an infallible manager close: a body error selects cancel.
+    pub(in crate::codegen) fn stages_body_error(&self) -> bool {
+        self.has_checked_cleanup(0) || self.joins_managers()
+    }
+
     /// Check the remaining action list, not already consumed registrations.
     pub(in crate::codegen) fn has_checked_cleanup(&self, depth: usize) -> bool {
         self.has_close(depth, true)
@@ -278,7 +284,7 @@ impl<'ctx> CodegenEnv<'ctx> {
         error: PointerValue<'ctx>,
         aggregate: BasicValueEnum<'ctx>,
     ) -> Result<(), CodegenError> {
-        if self.has_checked_cleanup(0) {
+        if self.stages_body_error() {
             return functions_call::emit_cleanup_aware_error_return(
                 cg,
                 self,

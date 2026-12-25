@@ -296,6 +296,10 @@ const char *opal_std_group_end_close(OpalAsyncTask *owner) {
     if (!opal_group_closing(owner) || owner->owner || owner->state != OPAL_COMPLETE) abort();
     if (!owner->result) {
         opal_async_dispose(owner);
+        /* The manager has detached, but a nonterminal using block may still
+         * have live outer siblings. Stop them before the next unshielded
+         * scope poll; consume the native failure only after the final join. */
+        if (opal_current_task->test_failure) opal_async_request_stop(opal_current_task);
         return NULL;
     }
     OpalAsyncVoidResult *packet = opal_std_async_take_checked(owner, offsetof(OpalAsyncVoidResult, error));
