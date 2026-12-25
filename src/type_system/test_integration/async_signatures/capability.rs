@@ -305,6 +305,7 @@ fn deadlines_do_not_run_discarded_composite_operations() {
 fn output_service_is_scheduler_safe_but_not_deadline_safe() {
     for (expression, boundary) in [
         ("print_text_async('test')", "print_text_async"),
+        ("terminal_draw_grid_async('grid')", "terminal_draw_grid_async"),
         (
             "flush_standard_output_async()",
             "flush_standard_output_async",

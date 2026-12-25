@@ -455,10 +455,8 @@ static FsVoidResult stdout_flush_stream(FILE *stream) {
   return stdout_void_success();
 }
 
-static FsVoidResult terminal_write_stream(FILE *stream, const char *value) {
-  const char *safe_value = value ? value : "";
-  size_t value_length = strlen(safe_value);
-
+static FsVoidResult terminal_write_span(FILE *stream, const char *safe_value,
+                                        size_t value_length) {
   if (stream == NULL) {
     return stdout_void_error(OPAL_STDOUT_SINK_CLOSED_ERROR);
   }
@@ -474,6 +472,10 @@ static FsVoidResult terminal_write_stream(FILE *stream, const char *value) {
   }
 
   return stdout_void_success();
+}
+
+static FsVoidResult terminal_write_stream(FILE *stream, const char *value) {
+  return terminal_write_span(stream, value, value ? strlen(value) : 0);
 }
 
 static FILE *terminal_stream(OpalStdoutTerminal *terminal) {
@@ -536,6 +538,32 @@ static FsVoidResult terminal_write_cursor_move(FILE *stream, int32_t row,
   return terminal_write_stream(stream, escape_sequence);
 }
 
+/* Synchronous terminals stream rows directly. The async adapter uses the
+ * same row writer with an owned buffer and explicit ANSI column reset. */
+typedef struct {
+  FILE *stream;
+  char *cursor;
+  size_t available;
+} OpalTerminalRows;
+
+static FsVoidResult terminal_row_span(OpalTerminalRows *sink, const char *data,
+                                      size_t length) {
+  if (sink->stream) return terminal_write_span(sink->stream, data, length);
+  if (length > sink->available) return stdout_void_error(OPAL_TERMINAL_WRITE_FAILURE_ERROR);
+  if (length) memcpy(sink->cursor, data, length);
+  sink->cursor += length;
+  sink->available -= length;
+  return stdout_void_success();
+}
+
+static FsVoidResult terminal_draw_row(OpalTerminalRows *sink, const char *data,
+                                      size_t length, int more) {
+  FsVoidResult result = terminal_row_span(sink, data, length);
+  if (result.error || !more) return result;
+  if (sink->stream) return terminal_row_span(sink, "\n", 1);
+  return terminal_row_span(sink, "\x1b[E", 3);
+}
+
 static FsVoidResult terminal_write_rows(FILE *stream, const char **rows,
                                         int64_t count) {
   int64_t index = 0;
@@ -547,17 +575,12 @@ static FsVoidResult terminal_write_rows(FILE *stream, const char **rows,
     return stdout_void_success();
   }
 
+  OpalTerminalRows sink = {.stream = stream};
   for (index = 0; index < count; index++) {
-    FsVoidResult write_result = terminal_write_stream(stream, rows[index]);
-    if (write_result.error != NULL) {
-      return write_result;
-    }
-    if (index + 1 < count) {
-      write_result = terminal_write_stream(stream, "\n");
-      if (write_result.error != NULL) {
-        return write_result;
-      }
-    }
+    const char *row = rows[index];
+    FsVoidResult result = terminal_draw_row(&sink, row, row ? strlen(row) : 0,
+                                             index + 1 < count);
+    if (result.error) return result;
   }
 
   return stdout_void_success();

@@ -152,6 +152,39 @@ OPAL_FORMAT_NUMBER(f64, double, "%.6f")
 OpalAsyncTask *opal_async_print_text_async(const char *text) {
     return opal_output_new(NULL, text ? text : "", 0);
 }
+/* One complete frame, no terminal handles or intermediate writes. A full
+ * 20,000-cell UTF-8 viewport fits well within the bounded construction cost.
+ * An over-budget or unallocatable frame fails on activation, never at discard. */
+OpalAsyncTask *opal_async_terminal_draw_grid_async(const char *grid) {
+    OpalAsyncTask *task = opal_output_new(NULL, NULL, 0);
+    OpalOutputFrame *frame = opal_async_frame(task);
+    size_t length = 0, separators = 0;
+    while (length < 128 * 1024 && grid[length]) {
+        if (grid[length++] == '\n') ++separators;
+    }
+    if (grid[length]) goto failed;
+    size_t capacity = 3 + length + 2 * separators;
+    frame->bytes = malloc(capacity + 1);
+    if (!frame->bytes) goto failed;
+    OpalTerminalRows sink = {.cursor = frame->bytes, .available = capacity};
+    if (terminal_row_span(&sink, "\x1b[H", 3).error) goto failed;
+    const char *row = grid;
+    for (;;) {
+        const char *end = strchr(row, '\n');
+        size_t size = (size_t)((end ? end : grid + length) - row);
+        if (terminal_draw_row(&sink, row, size, end != NULL).error) goto failed;
+        if (!end) break;
+        row = end + 1;
+    }
+    *sink.cursor = 0;
+    frame->length = capacity - sink.available;
+    return task;
+failed:
+    frame->completed = 1;
+    frame->result.error = OPAL_STDOUT_WRITE_FAILURE_ERROR;
+    return task;
+}
+
 OpalAsyncTask *opal_async_flush_standard_output_async(void) {
     return opal_output_new(NULL, NULL, 0);
 }

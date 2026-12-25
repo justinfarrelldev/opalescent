@@ -83,6 +83,7 @@ impl TypeChecker {
             "print_async"
             | "println_async"
             | "print_text_async"
+            | "terminal_draw_grid_async"
             | "flush_standard_output_async"
             | "writer_write_async"
             | "writer_flush_async" => Some(Edge::ColdNative(export.to_owned())),

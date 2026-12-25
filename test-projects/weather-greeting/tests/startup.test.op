@@ -1,6 +1,6 @@
 import frame, title, summary from ../src/scene
 import animate from ../src/animation
-import sleep_ms, cancel_operation, timeout from standard.async
+import sleep_ms, cancel_operation, timeout, terminal_draw_grid_async, discard_promise from standard.async
 import string_repeat, string_contains from standard
 import fetch_forecast from ../src/lookup
 import type WeatherReply, Forecast from ../src/request.types
@@ -61,6 +61,17 @@ let inspect = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushE
     return void
 
 scenario startup from loading to weather:
+    it should discard a cold frame and reject an oversized drawing before output:
+        async f(): void errors inferred =>
+            discard_promise(terminal_draw_grid_async('first\nsecond'))
+            let grid = propagate string_repeat('x', 131073)
+            expect grid.length to be 131073
+            guard await terminal_draw_grid_async(grid) else err =>
+                expect '{err}' to be 'WriteFailureError'
+                return void
+            expect 'oversized frame' to be 'rejected'
+            return void
+
     it should display the approved location delivered with the forecast:
         async f(): void errors inferred =>
             let frames = propagate await animate(device_forecast, width, height, inspect, 'Hello', true)

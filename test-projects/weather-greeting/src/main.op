@@ -1,5 +1,5 @@
-import string_starts_with, string_replace_all, string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
-import print_text_async, flush_standard_output_async, sleep_ms, wait_for_shutdown, race, request_locality from standard.async
+import string_starts_with, string_array_contains, bytes_from_hex, bytes_decode_utf8, stdout_columns, stdout_rows from standard
+import print_text_async, terminal_draw_grid_async, flush_standard_output_async, sleep_ms, wait_for_shutdown, race, request_locality from standard.async
 import type StdoutWriteErrors, StdoutFlushErrors from standard.errors
 import current_greeting from ./civil_time
 import startup, request_weather from ./live
@@ -17,13 +17,7 @@ let escape = f(): string =>
     return code
 
 let display = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushErrors =>
-    let esc = escape()
-    # ANSI next-line moves to column one even when ONLCR is disabled.
-    let rows = loop =>
-        guard string_replace_all(grid, '\n', '{esc}[E') into positioned else _err =>
-            break result: ''
-        break result: positioned
-    propagate await print_text_async('{esc}[H{rows}')
+    propagate await terminal_draw_grid_async(grid)
     propagate await flush_standard_output_async()
     return void
 

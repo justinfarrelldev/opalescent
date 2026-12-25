@@ -132,6 +132,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "diagnostic",
     "println_async",
     "print_text_async",
+    "terminal_draw_grid_async",
     "flush_standard_output_async",
     "writer_write_async",
     "writer_flush_async",
@@ -404,7 +405,9 @@ pub fn scheduler_signature(name: &str) -> CoreType {
             ))],
             write(),
         ),
-        "println_async" | "print_text_async" => (vec![CoreType::String], write()),
+        "println_async" | "print_text_async" | "terminal_draw_grid_async" => {
+            (vec![CoreType::String], write())
+        }
         "flush_standard_output_async" => (Vec::new(), flush()),
         "writer_write_async" => (vec![nominal("StdoutWriter"), CoreType::String], write()),
         "writer_flush_async" => (vec![nominal("StdoutWriter")], flush()),
