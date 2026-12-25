@@ -21,18 +21,24 @@ def stop(_signal, _frame):
 
 
 def dialog(command):
-    if stopping:
-        return False
-    with subprocess.Popen(command) as child:
-        deadline = time.monotonic() + 10
-        while not stopping and time.monotonic() < deadline:
-            try:
-                return child.wait(timeout=.05) == 0 and not stopping
-            except subprocess.TimeoutExpired:
-                pass
-        child.kill()
-        child.wait()
-        return False
+    # Only this scope owns a descendant. Everywhere else SIGTERM must stop
+    # the helper even inside a blocking filesystem or name-service call.
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        if stopping:
+            return False
+        with subprocess.Popen(command) as child:
+            deadline = time.monotonic() + 10
+            while not stopping and time.monotonic() < deadline:
+                try:
+                    return child.wait(timeout=.05) == 0 and not stopping
+                except subprocess.TimeoutExpired:
+                    pass
+            child.kill()
+            child.wait()
+            return False
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 # The catalog is local. Never send a fix out for reverse geocoding.
@@ -126,7 +132,6 @@ def desktop(recipient):
 
 
 if __name__ == '__main__':
-    signal.signal(signal.SIGTERM, stop)
     try:
         answer = desktop(sys.argv[1])
     except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError):

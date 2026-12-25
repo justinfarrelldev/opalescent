@@ -34,6 +34,9 @@ export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 timeout 5 target/program >result 2>audit
 awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
+FIXTURE_OVERRIDE=1 timeout 5 target/program --live 'Orlando,FL' --plain >result 2>audit
+awk '/\. Orlando,FL: rain\.$/ {ok=1} END {exit !ok || NR!=1}' result
+awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 for flag in --plain --snapshot --reduced-motion; do
     FIXTURE_OFFLINE=1 timeout 5 target/program "$flag" Paris >result 2>audit
     awk '/Paris/ {exit 1}' result
@@ -46,6 +49,18 @@ python3 - <<'PY'
 import ctypes, os, pathlib, signal, subprocess, time, termios
 # Take responsibility for any orphan if the regression recurs.
 assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+os.mkfifo('catalog.fifo')
+with subprocess.Popen(['target/program'], env=dict(os.environ, FIXTURE_CATALOG='1'),
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as lookup:
+    try:
+        output, audit = lookup.communicate(timeout=3)
+    except subprocess.TimeoutExpired:
+        # Unblock the reader even when the production cancellation regresses.
+        os.close(os.open('catalog.fifo', os.O_RDWR | os.O_NONBLOCK))
+        lookup.communicate(timeout=3)
+        raise AssertionError('stalled catalog survived cancellation')
+    assert pathlib.Path('approved').exists(), 'did not reach the post-consent catalog'
+    assert lookup.returncode == 0 and b'Have a lovely' in output and b'async RC audit passed' in audit
 master, slave = os.openpty()
 try:
     termios.tcsetwinsize(slave, (15, 54))
