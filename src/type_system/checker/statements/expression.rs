@@ -53,6 +53,20 @@ impl TypeChecker {
             } => self.bare_await(operand, span).map(|call| call.return_types),
             _ => self.type_check_expr(expr).map(|ty| vec![ty]),
         };
+        // Only the resolved intrinsic has a shutdown layout. Its receiver
+        // is a lexical loan, not an owned argument for a deferred action.
+        // Sealing after child join would also be too late to wake accepts.
+        if self
+            .context
+            .batch_layouts
+            .shutdown_method(callee.direct_callee())
+            .is_some()
+        {
+            return Err(super::super::async_effects::invalid(
+                expr.span(),
+                "defer cannot own a shutdown receiver; call stop_accepting directly before joining clients",
+            ));
+        }
         match checked {
             Err(TypeError::UnhandledCallError {
                 error_types, span, ..

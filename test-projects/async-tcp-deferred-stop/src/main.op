@@ -1,0 +1,9 @@
+import listen_tcp from standard.async.tcp
+import type TcpServerErrors from standard.async.tcp
+
+## Description: A deferred action cannot own a borrowed shutdown receiver. ##
+entry main = async f(): void errors TcpServerErrors =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    let control = listener.shutdown_control()
+    defer propagate control.stop_accepting()
+    return void

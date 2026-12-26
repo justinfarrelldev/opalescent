@@ -7,7 +7,23 @@ fn controls() {
     accepted(&service);
     let bind = "let control = listener.shutdown_control()";
     let stop = "propagate control.stop_accepting()";
-    accepted(&service.replace(bind, "propagate listener.stop_accepting()").replace(stop, "propagate listener.stop_accepting()" ).replace("    let clients = start propagate for_each_concurrent(listener.connections, 2, until_eof)", "").replace("    await clients", ""));
+    let listener = service.replace(bind, "propagate listener.stop_accepting()")
+        .replace(stop, "propagate listener.stop_accepting()")
+        .replace("    let clients = start propagate for_each_concurrent(listener.connections, 2, until_eof)", "")
+        .replace("    await clients", "");
+    accepted(&listener);
+    let deferred = include_str!("../../../../../test-projects/async-tcp-deferred-stop/src/main.op");
+    for receiver in ["control", "listener", "(control)"] {
+        let invalid = deferred.replace(
+            "control.stop_accepting",
+            &format!("{receiver}.stop_accepting"),
+        );
+        let diagnostic = check(&invalid).expect_err("cannot defer borrowed shutdown");
+        assert!(
+            diagnostic.contains("call stop_accepting directly"),
+            "{diagnostic}"
+        );
+    }
     for invalid in [
         service.replace(stop, "control.stop_accepting()"),
         service.replace(stop, "let copied = control"),
