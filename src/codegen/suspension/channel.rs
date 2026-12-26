@@ -248,6 +248,9 @@ pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
         // Iteration registers a synthetic close even for stream types
         // whose public interface does not expose a close method.
         crate::type_system::async_types::channels::close(&binding.core_type, member)
+            || (member == "seal_admission"
+                && crate::type_system::async_types::channels::message(&binding.core_type, "send")
+                    .is_some())
             || (member == "close"
                 && crate::type_system::async_types::channels::pull(&binding.core_type).is_some())
     })
@@ -259,7 +262,12 @@ pub(in crate::codegen) fn finish<'ctx>(
     env: &CodegenEnv<'ctx>,
     callee: &Expr,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    let Expr::Member { ref object, .. } = *callee else {
+    let Expr::Member {
+        ref object,
+        ref member,
+        ..
+    } = *callee
+    else {
         return Err(CodegenError::new("missing close receiver"));
     };
     let owner = borrow(cg, env, object)?;
@@ -267,7 +275,12 @@ pub(in crate::codegen) fn finish<'ctx>(
         .context
         .void_type()
         .fn_type(&[owner.get_type().into()], false);
-    let close = declare(&cg.module, "opal_std_channel_finish", signature);
+    let symbol = if member == "seal_admission" {
+        "opal_std_channel_seal_admission"
+    } else {
+        "opal_std_channel_finish"
+    };
+    let close = declare(&cg.module, symbol, signature);
     cg.builder.build_call(close, &[owner.into()], "")?;
     Ok(cg.context.struct_type(&[], false).const_zero().into())
 }

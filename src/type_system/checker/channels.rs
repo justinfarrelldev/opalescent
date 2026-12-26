@@ -81,6 +81,43 @@ impl TypeChecker {
         Ok(stream)
     }
 
+    /// Seal the shared queue, not just one producer. The operation is a
+    /// direct borrow; clone-only closures cannot invoke it on a capture.
+    pub(super) fn check_admission_seal(
+        &mut self,
+        callee: &crate::ast::Expr,
+        generics: Option<&[crate::ast::Type]>,
+        args: &[crate::ast::Expr],
+    ) -> Result<bool, TypeError> {
+        use crate::ast::{AstNode as _, Expr};
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee
+        else {
+            return Ok(false);
+        };
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return Ok(false);
+        };
+        if member != "seal_admission"
+            || !self.symbol_table.lookup(name).is_some_and(|symbol| {
+                async_types::channels::message(&symbol.core_type, "send").is_some()
+            })
+        {
+            return Ok(false);
+        }
+        if generics.is_some() || !args.is_empty() {
+            return Err(invalid(
+                callee.span(),
+                "expected sender.seal_admission() without arguments",
+            ));
+        }
+        self.type_check_expr(object)?;
+        Ok(true)
+    }
+
     /// Only a direct invocation can borrow a captured sender. A member
     /// expression by itself has no callable representation to store.
     pub(super) fn direct_sender_clone(

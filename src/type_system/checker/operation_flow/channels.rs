@@ -136,11 +136,13 @@ pub(super) fn receiver(facts: &Facts, callee: &Expr) -> Result<Option<Span>, Typ
     else {
         return Ok(None);
     };
-    if !matches!(member.as_str(), "close" | "send" | "clone_sender")
-        || !facts
-            .producers
-            .get(&object.node_id().0)
-            .is_some_and(|o| o.endpoint)
+    if !matches!(
+        member.as_str(),
+        "close" | "send" | "clone_sender" | "seal_admission"
+    ) || !facts
+        .producers
+        .get(&object.node_id().0)
+        .is_some_and(|o| o.endpoint)
     {
         return Ok(None);
     }

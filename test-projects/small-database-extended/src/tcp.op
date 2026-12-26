@@ -41,6 +41,8 @@ public let serve_tcp = async f(queue: Sender<Request>): void errors TcpServerErr
     let control = listener.shutdown_control()
     let clients = start propagate for_each_concurrent(listener.connections, 8, handle)
     await wait_for_shutdown()
+    # Reject waiting and future submissions without discarding accepted work.
+    queue.seal_admission()
     propagate control.stop_accepting()
     await clients
     return void

@@ -63,6 +63,10 @@ OpalAsyncTask *opal_std_channel_each(OpalChannelOwner *owner, int32_t limit,
     return opal_std_each(receiver, limit, callback, make, drop, dispose, checked);
 }
 
+void opal_std_channel_seal_admission(OpalChannelOwner *owner) {
+    opal_std_channel_seal(owner->endpoint);
+}
+
 void opal_std_channel_finish(OpalChannelOwner *owner) {
     /* Deferred close retains this wrapper, not a second close authority.
      * An admitted or discarded group already took the endpoint with it. */

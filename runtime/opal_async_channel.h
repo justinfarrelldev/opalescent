@@ -34,7 +34,7 @@ typedef struct {
     OpalChannelPacket *head, *tail;
     size_t count, capacity, bytes, byte_limit;
     size_t endpoints, senders;
-    int receiver_closed, reply;
+    int receiver_closed, reply, sealed;
 } OpalChannel;
 
 typedef struct {
@@ -125,7 +125,7 @@ static inline OpalChannelStatus opal_channel_push(OpalChannelEndpoint *sender, O
     OpalChannel *channel = sender->channel;
     OpalChannelPacket *packet = *source;
     if (!sender->sender || !packet || packet->next) abort();
-    if (sender->closed || channel->receiver_closed) return OPAL_CHANNEL_CLOSED;
+    if (sender->closed || channel->receiver_closed || channel->sealed) return OPAL_CHANNEL_CLOSED;
     if (packet->charge > channel->byte_limit) return OPAL_CHANNEL_OVERSIZE;
     if (channel->count == channel->capacity || packet->charge > channel->byte_limit - channel->bytes)
         return OPAL_CHANNEL_PENDING;
@@ -146,7 +146,7 @@ static inline OpalChannelStatus opal_channel_pop(OpalChannelEndpoint *receiver, 
      * ReceiverClosedError belongs to the producer, not an infallible pull. */
     if (receiver->closed) return channel->reply ? OPAL_CHANNEL_CLOSED : OPAL_CHANNEL_END;
     OpalChannelPacket *packet = channel->head;
-    if (!packet) return channel->senders ? OPAL_CHANNEL_PENDING : OPAL_CHANNEL_END;
+    if (!packet) return channel->senders && !channel->sealed ? OPAL_CHANNEL_PENDING : OPAL_CHANNEL_END;
     channel->head = packet->next;
     if (!channel->head) channel->tail = NULL;
     packet->next = NULL;
@@ -155,6 +155,16 @@ static inline OpalChannelStatus opal_channel_pop(OpalChannelEndpoint *receiver, 
     *out = packet;
     opal_channel_progress(channel);
     return OPAL_CHANNEL_OK;
+}
+
+/* Linearize at the same executor-local boundary as push. Preserve queued
+ * packets for the owner; each rejected writer wakes the next on its turn. */
+void opal_std_channel_seal(OpalChannelEndpoint *sender) {
+    OpalChannel *channel = sender->channel;
+    if (!sender->sender || channel->reply) abort();
+    if (channel->sealed) return;
+    channel->sealed = 1;
+    opal_channel_progress(channel);
 }
 
 void opal_std_channel_close(OpalChannelEndpoint *endpoint) {

@@ -148,7 +148,7 @@ static int32_t opal_channel_step(void *data) {
         }
         if (!endpoint->sender) {
             wait->status = opal_channel_pop(endpoint, &wait->packet);
-        } else if (!channel->first || endpoint->closed || channel->receiver_closed ||
+        } else if (channel->sealed || !channel->first || endpoint->closed || channel->receiver_closed ||
                    wait->packet->charge > channel->byte_limit) {
             wait->status = opal_channel_push(endpoint, &wait->packet);
         }

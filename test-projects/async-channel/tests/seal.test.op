@@ -1,0 +1,44 @@
+import channel, yield_now from standard.async
+
+scenario service admission:
+    it should drain committed work but reject blocked and later submissions:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            let other = propagate sender.clone_sender()
+            propagate await sender.send('admitted {1}')
+            let pending = start independent other.send('withdraw {2}')
+            await yield_now()
+            sender.seal_admission()
+            sender.seal_admission()
+            let late = loop =>
+                guard await other.send('too late') else failure =>
+                    break result: '{failure}'
+                break result: 'committed'
+            expect late to be 'ReceiverClosedError'
+            let mutable drained = ''
+            for await item in receiver:
+                drained = '{drained}{item}'
+            expect drained to be 'admitted 1'
+            let blocked = loop =>
+                guard await pending else failure =>
+                    break result: '{failure}'
+                break result: 'committed'
+            expect blocked to be 'ReceiverClosedError'
+            other.close()
+            return void
+
+    it should wake an idle owner before the last producer exits:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            let owner = start drain(receiver)
+            await yield_now()
+            sender.seal_admission()
+            let result = await owner
+            expect result to be 'done'
+            sender.close()
+            return void
+
+let drain = async f(inbox: Receiver<string>): string =>
+    for await item in inbox:
+        return item
+    return 'done'

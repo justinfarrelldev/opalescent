@@ -384,6 +384,9 @@ impl TypeChecker {
         span: Span,
     ) -> Result<Option<CoreType>, TypeError> {
         let Some((name, kind)) = self.consumer(callee) else {
+            if self.check_admission_seal(callee, generics, args)? {
+                return Ok(Some(CoreType::Unit));
+            }
             if let Some(ty) = self.check_tcp_call(callee, generics, args, span)? {
                 return Ok(Some(ty));
             }
