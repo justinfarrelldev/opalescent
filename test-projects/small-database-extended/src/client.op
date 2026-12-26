@@ -1,0 +1,50 @@
+import string_extract_range from standard
+import type StringMutationErrors from standard.errors
+import timeout from standard.async
+import connect_tcp from standard.async.tcp
+import type TcpClientErrors, TcpConnection from standard.async.tcp
+import type Response from ./service.types
+import type Packet from ./protocol.types
+import encode, decode, reply_status from ./protocol
+import response from ./owner
+
+let unknown = f(): Response =>
+    return response(504, 'Outcome unknown. Do not retry automatically.', true)
+
+let unpack = f(body: Bytes, expected: int32): Response errors StringMutationErrors =>
+    let packet = decode(body, 65536)
+    let status = reply_status(packet, expected)
+    if status is 0:
+        return unknown()
+    if packet is Packet.Message into message:
+        let text = message.text
+        let result = propagate string_extract_range(text, 4, text.length)
+        return response(status, result, result is 'Goodbye.' or status is 504)
+    return unknown()
+
+## Description: Exactly one send, followed by a correlated read. Never replay on disconnect. ##
+public let exchange = async f(peer: TcpConnection, id: int32, query: string): Response errors AllocationFailureError =>
+    let bytes = propagate encode(id, query)
+    if bytes.length > 4096 or id <= 0 or query is '':
+        return response(400, 'Invalid request. Nothing sent.', false)
+    let result = loop =>
+        guard await timeout(peer.write_frame(bytes, 4096), 5000) else _write =>
+            break result: unknown()
+        guard await timeout(peer.read_frame(65536), 20000) into body else _read =>
+            break result: unknown()
+        guard unpack(body, id) into reply else _malformed =>
+            break result: unknown()
+        break result: reply
+    return result
+
+let connected = async f(address: string, id: int32, query: string): Response errors TcpClientErrors =>
+    using peer = propagate await connect_tcp(address)
+    return propagate await exchange(peer, id, query)
+
+## Description: Run one request via an owned loopback connection with a finite overall deadline. ##
+public let query_once = async f(address: string, id: int32, query: string): Response =>
+    let result = loop =>
+        guard await timeout(connected(address, id, query), 30000) into reply else _transport =>
+            break result: unknown()
+        break result: reply
+    return result
