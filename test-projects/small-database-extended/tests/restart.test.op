@@ -1,0 +1,51 @@
+import attempt_file from standard.testing
+import path_from from standard
+import write_text_atomic, read_text from standard.async
+import empty_database from ../src/database
+import execute, open_database from ../src/session
+import type Answer from ../src/answer.types
+
+scenario ordinary restart:
+    it should reject a broken startup snapshot without replacing it:
+        async f(): void errors inferred =>
+            let path = propagate attempt_file('broken.odb')
+            let source = 'OPALDB 1\nCREATE TABLE t (id INT);\n'
+            propagate await write_text_atomic(path_from(path), source)
+            let opened = propagate await open_database(path)
+            expect opened.answer to be the Rejected variant of Answer
+            let tables = opened.state.tables
+            expect tables.length to be 0
+            let after = propagate await read_text(path_from(path))
+            expect after to be source
+            return void
+
+    it should refuse save and load without a configured filename:
+        async f(): void errors inferred =>
+            let created = propagate await execute(empty_database(), 'CREATE TABLE t (id INT);', '')
+            for command in ['SAVE;', 'LOAD;']:
+                let tried = propagate await execute(created.state, command, '')
+                expect tried.answer to be the Rejected variant of Answer
+                expect tried.state.dirty to be true
+            return void
+
+    it should reload only the explicit save and never publish a failed load:
+        async f(): void errors inferred =>
+            let path = propagate attempt_file('session.odb')
+            let initial = propagate await open_database(path)
+            let created = propagate await execute(initial.state, 'CREATE TABLE t (id INT);', path)
+            let saved = propagate await execute(created.state, 'SAVE;', path)
+            expect saved.state.dirty to be false
+            let added = propagate await execute(saved.state, 'INSERT INTO t VALUES (7);', path)
+            expect added.state.dirty to be true
+            let missing = propagate await execute(added.state, 'LOAD;', '{path}.missing')
+            expect missing.answer to be the Rejected variant of Answer
+            expect missing.state.dirty to be true
+            let restarted = propagate await open_database(path)
+            let result = propagate await execute(restarted.state, 'SELECT * FROM t;', path)
+            let answer = result.answer
+            if answer is Answer.Rows into selection:
+                let rows = selection.rows
+                expect rows.length to be 0
+            else:
+                expect true to be false
+            return void

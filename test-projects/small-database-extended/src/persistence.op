@@ -1,0 +1,57 @@
+import bytes_decode_utf8, bytes_contains from standard
+import write_text_atomic, read_contents from standard.async
+import type IndexAccessErrors, AllocationErrors, FilesystemTextReadErrors, FilesystemOverwriteErrors from standard.errors
+import type Database from ./database.types
+import type SnapshotResult, SaveResult from ./persistence.types
+import mark_clean from ./database
+import serialize, deserialize from ./snapshot
+
+##
+  Description: Serializes first, then atomically replaces the destination using the standard library.
+##
+public let save_snapshot = async f(path: FilesystemPath, database: Database): void errors IndexAccessErrors, AllocationErrors, FilesystemOverwriteErrors =>
+    let text: string = propagate serialize(ref database)
+    propagate await write_text_atomic(path, text)
+    return void
+
+##
+  Description: Validate a single owned read, never reopen the path between checking and decoding.
+##
+public let load_snapshot = async f(path: FilesystemPath): SnapshotResult errors IndexAccessErrors, AllocationErrors, FilesystemTextReadErrors, EmbeddedNulError =>
+    let raw: Bytes = propagate await read_contents(path)
+    let nul: uint8 = 0
+    if bytes_contains(raw, nul):
+        return new SnapshotResult.InvalidSnapshot:
+            line: 1
+            detail: 'snapshot contains a NUL byte'
+    let text: string = propagate bytes_decode_utf8(raw)
+    return propagate deserialize(text)
+
+##
+  Description: Returns a clean state only after the atomic save succeeds.
+##
+public let persist_database = async f(path: FilesystemPath, database: Database): SaveResult =>
+    let result =
+        loop =>
+            guard await save_snapshot(path, database) else err =>
+                let failure: SaveResult = new SaveResult.Failed:
+                    detail: '{err}'
+                break result: failure
+            let state: Database = mark_clean(ref database)
+            let saved: SaveResult = new SaveResult.Saved:
+                database: state
+            break result: saved
+    return result
+
+##
+  Description: Converts read errors into a recoverable diagnostic, without publishing state.
+##
+public let restore_database = async f(path: FilesystemPath): SnapshotResult =>
+    let result =
+        loop =>
+            guard await load_snapshot(path) into loaded else err =>
+                let failure: SnapshotResult = new SnapshotResult.FilesystemFailure:
+                    detail: '{err}'
+                break result: failure
+            break result: loaded
+    return result
