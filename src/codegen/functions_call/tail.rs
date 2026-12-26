@@ -439,22 +439,20 @@ fn declare_runtime_init_function<'context>(
         })
 }
 
-fn emit_entry_error_trap_if_needed<'context>(
+/// Observe the entry packet once, returning a status for the common epilogue.
+fn entry_status<'context>(
     codegen_context: &CodegenContext<'context>,
-    c_main: FunctionValue<'context>,
     entry_call: inkwell::values::CallSiteValue<'context>,
-) -> Result<(), CodegenError> {
-    let Some(return_value) = entry_call.try_as_basic_value().basic() else {
-        return Ok(());
+) -> Result<inkwell::values::IntValue<'context>, CodegenError> {
+    let status = codegen_context.context.i32_type();
+    let Some(inkwell::values::BasicValueEnum::StructValue(result_struct)) =
+        entry_call.try_as_basic_value().basic()
+    else {
+        return Ok(status.const_zero());
     };
-    if !return_value.is_struct_value() {
-        return Ok(());
-    }
-
-    let result_struct = return_value.into_struct_value();
     let field_count = result_struct.get_type().count_fields();
     if field_count < 2 {
-        return Ok(());
+        return Ok(status.const_zero());
     }
 
     let error_field = codegen_context.builder.build_extract_value(
@@ -463,39 +461,20 @@ fn emit_entry_error_trap_if_needed<'context>(
         "entry.error",
     )?;
     if !error_field.is_pointer_value() {
-        return Ok(());
+        return Ok(status.const_zero());
     }
-
-    let error_ptr = error_field.into_pointer_value();
-    let is_error = codegen_context
+    let report = codegen_context.module.add_function(
+        "opal_std_entry_status",
+        status.fn_type(&[error_field.get_type().into()], false),
+        None,
+    );
+    Ok(codegen_context
         .builder
-        .build_is_not_null(error_ptr, "entry.error.is_not_null")?;
-    let trap_block = codegen_context
-        .context
-        .append_basic_block(c_main, "entry.error.trap");
-    let success_block = codegen_context
-        .context
-        .append_basic_block(c_main, "entry.ok");
-    let _branch =
-        codegen_context
-            .builder
-            .build_conditional_branch(is_error, trap_block, success_block)?;
-
-    codegen_context.builder.position_at_end(trap_block);
-    let runtime_error_fn = crate::codegen::functions_stdlib::declare_stdlib_function(
-        codegen_context,
-        "opal_runtime_error",
-    )
-    .ok_or_else(|| CodegenError::new(String::from("opal_runtime_error declaration missing")))?;
-    let _runtime_error_call = codegen_context.builder.build_call(
-        runtime_error_fn,
-        &[error_ptr.into()],
-        "entry.error.call",
-    )?;
-    let _unreachable = codegen_context.builder.build_unreachable()?;
-
-    codegen_context.builder.position_at_end(success_block);
-    Ok(())
+        .build_call(report, &[error_field.into()], "entry.status")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing entry status"))?
+        .into_int_value())
 }
 
 /// Emit C ABI main wrapper that dispatches to the compiled Opalescent entry.
@@ -572,7 +551,7 @@ pub fn emit_c_main_wrapper<'context>(
         )
         .emit_dec(args)?;
     }
-    emit_entry_error_trap_if_needed(codegen_context, c_main, entry_call)?;
+    let status = entry_status(codegen_context, entry_call)?;
     let teardown = codegen_context.module.add_function(
         "opal_rc_release_module_roots",
         codegen_context.context.void_type().fn_type(&[], false),
@@ -582,8 +561,6 @@ pub fn emit_c_main_wrapper<'context>(
         .builder
         .build_call(teardown, &[], "module.teardown")?;
 
-    let _ret = codegen_context.builder.build_return(Some(
-        &codegen_context.context.i32_type().const_int(0, false),
-    ))?;
+    let _ret = codegen_context.builder.build_return(Some(&status))?;
     Ok(())
 }

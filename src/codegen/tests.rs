@@ -1589,7 +1589,7 @@ entry main = f(args: string[]): void => {
 }
 
 #[test]
-fn test_entry_main_wrapper_traps_on_error_returning_entrypoint() {
+fn test_entry_main_wrapper_consumes_error_before_teardown() {
     let source = "
 import path_from, read_text_sync from standard
 
@@ -1623,9 +1623,12 @@ entry main = f(args: string[]): void errors InvalidPathError, ReadFailureError, 
         "main wrapper should inspect the entry error field: {ir}"
     );
     assert!(
-        ir.contains("call void @opal_runtime_error(")
-            || ir.contains("call void @opal_runtime_error(ptr "),
-        "main wrapper should route entry errors to opal_runtime_error: {ir}"
+        ir.split_once("call i32 @opal_std_entry_status(")
+            .is_some_and(
+                |(_, tail)| tail.contains("call void @opal_rc_release_module_roots(")
+                    && tail.contains("ret i32 %entry.status")
+            ),
+        "main wrapper must consume entry errors, retire roots and return the checked status: {ir}"
     );
 }
 

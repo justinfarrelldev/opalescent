@@ -2,9 +2,11 @@
 """Exercise the scoped client over ephemeral loopback, with a suspended write budget."""
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
-project = Path(__file__).resolve().parents[1] / 'test-projects' / 'async-tcp'
+audit = '--audit' in sys.argv
+project = Path.cwd() if audit else Path(__file__).resolve().parents[1] / 'test-projects' / 'async-tcp'
 
 
 def exchange(wire, expected, error=None):
@@ -25,6 +27,9 @@ def exchange(wire, expected, error=None):
                     assert received == expected, received[:50]
                 output, errors = child.communicate(timeout=4)
                 assert child.returncode == int(error is not None), (child.returncode, errors)
+                if audit:
+                    assert errors.count(b'async RC audit passed\n') == 1, errors[:500]
+                    errors = errors.replace(b'async RC audit passed\n', b'')
                 if error:
                     assert error in errors + output, (output, errors)
                 else:

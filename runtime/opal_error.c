@@ -495,7 +495,7 @@ const char *opal_std_error_supervision_context(const char *error) {
     return meta ? meta->supervision : NULL;
 }
 
-void opal_runtime_error(const char* message) {
+static void opal_report_failure(const char* message) {
     fprintf(stderr, "%s\n", message != NULL ? message : "Runtime error");
     OpalErrorMeta *meta = message ? opal_error_find_meta(message) : NULL;
     if (meta && meta->supervision) fputs(meta->supervision, stderr);
@@ -503,5 +503,19 @@ void opal_runtime_error(const char* message) {
         for (int64_t i = 0; i < meta->suppressed_count; ++i)
             fprintf(stderr, "  Suppressed: %s\n", meta->suppressed[i]);
     }
+}
+
+/* Entry packets transfer ownership. Report before retirement so suppression
+ * and provider context are still live, then return to the wrapper for module
+ * teardown. Checked images must not exit the hosting process. */
+int32_t opal_std_entry_status(char *message) {
+    if (!message) return 0;
+    opal_report_failure(message);
+    opal_string_release(message);
+    return 1;
+}
+
+void opal_runtime_error(const char *message) {
+    opal_report_failure(message);
     exit(1);
 }

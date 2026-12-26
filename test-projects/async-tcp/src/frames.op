@@ -1,12 +1,29 @@
 import yield_now from standard.async
+import bytes_encode_utf8, string_to_int32 from standard
 import type TcpConnection, TcpFrameErrors from standard.async.tcp
 
 let budget = async f(): int32 =>
     await yield_now()
     return 4096
 
+let failed_budget = async f(): int32 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int32('not a limit')
+
+let interrupted = async f(peer: TcpConnection): void errors TcpFrameErrors, ParseError =>
+    propagate await peer.write_frame(propagate bytes_encode_utf8('must not send'), propagate await failed_budget())
+    return void
+
+let rejected = async f(peer: TcpConnection): boolean =>
+    guard await interrupted(peer) else _failure =>
+        return true
+    return false
+
 ## Description: Echo one nonempty bounded message; clean EOF is not a message. ##
 public let echo_frame = async f(peer: TcpConnection): void errors TcpFrameErrors =>
+    let stopped = await rejected(peer)
+    if not stopped:
+        return void
     let body = propagate await peer.read_frame(4096)
     if body.length is not 0:
         propagate await peer.write_frame(body, await budget())
