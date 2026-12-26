@@ -67,6 +67,8 @@ struct OpalAsyncTask {
     OpalAsyncTask *owner, *first_child, *last_child;
     OpalAsyncTask *previous_sibling, *next_sibling;
     void *result;
+    /* Only the dispatch owner releases this loan, after subtree completion. */
+    void *scoped_item;
     uint64_t test_failure;
     /* Admission order survives unlinking; disposal may recursively visit
      * a collection while reporting on behalf of one joined child. */

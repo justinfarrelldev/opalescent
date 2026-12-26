@@ -378,6 +378,28 @@ OpalAsyncTask *opal_std_tcp_accept(OpalTcpHandle *listener) {
     return opal_tcp_operation(listener, OPAL_TCP_ACCEPT);
 }
 
+static OpalAsyncTask *opal_tcp_next_peer(void *source) {
+    return opal_std_tcp_accept(source);
+}
+static const char *opal_tcp_seal_source(void *source) { return opal_std_tcp_close(source); }
+static const char *opal_tcp_retire_item(void *item) { return __opal_using_cleanup_tcp_close(item); }
+static void opal_tcp_release_source(void *source) { opal_rc_dec(source); }
+
+OpalAsyncTask *opal_std_tcp_each(OpalTcpHandle *listener, int32_t limit,
+        void *callback, OpalEachFactory make, void (*drop)(void *),
+        void (*dispose)(void *), int32_t checked) {
+    static const OpalScopedSource source = {
+        opal_tcp_next_peer, opal_tcp_seal_source, opal_tcp_retire_item, opal_tcp_release_source
+    };
+    if (!listener->address || !checked) abort();
+    OpalAsyncTask *owner = opal_each_new(limit, callback, make, drop, dispose, checked);
+    OpalEach *each = opal_async_frame(owner);
+    opal_rc_inc(listener);
+    each->source = listener;
+    each->scoped = &source;
+    return owner;
+}
+
 /* Transfer directly from the completed pull into the iteration slot.
  * No checkpoint is legal until its implicit close has been registered. */
 int32_t opal_std_tcp_take_peer(OpalAsyncTask *pull, void *destination, size_t size, const char **failure) {

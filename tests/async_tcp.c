@@ -154,8 +154,12 @@ static void interrupted(OpalTcpHandle *peer, int client) {
 }
 
 #include "async_tcp_frames.h"
+#include "async_tcp_each.h"
 
 int main(void) {
+    stop_accepted_peer();
+    concurrent_peers(0);
+    concurrent_peers(1);
     const char *local = "127.0.0.1:0";
     OpalAsyncTask *offline = opal_async_listen_tcp(local);
     opal_async_run_virtual(offline);

@@ -5,9 +5,20 @@
 #define OPAL_ASYNC_EACH_H
 
 typedef OpalAsyncTask *(*OpalEachFactory)(void *, void *);
+/* Scoped sources transfer one pointer on success. The dispatcher, not the
+ * callback, owns the item until its entire handler subtree has joined. */
+typedef struct {
+    OpalAsyncTask *(*next)(void *);
+    const char *(*seal)(void *);
+    const char *(*retire)(void *);
+    void (*release)(void *);
+} OpalScopedSource;
 typedef struct {
     OpalAsyncVoidResult result;
     OpalChannelEndpoint *receiver;
+    const OpalScopedSource *scoped;
+    const char *seal_error;
+    void *source;
     void *callback;
     OpalEachFactory make;
     void (*drop)(void *), (*dispose)(void *);
@@ -19,9 +30,16 @@ typedef struct {
 
 static void opal_each_drop(void *data) {
     OpalEach *each = data;
-    if (!each->receiver || each->reserved || each->first || each->pull) abort();
-    opal_std_channel_release(each->receiver);
-    each->receiver = NULL;
+    if (each->reserved || each->first || each->pull) abort();
+    if (each->scoped) {
+        if (!each->source) abort();
+        each->scoped->release(each->source);
+        each->source = NULL;
+    } else {
+        if (!each->receiver) abort();
+        opal_std_channel_release(each->receiver);
+        each->receiver = NULL;
+    }
     each->drop(each->callback);
     each->callback = NULL;
 }
@@ -36,7 +54,11 @@ static void opal_each_seal(OpalEach *each) {
         next = job->next_sibling;
         opal_async_request_stop(job);
     }
-    if (each->receiver) opal_std_channel_close(each->receiver);
+    if (each->scoped) {
+        /* Completion callbacks have no current executor task. Defer the
+         * diagnostic until the owner resumes, but seal immediately. */
+        each->seal_error = each->scoped->seal(each->source);
+    } else if (each->receiver) opal_std_channel_close(each->receiver);
     else opal_group_wake_all(each);
 }
 
@@ -51,7 +73,7 @@ static void opal_each_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
     else each->first = job;
     each->last = job;
     OpalAsyncVoidResult *out = job->result;
-    int failed = out && (out->error || (job == each->pull && out->value &&
+    int failed = out && (out->error || (!each->scoped && job == each->pull && out->value &&
         ((OpalChannelPacket *)out->value)->pull_error));
     if (!each->sealed && (failed || job->test_failure)) {
         each->primary = job;
@@ -79,12 +101,66 @@ static int opal_each_dispatch(OpalEach *each, OpalChannelPacket *packet) {
     return 1;
 }
 
+/* Close failures are secondary to an already selected handler/pull failure.
+ * Otherwise the first close failure stops admission before the next pull. */
+static void opal_each_retire(OpalEach *each, void *item, OpalAsyncTask *job) {
+    const char *error = each->scoped->retire(item);
+    if (!error) return;
+    if (!each->sealed && !opal_current_task->stop_requested) {
+        each->result.error = error;
+        each->primary_admission = job->admission;
+        opal_each_seal(each);
+    } else {
+        uint64_t enclosing = opal_reporting_enter(job);
+        opal_async_suppress(error);
+        opal_reporting_leave(enclosing);
+    }
+}
+
+static void opal_each_accept(OpalEach *each, OpalAsyncTask *pull, int primary) {
+    OpalAsyncVoidResult *out = pull->result ? opal_async_take_forwarded(pull, primary) : NULL;
+    if (out && out->error) {
+        if (primary) each->result.error = out->error;
+        else {
+            uint64_t enclosing = opal_reporting_enter(pull);
+            opal_async_suppress(out->error);
+            opal_reporting_leave(enclosing);
+        }
+    } else if (!out || !out->value) each->ended = 1;
+    else {
+        void *item = out->value;
+        out->value = NULL;
+        if (!each->sealed && !opal_current_task->stop_requested) {
+            OpalAsyncTask *job = each->make(each->callback, &item);
+            if (job) {
+                job->scoped_item = item;
+                opal_async_start_owned(job, each->dispose);
+                opal_async_release(pull);
+                return; /* The handler now occupies the same reserved slot. */
+            }
+            if (!opal_current_task->test_failure) abort();
+            opal_each_seal(each);
+        }
+        opal_each_retire(each, item, pull);
+    }
+    opal_async_release(pull);
+    --each->reserved;
+}
+
 static void opal_each_observe(OpalEach *each, OpalAsyncTask *job) {
     if (!each->reserved) abort();
     int primary = job == each->primary;
     if (primary) each->primary = NULL;
+    if (job->scoped_item) {
+        opal_each_retire(each, job->scoped_item, job);
+        job->scoped_item = NULL;
+    }
     if (job == each->pull) {
         each->pull = NULL;
+        if (each->scoped) {
+            opal_each_accept(each, job, primary);
+            return;
+        }
         OpalAsyncVoidResult *out = job->result ? opal_async_take(job) : NULL;
         OpalChannelPacket *packet = out ? out->value : NULL;
         if (out && out->error) abort();
@@ -170,20 +246,20 @@ static int32_t opal_each_step(void *data) {
     if (!opal_each_drain(each, &budget)) return OPAL_ASYNC_YIELD;
     if (!each->sealed && !each->ended && !each->pull && each->reserved < each->limit) {
         ++each->reserved;
-        each->pull = opal_std_channel_next(each->receiver);
+        each->pull = each->scoped ? each->scoped->next(each->source) : opal_std_channel_next(each->receiver);
         opal_async_start(each->pull);
     }
     if (each->reserved) return OPAL_ASYNC_MAP_WAIT;
+    if (each->seal_error) opal_async_suppress(each->seal_error);
     opal_each_drop(data);
     return opal_each_publish(each);
 }
 
-OpalAsyncTask *opal_std_each(OpalChannelEndpoint *receiver, int32_t limit, void *callback,
+static OpalAsyncTask *opal_each_new(int32_t limit, void *callback,
         OpalEachFactory make, void (*drop)(void *), void (*dispose)(void *), int32_t checked) {
-    if (!receiver || receiver->sender || receiver->channel->reply || !make || !drop || !dispose) abort();
+    if (!make || !drop || !dispose) abort();
     OpalAsyncTask *owner = opal_async_new(sizeof(OpalEach), opal_each_step);
     OpalEach *each = opal_async_frame(owner);
-    each->receiver = receiver;
     each->limit = limit;
     each->callback = callback;
     each->make = make;
@@ -194,6 +270,15 @@ OpalAsyncTask *opal_std_each(OpalChannelEndpoint *receiver, int32_t limit, void 
     opal_async_pin_callable(owner, (const void *)drop);
     opal_async_pin_callable(owner, (const void *)dispose);
     opal_async_set_cold_drop(owner, opal_each_drop);
+    return owner;
+}
+
+OpalAsyncTask *opal_std_each(OpalChannelEndpoint *receiver, int32_t limit, void *callback,
+        OpalEachFactory make, void (*drop)(void *), void (*dispose)(void *), int32_t checked) {
+    if (!receiver || receiver->sender || receiver->channel->reply) abort();
+    OpalAsyncTask *owner = opal_each_new(limit, callback, make, drop, dispose, checked);
+    OpalEach *each = opal_async_frame(owner);
+    each->receiver = receiver;
     return owner;
 }
 #endif
