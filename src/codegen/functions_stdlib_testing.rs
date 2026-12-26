@@ -9,6 +9,7 @@ pub(super) fn is_name(name: &str) -> bool {
         "attach_text"
             | "temporary_directory_create"
             | "temporary_directory_file"
+            | "attempt_file"
             | "temporary_directory_remove"
             | "application_executable"
             | "terminal_process_launch"
@@ -52,7 +53,7 @@ pub(super) fn declare<'context>(
                 )
             }),
         "temporary_directory_create" => declare_fs_result_function(ctx, name, result, &[]),
-        "temporary_directory_remove" | "terminal_process_stop" => {
+        "attempt_file" | "temporary_directory_remove" | "terminal_process_stop" => {
             declare_fs_result_function(ctx, name, result, &[pointer.into()])
         }
         "terminal_process_send_text" | "terminal_process_send_key" => {

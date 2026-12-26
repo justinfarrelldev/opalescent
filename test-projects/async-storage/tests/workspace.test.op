@@ -1,0 +1,34 @@
+import attempt_file from standard.testing
+import path_from from standard
+import write_text_atomic, read_text, path_exists from standard.async
+
+scenario independent attempt storage:
+    it should retain an owned path across suspension:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('snapshot.odb'))
+            let present = propagate await path_exists(path)
+            expect present to be false
+            propagate await write_text_atomic(path, 'first')
+            let copy = path_from(propagate attempt_file('snapshot.odb'))
+            let text = propagate await read_text(copy)
+            expect text to be 'first'
+            return void
+
+    it should give each case a fresh namespace for the same name:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('snapshot.odb'))
+            let present = propagate await path_exists(path)
+            expect present to be false
+            propagate await write_text_atomic(path, 'second')
+            let text = propagate await read_text(path)
+            expect text to be 'second'
+            return void
+
+    it should refuse paths instead of resolving them outside the attempt:
+        f(): void =>
+            for name in ['', '.', '..', '../x', 'a/b', 'a\\b', 'C:x']:
+                guard attempt_file(name) into unexpected else err =>
+                    expect '{err}' to contain 'InvalidPathError'
+                    continue
+                expect true to be false
+            return void

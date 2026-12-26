@@ -26,6 +26,13 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
         .expect("unique testing type");
     let specs = [
         (
+            "attempt_file",
+            vec![CoreType::String],
+            CoreType::String,
+            vec![named("InvalidPathError")],
+            vec![BorrowKind::Owned],
+        ),
+        (
             "temporary_directory_create",
             vec![],
             directory.clone(),

@@ -43,8 +43,9 @@ fn stdlib_names_registry_exists_and_has_correct_count() {
         STDLIB_NAMES.len()
             + STRING_STDLIB_NAMES.len()
             + terminal_session::TERMINAL_SESSION_RUNTIME_NAMES.len(),
-        201
+        202
     );
+    assert!(is_stdlib_runtime_name("attempt_file"));
     assert!(is_stdlib_runtime_name("string_is_unicode_letter"));
     assert!(is_stdlib_runtime_name("local_civil_seconds"));
     assert!(is_stdlib_runtime_name("bytes_count"));

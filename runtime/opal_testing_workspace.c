@@ -69,6 +69,17 @@ char *temporary_directory_file(const char *directory, const char *filename) {
     return result;
 }
 
+/* One native process per attempt. The coordinator, not a suspended World
+ * borrow, owns removal even if this worker exits before running cleanup. */
+OpalTestingWorkspaceResult attempt_file(const char *filename) {
+    const char *directory = getenv("OPAL_TEST_ATTEMPT_DIRECTORY");
+    if (!directory || !*directory || !filename || !*filename ||
+        strnlen(filename, 256) == 256 || !strcmp(filename, ".") ||
+        !strcmp(filename, "..") || strpbrk(filename, "/\\:"))
+        return (OpalTestingWorkspaceResult){NULL, "InvalidPathError"};
+    return (OpalTestingWorkspaceResult){temporary_directory_file(directory, filename), NULL};
+}
+
 OpalTestingWorkspaceResult temporary_directory_remove(char *directory) {
     if (!directory || !*directory)
         return failure("InvalidPathError: temporary directory handle is unavailable");

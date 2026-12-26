@@ -38,6 +38,8 @@ struct Running {
     stdout: PathBuf,
     /// Attempt-local ordinary stderr capture.
     stderr: PathBuf,
+    /// Coordinator ownership survives assertion aborts and worker timeouts.
+    _workspace: tempfile::TempDir,
     /// Frozen admission wait, separate from execution.
     scheduler_wait: Duration,
 }
@@ -192,7 +194,7 @@ impl Coordinator<'_> {
         let transport = self.output.join(format!("{prefix}.jsonl"));
         let stdout = self.output.join(format!("{prefix}.stdout"));
         let stderr = self.output.join(format!("{prefix}.stderr"));
-        let launch = || -> Result<Child, std::io::Error> {
+        let launch = || -> Result<(Child, tempfile::TempDir), std::io::Error> {
             if transport.exists() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::AlreadyExists,
@@ -209,7 +211,9 @@ impl Coordinator<'_> {
             } else {
                 command.env_remove("OPAL_TEST_APPLICATION_EXECUTABLE");
             }
-            command
+            let workspace = tempfile::tempdir_in(&self.output)?;
+            let child = command
+                .env("OPAL_TEST_ATTEMPT_DIRECTORY", workspace.path())
                 .arg(identity)
                 .arg(pending.attempt.to_string())
                 .arg(&transport)
@@ -217,12 +221,14 @@ impl Coordinator<'_> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::from(create_capture(&stdout)?))
                 .stderr(Stdio::from(create_capture(&stderr)?))
-                .spawn()
+                .spawn()?;
+            Ok((child, workspace))
         };
         match launch() {
-            Ok(child) => {
+            Ok((child, workspace)) => {
                 let scheduler_wait = pending.queued.elapsed();
                 Ok(Running {
+                    _workspace: workspace,
                     pending,
                     child,
                     started: Instant::now(),
