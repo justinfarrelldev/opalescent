@@ -1,7 +1,27 @@
 //! Scoped dispatch cannot be saved or acquire a second concurrent reader.
 use super::{accepted, check};
 
+fn controls() {
+    let service = include_str!("../../../../../test-projects/async-tcp-each/src/stop.op")
+        .replace("public let stop", "entry main");
+    accepted(&service);
+    let bind = "let control = listener.shutdown_control()";
+    let stop = "propagate control.stop_accepting()";
+    accepted(&service.replace(bind, "propagate listener.stop_accepting()").replace(stop, "propagate listener.stop_accepting()" ).replace("    let clients = start propagate for_each_concurrent(listener.connections, 2, until_eof)", "").replace("    await clients", ""));
+    for invalid in [
+        service.replace(stop, "control.stop_accepting()"),
+        service.replace(stop, "let copied = control"),
+        service.replace(stop, "propagate listener.stop_accepting()"),
+        service.replace(bind, "let mutable control = listener.shutdown_control()"),
+        service.replace(bind, "").replace("await wait_for_shutdown()", bind),
+        service.replace(stop, "let later = async f(): void errors TcpCloseError =>\n        propagate control.stop_accepting()\n        return void"),
+    ] {
+        check(&invalid).expect_err("shutdown must stay scoped, separate and checked");
+    }
+}
+
 pub(super) fn connections() {
+    controls();
     let each = include_str!("../../../../../test-projects/async-tcp-each/src/main.op");
     accepted(each);
     let dispatch = "for_each_concurrent(listener.connections, 2, echo)";

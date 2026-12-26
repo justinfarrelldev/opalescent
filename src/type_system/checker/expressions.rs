@@ -75,6 +75,9 @@ impl TypeChecker {
     /// They have no ordinary function address, even under an import alias.
     pub(super) fn check_direct_callee(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
         let expr = expr.direct_callee();
+        if let Some(stop) = self.direct_stop(expr)? {
+            return Ok(stop);
+        }
         if let Some(clone) = self.direct_sender_clone(expr)? {
             return self.record_expression_result(expr, clone);
         }
@@ -509,6 +512,13 @@ impl TypeChecker {
         if let Some(info) = self.symbol_table_mut().lookup_mut(name) {
             info.read_count = info.read_count.saturating_add(1);
             let (core_type, binding_span) = (info.core_type.clone(), info.source_location);
+            if matches!(core_type, CoreType::Generic {name: ref identity, ..} if identity == crate::type_system::async_types::TCP_CONTROL)
+            {
+                return Err(super::async_effects::invalid(
+                    span,
+                    "a shutdown control cannot escape; call stop_accepting directly",
+                ));
+            }
             if matches!(core_type, CoreType::Generic {name: ref identity, ..} if identity == crate::type_system::async_types::TCP_CONNECTION)
             {
                 return Err(super::async_effects::invalid(

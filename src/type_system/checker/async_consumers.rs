@@ -17,6 +17,8 @@ use alloc::collections::BTreeSet;
 pub(super) struct SocketBorrows {
     /// Declarations local to this callable, not a captured outer peer.
     pub(super) owners: BTreeSet<usize>,
+    /// Only direct immutable local initializers may acquire shutdown control.
+    control_site: Option<(usize, usize)>,
     /// Callee IDs directly under await, optionally inside a checked timeout.
     awaited: BTreeSet<usize>,
     /// Directly started stream visitors have a lexical join obligation.
@@ -29,6 +31,71 @@ pub(super) struct SocketBorrows {
 }
 
 impl TypeChecker {
+    /// Grant the control borrow only to the outer call of an inferred,
+    /// immutable binding. Even nested initializers must restore that site.
+    pub(super) fn check_local_initializer(
+        &mut self,
+        binding: &crate::ast::LetBinding,
+        expr: &Expr,
+    ) -> Result<CoreType, TypeError> {
+        let site = match *expr.direct_callee() {
+            Expr::Call { ref callee, .. }
+                if !binding.is_mutable && binding.type_annotation.is_none() =>
+            {
+                let call = callee.direct_callee();
+                Some((call.node_id().0, call.span().start.offset))
+            }
+            _ => None,
+        };
+        let outer = core::mem::replace(&mut self.context.operations.sockets.control_site, site);
+        let result = self.type_check_expr(expr);
+        self.context.operations.sockets.control_site = outer;
+        let ty = result?;
+        if matches!(ty, CoreType::Generic { ref name, .. } if name == async_types::TCP_CONTROL) {
+            self.context
+                .operations
+                .sockets
+                .owners
+                .insert(binding.span.start.offset);
+        }
+        Ok(ty)
+    }
+
+    /// Shutdown consumes no ownership and does not borrow the stream. Do
+    /// not make the control a first-class callable or transferable value.
+    pub(super) fn direct_stop(&mut self, expr: &Expr) -> Result<Option<CoreType>, TypeError> {
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *expr
+        else {
+            return Ok(None);
+        };
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return Ok(None);
+        };
+        let Some(symbol) = self.symbol_table_mut().lookup_mut(name) else {
+            return Ok(None);
+        };
+        if member != "stop_accepting"
+            || !matches!(symbol.core_type, CoreType::Generic {name: ref id, ..} if matches!(id.as_str(), async_types::TCP_CONTROL | async_types::TCP_LISTENER))
+        {
+            return Ok(None);
+        }
+        let owner = symbol.source_location.start.offset;
+        symbol.read_count = symbol.read_count.saturating_add(1);
+        let sockets = &self.context.operations.sockets;
+        if !sockets.owners.contains(&owner) || sockets.exclusive.contains_key(&owner) {
+            return Err(invalid(
+                expr.span(),
+                "use a local shutdown_control() obtained before dispatch",
+            ));
+        }
+        self.context.batch_layouts.record(expr, CoreType::Unit);
+        Ok(Some(async_types::stop_accepting()))
+    }
+
     /// Record only the operand, not arbitrary calls nested in its arguments.
     pub(super) fn record_socket_await(&mut self, operand: &Expr) {
         let mut expr = operand.direct_callee();
@@ -275,12 +342,36 @@ impl TypeChecker {
         {
             return Ok(None);
         }
-        self.type_check_expr(object)?;
-        if generics.is_some() || !args.is_empty() || member != "bound_address" {
-            return Err(invalid(span, "expected listener.bound_address()"));
+        if member == "stop_accepting" {
+            return Ok(None); // ordinary checked call via direct_stop
         }
-        self.context.batch_layouts.record(callee, CoreType::String);
-        Ok(Some(CoreType::String))
+        let owner = symbol.source_location.start.offset;
+        self.type_check_expr(object)?;
+        let sockets = &self.context.operations.sockets;
+        if generics.is_some() || !args.is_empty() || !sockets.owners.contains(&owner) {
+            return Err(invalid(span, "expected a local listener and no arguments"));
+        }
+        let ty = match member.as_str() {
+            "bound_address" => CoreType::String,
+            "shutdown_control"
+                if sockets.control_site
+                    == Some((callee.node_id().0, callee.span().start.offset))
+                    && !sockets.streams.values().any(|&reader| reader == owner) =>
+            {
+                CoreType::Generic {
+                    name: async_types::TCP_CONTROL.to_owned(),
+                    type_args: Vec::new(),
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    span,
+                    "bind `let control = listener.shutdown_control()` before iteration",
+                ));
+            }
+        };
+        self.context.batch_layouts.record(callee, ty.clone());
+        Ok(Some(ty))
     }
 
     /// Ordinary calls may discard or wrap cold work; cancellation instead

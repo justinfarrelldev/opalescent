@@ -680,7 +680,7 @@ impl TypeChecker {
         } else {
             SymbolType::Constant
         };
-        if matches!(core_type, CoreType::Generic { ref name, .. } if name == crate::type_system::async_types::TCP_CONNECTION)
+        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER))
         {
             self.context
                 .operations

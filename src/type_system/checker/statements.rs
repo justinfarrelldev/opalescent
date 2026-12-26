@@ -326,7 +326,7 @@ impl TypeChecker {
             .transpose()?;
 
         let initializer_info = match initializer {
-            Some(expr) => Some((self.type_check_expr(expr)?, expr)),
+            Some(expr) => Some((self.check_local_initializer(binding, expr)?, expr)),
             None => None,
         };
 

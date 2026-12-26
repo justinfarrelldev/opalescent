@@ -342,6 +342,19 @@ pub const HTTP_ERRORS: &[&str] = &[
 
 /// Private identity for the sole lexical owner of a listening socket.
 pub const TCP_LISTENER: &str = "$TcpListener";
+/// Non-owning lexical handle. It can signal but never read or close a peer.
+pub const TCP_CONTROL: &str = "$TcpShutdownControl";
+
+/// Checked synchronous seal. The operation is idempotent, but the first
+/// close may fail and callers must account for that failure.
+pub fn stop_accepting() -> CoreType {
+    CoreType::Function {
+        generic_params: Vec::new(),
+        parameters: Vec::new(),
+        return_types: vec![CoreType::Unit],
+        error_types: vec![nominal("TcpCloseError")],
+    }
+}
 /// The iteration scope, not an application variable, owns the accepted peer.
 pub const TCP_CONNECTION: &str = "$TcpConnection";
 /// Checked failures while waiting for the next connection.
