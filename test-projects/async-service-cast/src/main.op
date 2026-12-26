@@ -1,0 +1,8 @@
+import task_group, timeout, yield_now from standard.async
+
+## Description: Explicit non-integer budgets cannot be passed through the int32 clock ABI. ##
+entry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, TimeoutError =>
+    using service = propagate await task_group(1)
+    propagate await timeout(yield_now(), 1)
+    propagate await service.shutdown_gracefully(10 as float64, 20)
+    return void

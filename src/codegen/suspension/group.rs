@@ -48,8 +48,8 @@ pub(in crate::codegen) fn request<'ctx>(
                 "opal_std_group_shutdown_gracefully",
                 raw.fn_type(&[raw.into(), word.into(), word.into()], false),
             );
-            let drain = expressions::codegen_expression(cg, env, grace, Some(&CoreType::Int32))?;
-            let budget = expressions::codegen_expression(cg, env, cleanup, Some(&CoreType::Int32))?;
+            let drain = super::start::milliseconds(cg, env, grace)?;
+            let budget = super::start::milliseconds(cg, env, cleanup)?;
             cg.builder.build_call(
                 shutdown,
                 &[owner.into(), drain.into(), budget.into()],

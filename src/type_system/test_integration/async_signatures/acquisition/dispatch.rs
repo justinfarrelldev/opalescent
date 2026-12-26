@@ -1,7 +1,24 @@
 //! Scoped dispatch cannot be saved or acquire a second concurrent reader.
 use super::{accepted, check};
 
+fn service_budgets() {
+    let source = include_str!("../../../../../test-projects/async-service-cast/src/main.op");
+    let valid = source.replace("10 as float64", "10");
+    accepted(&valid);
+    for cast in ["10 as float64", "10 as float32", "2147483648 as int64"] {
+        for invalid in [
+            valid.replace("10, 20", &format!("{cast}, 20")),
+            valid.replace("10, 20", &format!("10, {cast}")),
+            valid.replace("yield_now(), 1", &format!("yield_now(), {cast}")),
+        ] {
+            let error = check(&invalid).expect_err("not a representable millisecond duration");
+            assert!(error.contains("int32 milliseconds"), "{error}");
+        }
+    }
+}
+
 fn controls() {
+    service_budgets();
     let service = include_str!("../../../../../test-projects/async-tcp-each/src/stop.op")
         .replace("public let stop", "entry main");
     accepted(&service);

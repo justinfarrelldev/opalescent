@@ -280,6 +280,31 @@ fn push_members<'ctx>(
     Ok(())
 }
 
+/// Preserve explicit integer widths during evaluation, then narrow the
+/// checker's proven constant or accept a dynamic int32 unchanged.
+pub(super) fn milliseconds<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    duration: &Expr,
+) -> Result<inkwell::values::IntValue<'ctx>, CodegenError> {
+    let word = cg.context.i32_type();
+    if let Some(value) =
+        async_types::limits::constant_limit(duration).and_then(|n| i32::try_from(n).ok())
+    {
+        let magnitude = word.const_int(u64::from(value.unsigned_abs()), false);
+        return Ok(if value < 0 {
+            magnitude.const_neg()
+        } else {
+            magnitude
+        });
+    }
+    let value = expressions::codegen_expression(cg, env, duration, Some(&CoreType::Int32))?;
+    match value {
+        BasicValueEnum::IntValue(ms) if ms.get_type() == word => Ok(ms),
+        _ => Err(CodegenError::new("missing checked int32 duration")),
+    }
+}
+
 /// Construct an unarmed deadline. Keep the transferred child in a real
 /// provisional owner while evaluating the duration, which can itself wait
 /// or propagate. Its packet visitor remains pinned until observation.
@@ -314,10 +339,7 @@ pub(in crate::codegen) fn timeout<'ctx>(
     env.enter_operand_scope();
     let task = expressions::codegen_expression(cg, env, job, Some(&ty))?;
     crate::codegen::binding_store::hold_managed_initializer(cg, env, &ty, task, false)?;
-    let ms = expressions::codegen_expression(cg, env, duration, Some(&CoreType::Int32))?;
-    let ms =
-        cg.builder
-            .build_int_cast(ms.into_int_value(), cg.context.i32_type(), "deadline.ms")?;
+    let ms = milliseconds(cg, env, duration)?;
     let ctx = cg.context;
     let ptr = ctx.i8_type().ptr_type(AddressSpace::default());
     let signature = ptr.fn_type(

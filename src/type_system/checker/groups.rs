@@ -165,15 +165,10 @@ impl TypeChecker {
             ("finish", &[]) => {}
             ("shutdown_gracefully", &[_, _]) => {
                 for duration in args {
-                    if self.type_check_expr(duration)? != CoreType::Int32
-                        && super::helpers::extract_integer_constant(duration)
-                            .is_none_or(|value| i32::try_from(value).is_err())
-                    {
-                        return Err(invalid(
-                            duration.span(),
-                            "shutdown budgets must be int32 milliseconds",
-                        ));
-                    }
+                    self.check_milliseconds(
+                        duration,
+                        "shutdown budgets must be int32 milliseconds",
+                    )?;
                 }
             }
             _ => {

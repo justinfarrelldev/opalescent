@@ -11,7 +11,18 @@ let busy = async f(sender: ReplySender<string>, text: string): void errors Inval
     expect false to be true
     return void
 
+let budget = async f(): int32 =>
+    await yield_now()
+    return 20
+
 scenario graceful service shutdown:
+    it should keep the first checked duration across suspension of the second:
+        async f(): void errors inferred =>
+            using service = propagate await task_group(1)
+            propagate await service.submit(sleep_ms(1))
+            propagate await timeout(service.shutdown_gracefully(10 as int64, await budget()), 30 as int64)
+            return void
+
     it should drain a quick reply and cancel remaining work before joining shielded cleanup:
         async f(): void errors inferred =>
             using service = propagate await task_group(3)

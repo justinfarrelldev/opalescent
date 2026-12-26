@@ -654,17 +654,26 @@ impl TypeChecker {
         self.constrain_deadline(operation, span);
         self.snapshot_producer(callee, operation);
         self.freeze_operand(operation);
-        let ms = self.type_check_expr(duration)?;
-        if ms != CoreType::Int32
-            && super::helpers::extract_integer_constant(duration)
-                .is_none_or(|value| i32::try_from(value).is_err())
-        {
-            return Err(invalid(
-                duration.span(),
-                "timeout duration must be int32 milliseconds",
-            ));
-        }
+        self.check_milliseconds(duration, "timeout duration must be int32 milliseconds")?;
         Ok(wrapped)
+    }
+
+    /// Do not erase explicit casts: only a checked integer constant can
+    /// cross from the default literal width to the scheduler's clock ABI.
+    pub(super) fn check_milliseconds(
+        &mut self,
+        duration: &Expr,
+        diagnostic: &str,
+    ) -> Result<(), TypeError> {
+        let ty = self.type_check_expr(duration)?;
+        if ty == CoreType::Int32
+            || (ty == CoreType::Int64
+                && async_types::limits::constant_limit(duration)
+                    .is_some_and(|value| i32::try_from(value).is_ok()))
+        {
+            return Ok(());
+        }
+        Err(invalid(duration.span(), diagnostic))
     }
 
     /// Dynamic int32 values are validated at activation, not at construction.
