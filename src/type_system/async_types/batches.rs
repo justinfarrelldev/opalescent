@@ -50,7 +50,7 @@ impl Layouts {
     }
 
     /// Only a private response identity can use the HTTP inspection ABI.
-    pub fn response_method(&self, callee: &Expr) -> Option<&CoreType> {
+    pub fn response_method(&self, callee: &Expr) -> Option<&'static CoreType> {
         let Expr::Member { ref member, .. } = *callee.direct_callee() else {
             return None;
         };

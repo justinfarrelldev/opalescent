@@ -418,6 +418,58 @@ impl Scan {
     }
 }
 
+/// Freeze the receiver once, including an owned temporary from an await.
+/// The decoder returns a new managed string or rolls its private prefix
+/// back before signaling cancellation. Retire the receiver before unwinding.
+pub(in crate::codegen) fn inspect_response<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    env: &mut super::CodegenEnv<'ctx>,
+    callee: &crate::ast::Expr,
+    result: &CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    use crate::codegen::{binding_store, error_abi};
+    let crate::ast::Expr::Member { ref object, .. } = *callee.direct_callee() else {
+        return Err(CodegenError::new("missing HTTP response receiver"));
+    };
+    let ty = CoreType::Generic {
+        name: crate::type_system::async_types::HTTP_RESPONSE.to_owned(),
+        type_args: Vec::new(),
+    };
+    env.enter_operand_scope();
+    let response = binding_store::lower_initializer(ctx, env, object, &ty)?;
+    let text = *result == CoreType::String;
+    let symbol = if text {
+        "opal_std_http_body"
+    } else {
+        "opal_std_http_ensure_success"
+    };
+    let raw = ctx
+        .context
+        .i8_type()
+        .ptr_type(inkwell::AddressSpace::default());
+    let inspect = declare(&ctx.module, symbol, raw.fn_type(&[raw.into()], false));
+    let value = ctx
+        .builder
+        .build_call(inspect, &[response.into()], "http.inspect")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing HTTP inspection result"))?;
+    let packet = if text {
+        Scan::Decode.emit_packet(ctx, &[value.into()], can_unwind(current_function(ctx)?))?
+    } else {
+        let success = error_abi::build_void_success_aggregate(ctx)?;
+        ctx.builder
+            .build_insert_value(success, value, 1, "http.status")?
+            .into_struct_value()
+            .into()
+    };
+    env.exit_scope_cleanup(ctx, &[])?;
+    if text {
+        super::after_helper(ctx, env)?;
+    }
+    Ok(packet)
+}
+
 /// Passing the poll explicitly keeps the standalone string runtime independent
 /// of the executor and lets virtual tests expire a particular scan chunk.
 fn poll_callback<'ctx>(ctx: &CodegenContext<'ctx>) -> PointerValue<'ctx> {

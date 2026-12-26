@@ -19,6 +19,12 @@ class Handler(BaseHTTPRequestHandler):
                 disconnected.set()
             return
         body = b'Rain' if self.path == '/rain' else b'\xff\x00'
+        if self.path == '/utf8':
+            body = ('a' * 31 + '☀️').encode()
+        if self.path == '/nul':
+            body = b'never\x00truncate'
+        if self.path == '/again':
+            body = b'\xff\xff'
         if self.path in ('/limit', '/large'):
             body = b'x' * (256 if self.path == '/limit' else 257)
         self.send_response(404 if self.path == '/missing' else 200)
@@ -45,6 +51,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert [path for path, _ in requests] == ['/rain', '/missing', '/limit', '/large', '/slow', '/again']
         assert requests[0][1] == requests[1][1], 'did not reuse a completed connection'
         assert requests[-2][1] != requests[-1][1] and disconnected.wait(1)
+        requests.clear()
+        result = subprocess.check_output([project / 'target/program', base, 'inspect'], timeout=10)
+        expected = 'Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n'
+        assert result == expected.encode(), result
+        assert [path for path, _ in requests] == ['/rain', '/missing', '/utf8', '/nul', '/again']
     finally:
         server.shutdown()
         thread.join()

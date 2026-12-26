@@ -468,6 +468,7 @@ pub(super) fn producer_types<'ctx>(
                 .group_request(callee)
                 .or_else(|| env.batch_layouts.peer_operation(callee))
                 .or_else(|| env.batch_layouts.shutdown_method(callee))
+                .or_else(|| env.batch_layouts.response_method(callee))
             {
                 return Some(vec![request.clone()]);
             }

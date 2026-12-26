@@ -8,7 +8,20 @@ let status = f(response: HttpResponse): int32 =>
     let _headers: HttpHeaders = response.headers
     return response.status
 
+let checked = async f(uri: string): string errors HttpRequestErrors, HttpStatusError, InvalidUtf8Error, EmbeddedNulError =>
+    let response = propagate await read(uri)
+    propagate response.ensure_success()
+    return propagate response.text()
+
 scenario HTTP type imports:
+    it should propagate transport failures without inspecting missing response data:
+        async f(): void =>
+            guard await checked('bad') into text else failure =>
+                expect '{failure}' to be 'InvalidUriError'
+                return void
+            expect text to be 'no response'
+            return void
+
     it should reject an invalid response budget before connecting:
         async f(): void =>
             guard await get('https://example.invalid/', -1) into reply else err =>

@@ -26,6 +26,10 @@ pub(super) fn redirect<'ctx>(
     // Discard transfers its operand once; there is no callee argument cleanup.
     use crate::type_system::async_types::Consumer;
     let consumer = crate::codegen::suspension::consumer(env, callee);
+    if let Some(result) = env.batch_layouts.response_method(callee) {
+        return crate::codegen::suspension::scans::inspect_response(ctx, env, callee, result)
+            .map(Some);
+    }
     if env.batch_layouts.peer_operation(callee).is_some() {
         return crate::codegen::suspension::tcp::operation(ctx, env, callee, args).map(Some);
     }

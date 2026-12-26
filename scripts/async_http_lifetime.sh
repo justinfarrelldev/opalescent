@@ -35,12 +35,22 @@ class Handler(BaseHTTPRequestHandler):
             assert not self.connection.recv(1)
             joined.append(self.client_address)
             return
+        if self.path in inspections:
+            status, body = inspections[self.path]
+            self.send_response(status)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         assert self.path == '/parallel'
         arrivals.wait(4)
         self.send_response(200)
         self.send_header('Content-Length', '0')
         self.end_headers()
 
+inspections = {'/rain': (299, b'Rain'), '/missing': (300, b'\xff'),
+               '/utf8': (200, ('a' * 31 + '☀️').encode()), '/nul': (200, b'x\x00y'),
+               '/again': (200, b'\x00' + b'x' * 63 + b'\xff')}
 arrivals = threading.Barrier(4)
 overlap = threading.Barrier(2)
 joined = []
@@ -51,6 +61,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
+        inspected = subprocess.check_output([*args[:2], 'inspect'], timeout=10)
+        assert inspected == ('Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n').encode(), inspected
         failures = []
         for fault in ('FIXTURE_BACKEND_OOM', 'FIXTURE_URL_OOM', 'FIXTURE_OPTION_OOM'):
             outcome = subprocess.check_output([args[0], args[1], 'dns'], timeout=5, env={**os.environ, fault: '1'})

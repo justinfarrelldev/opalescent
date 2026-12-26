@@ -17,6 +17,16 @@ typedef struct {
     OpalBytes *headers, *body;
 } OpalHttpResponse;
 
+/* Local inspection borrows the immutable response. Neither operation
+ * consults the transport or retains an independent body reference. */
+const char *opal_std_http_ensure_success(const OpalHttpResponse *response) {
+    return response->status >= 200 && response->status < 300 ? NULL : "HttpStatusError";
+}
+
+const OpalBytes *opal_std_http_body(const OpalHttpResponse *response) {
+    return response->body;
+}
+
 typedef struct {
     char *uri;
     unsigned char *headers, *body;
