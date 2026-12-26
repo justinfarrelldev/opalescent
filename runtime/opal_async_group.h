@@ -19,6 +19,7 @@ typedef struct {
     int finishing, closing;
     OpalAsyncTask *alarm;
     int32_t cleanup_ms;
+    size_t reported;
     int expired;
 } OpalGroup;
 struct OpalGroupRequest {
@@ -122,12 +123,47 @@ static void opal_group_arm(OpalGroup *group, int32_t duration) {
     opal_timer_park(opal_running_queue, alarm);
 }
 
+/* Snapshot scalar metadata only. Never hand a task pointer, provider site
+ * or captured value to the diagnostic writer. A stalled sink cannot hold
+ * up cleanup, and a missed report is retried at the next budget boundary. */
+static void opal_group_report(OpalAsyncTask *owner) {
+#ifdef OPAL_ASYNC_OUTPUT
+    /* Rotate across a large tree without retaining a cursor into a job
+     * which might be joined before the next alarm. */
+    OpalGroup *group = opal_async_frame(owner);
+    OpalAsyncTask *job = owner->first_child;
+    for (size_t i = 0; i < group->reported && job; ++i) job = opal_scope_next(owner, job, 1);
+    if (!job) {
+        group->reported = 0;
+        job = owner->first_child;
+    }
+    unsigned remaining = OPAL_DIAGNOSTIC_CAPACITY;
+    for (; job && remaining; job = opal_scope_next(owner, job, 1)) {
+        const char *resource = job->resume == opal_timer_step ? "timer" :
+            job->scoped_item ? "scoped peer" : job->child ? "child join" :
+            job->registration.generation ? "registration" : "continuation";
+        char message[192];
+        snprintf(message, sizeof(message), "shutdown cleanup pending: task #%" PRIu64
+                 " resource=%s last progress=turn %" PRIu64, job->diagnostic_id, resource, job->last_turn);
+        opal_async_diagnostic_string(message);
+        ++group->reported;
+        --remaining;
+    }
+    if (!job) group->reported = 0;
+#else
+    (void)owner;
+#endif
+}
+
 static void opal_group_alarm(OpalAsyncTask *owner) {
     OpalGroup *group = opal_async_frame(owner);
     opal_group_disarm(group);
-    group->expired = 1;
-    opal_each_seal(&group->jobs);
-    opal_group_notify(owner);
+    if (!group->expired) {
+        group->expired = 1;
+        opal_each_seal(&group->jobs);
+        opal_group_notify(owner);
+    } else opal_group_report(owner);
+    if (owner->first_child) opal_group_arm(group, group->cleanup_ms);
 }
 
 static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {

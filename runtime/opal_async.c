@@ -90,7 +90,7 @@ struct OpalAsyncTask {
     const char *supervision_site, *wait_site, *origin;
     /* Borrow the admission label from the still-live owner's pinned image. */
     const char *creation_site;
-    uint64_t diagnostic_id;
+    uint64_t diagnostic_id, last_turn;
     char *supervised_error;
     size_t error_offset;
     int supervised_void;
@@ -120,7 +120,7 @@ struct OpalAsyncQueue {
     OpalAsyncTask **timers;
     size_t timer_count, timer_capacity;
     uint64_t next_order;
-    uint64_t replay_seed, slow_turns;
+    uint64_t replay_seed, slow_turns, turns;
     unsigned ready_budget, timer_batch;
     int64_t slow_ms, longest_ms;
     int virtual_time, shutdown_subscribed;
@@ -251,10 +251,8 @@ OpalAsyncTask *opal_async_new(uint64_t bytes, OpalAsyncResume resume) {
         fputs("Opalescent: cannot allocate async frame\n", stderr);
         abort();
     }
-    if (opal_leak_observer) {
-        if (opal_task_serial == UINT64_MAX) abort();
-        task->diagnostic_id = ++opal_task_serial;
-    }
+    if (opal_task_serial == UINT64_MAX) abort();
+    task->diagnostic_id = ++opal_task_serial;
     task->resume_module = opal_pin_address((uintptr_t)resume);
     task->resume = resume;
     return task;
@@ -970,6 +968,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         OpalAsyncTask *saved = opal_current_task;
         opal_current_task = task;
         int64_t start = queue->slow_ms ? opal_turn_now() : 0;
+        task->last_turn = ++queue->turns;
         int32_t action = opal_async_dispatch(task);
         if (task->shield_depth && action != OPAL_ASYNC_WAIT &&
             action != OPAL_ASYNC_DONE && action != OPAL_ASYNC_CANCELLED) abort();

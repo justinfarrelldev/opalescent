@@ -1,0 +1,27 @@
+import task_group, sleep_ms, reply_channel, send_reply, receive_reply, println_async from standard.async
+
+let release = async f(sender: ReplySender<string>, value: string): void errors InvalidDurationError, ReceiverClosedError, AllocationFailureError =>
+    propagate await sleep_ms(120)
+    propagate send_reply(sender, value)
+    return void
+
+let serve = async f(sender: ReplySender<string>, value: string): void errors InvalidDurationError, ReceiverClosedError, AllocationFailureError =>
+    defer propagate await release(sender, value)
+    propagate await sleep_ms(10000)
+    return void
+
+## Description: A cleanup overrun reports progress but cannot invalidate its captured reply. ##
+entry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, AllocationFailureError, ReceiverClosedError, ReplyMissingError, SinkClosedError, WriteFailureError =>
+    using service = propagate await task_group(3)
+    let sender, receiver = propagate reply_channel<string>()
+    let sender: second, receiver: other = propagate reply_channel<string>()
+    let sender: third, receiver: last = propagate reply_channel<string>()
+    propagate await service.submit(serve(sender, 'retained {42}'))
+    propagate await service.submit(serve(second, 'other {43}'))
+    propagate await service.submit(serve(third, 'last {44}'))
+    propagate await service.shutdown_gracefully(10, 20)
+    let result = propagate await receive_reply(receiver)
+    let b = propagate await receive_reply(other)
+    let c = propagate await receive_reply(last)
+    propagate await println_async('joined: {result}, {b}, {c}')
+    return void

@@ -16,6 +16,20 @@ run_report() {
     [[ $status == "$expected" && ! -s output ]] || { echo "$fixture: wrong status or output: $status"; exit 1; }
 }
 
+# The bounded diagnostic lane writes to pipes, never blocking regular files.
+if [[ $(uname -s) == Linux ]]; then
+    mkdir "$tmp/service"
+    cd "$tmp/service"
+    cp -r "$root/test-projects/async-service-cleanup/"{opal.toml,src} .
+    timeout 20 "$compiler" build
+    timeout 4 target/program | awk '
+        /^shutdown cleanup pending: task #[1-9][0-9]* resource=timer last progress=turn [1-9][0-9]*/ {if (!seen[$5]++) timers++; reports++}
+        /^joined: retained 42, other 43, last 44$/ {joined++}
+        END {exit !(timers == 3 && reports > 3 && joined == 1)}
+    '
+    echo 'shutdown: repeated cleanup diagnostics and retained reply through join'
+fi
+
 run_report supervision 1
 awk '
     NR==1 && /invalid digit/ {primary=1}
