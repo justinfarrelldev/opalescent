@@ -82,8 +82,10 @@ pub fn ast_type_to_core_type_for_signature(ast_type: &Type) -> Result<CoreType, 
 pub fn emit_c_main_wrapper<'context>(
     codegen_context: &CodegenContext<'context>,
     entry_function: FunctionValue<'context>,
+    returns: &[CoreType],
+    fallible: bool,
 ) -> Result<(), CodegenError> {
-    tail::emit_c_main_wrapper(codegen_context, entry_function)
+    tail::emit_c_main_wrapper(codegen_context, entry_function, returns, fallible)
 }
 
 /// Existing `print` selects signed helpers by storage width except for

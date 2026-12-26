@@ -273,7 +273,12 @@ pub fn codegen_function_declaration<'context>(
     }
 
     if is_entry {
-        emit_c_main_wrapper(codegen_context, function)?;
+        emit_c_main_wrapper(
+            codegen_context,
+            function,
+            &returns,
+            !error_core_types.is_empty(),
+        )?;
     }
 
     unwind_scope_without_cleanup(env);

@@ -42,7 +42,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 if [[ $# == 0 ]]; then
-    set -- expression-result array-edit array-copy array-prefix lazy-deadline uri-deadline range-deadline decode-deadline byte-scans path-deadline repeat-deadline replace-deadline strip-deadline take-deadline integer-deadline float-deadline trim-deadline split-deadline search-deadline scan-callback scan-fallible map-concurrent error-inspect settled choice dynamic-choice conditional-owner channel-owner channel-send channel reply stream each task-group all batch-cold using manual-close using-late using-registration import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners frame-lexeme partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-once break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+    set -- entry-product expression-result array-edit array-copy array-prefix lazy-deadline uri-deadline range-deadline decode-deadline byte-scans path-deadline repeat-deadline replace-deadline strip-deadline take-deadline integer-deadline float-deadline trim-deadline split-deadline search-deadline scan-callback scan-fallible map-concurrent error-inspect settled choice dynamic-choice conditional-owner channel-owner channel-send channel reply stream each task-group all batch-cold using manual-close using-late using-registration import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners frame-lexeme partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-once break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
 fi
 for project in "$@"; do
     echo "async-$project"
@@ -113,7 +113,7 @@ for project in "$@"; do
         cancel-prefix|late-stop) edges=5 ;;
         cold-unwind) edges=20 ;;
         frame-owners) edges=150 ;;
-        frame-lexeme) edges=1 ;;
+        frame-lexeme|entry-product) edges=1 ;;
         partial) edges=200 ;;
         *) edges=0 ;;
     esac
@@ -136,6 +136,7 @@ for project in "$@"; do
     fi
     case "$project" in
         tcp) awk 'NR==1 && $0=="target/program" {built=1} NR==2 && /^127\.0\.0\.1:[1-9][0-9]*$/ {bound=1} END{exit !(built && bound && NR==2)}' output.log ;;
+        entry-product) printf 'target/program\n' | cmp - output.log ;;
         frame-lexeme) printf 'target/program\noriginal7 -> name42: 0 at 7\n' | cmp - output.log ;;
         channel) printf 'target/program\nAda\nGrace\n' | cmp - output.log ;;
         dynamic-choice) printf 'target/program\nitem 3: EmptyBatchError\n' | cmp - output.log ;;

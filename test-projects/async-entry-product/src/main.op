@@ -1,0 +1,7 @@
+import yield_now from standard.async
+
+## Description: Return a managed second success field, not an error packet. ##
+entry main = async f(): x: int32, y: string =>
+    let text = 'success {42}'
+    await yield_now()
+    return x: 7, y: text

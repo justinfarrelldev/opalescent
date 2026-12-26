@@ -1630,6 +1630,26 @@ entry main = f(args: string[]): void errors InvalidPathError, ReadFailureError, 
             ),
         "main wrapper must consume entry errors, retire roots and return the checked status: {ir}"
     );
+    let product = "## Description: Managed labeled entry result. ##\nentry main = f(): x: int32, y: string =>\n    return x: 7, y: 'value {42}'\n";
+    for fallible in [false, true] {
+        let program = if fallible {
+            product.replace("y: string =>", "y: string errors ParseError =>")
+        } else {
+            product.to_owned()
+        };
+        let compiled = compile_to_module(&context, Path::new("entry.op"), &program)
+            .expect("the declared success shape must be independent of fallibility");
+        let text = compiled.print_to_string().to_string();
+        assert_eq!(
+            text.contains("call i32 @opal_std_entry_status("),
+            fallible,
+            "{text}"
+        );
+        assert!(
+            text.contains("cancel.field"),
+            "retire the managed product field: {text}"
+        );
+    }
 }
 
 #[test]

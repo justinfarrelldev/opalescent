@@ -443,17 +443,22 @@ fn declare_runtime_init_function<'context>(
 fn entry_status<'context>(
     codegen_context: &CodegenContext<'context>,
     entry_call: inkwell::values::CallSiteValue<'context>,
+    returns: &[CoreType],
+    fallible: bool,
 ) -> Result<inkwell::values::IntValue<'context>, CodegenError> {
+    use crate::codegen::suspension::completed::drop_success;
     let status = codegen_context.context.i32_type();
-    let Some(inkwell::values::BasicValueEnum::StructValue(result_struct)) =
-        entry_call.try_as_basic_value().basic()
-    else {
+    let Some(packet) = entry_call.try_as_basic_value().basic() else {
         return Ok(status.const_zero());
     };
-    let field_count = result_struct.get_type().count_fields();
-    if field_count < 2 {
+    // A labeled product can be physically identical to a checked outcome.
+    // Only the declared error clause authorizes reading an error sentinel.
+    if !fallible {
+        drop_success(codegen_context, packet, returns, false)?;
         return Ok(status.const_zero());
     }
+    let result_struct = packet.into_struct_value();
+    let field_count = result_struct.get_type().count_fields();
 
     let error_field = codegen_context.builder.build_extract_value(
         result_struct,
@@ -461,20 +466,41 @@ fn entry_status<'context>(
         "entry.error",
     )?;
     if !error_field.is_pointer_value() {
-        return Ok(status.const_zero());
+        return Err(CodegenError::new("invalid entry error sentinel"));
     }
     let report = codegen_context.module.add_function(
         "opal_std_entry_status",
         status.fn_type(&[error_field.get_type().into()], false),
         None,
     );
-    Ok(codegen_context
-        .builder
+    let b = &codegen_context.builder;
+    let result = b
         .build_call(report, &[error_field.into()], "entry.status")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing entry status"))?
-        .into_int_value())
+        .into_int_value();
+    if !matches!(*returns, [] | [CoreType::Unit]) {
+        let function = crate::codegen::expressions::current_function(codegen_context)?;
+        let success = codegen_context
+            .context
+            .append_basic_block(function, "entry.success");
+        let join = codegen_context
+            .context
+            .append_basic_block(function, "entry.retired");
+        let ok = b.build_int_compare(
+            inkwell::IntPredicate::EQ,
+            result,
+            status.const_zero(),
+            "entry.ok",
+        )?;
+        b.build_conditional_branch(ok, success, join)?;
+        b.position_at_end(success);
+        drop_success(codegen_context, packet, returns, true)?;
+        b.build_unconditional_branch(join)?;
+        b.position_at_end(join);
+    }
+    Ok(result)
 }
 
 /// Emit C ABI main wrapper that dispatches to the compiled Opalescent entry.
@@ -484,6 +510,8 @@ fn entry_status<'context>(
 pub fn emit_c_main_wrapper<'context>(
     codegen_context: &CodegenContext<'context>,
     entry_function: FunctionValue<'context>,
+    returns: &[CoreType],
+    fallible: bool,
 ) -> Result<(), CodegenError> {
     if codegen_context.module.get_function("main").is_some() {
         return Ok(());
@@ -551,7 +579,7 @@ pub fn emit_c_main_wrapper<'context>(
         )
         .emit_dec(args)?;
     }
-    let status = entry_status(codegen_context, entry_call)?;
+    let status = entry_status(codegen_context, entry_call, returns, fallible)?;
     let teardown = codegen_context.module.add_function(
         "opal_rc_release_module_roots",
         codegen_context.context.void_type().fn_type(&[], false),
