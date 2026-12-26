@@ -13,7 +13,7 @@ if (($# == 0)); then full=1; set -- module scheduler shutdown timers timer_cance
 for case in "$@"; do
     echo "async-$case"
     extra=()
-    if [[ $case == tcp ]]; then extra+=(-Wl,--wrap=opal_rc_alloc,--wrap=send,--wrap=poll); fi
+    if [[ $case == tcp ]]; then extra+=(-Wl,--wrap=opal_rc_alloc,--wrap=send,--wrap=poll,--wrap=close); fi
     if [[ $case == continuous ]]; then extra+=(-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free); fi
     if [[ $case == locality || $case == byte_copy || $case == channel_owner ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -Wl,--gc-sections); fi
     if [[ $case == channel_owner ]]; then extra+=(runtime/opal_string.c -Wl,--wrap=opal_rc_alloc,--wrap=malloc,--wrap=opal_string_release); fi

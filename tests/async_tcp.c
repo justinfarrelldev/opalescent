@@ -9,6 +9,20 @@
 #include "../runtime/opal_bytes.c"
 #include "../runtime/opal_async_tcp.h"
 
+/* Close really retires the descriptor, but reports a deferred I/O error. */
+static int fail_close_fd = -1;
+int __real_close(int);
+int __wrap_close(int fd) {
+    int status = __real_close(fd);
+    if (fd >= 0 && fd == fail_close_fd) {
+        assert(!status);
+        fail_close_fd = -1;
+        errno = EIO;
+        return -1;
+    }
+    return status;
+}
+
 static int fail_handle;
 static int fail_connect_poll, failed_fd;
 int __real_poll(struct pollfd *, nfds_t, int);
@@ -157,6 +171,7 @@ static void interrupted(OpalTcpHandle *peer, int client) {
 #include "async_tcp_each.h"
 
 int main(void) {
+    close_order();
     stop_accepted_peer();
     concurrent_peers(0);
     concurrent_peers(1);

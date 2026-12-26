@@ -20,11 +20,16 @@ static void stop_frame(OpalTcpHandle *listener, const char *address, int writing
     assert(((OpalTcpOperation *)opal_async_frame(task))->prefix_used == 2);
     opal_current_task = NULL;
     opal_async_schedule(&queue, task);
+    fail_close_fd = peer->fd;
     opal_async_request_stop(task);
     opal_async_drain(&queue);
     assert(task->cancelled && !peer->active && peer->fd == -1);
     opal_async_release(task);
     opal_running_queue = NULL;
+    assert(fail_close_fd == -1);
+    const char *failure = opal_std_tcp_close(peer);
+    assert(failure && !strcmp(failure, "TcpCloseError"));
+    assert(!opal_std_tcp_close(peer));
     opal_rc_dec(peer);
     close(client);
 }

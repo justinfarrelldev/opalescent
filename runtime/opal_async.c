@@ -445,8 +445,12 @@ int32_t opal_async_stop_after_wait(void) {
     return opal_async_cancel_requested();
 }
 
-static void opal_async_stage_note(const char *error, int cleanup) {
-    OpalAsyncTask *task = opal_current_task;
+typedef enum { OPAL_CHILD_NOTE, OPAL_CLEANUP_NOTE, OPAL_DISPLACED_CLOSE } OpalNoteKind;
+
+/* Completion notifications run outside task dispatch. Always name the task
+ * that owns the report, never borrow an unrelated current task. */
+static void opal_async_stage_note(OpalAsyncTask *task, const char *error, OpalNoteKind kind) {
+    int cleanup = kind != OPAL_CHILD_NOTE;
     if (!task || !error) abort();
     /* Stage on the disposing task. Its owner might not observe this result
      * until much later, and may recover the error without propagating it. */
@@ -459,7 +463,9 @@ static void opal_async_stage_note(const char *error, int cleanup) {
      * later siblings. Stable insertion preserves each child's input order,
      * moves cleanup behind all children and evicts only the last report. */
     size_t capacity = sizeof(notes->names) / sizeof(notes->names[0]);
-    size_t index = cleanup ? notes->count : notes->children;
+    /* A first close failure displaced by cancellation predates all later
+     * closes but still follows every genuine child failure. */
+    size_t index = kind == OPAL_CLEANUP_NOTE ? notes->count : notes->children;
     while (!cleanup && index && notes->order[index - 1] > task->reporting) --index;
     if (notes->count == capacity) {
         ++notes->omitted;
@@ -491,7 +497,7 @@ static void opal_async_stage_note(const char *error, int cleanup) {
 }
 
 void opal_async_suppress(const char *error) {
-    opal_async_stage_note(error, 0);
+    opal_async_stage_note(opal_current_task, error, OPAL_CHILD_NOTE);
 }
 
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
@@ -511,7 +517,7 @@ void opal_async_unread(const char *error) {
 }
 
 void opal_async_suppress_cleanup(const char *error) {
-    opal_async_stage_note(error, 1);
+    opal_async_stage_note(opal_current_task, error, OPAL_CLEANUP_NOTE);
 }
 
 /* Consume a failed nonterminal accumulator when a stop wins the race. */

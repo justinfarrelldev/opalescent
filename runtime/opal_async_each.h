@@ -17,7 +17,7 @@ typedef struct {
     OpalAsyncVoidResult result;
     OpalChannelEndpoint *receiver;
     const OpalScopedSource *scoped;
-    const char *seal_error;
+    int primary_close;
     void *source;
     void *callback;
     OpalEachFactory make;
@@ -55,9 +55,8 @@ static void opal_each_seal(OpalEach *each) {
         opal_async_request_stop(job);
     }
     if (each->scoped) {
-        /* Completion callbacks have no current executor task. Defer the
-         * diagnostic until the owner resumes, but seal immediately. */
-        each->seal_error = each->scoped->seal(each->source);
+        const char *error = each->scoped->seal(each->source);
+        if (error) opal_async_stage_note(owner, error, OPAL_CLEANUP_NOTE);
     } else if (each->receiver) opal_std_channel_close(each->receiver);
     else opal_group_wake_all(each);
 }
@@ -109,11 +108,10 @@ static void opal_each_retire(OpalEach *each, void *item, OpalAsyncTask *job) {
     if (!each->sealed && !opal_current_task->stop_requested) {
         each->result.error = error;
         each->primary_admission = job->admission;
+        each->primary_close = 1;
         opal_each_seal(each);
     } else {
-        uint64_t enclosing = opal_reporting_enter(job);
-        opal_async_suppress(error);
-        opal_reporting_leave(enclosing);
+        opal_async_stage_note(opal_async_owner(each), error, OPAL_CLEANUP_NOTE);
     }
 }
 
@@ -218,7 +216,8 @@ static int32_t opal_each_publish(OpalEach *each) {
             /* The selected child has already been released. Preserve its
              * ordering relative to sibling failures staged during joining. */
             uint64_t enclosing = opal_reporting_admission(each->primary_admission);
-            opal_async_suppress(each->result.error);
+            opal_async_stage_note(owner, each->result.error,
+                each->primary_close ? OPAL_DISPLACED_CLOSE : OPAL_CHILD_NOTE);
             opal_reporting_leave(enclosing);
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
             opal_string_release((char *)each->result.error);
@@ -250,7 +249,6 @@ static int32_t opal_each_step(void *data) {
         opal_async_start(each->pull);
     }
     if (each->reserved) return OPAL_ASYNC_MAP_WAIT;
-    if (each->seal_error) opal_async_suppress(each->seal_error);
     opal_each_drop(data);
     return opal_each_publish(each);
 }

@@ -44,6 +44,53 @@ static void peer_drop(void *data) {
 }
 static void peer_dispose(void *packet) { assert(!((OpalAsyncVoidResult *)packet)->error); }
 
+/* Fake distinct close errors so an inversion cannot hide behind two
+ * identical TcpCloseError strings. Completion has no current task. */
+static const char *fail_seal(void *source) { (void)source; return "ListenerClose"; }
+static const char *fail_retire(void *item) { (void)item; return "PeerClose"; }
+static void close_order(void) {
+    const OpalScopedSource source = {.seal = fail_seal, .retire = fail_retire};
+    OpalAsyncTask *owner = opal_async_new(sizeof(OpalEach), opal_each_step);
+    OpalEach *each = opal_async_frame(owner);
+    each->scoped = &source;
+    opal_each_seal(each);
+    opal_current_task = owner;
+    OpalAsyncTask peer = {.admission = 1};
+    opal_each_retire(each, &peer, &peer);
+    owner->reporting = 2;
+    opal_async_suppress("Sibling");
+    OpalAsyncSuppressed *notes = owner->suppressed;
+    assert(notes && notes->children == 1 && notes->count == 3);
+    assert(!strcmp(notes->names[0], "Sibling"));
+    assert(!strcmp(notes->names[1], "ListenerClose"));
+    assert(!strcmp(notes->names[2], "PeerClose"));
+    for (int i = 0; i < 7; ++i) opal_async_suppress("LaterSibling");
+    assert(notes->children == 8 && notes->count == 8 && notes->omitted == 2);
+    opal_current_task = NULL;
+    opal_async_drop_cold(owner);
+
+    /* A close originally selected as primary is displaced by an inherited
+     * stop. Its execution preceded sealing, not the final publication. */
+    owner = opal_async_new(sizeof(OpalEach), opal_each_step);
+    each = opal_async_frame(owner);
+    each->scoped = &source;
+    opal_current_task = owner;
+    opal_each_retire(each, &peer, &peer);
+    assert(each->primary_close && each->sealed);
+    owner->state = OPAL_RUNNING;
+    owner->stop_requested = 1;
+    opal_async_suppress("Sibling");
+    assert(opal_each_publish(each) == OPAL_ASYNC_CANCELLED);
+    notes = owner->suppressed;
+    assert(notes && notes->children == 1 && notes->count == 3);
+    assert(!strcmp(notes->names[0], "Sibling"));
+    assert(!strcmp(notes->names[1], "PeerClose"));
+    assert(!strcmp(notes->names[2], "ListenerClose"));
+    opal_current_task = NULL;
+    owner->state = OPAL_COMPLETE;
+    opal_async_release(owner);
+}
+
 static void stop_accepted_peer(void) {
     OpalTcpHandle *listener = complete(opal_async_listen_tcp("127.0.0.1:0"), NULL);
     PeerRun run = {.listener = listener};

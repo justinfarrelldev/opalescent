@@ -17,6 +17,7 @@ typedef struct {
     int fd;
     char *address;
     OpalAsyncTask *active;
+    const char *deferred_close;
 } OpalTcpHandle;
 
 typedef enum { OPAL_TCP_ACCEPT, OPAL_TCP_READ, OPAL_TCP_WRITE } OpalTcpKind;
@@ -42,7 +43,11 @@ typedef struct {
  * descriptor. A stopped listener wakes a parked pull with normal EOF. */
 const char *opal_std_tcp_close(OpalTcpHandle *handle) {
     int fd = handle->fd;
-    if (fd < 0) return NULL;
+    if (fd < 0) {
+        const char *failure = handle->deferred_close;
+        handle->deferred_close = NULL;
+        return failure;
+    }
     handle->fd = -1;
     OpalAsyncTask *task = handle->active;
     if (task && task->wait_queue) {
@@ -51,6 +56,13 @@ const char *opal_std_tcp_close(OpalTcpHandle *handle) {
         opal_io_cancel(q, task);
     }
     return close(fd) == 0 ? NULL : "TcpCloseError";
+}
+
+/* Partial progress makes the socket unusable immediately. Leave any
+ * close failure for the lexical owner rather than replacing the I/O
+ * result or turning cancellation into a checked transport failure. */
+static void opal_tcp_retire_partial(OpalTcpHandle *handle) {
+    if (handle->fd >= 0) handle->deferred_close = opal_std_tcp_close(handle);
 }
 
 /* The cleanup scaffold consumes the lexical share. Pending operations
@@ -96,7 +108,7 @@ static const char *opal_tcp_adopt(OpalTcpOperation *op, int fd, const char *addr
         opal_string_release(text);
         return "AllocationFailureError";
     }
-    *handle = (OpalTcpHandle){fd, text, NULL};
+    *handle = (OpalTcpHandle){.fd = fd, .address = text};
     op->result.value = handle;
     return NULL;
 }
@@ -225,7 +237,7 @@ static void opal_tcp_release_operation(void *data) {
 
 static int32_t opal_tcp_finish(OpalTcpOperation *op, const char *error) {
     /* No replay after partial progress, even on registration failure. */
-    if (error && (op->written || op->prefix_used)) (void)opal_std_tcp_close(op->handle);
+    if (error && (op->written || op->prefix_used)) opal_tcp_retire_partial(op->handle);
     opal_tcp_release_operation(op);
     op->result.error = error;
     opal_async_publish(op, &op->result);
@@ -333,7 +345,7 @@ static int32_t opal_tcp_step(void *data) {
     if (opal_current_task->deadline_owner && !opal_current_task->stop_requested)
         opal_deadline_poll(opal_current_task);
     if (opal_current_task->stop_requested) {
-        if (op->written || op->prefix_used) (void)opal_std_tcp_close(handle);
+        if (op->written || op->prefix_used) opal_tcp_retire_partial(handle);
         opal_tcp_release_operation(op);
         return OPAL_ASYNC_CANCELLED;
     }
