@@ -105,10 +105,10 @@ pub(super) fn record_receiver<'ctx>(
 /// field moves the whole binding and retires its sibling immediately.
 pub(super) fn project_request<'ctx>(
     cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
     binding: &VariableBinding<'ctx>,
     member: &str,
 ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-    use crate::type_system::async_types::channels::affine_value;
     let CoreType::Generic {
         ref name,
         ref type_args,
@@ -116,7 +116,7 @@ pub(super) fn project_request<'ctx>(
     else {
         return Ok(None);
     };
-    if name != "Pair" || !affine_value(&binding.core_type) {
+    if name != "Pair" || !env.endpoint_owner(&binding.core_type) {
         return Ok(None);
     }
     let [ref first, ref second] = *type_args.as_slice() else {
@@ -128,7 +128,7 @@ pub(super) fn project_request<'ctx>(
         _ => return Ok(None),
     };
     let b = &cg.builder;
-    let pair = if affine_value(selected) {
+    let pair = if env.endpoint_owner(selected) {
         let pair = crate::codegen::suspension::captures::take(cg, binding.alloca, "request.take")?
             .into_struct_value();
         let sibling = b.build_extract_value(pair, index ^ 1, "request.sibling")?;
@@ -146,7 +146,7 @@ pub(super) fn project_request<'ctx>(
     Ok(Some(b.build_extract_value(pair, index, "request.field")?))
 }
 
-/// Evaluate fields in layout order. Hold managed references in a provisional
+/// Evaluate in source order, storing by layout index. Hold managed references in a provisional
 /// scope until all initializers succeed, then transfer them to the product.
 /// A return or native-abort edge in a later initializer cleans up that scope.
 pub(super) fn lower_product_fields<'context>(
@@ -156,28 +156,34 @@ pub(super) fn lower_product_fields<'context>(
     fields: &[ConstructorField],
     layout: &[(String, CoreType)],
 ) -> Result<Vec<BasicValueEnum<'context>>, CodegenError> {
-    let field_map = fields
+    let mut indices = layout
         .iter()
-        .map(|field| (field.name.as_str(), &field.value))
+        .enumerate()
+        .map(|(index, field)| (field.0.as_str(), (index, &field.1)))
         .collect::<BTreeMap<_, _>>();
-    let mut values = Vec::with_capacity(layout.len());
+    let mut values = vec![None; layout.len()];
     env.enter_operand_scope();
-    for field in layout {
-        let (field_name, field_type) = (&field.0, &field.1);
-        let expr = field_map.get(field_name.as_str()).copied().ok_or_else(|| {
+    for field in fields {
+        let (index, field_type) = indices.remove(field.name.as_str()).ok_or_else(|| {
             CodegenError::new(format!(
-                "missing field '{field_name}' for constructor '{name}'"
+                "unexpected field '{}' for constructor '{name}'",
+                field.name
             ))
         })?;
+        let expr = &field.value;
         let value = codegen_expression(context, env, expr, Some(field_type))?;
-        values.push(if binding_requires_rc_cleanup(context, field_type) {
+        values[index] = Some(if binding_requires_rc_cleanup(context, field_type) {
             own_managed_field(context, env, field_type, expr, value)?
         } else {
             value
         });
     }
+    let ordered = values
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| CodegenError::new(format!("incomplete constructor '{name}'")))?;
     env.finish_construction(context)?;
-    Ok(values)
+    Ok(ordered)
 }
 
 /// Retain a borrowed value once; take over an owned expression's reference.

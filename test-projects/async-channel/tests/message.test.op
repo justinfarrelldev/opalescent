@@ -6,7 +6,42 @@ let envelope = f(query: string, answer: ReplySender<string>): Message =>
         query: query
         answer: answer
 
+let extract = f(item: Pair<ReplySender<string>, Message>): Message =>
+    return item.second
+
+let reorder = f(item: Message): Message =>
+    return new Message:
+        query: item.query
+        answer: item.answer
+
 scenario named request ownership:
+    it should move a nominal request out of a pair before the pair is retired:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate reply_channel<string>()
+            let sender: other, receiver: unused = propagate reply_channel<string>()
+            let pair = new Pair:
+                first: other
+                second: envelope('pair {7}', sender)
+            let message = extract(pair)
+            await yield_now()
+            let text = message.query
+            propagate send_reply(message.answer, text)
+            let received = propagate await receive_reply(receiver)
+            expect received to be 'pair 7'
+            discard_promise(receive_reply(unused))
+            return void
+
+    it should read fields in source order before consuming the original request:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate reply_channel<string>()
+            let item = reorder(envelope('reordered {8}', sender))
+            await yield_now()
+            let text = item.query
+            propagate send_reply(item.answer, text)
+            let received = propagate await receive_reply(receiver)
+            expect received to be 'reordered 8'
+            return void
+
     it should borrow the query across suspension before taking the reply field:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<Message>(1)

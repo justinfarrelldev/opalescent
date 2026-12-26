@@ -1,4 +1,4 @@
 ## Description: A single-use reply capability travels with an owned query. ##
 public type Message:
-    query: string
     answer: ReplySender<string>
+    query: string

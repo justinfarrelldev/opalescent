@@ -209,16 +209,16 @@ pub fn codegen_field_access_expression<'context>(
             "expected member expression",
         )));
     };
-    // Nested projections must read the stored field, not its initializer's
-    // slot: that slot may have been moved, overwritten or retired.
+    // Project from storage: an initializer's slot may already be retired.
     if let Expr::Identifier {
         name: ref effective_receiver_name,
         ..
     } = *object.direct_callee()
     {
-        let effective_member_name = member.as_str();
         if let Some(binding) = env.variables.get(effective_receiver_name.as_str()).cloned() {
-            if let Some(value) = adts_fields::project_request(codegen_context, &binding, member)? {
+            if let Some(value) =
+                adts_fields::project_request(codegen_context, env, &binding, member)?
+            {
                 return Ok(value);
             }
             if let Some(lowered) = codegen_intrinsic_member_access(
@@ -226,7 +226,7 @@ pub fn codegen_field_access_expression<'context>(
                 env,
                 effective_receiver_name.as_str(),
                 &binding,
-                effective_member_name,
+                member,
             )? {
                 return Ok(lowered);
             }
@@ -239,7 +239,7 @@ pub fn codegen_field_access_expression<'context>(
                     .variable_field_indices
                     .get(effective_receiver_name.as_str())
                 {
-                    if let Some(index) = field_indices.get(effective_member_name) {
+                    if let Some(index) = field_indices.get(member) {
                         let field_ptr = unsafe {
                             codegen_context.builder.build_in_bounds_gep(
                                 binding.alloca,
