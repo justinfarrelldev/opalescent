@@ -50,10 +50,30 @@ int main(void) {
     CHECK(POST "Transfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n", 400);
     CHECK(POST "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
     CHECK(POST "Expect: other\r\n\r\n", 417);
-    CHECK(POST "Connection: close,\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: local:abc\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: [::1\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: [:::]\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n", 1);
+    CHECK("GET / HTTP/1.1\r\nHost: [v3.abc:def]\r\n\r\n", 1);
+    CHECK("GET / HTTP/1.1\r\nHost: foo%20bar:42\r\n\r\n", 1);
+    CHECK("GET / HTTP/1.1\r\nHost: :42\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: a:b:c\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: a%0Z\r\n\r\n", 400);
+    CHECK("GET /% HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("GET /a%23?q=/a?b HTTP/1.1\r\nHost: local\r\n\r\n", 1);
+    CHECK("GET http://local:80/a%3F?q=x HTTP/1.1\r\nHost: other\r\n\r\n", 1);
+    CHECK("GET https://[::1]?q=%2f HTTP/1.1\r\nHost: local\r\n\r\n", 1);
+    CHECK("GET http://bad:abc/ HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("GET http://user@local/ HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("GET http:/// HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("CONNECT local:443 HTTP/1.1\r\nHost: local\r\n\r\n", 1);
+    CHECK("CONNECT local HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK(POST "Connection: close,\r\n\r\n", 1);
+    CHECK(POST "Content-Length: 18446744073709551616x\r\n\r\n", 400);
+    CHECK(POST "Content-Length: 1048577\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
     CHECK(POST "Transfer-Encoding: gzip\r\n\r\n", 400);
     CHECK(POST "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
-    const char chunked[] = POST "Expect: 100-Continue\r\nConnection: keep-alive, CLOSE\r\n"
+    const char chunked[] = POST "Expect: 100-Continue\r\nConnection: , keep-alive,, CLOSE, \t,\r\n"
                                 "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
     OpalRequestHead parsed = {0};
     size_t used;
