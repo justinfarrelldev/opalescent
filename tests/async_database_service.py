@@ -21,7 +21,8 @@ def service(snapshot):
             assert host == uri.hostname == '127.0.0.1' and uri.path == '/query', endpoints
             yield (host, int(port)), (host, uri.port)
             child.send_signal(signal.SIGINT)
-            output, errors = child.communicate(timeout=7)
+            # The service grace is shorter than the 5s HTTP upload timeout.
+            output, errors = child.communicate(timeout=3)
             assert child.returncode == 0 and not output, (child.returncode, output, errors[:2000])
             assert errors == (b'async RC audit passed\n' if '--audit' in sys.argv else b''), errors
         finally:
@@ -86,6 +87,14 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack
         tcp(peer, 3, "INSERT INTO users VALUES (43, 'Unsaved');")
         assert 'Unsaved' in request(http, 'SELECT * FROM users;')
         idle_web = http.sock
+        # A 100 response is the barrier: this body has already been admitted
+        # by the transport. It must not hold the service open indefinitely.
+        upload = stack.enter_context(socket.create_connection(web, timeout=4))
+        upload.sendall(b'POST /query HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\n'
+                       b'Content-Length: 100\r\n\r\n')
+        interim = b'HTTP/1.1 100 Continue\r\n\r\n'
+        assert upload.recv(len(interim), socket.MSG_WAITALL) == interim
+    assert not upload.recv(1)
     assert not peer.recv(1) and not idle.recv(1) and not idle_web.recv(1)
     with service(snapshot) as (_, web):
         with contextlib.closing(HTTPConnection(*web, timeout=4)) as restarted:

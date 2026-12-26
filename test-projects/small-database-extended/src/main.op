@@ -1,4 +1,4 @@
-import channel, print_async, println_async from standard.async
+import channel, print_async, println_async, task_group, race, wait_for_shutdown from standard.async
 import type HttpServerErrors from standard.async.http
 import type StdoutWriterErrors, FilesystemPathErrors from standard.errors
 import type Request from ./service.types
@@ -10,19 +10,24 @@ import serve_tcp from ./tcp
 import serve_http from ./http
 import query_once from ./client
 
-let serve = async f(state: Database, filename: string): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError =>
+let serve = async f(state: Database, filename: string): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
     let sender, receiver = propagate channel<Request>(8, 65536)
     let database = start propagate own(receiver, state, filename)
-    let tcp = start propagate serve_tcp(propagate sender.clone_sender())
-    let http = start propagate serve_http(sender)
-    await tcp
-    await http
+    # The dependency is outside the service so it can finish admitted work.
+    using service = propagate await task_group(2)
+    propagate await service.submit(serve_tcp(propagate sender.clone_sender()))
+    propagate await service.submit(serve_http(propagate sender.clone_sender()))
+    # A listener failure must also wake the owner if no signal arrives.
+    propagate await race([wait_for_shutdown(), service.finish()])
+    sender.seal_admission()
+    propagate await service.shutdown_gracefully(1000, 500)
+    sender.close()
     # Both producers have stopped and their admitted sessions have joined.
     await database
     return void
 
 ## Description: Default to a REPL; --serve and --client use ephemeral loopback endpoints. ##
-entry main = async f(args: string[]): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, FilesystemPathErrors, ReadFailureError, StartupError =>
+entry main = async f(args: string[]): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, FilesystemPathErrors, ReadFailureError, StartupError, TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
     let mode = guard args.at(1) into first: string else ''
     if mode is '--client' and args.length is 4:
         let address = propagate args.at(2)
