@@ -17,6 +17,27 @@ pub(super) fn connections() {
         &direct,
         &format!("if true:\n        {launch}\n        return void\n    {direct}"),
     ));
+    let repeated =
+        format!("let mutable run = true\n    while run:\n        run = false\n        {launch}");
+    accepted(&each.replace(&direct, &repeated));
+    for edge in ["", "\n        continue", "\n        break"] {
+        let source = each.replace(&direct, &format!("{repeated}{edge}\n    {direct}"));
+        let failure = check(&source).expect_err("a dispatch claim must survive loop exit");
+        assert!(failure.contains("exclusive reader"), "{failure}");
+    }
+    // A break can occur on a later trip, even if the break arm itself
+    // acquired nothing. A return, in contrast, cannot reach another trip.
+    let trips = format!(
+        "let mutable run = true\n    while true:\n        if not run:\n            break\n        run = false\n        {launch}\n        continue"
+    );
+    accepted(&each.replace(&direct, &trips));
+    let after = each.replace(&direct, &format!("{trips}\n    {direct}"));
+    let failure = check(&after).expect_err("continue reaches a later break");
+    assert!(failure.contains("exclusive reader"), "{failure}");
+    accepted(&each.replace(
+        &direct,
+        &format!("{repeated}\n        return void\n    {direct}"),
+    ));
     for invalid in [
         format!("{branch}\n    {direct}"),
         format!("if true:\n        {launch}\n    {direct}"),

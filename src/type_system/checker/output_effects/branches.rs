@@ -311,7 +311,15 @@ impl TypeChecker {
         let mut exits = breaks.into_iter();
         if explicit_exits_only {
             if let Some(first) = exits.next() {
-                self.swap_bindings(first);
+                // A later trip may reach this break or condition-false edge
+                // after any fallthrough or continue. Unlike symbolic aliases,
+                // stream claims are monotone and have no header placeholder.
+                let backedge = self.swap_bindings(first);
+                self.context
+                    .operations
+                    .sockets
+                    .exclusive
+                    .extend(backedge.exclusive);
             }
         }
         for edge in exits {
