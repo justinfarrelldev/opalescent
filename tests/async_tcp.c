@@ -10,6 +10,17 @@
 #include "../runtime/opal_async_tcp.h"
 
 static int fail_handle;
+static int fail_connect_poll, failed_fd;
+int __real_poll(struct pollfd *, nfds_t, int);
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout) {
+    if (fail_connect_poll && count == 1 && fds[0].events == POLLOUT) {
+        fail_connect_poll = 0;
+        failed_fd = fds[0].fd;
+        errno = ENOMEM;
+        return -1;
+    }
+    return __real_poll(fds, count, timeout);
+}
 void *__real_opal_rc_alloc(size_t, void (*)(void *, void ***, size_t *, size_t *));
 void *__wrap_opal_rc_alloc(size_t bytes, void (*drop)(void *, void ***, size_t *, size_t *)) {
     if (fail_handle && drop == opal_tcp_drop) {
@@ -166,6 +177,11 @@ int main(void) {
     interrupt_accept(listener, 0);
     opal_async_drop_cold(opal_async_connect_tcp(address));
 #if defined(__linux__)
+    /* A backend error is not proof of connection, even with SO_ERROR=0. */
+    fail_connect_poll = 1;
+    complete(opal_async_connect_tcp(address), "TcpConnectError");
+    assert(!fail_connect_poll && fcntl(failed_fd, F_GETFD) < 0 && errno == EBADF);
+    opal_rc_dec(complete(opal_std_tcp_accept(listener), NULL));
     /* Stop between EINPROGRESS and the first readiness sweep. */
     OpalAsyncQueue queue = {0};
     OpalAsyncTask *pending = opal_async_connect_tcp(address);

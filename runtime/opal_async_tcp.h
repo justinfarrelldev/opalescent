@@ -182,7 +182,9 @@ static int32_t opal_tcp_connect_step(void *data) {
                 }
             }
         }
-    } else {
+    } else if (op->wait.events & POLLOUT) {
+        /* poll failure wakes the registration with POLLERR alone. SO_ERROR
+         * may still be zero on a pending socket; require actual writability. */
         int status = 0;
         socklen_t size = sizeof(status);
         if (!getsockopt(fd, SOL_SOCKET, SO_ERROR, &status, &size) && !status) error = NULL;
