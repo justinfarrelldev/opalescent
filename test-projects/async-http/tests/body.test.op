@@ -8,6 +8,13 @@ let keep = async f(payload: Payload): Payload =>
     return payload
 
 scenario owned HTTP bodies:
+    it should release an owned byte receiver after measuring its full length:
+        async f(): void errors inferred =>
+            let size: int32 = (propagate bytes_from_hex('00ff00')).length
+            await yield_now()
+            expect size to be 3
+            return void
+
     it should hold temporary text and arbitrary octets across suspension:
         async f(): void errors inferred =>
             let text = keep(utf8('snow {42}'))

@@ -23,6 +23,8 @@ public let publish = async f(uri: string): string errors HttpRequestErrors, Http
     await yield_now()
     let created = propagate await pending
     propagate created.ensure_success()
+    if not (created.body.length is 5):
+        return 'Unexpected reply size.'
     let replacement = new HttpBodyRequest:
         body: bytes_body(propagate bytes_from_hex('00ff0041'))
     let replaced = propagate await put(uri, replacement)

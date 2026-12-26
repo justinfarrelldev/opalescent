@@ -1,10 +1,9 @@
 import head, options, delete, get from standard.async
 import type HttpRequestErrors from standard.async.http
-import bytes_length from standard
 
 public let methods = async f(uri: string): string errors HttpRequestErrors =>
     let metadata = propagate await head(uri)
     let capabilities = propagate await options(uri)
     let removed = propagate await delete(uri)
     let after = propagate await get(uri)
-    return '{metadata.status}:{bytes_length(metadata.body)} {capabilities.status}:{bytes_length(capabilities.body)} {removed.status}:{bytes_length(removed.body)} {after.status}:{bytes_length(after.body)}'
+    return '{metadata.status}:{metadata.body.length} {capabilities.status}:{capabilities.body.length} {removed.status}:{removed.body.length} {after.status}:{after.body.length}'

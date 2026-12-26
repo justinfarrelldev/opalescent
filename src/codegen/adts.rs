@@ -267,8 +267,9 @@ pub fn codegen_field_access_expression<'context>(
     });
     let owned =
         result_ownership(codegen_context, env, object, &object_core_type) == Ownership::Owned;
-    if matches!(object_core_type, CoreType::Array(_) | CoreType::String)
-        && member.as_str() == "length"
+    let bytes = matches!(object_core_type, CoreType::Generic { ref name, ref type_args } if name == "Bytes" && type_args.is_empty());
+    if member == "length"
+        && (bytes || matches!(object_core_type, CoreType::Array(_) | CoreType::String))
     {
         let receiver = codegen_expression(
             codegen_context,
@@ -277,7 +278,19 @@ pub fn codegen_field_access_expression<'context>(
             Some(&object_core_type),
         )?
         .into_pointer_value();
-        let length_value = if object_core_type == CoreType::String {
+        let length_value = if bytes {
+            let length = crate::codegen::functions_stdlib::declare_stdlib_function(
+                codegen_context,
+                "bytes_length",
+            )
+            .ok_or_else(|| CodegenError::new("bytes_length declaration missing"))?;
+            codegen_context
+                .builder
+                .build_call(length, &[receiver.into()], "bytes.length")?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| CodegenError::new("missing bytes_length result"))?
+        } else if object_core_type == CoreType::String {
             super::suspension::scans::string_length(codegen_context, receiver.into())?
         } else {
             load_array_length_from_value(codegen_context, env, receiver, "array.length.expr")?
@@ -391,10 +404,6 @@ pub fn codegen_field_access_expression<'context>(
 }
 
 #[doc = "Lower intrinsic member access forms that are backed by runtime functions."]
-#[expect(
-    clippy::needless_borrowed_reference,
-    reason = "borrowed core-type matching avoids the repo's pattern-type-mismatch lint"
-)]
 fn codegen_intrinsic_member_access<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
@@ -402,34 +411,6 @@ fn codegen_intrinsic_member_access<'context>(
     binding: &VariableBinding<'context>,
     member_name: &str,
 ) -> Result<Option<BasicValueEnum<'context>>, CodegenError> {
-    if let &CoreType::Generic {
-        ref name,
-        ref type_args,
-    } = &binding.core_type
-    {
-        if name == "Bytes" && type_args.is_empty() && member_name == "length" {
-            let runtime_function = crate::codegen::functions_stdlib::declare_stdlib_function(
-                codegen_context,
-                "bytes_length",
-            )
-            .ok_or_else(|| CodegenError::new(String::from("bytes_length declaration missing")))?;
-            let receiver_value = codegen_context
-                .builder
-                .build_load(binding.alloca, &env.next_name("bytes.length.receiver"))?;
-            let call_site = codegen_context.builder.build_call(
-                runtime_function,
-                &[receiver_value.into()],
-                &env.next_name("bytes.length.call"),
-            )?;
-            let Some(length_value) = call_site.try_as_basic_value().basic() else {
-                return Err(CodegenError::new(String::from(
-                    "bytes_length should return an int32 value",
-                )));
-            };
-            return Ok(Some(length_value));
-        }
-    }
-
     if binding.core_type == CoreType::String && member_name == "length" {
         let receiver = codegen_context
             .builder

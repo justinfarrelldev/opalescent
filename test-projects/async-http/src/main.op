@@ -1,7 +1,6 @@
 import get, timeout, print_text_async, all from standard.async
 import methods from ./methods
 import publish, upload_limit from ./uploads
-import bytes_length from standard
 import type StdoutWriteErrors from standard.errors
 import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
 
@@ -71,6 +70,5 @@ entry main = async f(args: string[]): void errors StdoutWriteErrors =>
         guard await timeout(read('{base}/{path}'), budget) into reply else err =>
             propagate await print_text_async('{err}\n')
             continue
-        let body = reply.body
-        propagate await print_text_async('{status(reply)}: {bytes_length(body)}\n')
+        propagate await print_text_async('{status(reply)}: {reply.body.length}\n')
     return void
