@@ -8,6 +8,12 @@ compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
 . "$root/scripts/async_native_fixture.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The aggregate gate already installs its private compiler driver. When
+# invoked directly use the same object reuse below (not instead of) the
+# instrumentation wrapper. Keep its cc separate from the audit cc below.
+if [[ $(uname -s) == Linux && -z ${OPAL_FIXTURE_CC:-} ]]; then
+    use_fixture_objects "$root" "$tmp"
+fi
 export OPAL_REAL_CC=$(command -v cc) OPAL_AUDIT_TMP=$tmp
 export OPAL_RC_AUDIT="$root/tests/async_rc_audit.c"
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$tmp/asan

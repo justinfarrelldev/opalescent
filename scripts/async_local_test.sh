@@ -17,10 +17,8 @@ host_path=$PATH
 if [[ $(uname -s) == Linux ]]; then
     gate=$(mktemp -d)
     trap 'rm -rf "$gate"' EXIT
-    export OPAL_FIXTURE_CC=$(command -v cc) OPAL_FIXTURE_OBJECTS="$gate/objects"
-    mkdir "$OPAL_FIXTURE_OBJECTS"
-    ln -s "$PWD/scripts/async_fixture_link.py" "$gate/cc"
-    export PATH="$gate:$PATH"
+    . ./scripts/async_native_fixture.sh
+    use_fixture_objects "$PWD" "$gate"
 fi
 for suite in provider_test diagnostics_test supervision_test storage_test native_owners native_cancel_test native_leak_test offline_test output_test output_parity perceus_differential memory_sanitizer; do
     # memory_sanitizer also runs the independent scheduler and loader cases.
