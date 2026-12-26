@@ -10,6 +10,8 @@ public let render = f(answer: Answer): string errors IndexAccessErrors, Allocati
         let rows = selection.rows
         let lines = propagate format_selection(ref columns, ref rows)
         return propagate string_join(lines, '\n')
+    if answer is Answer.Created into created:
+        return 'Table \'{created.name}\' created.'
     if answer is Answer.Changed into changed:
         if changed.operation is 'inserted':
             return '{changed.count} row inserted.'

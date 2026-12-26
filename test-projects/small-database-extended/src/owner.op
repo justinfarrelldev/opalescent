@@ -41,6 +41,9 @@ let present = f(decision: Decision): Response errors IndexOutOfBoundsError, Allo
     let text = propagate render(answer)
     let bytes = propagate bytes_encode_utf8(text)
     if bytes.length > 65500:
+        # A committed mutation must not look like a rejected query.
+        if answer is Answer.Created:
+            return response(200, 'Table created.', false)
         return response(413, 'Result too large. Use LIMIT.', false)
     if answer is Answer.Rejected:
         return response(400, text, false)

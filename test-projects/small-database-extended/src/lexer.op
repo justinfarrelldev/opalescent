@@ -1,4 +1,4 @@
-import string_join, string_is_blank, string_find_index_or from standard
+import string_join, string_is_blank, string_find_index_or, string_extract_range from standard
 import string_is_ascii_digit, string_is_ascii_letter, string_contains, string_to_ascii_lowercase from standard
 import type IndexAccessErrors, AllocationErrors from standard.errors
 import type LexResult, LexErrorKind, Token, TokenKind, SourcePosition from ./lexer.types
@@ -71,6 +71,22 @@ let word_at = f(
 ): kind: TokenKind, next_index: int64 errors IndexAccessErrors, AllocationErrors =>
     let mutable parts: string[] = []
     let mutable index = start
+    # Scalar indexing scans from the start. Bound repeated scans of long
+    # identifiers while retaining Unicode positions and the original fallback.
+    while length - index >= 256:
+        let end = index + 256
+        guard string_extract_range(source, index, end) into chunk else _unavailable =>
+            break
+        let mutable offset: int64 = 0
+        while offset < end - index:
+            let part = propagate chunk.at(offset)
+            if not (is_identifier_start(part) or string_is_ascii_digit(part)):
+                break
+            offset = offset + 1
+        if offset < end - index:
+            break
+        parts.push(chunk)
+        index = end
     while index < length:
         let scalar: string = propagate source.at(index)
         if not (is_identifier_start(scalar) or string_is_ascii_digit(scalar)):

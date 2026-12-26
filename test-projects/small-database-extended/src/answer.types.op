@@ -18,6 +18,8 @@ public type Problem:
 
 ## Description: Keep typed results until the presenter selects a wire or console representation. ##
 public type Answer:
+    Created:
+        name: string
     Changed:
         operation: string
         count: int64

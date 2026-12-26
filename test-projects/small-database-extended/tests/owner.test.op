@@ -1,5 +1,6 @@
 import channel, reply_channel, receive_reply, discard_promise, cancel_operation, yield_now from standard.async
 import attempt_file from standard.testing
+import string_repeat from standard
 import empty_database from ../src/database
 import open_database from ../src/session
 import own, ask, envelope from ../src/owner
@@ -47,6 +48,19 @@ scenario serialized commits:
             expect initial.status to be 200
             let deleted = propagate await ask(sender, 'DELETE FROM users;')
             expect deleted.text to be '0 rows deleted.'
+            await owner
+            return void
+
+    it should acknowledge a committed creation even when its echoed name exceeds the reply budget:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(1, 262144)
+            let owner = start propagate own(receiver, empty_database(), '')
+            let name = propagate string_repeat('t', 65490)
+            let created = propagate await ask(propagate sender.clone_sender(), 'CREATE TABLE {name} (id INT);')
+            expect created.status to be 200
+            expect created.text to be 'Table created.'
+            let visible = propagate await ask(sender, 'SHOW TABLES;')
+            expect visible.text to be 'Tables: {name}'
             await owner
             return void
 

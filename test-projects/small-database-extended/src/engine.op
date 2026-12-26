@@ -90,7 +90,9 @@ let apply = f(state: Database, statement: Statement): Decision errors IndexAcces
         let candidate = propagate execute_create(state, create.name, ref columns)
         let result = candidate.result
         if result is CreateResult.Created:
-            return notice(candidate.state, 'Table \'{create.name}\' created.')
+            let answer: Answer = new Answer.Created:
+                name: create.name
+            return decide(candidate.state, answer)
         if result is CreateResult.DuplicateTable:
             return reject(state, new Problem.DuplicateTable, 'DuplicateTable: table \'{create.name}\' already exists.')
         if result is CreateResult.DuplicateColumn into duplicate:
