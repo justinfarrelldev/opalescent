@@ -86,7 +86,7 @@ timeout 30 python3 "$root/scripts/async_database_input.py" "$PWD/target/program"
 # production clients against their own servers in a separate executable.
 cp "$project/host/loopback/main.op" src/main.op
 PATH="$tmp:$PATH" timeout 35 "$compiler" build
-timeout 20 ./target/program >out 2>log || { head -60 log; exit 1; }
+NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 timeout 20 ./target/program >out 2>log || { head -60 log; exit 1; }
 printf '200 200 200 400 200 1 200 1 1\n' | cmp - out
 printf 'async RC audit passed\n' | cmp - log
 echo 'Database: concurrent Opalescent clients and HTTP/TCP result parity passed'

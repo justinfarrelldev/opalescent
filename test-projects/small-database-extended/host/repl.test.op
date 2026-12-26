@@ -85,7 +85,8 @@ scenario interacting with the database REPL:
             propagate send_line(mutable ref repl.state, 'UPDATE tasks SET id = 17;')
             expect eventually terminal_process_transcript(ref repl.state) to contain '1 rows updated.\r\ndb> ' within 3 seconds
             propagate send_line(mutable ref repl.state, 'INSERT INTO tasks VALUES (99);')
-            expect eventually terminal_process_transcript(ref repl.state) to contain '1 row inserted.\r\ndb*> ' within 3 seconds
+            propagate send_line(mutable ref repl.state, 'SELECT * FROM tasks;')
+            expect eventually terminal_process_transcript(ref repl.state) to contain 'id\r\n17\r\n99\r\n2 rows returned.\r\ndb*> ' within 3 seconds
             propagate send_line(mutable ref repl.state, 'LOAD;')
             expect eventually terminal_process_transcript(ref repl.state) to contain 'Database loaded.\r\ndb> ' within 3 seconds
             propagate send_line(mutable ref repl.state, 'SELECT * FROM tasks;')
