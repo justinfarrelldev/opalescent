@@ -57,6 +57,12 @@ const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
         transfer: None,
     },
     CleanupRegistration {
+        resource_type: crate::type_system::async_types::TCP_CONNECTION,
+        cleanup_operation: "tcp_close",
+        cleanup_errors: &["TcpCloseError"],
+        transfer: None,
+    },
+    CleanupRegistration {
         resource_type: "TaskGroup",
         cleanup_operation: "task_group_close",
         cleanup_errors: &[],
@@ -674,6 +680,14 @@ impl TypeChecker {
         } else {
             SymbolType::Constant
         };
+        if matches!(core_type, CoreType::Generic { ref name, .. } if name == crate::type_system::async_types::TCP_CONNECTION)
+        {
+            self.context
+                .operations
+                .sockets
+                .owners
+                .insert(binding.span.start.offset);
+        }
         self.clear_binding_ownership(binding.name.as_str());
         self.register_owner_binding_if_affine(binding.name.clone(), &core_type, binding.span);
         self.protect_close_owner(&binding.name);

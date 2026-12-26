@@ -29,10 +29,16 @@ impl TypeChecker {
                 .into_iter()
                 .collect(),
         );
-        self.register_affine_resource_type(crate::type_system::async_types::TCP_LISTENER.to_owned());
+        self.register_affine_resource_type(
+            crate::type_system::async_types::TCP_LISTENER.to_owned(),
+        );
+        self.register_affine_resource_type(
+            crate::type_system::async_types::TCP_CONNECTION.to_owned(),
+        );
         for &name in crate::type_system::async_types::HTTP_ERRORS
             .iter()
             .chain(crate::type_system::async_types::TCP_BIND_ERRORS)
+            .chain(crate::type_system::async_types::TCP_CONNECT_ERRORS)
             .chain(crate::type_system::async_types::TCP_ACCEPT_ERRORS)
             .chain(crate::type_system::async_types::TCP_IO_ERRORS)
             .chain(crate::type_system::async_types::TCP_READ_ERRORS)

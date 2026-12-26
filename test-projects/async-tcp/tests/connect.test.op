@@ -1,0 +1,23 @@
+import connect_tcp from standard.async.tcp
+import type TcpClientErrors from standard.async.tcp
+
+let dial = async f(address: string): void errors TcpClientErrors =>
+    using peer = propagate await connect_tcp(address)
+    return void
+
+scenario Acquiring a scoped connection:
+    it should reject a missing destination port before opening a socket:
+        async f(): void =>
+            guard await dial('127.0.0.1:0') else err =>
+                expect '{err}' to be 'InvalidTcpAddressError'
+                return void
+            expect false to be true
+            return void
+
+    it should never contact the host on a virtual executor:
+        async f(): void =>
+            guard await dial('127.0.0.1:1234') else err =>
+                expect '{err}' to be 'TcpUnavailableError'
+                return void
+            expect false to be true
+            return void

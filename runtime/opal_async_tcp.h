@@ -29,6 +29,7 @@ typedef struct {
     OpalBytes *bytes;
     size_t written;
     int32_t maximum;
+    int connecting_fd;
     char address[OPAL_TCP_ADDRESS];
 } OpalTcpOperation;
 
@@ -95,7 +96,7 @@ static const char *opal_tcp_adopt(OpalTcpOperation *op, int fd, const char *addr
     return NULL;
 }
 
-static const char *opal_tcp_bind(OpalTcpOperation *op) {
+static const char *opal_tcp_address(OpalTcpOperation *op, struct sockaddr_in *endpoint, int client) {
     char *port = strchr(op->address, ':');
     if (!port || !port[1]) return "InvalidTcpAddressError";
     *port++ = '\0';
@@ -105,18 +106,34 @@ static const char *opal_tcp_bind(OpalTcpOperation *op) {
         number = number * 10 + (unsigned)(*port - '0');
         if (number > UINT16_MAX) return "InvalidTcpAddressError";
     }
-    struct sockaddr_in local = {.sin_family = AF_INET, .sin_port = htons((uint16_t)number)};
-    if (inet_pton(AF_INET, op->address, &local.sin_addr) != 1) return "InvalidTcpAddressError";
-    if (opal_running_queue->virtual_time) return "TcpUnavailableError";
+    if (client && !number) return "InvalidTcpAddressError";
+    *endpoint = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons((uint16_t)number)};
+    if (inet_pton(AF_INET, op->address, &endpoint->sin_addr) != 1) return "InvalidTcpAddressError";
+    return opal_running_queue->virtual_time ? "TcpUnavailableError" : NULL;
+}
+
+static int opal_tcp_socket(void) {
 #ifdef SOCK_CLOEXEC
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 #else
     int fd = socket(AF_INET, SOCK_STREAM, 0);
 #endif
+    if (fd >= 0 && !opal_tcp_configure(fd)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static const char *opal_tcp_bind(OpalTcpOperation *op) {
+    struct sockaddr_in local;
+    const char *invalid = opal_tcp_address(op, &local, 0);
+    if (invalid) return invalid;
+    int fd = opal_tcp_socket();
     if (fd < 0) return "TcpBindError";
     const char *error = "TcpBindError";
     socklen_t length = sizeof(local);
-    if (opal_tcp_configure(fd) && !bind(fd, (struct sockaddr *)&local, length) &&
+    if (!bind(fd, (struct sockaddr *)&local, length) &&
         !listen(fd, OPAL_TCP_BACKLOG) && !getsockname(fd, (struct sockaddr *)&local, &length)) {
         char address[OPAL_TCP_ADDRESS];
         int size = snprintf(address, sizeof(address), "%s:%u", op->address, (unsigned)ntohs(local.sin_port));
@@ -133,12 +150,61 @@ static int32_t opal_tcp_listen_step(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
-OpalAsyncTask *opal_async_listen_tcp(const char *address) {
-    OpalAsyncTask *task = opal_async_new(sizeof(OpalTcpOperation), opal_tcp_listen_step);
+/* The pending descriptor belongs solely to this frame until adoption.
+ * Writable readiness means completion, not success: inspect SO_ERROR. */
+static int32_t opal_tcp_connect_step(void *data) {
+    OpalTcpOperation *op = data;
+    int fd = op->connecting_fd;
+    if (opal_async_cancel_requested()) {
+        if (fd >= 0) close(fd);
+        op->connecting_fd = -1;
+        return OPAL_ASYNC_CANCELLED;
+    }
+    const char *error = "TcpConnectError";
+    if (fd == -1) {
+        struct sockaddr_in remote;
+        error = opal_tcp_address(op, &remote, 1);
+        if (!error) {
+            fd = opal_tcp_socket();
+            if (fd < 0) error = "TcpConnectError";
+            else if (connect(fd, (struct sockaddr *)&remote, sizeof(remote))) {
+                error = "TcpConnectError";
+                if (errno == EINPROGRESS) {
+                    op->connecting_fd = fd;
+                    int32_t action = opal_io_wait(&op->wait, fd, POLLOUT);
+                    if (action == OPAL_ASYNC_IO_WAIT) return action;
+                    error = op->wait.error;
+                }
+            }
+        }
+    } else {
+        int status = 0;
+        socklen_t size = sizeof(status);
+        if (!getsockopt(fd, SOL_SOCKET, SO_ERROR, &status, &size) && !status) error = NULL;
+    }
+    op->connecting_fd = -1;
+    if (!error) error = opal_tcp_adopt(op, fd, NULL);
+    if (error && fd >= 0) close(fd);
+    op->result.error = error;
+    opal_async_publish(data, &op->result);
+    return OPAL_ASYNC_DONE;
+}
+
+static OpalAsyncTask *opal_tcp_acquire(const char *address, OpalAsyncResume resume) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalTcpOperation), resume);
     OpalTcpOperation *op = opal_async_frame(task);
+    op->connecting_fd = -1;
     size_t length = strnlen(address, sizeof(op->address));
     if (length < sizeof(op->address)) memcpy(op->address, address, length + 1);
     return task;
+}
+
+OpalAsyncTask *opal_async_listen_tcp(const char *address) {
+    return opal_tcp_acquire(address, opal_tcp_listen_step);
+}
+
+OpalAsyncTask *opal_async_connect_tcp(const char *address) {
+    return opal_tcp_acquire(address, opal_tcp_connect_step);
 }
 
 static void opal_tcp_release_operation(void *data) {

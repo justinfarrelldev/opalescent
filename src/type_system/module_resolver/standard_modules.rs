@@ -82,16 +82,21 @@ fn register_async_module(resolver: &mut ModuleResolver) {
 /// Register the listener factory and its complete acquisition/cleanup contract.
 fn register_tcp_module(resolver: &mut ModuleResolver) {
     use crate::type_system::async_types::{
-        TCP_ACCEPT_ERRORS, TCP_BIND_ERRORS, TCP_IO_ERRORS, TCP_READ_ERRORS, TCP_WRITE_ERRORS,
-        scheduler_signature,
+        TCP_ACCEPT_ERRORS, TCP_BIND_ERRORS, TCP_CONNECT_ERRORS, TCP_IO_ERRORS, TCP_READ_ERRORS,
+        TCP_WRITE_ERRORS, scheduler_signature,
     };
     let mut interface = ModuleInterface::new(String::from("standard.async.tcp"));
-    let factory = ModuleResolver::module_symbol(
-        "listen_tcp".to_owned(),
-        SymbolType::Function,
-        scheduler_signature("listen_tcp"),
-        Visibility::Public,
-    );
+    for name in ["listen_tcp", "connect_tcp"] {
+        let factory = ModuleResolver::module_symbol(
+            name.to_owned(),
+            SymbolType::Function,
+            scheduler_signature(name),
+            Visibility::Public,
+        );
+        if interface.register_symbol(factory).is_err() {
+            return;
+        }
+    }
     let peer = ModuleResolver::module_symbol(
         "TcpConnection".to_owned(),
         SymbolType::Type,
@@ -101,11 +106,12 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
         },
         Visibility::Public,
     );
-    if interface.register_symbol(peer).is_err() || interface.register_symbol(factory).is_err() {
+    if interface.register_symbol(peer).is_err() {
         return;
     }
     for (family, common, extra) in [
         ("TcpServerErrors", TCP_BIND_ERRORS, TCP_ACCEPT_ERRORS),
+        ("TcpClientErrors", TCP_CONNECT_ERRORS, &["TcpCloseError"]),
         ("TcpReadErrors", TCP_IO_ERRORS, TCP_READ_ERRORS),
         ("TcpWriteErrors", TCP_IO_ERRORS, TCP_WRITE_ERRORS),
     ] {

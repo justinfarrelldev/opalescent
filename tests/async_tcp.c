@@ -161,6 +161,44 @@ int main(void) {
     complete(opal_async_listen_tcp(address), "TcpBindError");
     opal_async_drop_cold(opal_std_tcp_accept(listener));
     interrupt_accept(listener, 0);
+    opal_async_drop_cold(opal_async_connect_tcp(address));
+#if defined(__linux__)
+    /* Stop between EINPROGRESS and the first readiness sweep. */
+    OpalAsyncQueue queue = {0};
+    OpalAsyncTask *pending = opal_async_connect_tcp(address);
+    opal_running_queue = &queue;
+    opal_async_schedule(&queue, pending);
+    opal_current_task = opal_async_take_ready(&queue);
+    assert(opal_async_dispatch(pending) == OPAL_ASYNC_IO_WAIT);
+    int connecting = ((OpalTcpOperation *)opal_async_frame(pending))->connecting_fd;
+    check_fd(connecting);
+    opal_current_task = NULL;
+    opal_async_request_stop(pending);
+    opal_async_drain(&queue);
+    assert(pending->cancelled && !queue.io);
+    assert(fcntl(connecting, F_GETFD) < 0 && errno == EBADF);
+    opal_async_release(pending);
+    opal_running_queue = NULL;
+    opal_rc_dec(complete(opal_std_tcp_accept(listener), NULL));
+#endif
+    OpalTcpHandle *connected = complete(opal_async_connect_tcp(address), NULL);
+    check_fd(connected->fd);
+    OpalTcpHandle *accepted = complete(opal_std_tcp_accept(listener), NULL);
+    complete(ack(connected), NULL);
+    sends = 0;
+    OpalBytes *message = complete(opal_std_tcp_read_bytes(accepted, 2), NULL);
+    assert(message->length == 2 && !memcmp(message->data, "OK", 2));
+    opal_rc_dec(message);
+    opal_rc_dec(connected);
+    opal_rc_dec(accepted);
+    fail_handle = 1;
+    complete(opal_async_connect_tcp(address), "AllocationFailureError");
+    assert(!fail_handle);
+    accepted = complete(opal_std_tcp_accept(listener), NULL);
+    message = complete(opal_std_tcp_read_bytes(accepted, 1), NULL);
+    assert(!message->length);
+    opal_rc_dec(message);
+    opal_rc_dec(accepted);
     int rejected = dial(address);
     fail_handle = 1;
     complete(opal_std_tcp_accept(listener), "AllocationFailureError");
@@ -183,6 +221,7 @@ int main(void) {
         assert(fcntl(fd, F_GETFD) < 0 && errno == EBADF);
         close(client);
     }
+    complete(opal_async_connect_tcp(address), "TcpConnectError");
     opal_string_release(address);
     opal_rc_dec(listener);
     return 0;

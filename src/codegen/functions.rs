@@ -469,7 +469,8 @@ pub fn codegen_import_declaration<'context>(
                 ..
             } => {
                 let local_name = alias.as_ref().unwrap_or(name).clone();
-                if (source == "standard.async.tcp" && name == "listen_tcp")
+                if (source == "standard.async.tcp"
+                    && matches!(name.as_str(), "listen_tcp" | "connect_tcp"))
                     || source == "standard.async"
                         && (crate::type_system::async_types::SCHEDULER_FUNCTIONS
                             .contains(&name.as_str())

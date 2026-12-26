@@ -398,6 +398,15 @@ pub const TCP_BIND_ERRORS: &[&str] = &[
     "AllocationFailureError",
 ];
 
+/// Failure modes before a connected peer enters lexical ownership.
+pub const TCP_CONNECT_ERRORS: &[&str] = &[
+    "InvalidTcpAddressError",
+    "TcpUnavailableError",
+    "TcpConnectError",
+    "TcpCapacityError",
+    "AllocationFailureError",
+];
+
 /// Reuse the checked synchronous error families, deferring them until await.
 fn input_output_signature(name: &str) -> Option<CoreType> {
     let mut parameters = vec![nominal("FilesystemPath")];
@@ -419,8 +428,8 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
         }
         _ => return None,
     };
-    let errors = super::error_families::stdlib_error_family(family)
-        .expect("registered input/output family");
+    let errors =
+        super::error_families::stdlib_error_family(family).expect("registered input/output family");
     let mut error_types: Vec<_> = errors.members.iter().map(|error| nominal(error)).collect();
     if name == "path_exists" {
         // Exhaustion or an I/O error must never look like a missing snapshot.
@@ -442,11 +451,11 @@ pub fn scheduler_signature(name: &str) -> CoreType {
     if let Some(signature) = input_output_signature(name) {
         return signature;
     }
-    if matches!(name, "listen_tcp" | "get") {
-        let (result, errors) = if name == "listen_tcp" {
-            (TCP_LISTENER, TCP_BIND_ERRORS)
-        } else {
-            (HTTP_RESPONSE, HTTP_ERRORS)
+    if matches!(name, "listen_tcp" | "connect_tcp" | "get") {
+        let (result, errors) = match name {
+            "listen_tcp" => (TCP_LISTENER, TCP_BIND_ERRORS),
+            "connect_tcp" => (TCP_CONNECTION, TCP_CONNECT_ERRORS),
+            _ => (HTTP_RESPONSE, HTTP_ERRORS),
         };
         return callable(
             CoreType::Function {
