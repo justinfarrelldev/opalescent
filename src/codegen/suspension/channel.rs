@@ -14,13 +14,7 @@ pub(super) fn record_wait_owners<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &CodegenEnv<'ctx>,
 ) -> Result<(), CodegenError> {
-    for binding in env.variables.values() {
-        let ty = &binding.core_type;
-        if !crate::type_system::async_types::channels::is_endpoint(ty)
-            || !matches!(*ty, CoreType::Generic { ref name, .. } if name == "Receiver")
-        {
-            continue;
-        }
+    for binding in env.receiver_owners() {
         let owner = cg.builder.build_load(binding.alloca, "wait.receiver")?;
         let action = cg
             .context

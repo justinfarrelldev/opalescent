@@ -125,16 +125,26 @@ void opal_std_channel_retain(OpalChannelEndpoint *endpoint) {
 static void opal_channel_progress(OpalChannel *);
 static void opal_channel_closed(OpalChannelEndpoint *);
 
-/* A pending or rejected send still owns its original packet. Only a
- * successful commit clears the source, before any receiver can run. */
-static inline OpalChannelStatus opal_channel_push(OpalChannelEndpoint *sender, OpalChannelPacket **source) {
-    OpalChannel *channel = sender->channel;
-    OpalChannelPacket *packet = *source;
+/* Classify the FIFO head without committing it. A registered writer behind
+ * a just-woken peer need not still be waiting for receiver capacity. */
+static inline OpalChannelStatus opal_channel_admission(const OpalChannelEndpoint *sender,
+                                                       const OpalChannelPacket *packet) {
+    const OpalChannel *channel = sender->channel;
     if (!sender->sender || !packet || packet->next) abort();
     if (sender->closed || channel->receiver_closed || channel->sealed) return OPAL_CHANNEL_CLOSED;
     if (packet->charge > channel->byte_limit) return OPAL_CHANNEL_OVERSIZE;
     if (channel->count == channel->capacity || packet->charge > channel->byte_limit - channel->bytes)
         return OPAL_CHANNEL_PENDING;
+    return OPAL_CHANNEL_OK;
+}
+
+/* A pending or rejected send still owns its original packet. Only a
+ * successful commit clears the source, before any receiver can run. */
+static inline OpalChannelStatus opal_channel_push(OpalChannelEndpoint *sender, OpalChannelPacket **source) {
+    OpalChannel *channel = sender->channel;
+    OpalChannelPacket *packet = *source;
+    OpalChannelStatus admission = opal_channel_admission(sender, packet);
+    if (admission != OPAL_CHANNEL_OK) return admission;
     *source = NULL;
     if (channel->tail) channel->tail->next = packet;
     else channel->head = packet;

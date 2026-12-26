@@ -1,5 +1,5 @@
 import async_snapshot, format_async_snapshot from standard.async.debug
-import channel, sleep_ms, timeout from standard.async
+import channel, sleep_ms, timeout, yield_now from standard.async
 import string_contains from standard
 
 let fill = async f(sender: Sender<string>): void errors SendErrors =>
@@ -16,16 +16,74 @@ let blocked = async f(): void errors ChannelErrors, SendErrors =>
         expect false to be true
     return void
 
-let drain = async f(receiver: Receiver<string>): void errors InvalidDurationError =>
+let drain = async f(receiver: Receiver<string>): void =>
+    ## Yield without waiting on another task so this owner has not itself parked. ##
+    for _turn in [1, 2, 3, 4, 5, 6]:
+        await yield_now()
+    let report = format_async_snapshot(async_snapshot())
+    for await _value in receiver:
+        let _copy = _value
+    expect report to contain 'waiting to send on channel'
+    expect string_contains(report, 'wait cycle') to be false
+    return void
+
+let hidden = async f(): void errors ChannelErrors, SendErrors =>
+    let sender, receiver = propagate channel<string>(1)
+    let producer = start propagate fill(sender)
+    if true:
+        let receiver = 'shadow'
+        expect receiver to be 'shadow'
+        await producer
+    else:
+        await producer
+    for await _value in receiver:
+        expect false to be true
+    return void
+
+let queued = async f(sender: Sender<string>): void =>
+    defer sender.close()
+    guard await sender.send('queued') else rejected =>
+        expect '{rejected}' to contain 'ClosedError'
+        return void
+    expect false to be true
+    return void
+
+let seal = async f(sender: Sender<string>): void errors InvalidDurationError =>
     propagate await sleep_ms(5)
+    sender.seal_admission()
     let report = format_async_snapshot(async_snapshot())
     expect report to contain 'waiting to send on channel'
     expect string_contains(report, 'wait cycle') to be false
-    for await _value in receiver:
-        let _copy = _value
+    sender.close()
     return void
 
 scenario dependency observations:
+    it should find a receiver kept alive by its shadowing scope:
+        async f(): void errors inferred =>
+            let bounded = start independent timeout(hidden(), 10)
+            propagate await sleep_ms(2)
+            let report = format_async_snapshot(async_snapshot())
+            guard await bounded else failure =>
+                expect '{failure}' to be 'TimeoutError'
+                expect report to contain 'wait cycle'
+                return void
+            expect false to be true
+            return void
+
+    it should not mistake a sealed writer behind the FIFO head for backpressure:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('full')
+            let first = start queued(propagate sender.clone_sender())
+            let second = start queued(propagate sender.clone_sender())
+            let closer = start propagate seal(sender)
+            await second
+            await first
+            await closer
+            for await value in receiver:
+                expect value to be 'full'
+            return void
+
     it should explain the cycle without cancelling either owner:
         async f(): void errors inferred =>
             let bounded = start independent timeout(blocked(), 10)
@@ -45,7 +103,8 @@ scenario dependency observations:
     it should not attribute a moved receiver to its previous owner:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<string>(1)
-            let consumer = start propagate drain(receiver)
+            defer receiver.close()
+            let consumer = start drain(receiver)
             let producer = start propagate fill(sender)
             await producer
             await consumer

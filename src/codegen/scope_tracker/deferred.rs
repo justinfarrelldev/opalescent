@@ -24,7 +24,9 @@ fn capture<'ctx>(
         .unwrap_or_else(|| infer_core_type_from_expr(cg, env, expr));
     let value = codegen_expression(cg, env, expr, Some(&ty))?;
     let retain = result_ownership(cg, env, expr, &ty) == Ownership::Borrowed;
-    snapshot(cg, env, expr, ty, value, retain)
+    let cold = crate::type_system::async_types::outcome(&ty).is_some();
+    let slot = snapshot(cg, env, expr, ty, value, retain)?;
+    Ok(cold.then_some(slot))
 }
 
 /// Publish either an evaluated argument or a retained method receiver.
@@ -35,8 +37,7 @@ fn snapshot<'ctx>(
     ty: CoreType,
     value: inkwell::values::BasicValueEnum<'ctx>,
     retain: bool,
-) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
-    let cold = crate::type_system::async_types::outcome(&ty).is_some();
+) -> Result<inkwell::values::PointerValue<'ctx>, CodegenError> {
     let name = env.next_name("defer.capture");
     let alloca = cg.builder.build_alloca(value.get_type(), &name)?;
     env.variables.insert(
@@ -56,7 +57,7 @@ fn snapshot<'ctx>(
         span: expr.span(),
         id: expr.node_id(),
     };
-    Ok(cold.then_some(alloca))
+    Ok(alloca)
 }
 
 /// Recover the ordered success fields from the callable, not the erased
@@ -382,7 +383,12 @@ impl<'ctx> CodegenEnv<'ctx> {
             if let Expr::Member { ref mut object, .. } = **callee {
                 let ty = infer_core_type_from_expr(cg, self, object);
                 let owner = suspension::channel::borrow(cg, self, object)?;
-                snapshot(cg, self, object, ty, owner, true)?;
+                let slot = snapshot(cg, self, object, ty, owner, true)?;
+                self.scope_stack
+                    .last_mut()
+                    .ok_or_else(|| CodegenError::new("missing deferred close scope"))?
+                    .close_borrows
+                    .push(slot);
             }
             return self.publish_defer(action, Vec::new());
         }

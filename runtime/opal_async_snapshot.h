@@ -29,7 +29,9 @@ static void opal_snapshot_append(OpalSnapshotBuffer *out, const char *format, ..
  * A timeout may break the dependency later; we describe it, never cancel. */
 static void opal_snapshot_dependency(OpalSnapshotBuffer *out, const OpalAsyncTask *sender,
                                      const OpalChannel *channel) {
-    if (!channel->receiver_task) return;
+    const OpalChannelWait *first = channel->first;
+    if (!channel->receiver_task || !first ||
+        opal_channel_admission(first->endpoint, first->packet) != OPAL_CHANNEL_PENDING) return;
     const OpalAsyncTask *child = sender;
     for (int i = 0; i < OPAL_SNAPSHOT_TASKS; ++i) {
         const OpalAsyncTask *owner = child->waiter;

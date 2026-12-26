@@ -55,6 +55,8 @@ pub struct OwnershipFrame<'context> {
     /// Caller slots protected by a readonly parameter contract. Match by
     /// address, not by name: a local may shadow a readonly parameter.
     readonly: Vec<inkwell::values::PointerValue<'context>>,
+    // Retained for a deferred close, not authority to start a new pull.
+    close_borrows: Vec<inkwell::values::PointerValue<'context>>,
     /// Hidden outer bindings, restored when this frame is left.
     shadows: BTreeMap<String, ShadowedSlot<'context>>,
 }

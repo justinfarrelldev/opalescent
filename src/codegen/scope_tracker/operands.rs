@@ -35,6 +35,26 @@ pub(super) struct Repetition<'ctx> {
 }
 
 impl<'ctx> CodegenEnv<'ctx> {
+    /// Visibility does not determine ownership: a shadow keeps its slot,
+    /// while a retained method receiver is only a cleanup borrow.
+    pub(in crate::codegen) fn receiver_owners(
+        &self,
+    ) -> impl Iterator<Item = &VariableBinding<'ctx>> {
+        let hidden = self
+            .scope_stack
+            .iter()
+            .flat_map(|frame| frame.shadows.values().map(|shadow| &shadow.binding));
+        self.variables.values().chain(hidden).filter(|binding| {
+            let ty = &binding.core_type;
+            crate::type_system::async_types::channels::is_endpoint(ty)
+                && matches!(*ty, CoreType::Generic { ref name, .. } if name == "Receiver")
+                && !self
+                    .scope_stack
+                    .iter()
+                    .any(|frame| frame.close_borrows.contains(&binding.alloca))
+        })
+    }
+
     /// Hidden observation rights still belong to the current function.
     pub(super) fn has_started_bindings(&self) -> bool {
         let started = |binding: &VariableBinding<'ctx>| {
