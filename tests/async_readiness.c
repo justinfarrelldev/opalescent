@@ -2,6 +2,8 @@
  * producer keeps the FIFO nonempty. No wall-clock sleeps or external peers. */
 #include "../runtime/opal_portability.h"
 #include <assert.h>
+#include <pthread.h>
+#include <sched.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include "../runtime/opal_async.c"
@@ -124,11 +126,43 @@ static void bounded(void) {
     opal_running_queue = NULL;
 }
 
+/* Only the watchdog can make this descriptor readable. Publishing just
+ * before dispatch would show a running task forever and hit the deadline. */
+static void *observe_idle(void *data) {
+    char report[OPAL_WATCHDOG_BYTES];
+    for (;;) {
+        if (opal_async_watchdog_read(data, report, sizeof(report)) &&
+            strstr(report, "waiting for external event")) break;
+        sched_yield();
+    }
+    assert(strstr(report, "ready=0 timers=0 registrations=1"));
+    assert(strstr(report, "accept.op:12") && !strstr(report, "wait cycle"));
+    assert(write(pair_fd[1], "Q", 1) == 1);
+    return NULL;
+}
+
+static void idle_snapshot(void) {
+    OpalAsyncWatchdog *monitor = opal_async_watchdog_new();
+    assert(monitor);
+    opal_async_set_watchdog(monitor);
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalIoWait), read_step);
+    opal_std_async_creation_site(task, "accept.op:12");
+    pthread_t watcher;
+    assert(!pthread_create(&watcher, NULL, observe_idle, monitor));
+    opal_async_run(task);
+    opal_async_release(task);
+    opal_async_set_watchdog(NULL);
+    assert(!pthread_join(watcher, NULL));
+    opal_async_watchdog_free(monitor);
+    puts("watchdog: external wait published before the reader released idle poll");
+}
+
 int main(void) {
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair_fd) == 0);
     fairness();
     disarm();
     bounded();
+    idle_snapshot();
     close(pair_fd[0]);
     close(pair_fd[1]);
     return 0;
