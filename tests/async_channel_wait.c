@@ -35,6 +35,14 @@ static void consume(int expected) {
 static int32_t control(void *unused) {
     (void)unused;
     assert(opal_running_queue->registrations.live == 5);
+    char report[2048];
+    opal_snapshot_format(report, sizeof(report), opal_running_queue, writes[2]);
+    assert(strstr(report, "waiting to send on channel ") && strstr(report, "(1/2)"));
+    assert(strstr(report, "bytes=12/16") && strstr(report, "registrations=5"));
+    assert(strstr(report, "ready=0") && !strstr(report, "cycle"));
+    char short_report[64];
+    opal_snapshot_format(short_report, sizeof(short_report), opal_running_queue, writes[2]);
+    assert(strstr(short_report, "[truncated]"));
     OpalAsyncTicket stale = writes[2]->registration;
     opal_async_request_stop(writes[2]);
     opal_async_request_stop(writes[4]);

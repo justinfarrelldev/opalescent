@@ -123,7 +123,8 @@ struct OpalAsyncQueue {
     OpalAsyncTask *service_owner;
     int64_t service_deadline;
     uint64_t next_order;
-    uint64_t replay_seed, slow_turns, turns;
+    uint64_t replay_seed, slow_turns, turns, busy_ms;
+    size_t ready_count;
     unsigned ready_budget, timer_batch;
     int64_t slow_ms, longest_ms;
     int virtual_time, shutdown_subscribed;
@@ -660,6 +661,7 @@ static void opal_async_schedule(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (queue->tail) queue->tail->next = task;
     else queue->head = task;
     queue->tail = task;
+    ++queue->ready_count;
 }
 
 /* Unlink before resumption so yielding the only task cannot form a cycle. */
@@ -667,6 +669,7 @@ static OpalAsyncTask *opal_async_take_ready(OpalAsyncQueue *queue) {
     OpalAsyncTask *task = queue->head;
     if (task->state != OPAL_READY) abort();
     queue->head = task->next;
+    --queue->ready_count;
     if (!queue->head) queue->tail = NULL;
     task->next = NULL;
     task->state = OPAL_RUNNING;
@@ -940,6 +943,8 @@ void opal_async_set_turn_observer(OpalTurnObserver observer, void *context) {
 
 static void opal_record_turn(OpalAsyncQueue *q, int64_t start) {
     int64_t elapsed = opal_turn_now() - start;
+    if (elapsed > 0) q->busy_ms += (uint64_t)elapsed;
+    if (!q->slow_ms) return;
     if (elapsed > q->longest_ms) q->longest_ms = elapsed;
     if (elapsed < q->slow_ms) return;
     ++q->slow_turns;
@@ -987,14 +992,14 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         OpalAsyncTask *task = opal_async_take_ready(queue);
         OpalAsyncTask *saved = opal_current_task;
         opal_current_task = task;
-        int64_t start = queue->slow_ms ? opal_turn_now() : 0;
+        int64_t start = opal_turn_now();
         task->last_turn = ++queue->turns;
         if (queue->service_alarms) opal_group_track(queue, task);
         int32_t action = opal_async_dispatch(task);
         queue->service_owner = NULL;
         if (task->shield_depth && action != OPAL_ASYNC_WAIT &&
             action != OPAL_ASYNC_DONE && action != OPAL_ASYNC_CANCELLED) abort();
-        if (queue->slow_ms) opal_record_turn(queue, start);
+        opal_record_turn(queue, start);
         opal_current_task = saved;
         switch (action) {
             case OPAL_ASYNC_YIELD: opal_async_schedule(queue, task); break;
@@ -1205,6 +1210,7 @@ void opal_async_dispose(OpalAsyncTask *task) {
 
 #include "opal_async_each.h"
 #include "opal_async_group.h"
+#include "opal_async_snapshot.h"
 
 /* An interrupted entry has no language result, not even a void success.
  * Its scheduler has already drained all registrations and lexical owners. */

@@ -33,6 +33,7 @@ typedef struct {
     int pumping;
     OpalChannelPacket *head, *tail;
     size_t count, capacity, bytes, byte_limit;
+    uint64_t diagnostic_id;
     size_t endpoints, senders;
     int receiver_closed, reply, sealed;
 } OpalChannel;
@@ -89,6 +90,8 @@ int32_t opal_std_channel_open(int32_t capacity, size_t byte_limit,
     if (capacity <= 0 || !byte_limit) return 0;
     OpalChannel *channel = calloc(1, sizeof(*channel));
     if (!channel) return 0;
+    static OPAL_THREAD_LOCAL uint64_t channel_serial;
+    channel->diagnostic_id = ++channel_serial;
     channel->capacity = (size_t)capacity;
     channel->byte_limit = byte_limit;
     OpalChannelEndpoint *tx = opal_channel_endpoint(channel, 1);
