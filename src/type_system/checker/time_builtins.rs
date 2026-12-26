@@ -41,6 +41,7 @@ impl TypeChecker {
             .chain(crate::type_system::async_types::TCP_CONNECT_ERRORS)
             .chain(crate::type_system::async_types::TCP_ACCEPT_ERRORS)
             .chain(crate::type_system::async_types::TCP_IO_ERRORS)
+            .chain(crate::type_system::async_types::TCP_FRAME_ERRORS)
             .chain(crate::type_system::async_types::TCP_READ_ERRORS)
             .chain(crate::type_system::async_types::TCP_WRITE_ERRORS)
         {

@@ -112,6 +112,11 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
     for (family, common, extra) in [
         ("TcpServerErrors", TCP_BIND_ERRORS, TCP_ACCEPT_ERRORS),
         ("TcpClientErrors", TCP_CONNECT_ERRORS, &["TcpCloseError"]),
+        (
+            "TcpFrameErrors",
+            TCP_IO_ERRORS,
+            crate::type_system::async_types::TCP_FRAME_ERRORS,
+        ),
         ("TcpReadErrors", TCP_IO_ERRORS, TCP_READ_ERRORS),
         ("TcpWriteErrors", TCP_IO_ERRORS, TCP_WRITE_ERRORS),
     ] {

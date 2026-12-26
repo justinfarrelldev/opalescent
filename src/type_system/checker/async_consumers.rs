@@ -226,31 +226,41 @@ impl TypeChecker {
                     "await a TCP peer operation directly inside its iteration",
                 ));
             }
-            let [ref arg] = *args else {
-                return Err(invalid(span, "expected a single TCP argument"));
+            let (read, framed, payload, maximum) = match (member.as_str(), args) {
+                ("read_bytes", &[ref size]) => (true, false, None, Some(size)),
+                ("read_frame", &[ref size]) => (true, true, None, Some(size)),
+                ("write_all", &[ref data]) => (false, false, Some(data), None),
+                ("write_frame", &[ref data, ref size]) => (false, true, Some(data), Some(size)),
+                _ => {
+                    return Err(invalid(
+                        span,
+                        "expected read_bytes(maximum), read_frame(maximum), write_all(bytes) or write_frame(bytes, maximum)",
+                    ));
+                }
             };
-            if generics.is_some() || !matches!(member.as_str(), "read_bytes" | "write_all") {
-                return Err(invalid(
-                    span,
-                    "expected peer.read_bytes(maximum) or peer.write_all(bytes)",
-                ));
+            if generics.is_some() {
+                return Err(invalid(span, "TCP operations do not accept type arguments"));
             }
             if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
                 binding.read_count = binding.read_count.saturating_add(1);
             }
-            let read = member == "read_bytes";
-            let actual = self.type_check_expr(arg)?;
-            if read
-                && actual != CoreType::Int32
-                && super::helpers::extract_integer_constant(arg)
-                    .is_none_or(|n| i32::try_from(n).is_err())
-            {
-                return Err(invalid(arg.span(), "read_bytes requires an int32 maximum"));
+            if let Some(arg) = payload {
+                if self.type_check_expr(arg)? != Self::nominal_type("Bytes") {
+                    return Err(invalid(arg.span(), "TCP write requires Bytes"));
+                }
             }
-            if !read && actual != Self::nominal_type("Bytes") {
-                return Err(invalid(arg.span(), "write_all requires Bytes"));
+            if let Some(arg) = maximum {
+                if self.type_check_expr(arg)? != CoreType::Int32
+                    && super::helpers::extract_integer_constant(arg)
+                        .is_none_or(|n| i32::try_from(n).is_err())
+                {
+                    return Err(invalid(
+                        arg.span(),
+                        "TCP operation requires an int32 maximum",
+                    ));
+                }
             }
-            let ty = async_types::tcp_operation(read);
+            let ty = async_types::tcp_operation(read, framed);
             self.context.batch_layouts.record(callee, ty.clone());
             return Ok(Some(ty));
         }

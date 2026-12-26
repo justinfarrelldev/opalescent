@@ -21,51 +21,49 @@ pub(in crate::codegen) fn operation<'ctx>(
     else {
         return Err(CodegenError::new("missing scoped peer"));
     };
-    let [ref arg] = *args else {
-        return Err(CodegenError::new("missing TCP argument"));
+    let (symbol, payload, maximum) = match (member.as_str(), args) {
+        ("read_bytes", &[ref size]) => ("opal_std_tcp_read_bytes", None, Some(size)),
+        ("read_frame", &[ref size]) => ("opal_std_tcp_read_frame", None, Some(size)),
+        ("write_all", &[ref data]) => ("opal_std_tcp_write_all", Some(data), None),
+        ("write_frame", &[ref data, ref size]) => {
+            ("opal_std_tcp_write_frame", Some(data), Some(size))
+        }
+        _ => return Err(CodegenError::new("invalid TCP arguments")),
     };
     let peer = super::channel::borrow(cg, env, object)?;
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
-    let read = member == "read_bytes";
-    let (symbol, ty) = if read {
-        ("opal_std_tcp_read_bytes", CoreType::Int32)
-    } else {
-        (
-            "opal_std_tcp_write_all",
-            CoreType::Generic {
-                name: "Bytes".to_owned(),
-                type_args: Vec::new(),
-            },
-        )
-    };
-    let value = codegen_expression(cg, env, arg, Some(&ty))?;
-    let value = if read {
-        cg.builder
-            .build_int_cast(
-                value.into_int_value(),
-                cg.context.i32_type(),
-                "read.maximum",
-            )?
-            .into()
-    } else {
-        value
-    };
-    let factory = super::declare(
-        &cg.module,
-        symbol,
-        raw.fn_type(&[raw.into(), value.get_type().into()], false),
-    );
+    let mut signature = vec![raw.into()];
+    let mut values = vec![peer.into()];
+    // Freeze the first operand before a later maximum can suspend, replace
+    // a binding, or propagate. The factory retains its own share on success.
+    env.enter_operand_scope();
+    if let Some(data) = payload {
+        let bytes = CoreType::Generic {
+            name: "Bytes".to_owned(),
+            type_args: Vec::new(),
+        };
+        let value = binding_store::lower_initializer(cg, env, data, &bytes)?;
+        signature.push(value.get_type().into());
+        values.push(value.into());
+    }
+    if let Some(size) = maximum {
+        let value = codegen_expression(cg, env, size, Some(&CoreType::Int32))?;
+        let ty = cg.context.i32_type();
+        signature.push(ty.into());
+        values.push(
+            cg.builder
+                .build_int_cast(value.into_int_value(), ty, "tcp.maximum")?
+                .into(),
+        );
+    }
+    let factory = super::declare(&cg.module, symbol, raw.fn_type(&signature, false));
     let task = cg
         .builder
-        .build_call(factory, &[peer.into(), value.into()], "tcp.operation")?
+        .build_call(factory, &values, "tcp.operation")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing TCP operation"))?;
-    if !read
-        && binding_store::result_ownership(cg, env, arg, &ty) != binding_store::Ownership::Borrowed
-    {
-        binding_store::release_binding_value_if_needed(cg, &ty, value, "tcp.write.temporary")?;
-    }
+    env.exit_scope_cleanup(cg, &[])?;
     Ok(task)
 }
 

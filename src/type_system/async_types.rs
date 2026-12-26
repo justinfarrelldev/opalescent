@@ -365,9 +365,31 @@ pub const TCP_READ_ERRORS: &[&str] = &["TcpReadError", "InvalidTcpReadSizeError"
 /// Extra errors for an all-or-retire write.
 pub const TCP_WRITE_ERRORS: &[&str] = &["TcpWriteError"];
 
+/// Extra checked failures for a prefixed message, before and after admission.
+pub const TCP_FRAME_ERRORS: &[&str] = &[
+    "TcpReadError",
+    "TcpWriteError",
+    "TcpTruncatedFrameError",
+    "InvalidTcpFrameSizeError",
+];
+
 /// Exact result ABI of each borrowed operation.
-pub fn tcp_operation(read: bool) -> CoreType {
-    let (value, extra) = if read {
+pub fn tcp_operation(read: bool, framed: bool) -> CoreType {
+    let (value, extra) = if framed && read {
+        (
+            nominal("Bytes"),
+            &[
+                "TcpReadError",
+                "TcpTruncatedFrameError",
+                "InvalidTcpFrameSizeError",
+            ][..],
+        )
+    } else if framed {
+        (
+            CoreType::Unit,
+            &["TcpWriteError", "InvalidTcpFrameSizeError"][..],
+        )
+    } else if read {
         (nominal("Bytes"), TCP_READ_ERRORS)
     } else {
         (CoreType::Unit, TCP_WRITE_ERRORS)

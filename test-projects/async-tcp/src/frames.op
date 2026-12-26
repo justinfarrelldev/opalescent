@@ -1,0 +1,13 @@
+import yield_now from standard.async
+import type TcpConnection, TcpFrameErrors from standard.async.tcp
+
+let budget = async f(): int32 =>
+    await yield_now()
+    return 4096
+
+## Description: Echo one nonempty bounded message; clean EOF is not a message. ##
+public let echo_frame = async f(peer: TcpConnection): void errors TcpFrameErrors =>
+    let body = propagate await peer.read_frame(4096)
+    if body.length is not 0:
+        propagate await peer.write_frame(body, await budget())
+    return void

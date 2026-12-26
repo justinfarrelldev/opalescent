@@ -1,5 +1,6 @@
-import listen_tcp from standard.async.tcp
-import type TcpServerErrors from standard.async.tcp
+import listen_tcp, connect_tcp from standard.async.tcp
+import type TcpServerErrors, TcpClientErrors, TcpFrameErrors from standard.async.tcp
+import echo_frame from ./frames
 import println_async, yield_now from standard.async
 import type StdoutWriteErrors from standard.errors
 
@@ -12,7 +13,12 @@ let endpoint = async f(): string errors TcpServerErrors =>
 ##
   Description: Retain the selected address across suspension and listener retirement.
 ##
-entry main = async f(): void errors TcpServerErrors, StdoutWriteErrors =>
+entry main = async f(args: string[]): void errors TcpServerErrors, TcpClientErrors, TcpFrameErrors, StdoutWriteErrors, IndexOutOfBoundsError =>
+    if args.length is 2:
+        let destination = propagate args.at(1)
+        using peer = propagate await connect_tcp(destination)
+        propagate await echo_frame(peer)
+        return void
     let address = propagate await endpoint()
     propagate await println_async(address)
     return void

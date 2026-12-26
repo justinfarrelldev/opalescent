@@ -40,7 +40,10 @@ impl Layouts {
         let Expr::Member { ref member, .. } = *callee.direct_callee() else {
             return None;
         };
-        if !matches!(member.as_str(), "read_bytes" | "write_all") {
+        if !matches!(
+            member.as_str(),
+            "read_bytes" | "write_all" | "read_frame" | "write_frame"
+        ) {
             return None;
         }
         self.member(callee).filter(|ty| outcome(ty).is_some())

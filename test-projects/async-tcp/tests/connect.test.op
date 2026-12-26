@@ -1,8 +1,10 @@
 import connect_tcp from standard.async.tcp
-import type TcpClientErrors from standard.async.tcp
+import echo_frame from ../src/frames
+import type TcpClientErrors, TcpFrameErrors from standard.async.tcp
 
-let dial = async f(address: string): void errors TcpClientErrors =>
+let dial = async f(address: string): void errors TcpClientErrors, TcpFrameErrors =>
     using peer = propagate await connect_tcp(address)
+    propagate await echo_frame(peer)
     return void
 
 scenario Acquiring a scoped connection:
