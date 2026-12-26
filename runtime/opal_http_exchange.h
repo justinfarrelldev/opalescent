@@ -9,7 +9,7 @@ typedef struct {
     char *method, *uri;
     OpalBytes *headers;
     OpalTcpHandle *peer;
-    int status, claimed, consumed, retire;
+    int status, claimed, consumed, retire, committed, finished;
     OpalRequestHead head;
     size_t offset, length;
     char input[8192];
@@ -50,6 +50,7 @@ static void opal_server_reset(OpalServerExchange *exchange) {
     exchange->method = exchange->uri = NULL;
     exchange->headers = NULL;
     exchange->status = exchange->claimed = exchange->consumed = 0;
+    exchange->committed = exchange->finished = 0;
     memset(&exchange->head, 0, offsetof(OpalRequestHead, data));
 }
 
@@ -144,7 +145,8 @@ static int32_t opal_server_read_step(void *data) {
     }
     if (!read->started) {
         if (peer->active) return opal_server_read_finish(read, "TcpBusyError");
-        if (read->reading_body && exchange->claimed) return opal_server_read_finish(read, "HttpBodyConsumedError");
+        if (read->reading_body && (exchange->claimed || exchange->committed))
+            return opal_server_read_finish(read, "HttpBodyConsumedError");
         read->started = 1;
         peer->active = opal_current_task;
         if (read->reading_body) {
