@@ -250,8 +250,12 @@ static void stop_admission(void) {
 
 #include "async_http_exchange.h"
 #include "async_http_respond.h"
+#include "async_http_dispatch.h"
 
 int main(void) {
+    http_reject();
+    http_dispatch(0);
+    http_dispatch(1);
     server_response(0);
     server_response(1);
     server_response(2);
