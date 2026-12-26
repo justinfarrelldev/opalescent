@@ -40,7 +40,7 @@ impl TypeChecker {
         source: &crate::ast::Expr,
         iteration: crate::ast::Iteration,
     ) -> Result<CoreType, TypeError> {
-        use crate::ast::Expr;
+        use crate::ast::{AstNode as _, Expr};
         let Expr::Member {
             ref object,
             ref member,
@@ -52,10 +52,28 @@ impl TypeChecker {
         let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
             return self.type_check_expr(source);
         };
-        if member != "connections" || iteration == crate::ast::Iteration::Sync
-            || !self.symbol_table.lookup(name).is_some_and(|symbol| matches!(symbol.core_type,
-                CoreType::Generic { name: ref identity, .. } if identity == async_types::TCP_LISTENER)) {
+        let Some(listener) = self.symbol_table.lookup(name).filter(|symbol| {
+            matches!(symbol.core_type,
+            CoreType::Generic { name: ref identity, .. } if identity == async_types::TCP_LISTENER)
+        }) else {
             return self.type_check_expr(source);
+        };
+        if member != "connections" || iteration == crate::ast::Iteration::Sync {
+            return self.type_check_expr(source);
+        }
+        let owner = listener.source_location.start.offset;
+        let site = source.node_id().0;
+        let sockets = &mut self.context.operations.sockets;
+        sockets.streams.insert(site, owner);
+        if sockets
+            .exclusive
+            .get(&owner)
+            .is_some_and(|&previous| previous != site)
+        {
+            return Err(super::async_effects::invalid(
+                source.span(),
+                "listener connections already have an exclusive reader",
+            ));
         }
         self.type_check_expr(object)?;
         let stream = async_types::connections();

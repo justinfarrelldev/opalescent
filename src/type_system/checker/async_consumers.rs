@@ -19,6 +19,13 @@ pub(super) struct SocketBorrows {
     pub(super) owners: BTreeSet<usize>,
     /// Callee IDs directly under await, optionally inside a checked timeout.
     awaited: BTreeSet<usize>,
+    /// Directly started stream visitors have a lexical join obligation.
+    pub(super) dispatch: BTreeSet<usize>,
+    /// Verified projection site to lexical listener identity.
+    pub(super) streams: alloc::collections::BTreeMap<usize, usize>,
+    /// A started dispatch consumes future accepts on its listener. Ordinary
+    /// sequential loops can still resume accepting after an early break.
+    pub(super) exclusive: alloc::collections::BTreeMap<usize, usize>,
 }
 
 impl TypeChecker {
@@ -309,7 +316,7 @@ impl TypeChecker {
         }
         if matches!(kind, Consumer::Map | Consumer::Each) {
             return self
-                .check_mapper(&name, kind, generics, args, span)
+                .check_mapper(&name, kind, generics, args, callee, span)
                 .map(Some);
         }
         if let Consumer::Batch(mode) = kind {
@@ -437,6 +444,7 @@ impl TypeChecker {
         kind: Consumer,
         generics: Option<&[Type]>,
         args: &[Expr],
+        callee: &Expr,
         span: Span,
     ) -> Result<CoreType, TypeError> {
         let [ref source, ref limit, ref mapper] = *args else {
@@ -445,7 +453,30 @@ impl TypeChecker {
                 &format!("expected {name}(inputs, limit, async_function)"),
             ));
         };
-        let input = self.consume_argument(name, generics, core::slice::from_ref(source), span)?;
+        let input = if kind == Consumer::Each && generics.is_none() {
+            if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
+                binding.read_count = binding.read_count.saturating_add(1);
+            }
+            self.check_iteration_source(source, crate::ast::Iteration::Propagate)?
+        } else {
+            self.consume_argument(name, generics, core::slice::from_ref(source), span)?
+        };
+        if input == async_types::connections() {
+            let sockets = &mut self.context.operations.sockets;
+            let site = callee.node_id().0;
+            let projection = source.node_id().0;
+            let Some(&owner) = sockets.streams.get(&projection) else {
+                return Err(invalid(span, "expected a direct listener projection"));
+            };
+            if sockets.dispatch.contains(&site) {
+                sockets.exclusive.insert(owner, projection);
+            } else if !sockets.awaited.contains(&site) {
+                return Err(invalid(
+                    span,
+                    "await or start scoped connection dispatch directly inside the listener scope",
+                ));
+            }
+        }
         self.check_async_capture_shape(&input, source.span())?;
         self.record_mapper_capture(source);
         let element = if kind == Consumer::Each {

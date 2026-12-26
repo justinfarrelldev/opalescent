@@ -1,0 +1,26 @@
+import listen_tcp from standard.async.tcp
+import type TcpConnection, TcpServerErrors from standard.async.tcp
+import type StdoutWriterErrors from standard.errors
+import for_each_concurrent, print_async, flush_standard_output_async, yield_now from standard.async
+import string_to_int32 from standard
+
+let echo = async f(peer: TcpConnection): void errors ParseError =>
+    guard await peer.read_frame(4096) into frame else _bad =>
+        return void
+    if frame.length is 0:
+        return void
+    await yield_now()
+    guard await peer.write_frame(frame, 4096) else _gone =>
+        return void
+    if frame.length is 4:
+        let _stop = propagate string_to_int32('stop')
+    return void
+
+## Description: Serve two peers at once and interrupt pending reads when a handler fails. ##
+entry main = async f(): void errors TcpServerErrors, StdoutWriterErrors, ParseError =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    let address = listener.bound_address()
+    propagate await print_async(address)
+    propagate await flush_standard_output_async()
+    propagate await for_each_concurrent(listener.connections, 2, echo)
+    return void

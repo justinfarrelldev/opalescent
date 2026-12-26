@@ -408,6 +408,7 @@ pub fn connections() -> CoreType {
         name: "AsyncStream".to_owned(),
         type_args: core::iter::once(nominal(TCP_CONNECTION))
             .chain(TCP_ACCEPT_ERRORS.iter().map(|error| nominal(error)))
+            .chain(core::iter::once(nominal("TcpCloseError")))
             .collect(),
     }
 }

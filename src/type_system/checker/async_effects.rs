@@ -409,6 +409,13 @@ impl TypeChecker {
         if !self.context.is_async {
             return Err(invalid(span, "start requires an async function"));
         }
+        if let Expr::Call { ref callee, .. } = *operand.direct_callee() {
+            self.context
+                .operations
+                .sockets
+                .dispatch
+                .insert(callee.node_id().0);
+        }
         let ty = self.type_check_expr(operand)?;
         if super::using_cleanup::acquisition_operation(&ty) {
             return Err(invalid(

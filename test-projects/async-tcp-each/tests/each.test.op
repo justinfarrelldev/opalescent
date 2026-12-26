@@ -1,0 +1,20 @@
+import listen_tcp from standard.async.tcp
+import type TcpConnection, TcpServerErrors from standard.async.tcp
+import for_each_concurrent from standard.async
+
+let ignore = async f(peer: TcpConnection): void =>
+    return void
+
+let serve = async f(): void errors TcpServerErrors =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    propagate await for_each_concurrent(listener.connections, 2, ignore)
+    return void
+
+scenario Scoped handlers:
+    it should not open any socket in a virtual attempt:
+        async f(): void =>
+            guard await serve() else failure =>
+                expect '{failure}' to be 'TcpUnavailableError'
+                return void
+            expect false to be true
+            return void

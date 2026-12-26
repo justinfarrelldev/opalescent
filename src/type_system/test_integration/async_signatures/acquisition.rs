@@ -23,7 +23,10 @@ fn check_send_receiver_lifetime() {
     assert!(error.contains("already consumed"), "{error}");
 }
 
+mod dispatch;
+
 fn check_scoped_connections() {
+    dispatch::connections();
     let echo = include_str!("../../../../test-projects/async-tcp-echo/src/main.op");
     accepted(echo);
     let call = "propagate await timeout(acknowledge(peer), 5000)";

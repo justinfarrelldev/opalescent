@@ -150,6 +150,24 @@ fn factory<'ctx>(
     Ok(make.as_global_value().as_pointer_value())
 }
 
+/// A listener keeps lexical close authority. The dispatcher retains a share
+/// only when the remaining arguments have finished evaluation.
+fn capture_source<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    source: &Expr,
+    ty: &CoreType,
+    scoped: bool,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    if !scoped {
+        return binding_store::lower_initializer(cg, env, source, ty);
+    }
+    let Expr::Member { ref object, .. } = *source.direct_callee() else {
+        return Err(CodegenError::new("missing scoped listener projection"));
+    };
+    super::channel::borrow(cg, env, object)
+}
+
 /// Capture in source order under an operand frame. Neither validation nor
 /// member construction occurs until the scheduler starts this cold wrapper.
 pub(in crate::codegen) fn emit<'ctx>(
@@ -191,7 +209,8 @@ pub(in crate::codegen) fn emit<'ctx>(
     b.position_at_end(caller);
     let dispose = start::visitor(cg, &return_types, &error_types)?;
     env.enter_operand_scope();
-    let inputs = binding_store::lower_initializer(cg, env, source, &source_type)?;
+    let scoped = each && source_type == async_types::connections();
+    let inputs = capture_source(cg, env, source, &source_type, scoped)?;
     let length = if each {
         None
     } else {
@@ -230,7 +249,11 @@ pub(in crate::codegen) fn emit<'ctx>(
             || async_types::channels::pull(&source_type)
                 .is_some_and(|(_, errors)| !errors.is_empty());
         operands.push(flag(checked).into());
-        "opal_std_channel_each"
+        if scoped {
+            "opal_std_tcp_each"
+        } else {
+            "opal_std_channel_each"
+        }
     } else {
         operands.push(flag(!error_types.is_empty()).into());
         operands.push(flag(proof.is_none()).into());
