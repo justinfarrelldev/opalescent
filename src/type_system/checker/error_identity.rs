@@ -6,6 +6,15 @@ use crate::token::Span;
 use crate::type_system::types::CoreType;
 
 impl TypeChecker {
+    /// A provisional comparison and propagation in its true branch must
+    /// agree. Only the exact pass may reject a not-yet-submitted family.
+    pub(super) fn guard_covers_family(&self, errors: &[CoreType], family: &CoreType) -> bool {
+        self.context.groups.pending_request_errors(errors)
+            || errors
+                .iter()
+                .any(|ty| Self::declared_error_type_covers(family, ty))
+    }
+
     /// A union guard stores an identity, not a tagged value of any member.
     /// Only `is Family.Variant` on a direct binding can use this representation.
     pub(super) fn guard_variant_test(
@@ -45,7 +54,7 @@ impl TypeChecker {
             .get(&canonical)
             .is_some_and(|variants| variants.contains(&format!("{canonical}.{member}")))
             && *family == Self::nominal_type(&canonical)
-            && (self.context.groups.pending_request_errors(type_args) || type_args.contains(family))
+            && self.guard_covers_family(type_args, family)
     }
 
     /// A source sum retains its identity-only representation in a union.

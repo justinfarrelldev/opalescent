@@ -729,10 +729,7 @@ impl TypeChecker {
         let Some(narrowed_family) = self.narrowed_guard_error_family(&symbol.core_type) else {
             return active_guard_errors;
         };
-        if active_guard_errors
-            .iter()
-            .any(|error_type| Self::declared_error_type_covers(&narrowed_family, error_type))
-        {
+        if self.guard_covers_family(&active_guard_errors, &narrowed_family) {
             vec![narrowed_family]
         } else {
             active_guard_errors
@@ -752,11 +749,10 @@ impl TypeChecker {
             return None;
         }
         let (family_name, _) = type_name.split_once('.')?;
-        let is_known_variant = self.adt_variants.get(family_name).is_some_and(|variants| {
-            variants
-                .iter()
-                .any(|variant_name| variant_name == type_name)
-        });
+        let is_known_variant = self
+            .adt_variants
+            .get(family_name)
+            .is_some_and(|variants| variants.contains(type_name));
         is_known_variant.then(|| Self::nominal_type(family_name))
     }
 

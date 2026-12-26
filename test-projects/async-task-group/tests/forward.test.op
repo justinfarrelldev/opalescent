@@ -23,7 +23,34 @@ let inspect = async f(empty: boolean): boolean errors TaskGroupClosedError, Task
         propagate problem
     return false
 
+let narrowed = async f(empty: boolean): void errors JobError =>
+    using group = propagate await task_group(1)
+    if empty:
+        guard await group.finish() else failure =>
+            if failure is JobError.Refused:
+                propagate failure
+            return void
+        return void
+    guard await group.submit(refuse()) else rejected =>
+        if rejected is JobError.Refused:
+            propagate rejected
+        return void
+    guard await group.finish() else failure =>
+        if failure is JobError.Refused:
+            propagate failure
+        return void
+    return void
+
 scenario forward group observations:
+    it should propagate only the narrowed job family at an early observation:
+        async f(): void errors inferred =>
+            propagate await narrowed(true)
+            guard await narrowed(false) else failure =>
+                expect failure is JobError.Refused to be true
+                return void
+            expect false to be true
+            return void
+
     it should compare a job error identity before and after discovery:
         async f(): void errors inferred =>
             let first = propagate await inspect(true)
