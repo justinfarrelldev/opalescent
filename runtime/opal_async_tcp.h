@@ -26,7 +26,9 @@ struct OpalTcpHandle {
     int stopped;
 };
 
-typedef enum { OPAL_TCP_ACCEPT, OPAL_TCP_READ, OPAL_TCP_WRITE } OpalTcpKind;
+/* A dispatched request body belongs to an existing handler, not the
+ * next admission. Only OPAL_TCP_READ is woken by listener shutdown. */
+typedef enum { OPAL_TCP_ACCEPT, OPAL_TCP_READ, OPAL_TCP_WRITE, OPAL_HTTP_BODY_READ } OpalTcpKind;
 
 typedef struct {
     OpalIoWait wait;

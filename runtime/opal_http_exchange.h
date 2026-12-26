@@ -155,14 +155,14 @@ static int32_t opal_server_read_step(void *data) {
             if (error) return opal_server_read_finish(read, error);
         }
     }
+    int sending = read->reading_body && exchange->head.expect_continue && !exchange->consumed;
     if (peer->fd < 0 || (read->io.wait.events & (POLLERR | POLLNVAL)))
-        return opal_server_read_finish(read, "TcpReadError");
-    if (peer->listener && peer->listener->stopped) {
+        return opal_server_read_finish(read, sending ? "TcpWriteError" : "TcpReadError");
+    if (!read->reading_body && peer->listener && peer->listener->stopped) {
         exchange->retire = 1;
-        return opal_server_read_finish(read, read->reading_body ? "HttpIncompleteBodyError" : NULL);
+        return opal_server_read_finish(read, NULL);
     }
-    if (read->reading_body && exchange->head.expect_continue && !exchange->consumed)
-        return opal_server_continue(read);
+    if (sending) return opal_server_continue(read);
     if (exchange->offset == exchange->length && !(read->reading_body && exchange->consumed)) {
         ssize_t n = recv(peer->fd, exchange->input, sizeof(exchange->input), 0);
         if (n < 0) return opal_server_read_wait(read, POLLIN);
@@ -186,7 +186,7 @@ static int32_t opal_server_read_step(void *data) {
     OpalBytes *bytes = read->io.bytes;
     size_t offset = read->decoder.total, made;
     int status = opal_body_feed(&read->decoder, input, available, &used,
-                                bytes->data + offset, bytes->length - offset, &made);
+                                offset ? bytes->data + offset : bytes->data, bytes->length - offset, &made);
     exchange->offset += used;
     if (!status) return OPAL_ASYNC_YIELD;
     if (status != 1) return opal_server_read_finish(read, status == 413 ? "HttpRequestSizeError" : "HttpIncompleteBodyError");
@@ -210,6 +210,7 @@ static OpalAsyncTask *opal_server_next(OpalServerExchange *exchange) {
 OpalAsyncTask *opal_std_http_read_all(OpalServerExchange *exchange, int32_t maximum) {
     OpalAsyncTask *task = opal_server_next(exchange);
     OpalServerRead *read = opal_async_frame(task);
+    read->io.kind = OPAL_HTTP_BODY_READ;
     read->reading_body = 1;
     read->io.maximum = maximum;
     return task;

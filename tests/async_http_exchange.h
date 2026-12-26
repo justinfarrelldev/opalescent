@@ -3,6 +3,7 @@
 #include "../runtime/opal_http_request_head.h"
 #include "../runtime/opal_http_request_body.h"
 #include "../runtime/opal_http_exchange.h"
+#include "../runtime/opal_http_respond.h"
 
 static void stop_exchange(int body, int cancel) {
     OpalTcpHandle *listener = complete(opal_async_listen_http("127.0.0.1:0"), NULL);
@@ -26,16 +27,30 @@ static void stop_exchange(int body, int cancel) {
     opal_current_task = NULL;
     if (cancel) opal_async_request_stop(read);
     else assert(!opal_std_tcp_stop_accepting(listener));
-    assert(!opal_async_lookup(&queue, ticket));
+    if (body && !cancel) {
+        assert(opal_async_lookup(&queue, ticket));
+        const char tail[] = "yz!GET /late HTTP/1.1\r\nHost: local\r\n\r\n";
+        assert(write(client, tail, sizeof(tail)-1) == sizeof(tail)-1);
+    } else assert(!opal_async_lookup(&queue, ticket));
     opal_async_drain(&queue);
-    assert(!peer->active && !queue.io && exchange->retire);
+    assert(!peer->active && !queue.io);
     if (cancel) assert(read->cancelled && !read->result);
     else {
         OpalAsyncVoidResult *result = opal_async_take(read);
-        assert(!result->value);
-        if (body) assert(!strcmp(result->error, "HttpIncompleteBodyError"));
-        else assert(!result->error && exchange->status == 0);
+        assert(!result->error);
+        if (body) {
+            OpalBytes *bytes = result->value;
+            assert(bytes && bytes->length == 4 && !memcmp(bytes->data, "xyz!", 4));
+            opal_running_queue = NULL;
+            complete(opal_std_http_respond(exchange, 200, "text/plain", bytes), NULL);
+            opal_rc_dec(bytes);
+            const char reply[] = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\nxyz!";
+            char actual[sizeof(reply)-1];
+            assert(recv(client, actual, sizeof(actual), MSG_WAITALL) == sizeof(actual));
+            assert(!memcmp(actual, reply, sizeof(actual)) && exchange->finished);
+        } else assert(!result->value && exchange->status == 0);
     }
+    assert(exchange->retire);
     opal_async_release(read);
     opal_running_queue = NULL;
     opal_rc_dec(exchange);
@@ -44,7 +59,7 @@ static void stop_exchange(int body, int cancel) {
     assert(!close(client));
 }
 
-static void stop_interim(void) {
+static void stop_interim(int cancel) {
     OpalTcpHandle *listener = complete(opal_async_listen_http("127.0.0.1:0"), NULL);
     int client = dial(listener->address);
     OpalTcpHandle *peer = complete(opal_std_tcp_accept(listener), NULL);
@@ -61,10 +76,14 @@ static void stop_interim(void) {
     assert(opal_async_dispatch(read) == OPAL_ASYNC_YIELD && sends == 1);
     opal_current_task = NULL;
     opal_async_schedule(&queue, read);
-    assert(!opal_std_tcp_stop_accepting(listener));
+    if (cancel) opal_async_request_stop(read);
+    else ((OpalServerRead *)opal_async_frame(read))->io.wait.events = POLLERR;
     opal_async_drain(&queue);
-    OpalAsyncVoidResult *result = opal_async_take(read);
-    assert(!strcmp(result->error, "HttpIncompleteBodyError"));
+    if (cancel) assert(read->cancelled && !read->result);
+    else {
+        OpalAsyncVoidResult *result = opal_async_take(read);
+        assert(!strcmp(result->error, "TcpWriteError"));
+    }
     assert(exchange->retire && peer->fd < 0 && !peer->active);
     char bytes[16];
     assert(recv(client, bytes, sizeof(bytes), MSG_WAITALL) == 2 && !memcmp(bytes, "HT", 2));
@@ -77,18 +96,28 @@ static void stop_interim(void) {
 }
 
 static void exchange_reads(void) {
-    stop_interim();
     for (int i = 0; i < 4; ++i) stop_exchange(i & 1, i >> 1);
+    stop_interim(0);
+    stop_interim(1);
     OpalTcpHandle *listener = complete(opal_async_listen_http("127.0.0.1:0"), NULL);
     int client = dial(listener->address);
     OpalTcpHandle *peer = complete(opal_std_tcp_accept(listener), NULL);
     OpalServerExchange *exchange = opal_server_exchange(peer);
     assert(exchange);
-    const char requests[] = "POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\na\0\xffz"
+    const char requests[] = "GET / HTTP/1.1\r\nHost: test\r\n\r\n"
+        "POST / HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        "POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\na\0\xffz"
         "PUT /two HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n"
         "POST /partial HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nabc";
     assert(write(client, requests, sizeof(requests)-1) == sizeof(requests)-1);
     assert(!shutdown(client, SHUT_WR));
+    for (int i = 0; i < 2; ++i) {
+        complete(opal_server_next(exchange), NULL);
+        OpalBytes *empty = complete(opal_std_http_read_all(exchange, 0), NULL);
+        assert(empty && !empty->length && exchange->consumed);
+        opal_rc_dec(empty);
+        opal_server_reset(exchange);
+    }
     complete(opal_server_next(exchange), NULL);
     assert(exchange->status == 1 && !strcmp(exchange->method, "POST") && !strcmp(exchange->uri, "/echo"));
     assert(!memcmp(exchange->headers->data, "Host: test", 10));

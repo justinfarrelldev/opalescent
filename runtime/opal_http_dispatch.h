@@ -91,8 +91,8 @@ static int32_t opal_server_session_step(void *data) {
     if (session->child) {
         OpalAsyncTask *child = session->child;
         session->child = NULL;
+        child->dispose_result = session->state == OPAL_SERVER_CALL ? session->handlers->dispose : opal_server_dispose;
         if (child->test_failure || opal_async_cancel_requested()) {
-            child->dispose_result = session->state == OPAL_SERVER_CALL ? session->handlers->dispose : opal_server_dispose;
             opal_async_dispose(child);
             return opal_server_done(session, NULL);
         }
@@ -102,9 +102,13 @@ static int32_t opal_server_session_step(void *data) {
         if (child->result) {
             OpalAsyncVoidResult *out = child->result;
             error = out->error;
-            opal_async_take_forwarded(child, error != NULL);
         }
-        opal_async_release(child);
+        /* A successful void packet has no provider-dependent payload.
+         * Retire its pins here, not at the end of a keep-alive session. */
+        if (error) {
+            opal_async_take_forwarded(child, 1);
+            opal_async_release(child);
+        } else opal_async_dispose(child);
         if (error && session->state != OPAL_SERVER_CALL && !strcmp(error, "TimeoutError")) {
             opal_string_release((char *)error);
             return opal_server_done(session, NULL);

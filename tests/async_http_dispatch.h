@@ -5,6 +5,12 @@ typedef struct {
     int calls, fail, drops;
 } HttpRun;
 
+static int retired_responses;
+static void http_retire_success(void *packet) {
+    assert(!((OpalAsyncVoidResult *)packet)->error);
+    ++retired_responses;
+}
+
 static void http_drop(void *data) {
     HttpRun *run = data;
     assert(!run->drops++);
@@ -62,10 +68,13 @@ static void http_dispatch(int fail) {
     int stalled = dial(listener->address);
     assert(write(stalled, "GET ", 4) == 4);
     int healthy = dial(listener->address);
-    const char input[] = "GET /first HTTP/1.1\r\nHost: local\r\n\r\nGET /second HTTP/1.1\r\nHost: local\r\n\r\n";
+    const char input[] = "GET /first HTTP/1.1\r\nHost: local\r\n\r\nGET /second HTTP/1.1\r\nHost: local\r\n\r\n"
+                         "GET /late HTTP/1.1\r\nHost: local\r\n\r\n";
     assert(write(healthy, input, sizeof(input)-1) == sizeof(input)-1);
-    OpalAsyncTask *job = opal_std_http_each(listener, 2, &run, http_make, http_drop, peer_dispose, 1);
+    retired_responses = 0;
+    OpalAsyncTask *job = opal_std_http_each(listener, 2, &run, http_make, http_drop, http_retire_success, 1);
     complete(job, fail ? "HandlerFailure" : NULL);
+    assert(retired_responses == (fail ? 0 : 2));
     assert(run.calls == (fail ? 1 : 2) && run.drops == 1);
     assert(!listener->clients && !listener->active && !listener->peers);
     char buffer[512];
