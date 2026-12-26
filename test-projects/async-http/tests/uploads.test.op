@@ -1,0 +1,21 @@
+import post, put, patch, discard_promise, yield_now from standard.async
+import text_body from standard.async.http
+import type HttpBodyRequest from standard.async.http
+
+let prepare = f(text: string): HttpBodyRequest =>
+    return new HttpBodyRequest:
+        body: text_body(text)
+
+scenario buffered uploads:
+    it should keep a temporary payload alive through cold discard and invalid activation:
+        async f(): void =>
+            let request = prepare('shared {7}')
+            let pending = post('bad', prepare('temporary {1}'))
+            discard_promise(put('bad', request))
+            discard_promise(patch('bad', request))
+            await yield_now()
+            guard await pending into response else failure =>
+                expect '{failure}' to be 'InvalidUriError'
+                return void
+            expect response.status to be 0
+            return void

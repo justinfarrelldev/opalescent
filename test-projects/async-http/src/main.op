@@ -1,5 +1,6 @@
 import get, timeout, print_text_async, all from standard.async
 import methods from ./methods
+import publish, upload_limit from ./uploads
 import bytes_length from standard
 import type StdoutWriteErrors from standard.errors
 import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
@@ -20,6 +21,18 @@ let concurrent = async f(base: string): void errors HttpRequestErrors =>
 entry main = async f(args: string[]): void errors StdoutWriteErrors =>
     let base = guard args.at(1) into uri: string else ''
     let mode = guard args.at(2) into option: string else ''
+    if mode is 'upload-limit':
+        guard await upload_limit(base) into code else failure =>
+            propagate await print_text_async('{failure}\n')
+            return void
+        propagate await print_text_async('{code}\n')
+        return void
+    if mode is 'uploads':
+        guard await publish(base) into result else failure =>
+            propagate await print_text_async('{failure}\n')
+            return void
+        propagate await print_text_async('{result}\n')
+        return void
     if mode is 'methods':
         guard await methods('{base}/resource') into summary else failure =>
             propagate await print_text_async('{failure}\n')

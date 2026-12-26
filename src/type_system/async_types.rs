@@ -137,6 +137,9 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "head",
     "options",
     "delete",
+    "post",
+    "put",
+    "patch",
     "print_async",
     "diagnostic",
     "println_async",
@@ -387,6 +390,7 @@ pub const HTTP_ERRORS: &[&str] = &[
     "HttpProtocolError",
     "HttpRedirectError",
     "HttpResponseSizeError",
+    "HttpRequestSizeError",
     "HttpPoolFullError",
     "AllocationFailureError",
 ];
@@ -548,27 +552,34 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
     ))
 }
 
+/// Buffered uploads take a nominal request, never a structural substitute.
+fn transport_signature(name: &str) -> Option<CoreType> {
+    let mut parameters = vec![CoreType::String];
+    let (result, errors) = match name {
+        "listen_tcp" => (TCP_LISTENER, TCP_BIND_ERRORS),
+        "connect_tcp" => (TCP_CONNECTION, TCP_CONNECT_ERRORS),
+        "get" | "head" | "options" | "delete" => (HTTP_RESPONSE, HTTP_ERRORS),
+        "post" | "put" | "patch" => {
+            parameters.push(nominal(HTTP_REQUEST));
+            (HTTP_RESPONSE, HTTP_ERRORS)
+        }
+        _ => return None,
+    };
+    Some(callable(
+        CoreType::Function {
+            generic_params: Vec::new(),
+            parameters,
+            return_types: vec![nominal(result)],
+            error_types: errors.iter().map(|error| nominal(error)).collect(),
+        },
+        true,
+    ))
+}
+
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
-    if let Some(signature) = input_output_signature(name) {
+    if let Some(signature) = input_output_signature(name).or_else(|| transport_signature(name)) {
         return signature;
-    }
-    let transport = match name {
-        "listen_tcp" => Some((TCP_LISTENER, TCP_BIND_ERRORS)),
-        "connect_tcp" => Some((TCP_CONNECTION, TCP_CONNECT_ERRORS)),
-        "get" | "head" | "options" | "delete" => Some((HTTP_RESPONSE, HTTP_ERRORS)),
-        _ => None,
-    };
-    if let Some((result, errors)) = transport {
-        return callable(
-            CoreType::Function {
-                generic_params: Vec::new(),
-                parameters: vec![CoreType::String],
-                return_types: vec![nominal(result)],
-                error_types: errors.iter().map(|error| nominal(error)).collect(),
-            },
-            true,
-        );
     }
     if name == "request_locality" {
         return callable(

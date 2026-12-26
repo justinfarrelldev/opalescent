@@ -1,0 +1,34 @@
+import post, put, patch, yield_now from standard.async
+import text_body, bytes_body from standard.async.http
+import type HttpBodyRequest, HttpRequestErrors from standard.async.http
+import bytes_from_hex, string_repeat from standard
+
+public let upload_limit = async f(uri: string): int32 errors HttpRequestErrors, StringNegativeCountError, StringEmptyInputError =>
+    let text = propagate string_repeat('é', 524288)
+    let too_large = new HttpBodyRequest:
+        body: text_body('{text}x')
+    guard await post(uri, too_large) into unexpected else refused =>
+        if '{refused}' is not 'HttpRequestSizeError':
+            return -1
+        let exact = new HttpBodyRequest:
+            body: text_body(text)
+        let response = propagate await post(uri, exact)
+        return response.status
+    return -2
+
+public let publish = async f(uri: string): string errors HttpRequestErrors, HttpStatusError, HexDecodeError, InvalidUtf8Error, EmbeddedNulError =>
+    let creation = new HttpBodyRequest:
+        body: text_body('café {7}')
+    let pending = post(uri, creation)
+    await yield_now()
+    let created = propagate await pending
+    propagate created.ensure_success()
+    let replacement = new HttpBodyRequest:
+        body: bytes_body(propagate bytes_from_hex('00ff0041'))
+    let replaced = propagate await put(uri, replacement)
+    propagate replaced.ensure_success()
+    let correction = new HttpBodyRequest:
+        body: text_body('')
+    let corrected = propagate await patch(uri, correction)
+    propagate corrected.ensure_success()
+    return propagate corrected.text()

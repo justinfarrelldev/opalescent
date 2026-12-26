@@ -61,11 +61,15 @@ OpalHttpBody *opal_async_bytes_body(OpalBytes *bytes) {
 }
 
 typedef enum {
-    OPAL_HTTP_GET, OPAL_HTTP_HEAD, OPAL_HTTP_OPTIONS, OPAL_HTTP_DELETE
+    OPAL_HTTP_GET, OPAL_HTTP_HEAD, OPAL_HTTP_OPTIONS, OPAL_HTTP_DELETE,
+    OPAL_HTTP_POST, OPAL_HTTP_PUT, OPAL_HTTP_PATCH
 } OpalHttpMethod;
 
 typedef struct {
     OpalHttpMethod method;
+    unsigned char *upload;
+    size_t upload_length;
+    int binary;
     char *uri;
     unsigned char *headers, *body;
     size_t header_length, body_length, body_limit;
@@ -79,6 +83,7 @@ typedef struct {
     struct OpalHttpPool *pool;
     OpalHttpPacket *packet;
     int closing;
+    int reserved; /* Owner only, including the upload preparation turns. */
 } OpalHttpLane;
 
 typedef struct OpalHttpPool {
@@ -97,14 +102,25 @@ typedef struct OpalHttpPool {
 typedef struct {
     OpalAsyncTimer poll;
     OpalHttpPacket *packet;
-    OpalHttpLane *lane;
+    OpalHttpLane *lane, *reservation;
+    OpalHttpBody *payload;
+    size_t scanned;
     const char *error;
 } OpalHttpExchange;
 
 static void opal_http_drop(void *data) {
     OpalHttpExchange *exchange = data;
     OpalHttpPacket *packet = exchange->packet;
+    if (exchange->reservation) {
+        exchange->reservation->reserved = 0;
+        exchange->reservation = NULL;
+    }
+    if (exchange->payload) {
+        opal_rc_dec(exchange->payload);
+        exchange->payload = NULL;
+    }
     if (!packet) return;
+    free(packet->upload);
     free(packet->uri);
     free(packet->headers);
     free(packet->body);
@@ -169,7 +185,7 @@ typedef struct OpalCurl {
 #endif
     void (*url_cleanup)(CURLU *);
     void (*deallocate)(void *);
-    struct curl_slist resolution, target;
+    struct curl_slist resolution, target, media;
     char entry[1024];
     char mapping[160];
     int cares;
@@ -494,6 +510,19 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
         case OPAL_HTTP_HEAD: OPAL_SET(NOBODY, 1L); break;
         case OPAL_HTTP_OPTIONS: OPAL_SET(CUSTOMREQUEST, "OPTIONS"); break;
         case OPAL_HTTP_DELETE: OPAL_SET(CUSTOMREQUEST, "DELETE"); break;
+        case OPAL_HTTP_POST: case OPAL_HTTP_PUT: case OPAL_HTTP_PATCH:
+            /* Do not let curl retry a write on a stale pooled connection
+             * or resubmit a refused multiplexed stream. No redirects. */
+            OPAL_SET(FRESH_CONNECT, 1L);
+            OPAL_SET(HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+            api->media.data = packet->binary ? "Content-Type: application/octet-stream"
+                                             : "Content-Type: text/plain; charset=utf-8";
+            OPAL_SET(HTTPHEADER, &api->media);
+            OPAL_SET(POSTFIELDSIZE_LARGE, (curl_off_t)packet->upload_length);
+            OPAL_SET(POSTFIELDS, (char *)packet->upload);
+            if (packet->method == OPAL_HTTP_PUT) OPAL_SET(CUSTOMREQUEST, "PUT");
+            if (packet->method == OPAL_HTTP_PATCH) OPAL_SET(CUSTOMREQUEST, "PATCH");
+            break;
     }
     /* c-ares is driven and cancelled by curl itself. Other builds must
      * consume a pre-resolved cache entry or fail before starting DNS. */
@@ -541,7 +570,8 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
         case CURLE_OPERATION_TIMEDOUT: return "HttpDeadlineError";
         case CURLE_TOO_MANY_REDIRECTS: return "HttpRedirectError";
         case CURLE_OUT_OF_MEMORY: return "AllocationFailureError";
-        case CURLE_COULDNT_CONNECT: case CURLE_RECV_ERROR: case CURLE_SEND_ERROR: return "HttpConnectionError";
+        case CURLE_GOT_NOTHING: case CURLE_COULDNT_CONNECT:
+        case CURLE_RECV_ERROR: case CURLE_SEND_ERROR: return "HttpConnectionError";
         default: return "HttpProtocolError";
     }
 }
@@ -597,7 +627,7 @@ static void opal_http_finish(OpalHttpPool *pool) {
     for (size_t i = pool->count; i > 0; --i) {
         OpalHttpLane *lane = &pool->lanes[i - 1];
         opal_worker_lock(&lane->worker);
-        if (lane->packet) abort();
+        if (lane->packet || lane->reserved) abort();
         lane->closing = 1;
         opal_worker_signal(&lane->worker);
         opal_worker_unlock(&lane->worker);
@@ -606,7 +636,7 @@ static void opal_http_finish(OpalHttpPool *pool) {
     free(pool);
 }
 
-static const char *opal_http_start(OpalHttpExchange *exchange) {
+static const char *opal_http_reserve(OpalHttpExchange *exchange) {
     const char *uri = exchange->packet->uri;
     size_t prefix = !strncmp(uri, "https://", 8) ? 8 : !strncmp(uri, "http://", 7) ? 7 : 0;
     if (!prefix || !uri[prefix] || strchr("/?#", uri[prefix])) return "InvalidUriError";
@@ -630,23 +660,73 @@ static const char *opal_http_start(OpalHttpExchange *exchange) {
             if (!opal_worker_try_start(&lane->worker, opal_http_worker, lane)) return "HttpPoolFullError";
             ++pool->count;
         }
+        if (lane->reserved) continue;
         opal_worker_lock(&lane->worker);
         if (!lane->packet) {
-            exchange->lane = lane;
-            lane->packet = exchange->packet;
-            opal_worker_signal(&lane->worker);
+            exchange->reservation = lane;
+            lane->reserved = 1;
         }
         opal_worker_unlock(&lane->worker);
-        if (exchange->lane) return NULL;
+        if (exchange->reservation) return NULL;
     }
     return "HttpPoolFullError";
+}
+
+/* Reserve before allocating: only four raw upload buffers can be live.
+ * Size text without looking past its terminator. A pending prefix stays
+ * private to the exchange until the final byte has been copied. */
+static int opal_http_prepare(OpalHttpExchange *exchange) {
+    enum { CHUNK = 16384 };
+    OpalHttpBody *body = exchange->payload;
+    OpalHttpPacket *packet = exchange->packet;
+    if (!body) return 1;
+    if (!packet->upload) {
+        if (body->bytes) exchange->scanned = body->bytes->length;
+        else {
+            size_t end = exchange->scanned + CHUNK;
+            while (exchange->scanned < end && exchange->scanned <= OPAL_HTTP_BODY &&
+                   body->text[exchange->scanned]) ++exchange->scanned;
+            if (exchange->scanned == end) return 0;
+        }
+        if (exchange->scanned > OPAL_HTTP_BODY) {
+            exchange->error = "HttpRequestSizeError";
+            return 1;
+        }
+        packet->binary = body->bytes != NULL;
+        packet->upload = malloc(exchange->scanned ? exchange->scanned : 1);
+        if (!packet->upload) {
+            exchange->error = "AllocationFailureError";
+            return 1;
+        }
+    }
+    size_t offset = packet->upload_length, count = exchange->scanned - offset;
+    if (count > CHUNK) count = CHUNK;
+    const unsigned char *source = body->bytes ? body->bytes->data : (unsigned char *)body->text;
+    if (count) memcpy(packet->upload + offset, source + offset, count);
+    packet->upload_length += count;
+    return packet->upload_length == exchange->scanned;
+}
+
+static void opal_http_dispatch(OpalHttpExchange *exchange) {
+    OpalHttpLane *lane = exchange->reservation;
+    exchange->lane = lane;
+    exchange->reservation = NULL;
+    lane->reserved = 0;
+    opal_worker_lock(&lane->worker);
+    lane->packet = exchange->packet;
+    opal_worker_signal(&lane->worker);
+    opal_worker_unlock(&lane->worker);
 }
 
 static int32_t opal_http_step(void *data) {
     OpalHttpExchange *exchange = data;
     OpalHttpPacket *packet = exchange->packet;
     int stop = opal_async_cancel_requested();
-    if (!stop && !exchange->lane && !exchange->error) exchange->error = opal_http_start(exchange);
+    if (!stop && !exchange->lane && !exchange->error) {
+        if (!exchange->reservation) exchange->error = opal_http_reserve(exchange);
+        if (!exchange->error && !opal_http_prepare(exchange)) return OPAL_ASYNC_YIELD;
+        if (!exchange->error) opal_http_dispatch(exchange);
+    }
     if (exchange->lane) {
         OpalHttpLane *lane = exchange->lane;
         opal_worker_lock(&lane->worker);
@@ -693,6 +773,25 @@ static OpalAsyncTask *opal_http_request(OpalHttpMethod method, const char *uri, 
         }
     }
     return task;
+}
+
+/* The checked nominal request has one pointer field. Snapshot its share
+ * now; a later source assignment cannot replace the cold request's body. */
+static OpalAsyncTask *opal_http_upload(OpalHttpMethod method, const char *uri, const void *request) {
+    OpalAsyncTask *task = opal_http_request(method, uri, OPAL_HTTP_BODY);
+    OpalHttpExchange *exchange = opal_async_frame(task);
+    memcpy(&exchange->payload, request, sizeof(exchange->payload));
+    opal_rc_inc(exchange->payload);
+    return task;
+}
+OpalAsyncTask *opal_async_post(const char *uri, const void *request) {
+    return opal_http_upload(OPAL_HTTP_POST, uri, request);
+}
+OpalAsyncTask *opal_async_put(const char *uri, const void *request) {
+    return opal_http_upload(OPAL_HTTP_PUT, uri, request);
+}
+OpalAsyncTask *opal_async_patch(const char *uri, const void *request) {
+    return opal_http_upload(OPAL_HTTP_PATCH, uri, request);
 }
 
 OpalAsyncTask *opal_async_get_bounded(const char *uri, int32_t limit) {

@@ -11,6 +11,19 @@ import threading
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
+    def upload(self):
+        data = self.rfile.read(int(self.headers['Content-Length']))
+        uploads.append((self.command, self.headers['Content-Type'], data))
+        if self.path == '/lost':
+            self.close_connection = True
+            return
+        self.send_response(201 if self.command == 'POST' else 200)
+        self.send_header('Content-Length', '5')
+        self.end_headers()
+        self.wfile.write(b'saved')
+
+    do_POST = do_PUT = do_PATCH = upload
+
     def resource(self):
         assert self.path == '/resource' and not self.headers.get('Content-Length')
         requests.append((self.command, self.client_address))
@@ -52,6 +65,7 @@ class Handler(BaseHTTPRequestHandler):
 # Never route the private test server through an ambient proxy.
 os.environ['no_proxy'] = os.environ['NO_PROXY'] = '127.0.0.1,localhost,::1'
 requests = []
+uploads = []
 disconnected = threading.Event()
 root = Path(__file__).resolve().parents[1]
 project = root / 'test-projects/async-http'
@@ -77,6 +91,15 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert summary == b'200:0 200:3 204:0 404:4\n', summary
         assert [verb for verb, _ in requests] == ['HEAD', 'OPTIONS', 'DELETE', 'GET']
         assert len({address for _, address in requests}) == 1
+        sent = subprocess.check_output([project / 'target/program', base, 'uploads'], timeout=10)
+        assert sent == b'saved\n', sent
+        text = 'text/plain; charset=utf-8'
+        creation = ('POST', text, 'café 7'.encode())
+        assert uploads == [creation, ('PUT', 'application/octet-stream', b'\x00\xff\x00A'),
+                           ('PATCH', text, b'')], uploads
+        uploads.clear()
+        lost = subprocess.check_output([project / 'target/program', base + '/lost', 'uploads'], timeout=10)
+        assert lost == b'HttpConnectionError\n' and uploads == [creation], (lost, uploads)
     finally:
         server.shutdown()
         thread.join()

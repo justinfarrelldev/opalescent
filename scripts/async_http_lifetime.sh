@@ -27,7 +27,18 @@ python3 - <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os, socket, subprocess, threading
 
+uploads = []
 class Handler(BaseHTTPRequestHandler):
+    def upload(self):
+        data = self.rfile.read(int(self.headers['Content-Length']))
+        uploads.append((self.command, data))
+        self.send_response(201)
+        self.send_header('Content-Length', '5')
+        self.end_headers()
+        self.wfile.write(b'saved')
+
+    do_POST = do_PUT = do_PATCH = upload
+
     def do_GET(self):
         if self.path == '/parked':
             overlap.wait(3)
@@ -61,6 +72,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
+        sent = subprocess.check_output([*args[:2], 'uploads'], timeout=10)
+        assert sent == b'saved\n' and uploads == [('POST', 'café 7'.encode()), ('PUT', b'\x00\xff\x00A'), ('PATCH', b'')]
+        uploads.clear()
+        bounded = subprocess.check_output([*args[:2], 'upload-limit'], timeout=10)
+        assert bounded == b'201\n' and uploads == [('POST', 'é'.encode() * 524288)], bounded
         inspected = subprocess.check_output([*args[:2], 'inspect'], timeout=10)
         assert inspected == ('Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n').encode(), inspected
         failures = []

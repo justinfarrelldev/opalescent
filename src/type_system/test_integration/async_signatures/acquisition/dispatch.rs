@@ -36,6 +36,22 @@ fn controls() {
     }
 }
 
+fn typed_uploads() {
+    let probe = "import post, discard_promise from standard.async\nimport text_body from standard.async.http\nimport type HttpBodyRequest, HttpBody from standard.async.http\ntype Other:\n    body: HttpBody\nentry main = f(): void =>\n    let request = new HttpBodyRequest:\n        body: text_body('data')\n    discard_promise(post('bad', request))\n    return void\n";
+    for method in ["post", "put", "patch"] {
+        let source = probe.replace("post", method);
+        accepted(&source);
+        for invalid in [
+            source.replace("new HttpBodyRequest", "new Other"),
+            source.replace("text_body('data')", "'raw'"),
+            source.replace("'bad', request", "'bad'"),
+            source.replace("'bad', request", "'bad', 'raw'"),
+        ] {
+            check(&invalid).expect_err("upload requires the declared nominal request and body");
+        }
+    }
+}
+
 fn buffered_response() {
     let probe = "import type HttpRequestErrors from standard.async.http\nimport get from standard.async\nentry main = async f(): void errors HttpRequestErrors, HttpStatusError, InvalidUtf8Error, EmbeddedNulError =>\n    let reply = propagate await get('bad')\n    propagate reply.ensure_success()\n    let _text = propagate reply.text()\n    return void\n";
     accepted(probe);
@@ -56,6 +72,7 @@ fn buffered_response() {
 }
 
 pub(super) fn connections() {
+    typed_uploads();
     buffered_response();
     controls();
     let each = include_str!("../../../../../test-projects/async-tcp-each/src/main.op");
