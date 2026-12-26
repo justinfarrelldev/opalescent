@@ -142,6 +142,8 @@ static void interrupted(OpalTcpHandle *peer, int client) {
     complete(ack(peer), "TcpWriteError");
 }
 
+#include "async_tcp_frames.h"
+
 int main(void) {
     const char *local = "127.0.0.1:0";
     OpalAsyncTask *offline = opal_async_listen_tcp(local);
@@ -159,6 +161,7 @@ int main(void) {
     check_fd(listener->fd);
     char *address = opal_std_tcp_bound_address(listener);
     complete(opal_async_listen_tcp(address), "TcpBindError");
+    framed_exchange(listener, address);
     opal_async_drop_cold(opal_std_tcp_accept(listener));
     interrupt_accept(listener, 0);
     opal_async_drop_cold(opal_async_connect_tcp(address));

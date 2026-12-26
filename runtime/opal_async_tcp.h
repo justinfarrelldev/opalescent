@@ -27,7 +27,12 @@ typedef struct {
     OpalAsyncVoidResult result;
     OpalTcpHandle *handle;
     OpalBytes *bytes;
+    /* Body progress and prefix progress are separate: either one commits
+     * this peer to the current frame, even before the first body byte. */
     size_t written;
+    uint32_t prefix;
+    size_t prefix_used;
+    int framed;
     int32_t maximum;
     int connecting_fd;
     char address[OPAL_TCP_ADDRESS];
@@ -218,7 +223,7 @@ static void opal_tcp_release_operation(void *data) {
 
 static int32_t opal_tcp_finish(OpalTcpOperation *op, const char *error) {
     /* No replay after partial progress, even on registration failure. */
-    if (error && op->written) (void)opal_std_tcp_close(op->handle);
+    if (error && (op->written || op->prefix_used)) (void)opal_std_tcp_close(op->handle);
     opal_tcp_release_operation(op);
     op->result.error = error;
     opal_async_publish(op, &op->result);
@@ -251,19 +256,67 @@ static int32_t opal_tcp_read(OpalTcpOperation *op) {
     return opal_tcp_finish(op, NULL);
 }
 
+/* Never request bytes from the next frame. The only empty success is a
+ * clean EOF before any prefix byte. Decode as unsigned before allocation. */
+static int32_t opal_tcp_read_frame(OpalTcpOperation *op) {
+    if (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK)
+        return opal_tcp_finish(op, "InvalidTcpFrameSizeError");
+    int header = op->prefix_used < sizeof(op->prefix);
+    void *target = header ? (unsigned char *)&op->prefix + op->prefix_used :
+                            op->bytes->data + op->written;
+    size_t remaining = header ? sizeof(op->prefix) - op->prefix_used :
+                                op->bytes->length - op->written;
+    ssize_t n = recv(op->handle->fd, target, remaining, 0);
+    if (n < 0) {
+        if ((errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
+            return opal_tcp_park(op, POLLIN);
+        return opal_tcp_finish(op, "TcpReadError");
+    }
+    if (!n) {
+        if (op->prefix_used) return opal_tcp_finish(op, "TcpTruncatedFrameError");
+        op->result.value = opal_bytes_try_storage(0, 1);
+        return opal_tcp_finish(op, op->result.value ? NULL : "AllocationFailureError");
+    }
+    if (header) {
+        op->prefix_used += (size_t)n;
+        if (op->prefix_used == sizeof(op->prefix)) {
+            uint32_t size = ntohl(op->prefix);
+            if (!size || size > (uint32_t)op->maximum)
+                return opal_tcp_finish(op, "InvalidTcpFrameSizeError");
+            op->bytes = opal_bytes_try_storage(size, 1);
+            if (!op->bytes) return opal_tcp_finish(op, "AllocationFailureError");
+        }
+        return OPAL_ASYNC_YIELD;
+    }
+    op->written += (size_t)n;
+    if (op->written != op->bytes->length) return OPAL_ASYNC_YIELD;
+    op->result.value = op->bytes;
+    op->bytes = NULL;
+    return opal_tcp_finish(op, NULL);
+}
+
 static int32_t opal_tcp_write(OpalTcpOperation *op) {
-    size_t remaining = op->bytes->length - op->written;
+    int header = op->framed && op->prefix_used < sizeof(op->prefix);
+    if (header && (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK ||
+                   !op->bytes->length || op->bytes->length > (size_t)op->maximum))
+        return opal_tcp_finish(op, "InvalidTcpFrameSizeError");
+    size_t remaining = header ? sizeof(op->prefix) - op->prefix_used : op->bytes->length - op->written;
     if (!remaining) return opal_tcp_finish(op, NULL);
     size_t amount = remaining < OPAL_TCP_CHUNK ? remaining : OPAL_TCP_CHUNK;
     int flags = 0;
 #ifdef MSG_NOSIGNAL
     flags = MSG_NOSIGNAL;
 #endif
-    ssize_t n = send(op->handle->fd, op->bytes->data + op->written, amount, flags);
+    const void *source = header ? (unsigned char *)&op->prefix + op->prefix_used : op->bytes->data + op->written;
+    ssize_t n = send(op->handle->fd, source, amount, flags);
     if (n <= 0) {
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
             return opal_tcp_park(op, POLLOUT);
         return opal_tcp_finish(op, "TcpWriteError");
+    }
+    if (header) {
+        op->prefix_used += (size_t)n;
+        return OPAL_ASYNC_YIELD;
     }
     op->written += (size_t)n;
     /* At most one syscall per turn, including continuously writable peers. */
@@ -278,7 +331,7 @@ static int32_t opal_tcp_step(void *data) {
     if (opal_current_task->deadline_owner && !opal_current_task->stop_requested)
         opal_deadline_poll(opal_current_task);
     if (opal_current_task->stop_requested) {
-        if (op->written) (void)opal_std_tcp_close(handle);
+        if (op->written || op->prefix_used) (void)opal_std_tcp_close(handle);
         opal_tcp_release_operation(op);
         return OPAL_ASYNC_CANCELLED;
     }
@@ -290,7 +343,7 @@ static int32_t opal_tcp_step(void *data) {
     if (handle->active && handle->active != opal_current_task) return opal_tcp_finish(op, "TcpBusyError");
     handle->active = opal_current_task;
     if (opal_running_queue->virtual_time) return opal_tcp_finish(op, "TcpUnavailableError");
-    if (op->kind == OPAL_TCP_READ) return opal_tcp_read(op);
+    if (op->kind == OPAL_TCP_READ) return op->framed ? opal_tcp_read_frame(op) : opal_tcp_read(op);
     if (op->kind == OPAL_TCP_WRITE) return opal_tcp_write(op);
     if (op->wait.events & (POLLERR | POLLNVAL)) return opal_tcp_finish(op, "TcpAcceptError");
 #if defined(__linux__)
@@ -349,6 +402,22 @@ OpalAsyncTask *opal_std_tcp_write_all(OpalTcpHandle *peer, OpalBytes *bytes) {
     OpalTcpOperation *op = opal_async_frame(task);
     opal_rc_inc(bytes);
     op->bytes = bytes;
+    return task;
+}
+
+OpalAsyncTask *opal_std_tcp_read_frame(OpalTcpHandle *peer, int32_t maximum) {
+    OpalAsyncTask *task = opal_std_tcp_read_bytes(peer, maximum);
+    OpalTcpOperation *op = opal_async_frame(task);
+    op->framed = 1;
+    return task;
+}
+
+OpalAsyncTask *opal_std_tcp_write_frame(OpalTcpHandle *peer, OpalBytes *bytes, int32_t maximum) {
+    OpalAsyncTask *task = opal_std_tcp_write_all(peer, bytes);
+    OpalTcpOperation *op = opal_async_frame(task);
+    op->framed = 1;
+    op->maximum = maximum;
+    if (bytes->length <= OPAL_TCP_CHUNK) op->prefix = htonl((uint32_t)bytes->length);
     return task;
 }
 #endif
