@@ -30,7 +30,34 @@ let advance = f(mutable ref token: Token): void =>
     token.kind = new Kind.End
     return void
 
+let from_loop = async f(delay: int64): Kind =>
+    let result =
+        loop =>
+            guard await sleep_ms(delay) else err =>
+                let failure: Kind = new Kind.Identifier:
+                    name: '{err}'
+                break result: failure
+            let success: Kind = new Kind.Identifier:
+                name: 'ok{delay}'
+            break result: success
+    await yield_now()
+    return result
+
 scenario query token ownership:
+    it should transfer an imported variant from either loop exit across a later suspension:
+        async f(): void =>
+            let success = await from_loop(1)
+            let failure = await from_loop(-1)
+            if success is Kind.Identifier into value:
+                expect value.name to be 'ok1'
+            else:
+                expect true to be false
+            if failure is Kind.Identifier into error:
+                expect error.name to be 'InvalidDurationError'
+            else:
+                expect true to be false
+            return void
+
     it should update a referenced record without changing an earlier snapshot:
         async f(): void =>
             let kind: Kind = new Kind.Identifier:

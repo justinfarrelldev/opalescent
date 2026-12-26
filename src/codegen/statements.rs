@@ -49,7 +49,7 @@ mod runtime_type_info;
 #[path = "statements/using_cleanup.rs"]
 #[doc = "Using statement scope-cleanup lowering helpers."]
 mod using_cleanup;
-use self::inference::{ast_type_to_core_type_for_let, infer_core_type_from_expr};
+use self::inference::{infer_core_type_from_expr, lower_let_annotation};
 pub(super) use self::runtime_type_info::infer_guard_success_core_type;
 use self::runtime_type_info::{known_guard_success_type, known_runtime_return_type};
 pub(super) use self::using_cleanup::cleanup_registration_for_type;
@@ -763,7 +763,7 @@ fn register_inferred_local_binding<'context>(
     {
         let binding_type = binding.type_annotation.as_ref().map_or_else(
             || infer_loop_break_value_type(codegen_context, env, initializer, local_bindings),
-            |annotation| ast_type_to_core_type_for_let(annotation).unwrap_or(CoreType::Int64),
+            |annotation| lower_let_annotation(env, annotation).unwrap_or(CoreType::Int64),
         );
         local_bindings.insert(binding.name.clone(), binding_type);
         return;
@@ -780,7 +780,7 @@ fn register_inferred_local_binding<'context>(
         if let Some(binding_name) = success_binding.as_ref() {
             let binding_type = success_binding_type
                 .as_ref()
-                .and_then(|annotation| ast_type_to_core_type_for_let(annotation).ok())
+                .and_then(|annotation| lower_let_annotation(env, annotation).ok())
                 .or_else(|| infer_named_guard_success_type(env, expression.as_ref()))
                 .unwrap_or(CoreType::Int64);
             local_bindings.insert(binding_name.clone(), binding_type);
@@ -790,7 +790,7 @@ fn register_inferred_local_binding<'context>(
             let binding_type = binding
                 .type_annotation
                 .as_ref()
-                .and_then(|annotation| ast_type_to_core_type_for_let(annotation).ok())
+                .and_then(|annotation| lower_let_annotation(env, annotation).ok())
                 .or_else(|| infer_named_guard_success_type(env, expression.as_ref()))
                 .unwrap_or(CoreType::Int64);
             local_bindings.insert(binding.name.clone(), binding_type);
