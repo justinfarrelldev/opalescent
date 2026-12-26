@@ -153,6 +153,7 @@ static void opal_group_report(OpalAsyncTask *owner) {
         --remaining;
     }
     if (!job) group->reported = 0;
+    opal_output_trace_poll(opal_running_queue);
 #else
     (void)owner;
 #endif

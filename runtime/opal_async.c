@@ -147,6 +147,7 @@ static int opal_output_barrier(void);
 void opal_async_diagnostic_string(const char *value);
 static void opal_output_park(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_output_poll(OpalAsyncQueue *, int64_t);
+static void opal_output_trace_poll(OpalAsyncQueue *);
 static int opal_output_pending(OpalAsyncQueue *);
 static void opal_output_finish(OpalAsyncQueue *);
 #else
@@ -397,11 +398,19 @@ static void opal_group_poll(OpalAsyncQueue *);
 /* Distinguish non-suspending polls from resumption checks in traces. */
 int32_t opal_async_loop_stop(void) {
     if (!opal_current_task || opal_current_task->state != OPAL_RUNNING) abort();
-    if (opal_running_queue && opal_running_queue->service_owner) opal_group_poll(opal_running_queue);
-    if (opal_current_task->shield_depth) return 0;
-    if (!opal_current_task->stop_requested && opal_current_task->deadline_owner)
-        opal_deadline_poll(opal_current_task);
-    return opal_current_task->stop_requested;
+    OpalAsyncTask *task = opal_current_task;
+    OpalAsyncQueue *queue = opal_running_queue;
+    /* Snapshot eligibility before either expiry sets the leaf's stop bit.
+     * The running leaf keeps both ancestor alarms alive until this poll
+     * returns. A tie gives the enclosing timeout its ordinary priority. */
+    int timed = !task->shield_depth && !task->stop_requested && task->deadline_owner;
+    if (queue && queue->service_owner) {
+        int first = timed && task->expires_at <= queue->service_deadline;
+        if (first) opal_deadline_poll(task);
+        opal_group_poll(queue);
+        if (timed && !first) opal_deadline_poll(task);
+    } else if (timed) opal_deadline_poll(task);
+    return !task->shield_depth && task->stop_requested;
 }
 
 /* A direct cancel joins a started task without withdrawing its checked

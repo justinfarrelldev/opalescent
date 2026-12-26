@@ -464,6 +464,15 @@ static void opal_output_poll(OpalAsyncQueue *q, int64_t timeout_ms) {
     opal_output_admit(q);
 }
 
+/* Safe-point handoff for cleanup which may never suspend. With no
+ * application write queued or active, the zero-wait poll can only retire
+ * one trace and hand off one raw diagnostic. Never wake a writer here. */
+static void opal_output_trace_poll(OpalAsyncQueue *queue) {
+    OpalOutputService *service = queue->output;
+    if (service && (service->head || service->active)) return;
+    opal_output_poll(queue, 0);
+}
+
 /* A synchronous transition cannot join a stalled write: its reader might
  * be the next ready task. Refuse before any backend or epoch mutation.
  * Only this owner can admit another packet, between scheduler turns. */

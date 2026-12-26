@@ -11,16 +11,22 @@ let compute = async f(text: string): void =>
         return void
     return void
 
-let job = async f(text: string): void =>
+let cleanup = async f(stall: boolean, text: string): void =>
+    if stall:
+        await compute(text)
+    return void
+
+let job = async f(text: string, stall: boolean): void =>
+    defer await cleanup(stall, text)
     await yield_now()
     await yield_now()
     await compute(text)
     return void
 
 ## Description: The shutdown alarm must interrupt a nested pure loop without another scheduler turn. ##
-entry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, SinkClosedError, WriteFailureError =>
+entry main = async f(args: string[]): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, SinkClosedError, WriteFailureError =>
     using service = propagate await task_group(1)
-    propagate await service.submit(job('input {42}'))
-    propagate await service.shutdown_gracefully(10, 1000)
+    propagate await service.submit(job('input {42}', args.length > 1))
+    propagate await service.shutdown_gracefully(10, 25)
     propagate await println_async('joined')
     return void

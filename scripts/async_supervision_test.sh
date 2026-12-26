@@ -37,6 +37,23 @@ timeout 20 "$compiler" build
 timeout 4 target/program >output
 printf 'joined\n' | cmp - output
 echo 'shutdown: descendant loop observed grace expiry without yielding'
+if [[ $(uname -s) == Linux ]]; then
+    # Only the external watchdog may terminate this deliberately stuck
+    # fixture. No join or scheduler turn is possible inside its cleanup.
+    timeout 5 python3 - <<'PY'
+import subprocess
+with subprocess.Popen(['target/program', 'stall'], stdout=subprocess.PIPE) as child:
+    try:
+        for _ in range(6):
+            line = child.stdout.readline()
+            assert line.startswith(b'shutdown cleanup pending: task #'), line
+        assert child.poll() is None
+    finally:
+        child.kill()
+        child.wait()
+PY
+    echo 'shutdown: diagnostics reached a pipe during non-yielding cleanup'
+fi
 
 run_report supervision 1
 awk '

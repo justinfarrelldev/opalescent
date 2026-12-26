@@ -135,6 +135,7 @@ static int32_t simultaneous(void *data) {
 }
 #include "async_group_service.h"
 int main(void) {
+    simultaneous_deadlines();
     OpalAsyncTask *root = opal_async_new(sizeof(Parent), service_parent);
     opal_async_run_virtual(root);
     opal_async_release(root);
