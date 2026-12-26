@@ -9,6 +9,16 @@ trap 'rm -rf "$tmp"' EXIT
 export OPAL_REAL_CC=$(command -v cc) OPAL_STORAGE_TESTS="$root/tests"
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 LSAN_OPTIONS=exitcode=86 UBSAN_OPTIONS=halt_on_error=1:exitcode=86
 cd "$tmp"
+if [[ ${OPAL_TEST_WINE_WORKSPACE:-0} == 1 ]]; then
+    : "${WINEPREFIX:?Use a disposable Wine prefix outside the repository}"
+    mkdir workspace
+    (
+        cd workspace
+        x86_64-w64-mingw32-gcc -I"$root/runtime" "$root/tests/async_workspace_windows.c" -o workspace.exe
+        timeout 45 wine workspace.exe
+        printf saved | cmp - snapshot.odb
+    )
+fi
 cc -std=gnu11 -DPROVIDER -shared -fPIC "$root/tests/async_provider.c" -o provider.so
 cp -r "$root/test-projects/async-storage/"{opal.toml,src} .
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \

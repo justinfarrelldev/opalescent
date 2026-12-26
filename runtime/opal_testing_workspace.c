@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(_WIN32)
+#if OPAL_WINDOWS
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -22,7 +22,7 @@ static OpalTestingWorkspaceResult failure(const char *message) {
 
 OpalTestingWorkspaceResult temporary_directory_create(void) {
     char *path;
-#if defined(_WIN32)
+#if OPAL_WINDOWS
     char root[MAX_PATH + 1], candidate[MAX_PATH + 1];
     DWORD length = GetTempPathA(MAX_PATH, root);
     if (!length || length > MAX_PATH || !GetTempFileNameA(root, "opl", 0, candidate))
@@ -64,7 +64,8 @@ char *temporary_directory_file(const char *directory, const char *filename) {
     char *result = opal_string_alloc((uint64_t)size);
     if (!result) abort();
     memcpy(result, directory, length);
-    result[length] = '/';
+    /* Canonical verbatim Windows paths disable slash normalization. */
+    result[length] = OPAL_WINDOWS ? '\\' : '/';
     memcpy(result + length + 1, filename, child + 1);
     return result;
 }
