@@ -186,8 +186,8 @@ static void opal_group_track(OpalAsyncQueue *queue, OpalAsyncTask *leaf) {
     }
 }
 
-static void opal_group_poll(OpalAsyncQueue *queue) {
-    if (opal_queue_now(queue) < queue->service_deadline) return;
+static void opal_group_poll_at(OpalAsyncQueue *queue, int64_t now) {
+    if (now < queue->service_deadline) return;
     OpalAsyncTask *owner = queue->service_owner;
     queue->service_owner = NULL;
     /* Stop traversal protects active cleanup waits. Do not directly set

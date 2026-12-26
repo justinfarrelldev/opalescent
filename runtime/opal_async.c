@@ -391,9 +391,11 @@ static int32_t opal_group_step(void *);
 static int opal_group_closing(OpalAsyncTask *);
 #include "opal_async_scope.h"
 
+static int64_t opal_queue_now(OpalAsyncQueue *queue);
+static void opal_deadline_poll_at(OpalAsyncTask *task, int64_t now);
 static void opal_deadline_poll(OpalAsyncTask *task);
 static void opal_group_track(OpalAsyncQueue *, OpalAsyncTask *);
-static void opal_group_poll(OpalAsyncQueue *);
+static void opal_group_poll_at(OpalAsyncQueue *, int64_t);
 
 /* Distinguish non-suspending polls from resumption checks in traces. */
 int32_t opal_async_loop_stop(void) {
@@ -405,10 +407,13 @@ int32_t opal_async_loop_stop(void) {
      * returns. A tie gives the enclosing timeout its ordinary priority. */
     int timed = !task->shield_depth && !task->stop_requested && task->deadline_owner;
     if (queue && queue->service_owner) {
+        /* A clock tick between independent reads could otherwise make
+         * only the later deadline appear due at this checkpoint. */
+        int64_t now = opal_queue_now(queue);
         int first = timed && task->expires_at <= queue->service_deadline;
-        if (first) opal_deadline_poll(task);
-        opal_group_poll(queue);
-        if (timed && !first) opal_deadline_poll(task);
+        if (first) opal_deadline_poll_at(task, now);
+        opal_group_poll_at(queue, now);
+        if (timed && !first) opal_deadline_poll_at(task, now);
     } else if (timed) opal_deadline_poll(task);
     return !task->shield_depth && task->stop_requested;
 }

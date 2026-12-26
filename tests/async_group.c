@@ -2,7 +2,19 @@
  * operation, not detached execution; capacity remains charged through cleanup. */
 #define _GNU_SOURCE
 #include <assert.h>
+#include "../runtime/opal_portability.h"
+
+/* A scheduler checkpoint must not decide two competing deadlines from
+ * different instants. Outside this single probe use the host clock. */
+static int probe_clock, clock_samples;
+static int service_clock(int64_t *now) {
+    if (!probe_clock) return opal_monotonic_time_ms(now);
+    *now = clock_samples++ ? 11 : 4;
+    return 0;
+}
+#define opal_monotonic_time_ms service_clock
 #include "async_scheduler_fixture.h"
+#undef opal_monotonic_time_ms
 
 typedef struct { int turns; OpalAsyncVoidResult packet; } Work;
 static int made, active, peak, done, discarded, disposed;

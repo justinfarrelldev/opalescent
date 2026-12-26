@@ -33,13 +33,17 @@ static void opal_deadline_fire(OpalAsyncTask *owner) {
 /* A generated safe point is not a scheduler turn. Disarm exactly this
  * alarm, not any unrelated timers that happen to be ready. The running
  * descendant prevents synchronous completion of the whole subtree. */
-static void opal_deadline_poll(OpalAsyncTask *task) {
-    if (opal_queue_now(opal_running_queue) < task->expires_at) return;
+static void opal_deadline_poll_at(OpalAsyncTask *task, int64_t now) {
+    if (now < task->expires_at) return;
     OpalAsyncTask *owner = task->deadline_owner;
     OpalDeadline *wrapper = opal_async_frame(owner);
     if (!wrapper->alarm || wrapper->alarm->state != OPAL_WAITING) abort();
     opal_timer_cancel(opal_running_queue, wrapper->alarm);
     opal_deadline_fire(owner);
+}
+
+static void opal_deadline_poll(OpalAsyncTask *task) {
+    opal_deadline_poll_at(task, opal_queue_now(opal_running_queue));
 }
 
 /* A channel transfer or group admission decides its direct wrapper at
