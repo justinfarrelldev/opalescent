@@ -10,10 +10,7 @@ import serve_tcp from ./tcp
 import serve_http from ./http
 import query_once from ./client
 
-let serve = async f(state: Database, filename: string): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
-    let sender, receiver = propagate channel<Request>(8, 65536)
-    let database = start propagate own(receiver, state, filename)
-    # The dependency is outside the service so it can finish admitted work.
+let listeners = async f(sender: Sender<Request>): void errors HttpServerErrors, StdoutWriterErrors, SenderClosedError, TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
     using service = propagate await task_group(2)
     propagate await service.submit(serve_tcp(propagate sender.clone_sender()))
     propagate await service.submit(serve_http(propagate sender.clone_sender()))
@@ -22,7 +19,18 @@ let serve = async f(state: Database, filename: string): void errors ChannelError
     sender.seal_admission()
     propagate await service.shutdown_gracefully(1000, 500)
     sender.close()
-    # Both producers have stopped and their admitted sessions have joined.
+    return void
+
+let serve = async f(state: Database, filename: string): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
+    let sender, receiver = propagate channel<Request>(8, 65536)
+    # Listener unwind can cancel its sessions, but not the separate state owner.
+    let database = start propagate own(receiver, state, filename)
+    guard await listeners(propagate sender.clone_sender()) else failure =>
+        sender.seal_admission()
+        sender.close()
+        await database
+        propagate failure
+    sender.close()
     await database
     return void
 

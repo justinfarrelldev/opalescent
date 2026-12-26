@@ -20,6 +20,9 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '    elif [[ ${CHECK_DATABASE:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_database.c" >>audit.c' \
     '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=connect,--wrap=close,--wrap=accept4,--wrap=accept)' \
+    '    elif [[ ${CHECK_DRAIN:-} == 1 ]]; then' \
+    '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_database_drain.c" >>audit.c' \
+    '      args+=(-Wl,--wrap=rename,--wrap=accept,--wrap=accept4,--wrap=opal_std_channel_finish)' \
     '    elif [[ ${CHECK_MUTATIONS:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_mutations.c" >>audit.c' \
     '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=opal_std_bytes_decode_utf8_chunked)' \
@@ -78,8 +81,9 @@ timeout 35 python3 "$root/tests/async_tcp_database.py" --audit
 mkdir "$tmp/service"
 cd "$tmp/service"
 cp -r "$project/"{opal.toml,src} .
-PATH="$tmp:$PATH" timeout 35 "$compiler" build
+CHECK_DRAIN=1 PATH="$tmp:$PATH" timeout 35 "$compiler" build
 timeout 30 python3 "$root/tests/async_database_service.py" --audit
+timeout 15 python3 "$root/tests/async_database_drain.py"
 timeout 30 python3 "$root/scripts/async_database_client.py" "$PWD/target/program" --audit
 timeout 30 python3 "$root/scripts/async_database_input.py" "$PWD/target/program" --audit
 # Native workers stay offline even for integration cases. Exercise both
