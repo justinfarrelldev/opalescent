@@ -41,6 +41,21 @@ pub(in crate::codegen) fn request<'ctx>(
                 "group.submit",
             )?
         }
+        [ref grace, ref cleanup] => {
+            let word = cg.context.i32_type();
+            let shutdown = declare(
+                &cg.module,
+                "opal_std_group_shutdown_gracefully",
+                raw.fn_type(&[raw.into(), word.into(), word.into()], false),
+            );
+            let drain = expressions::codegen_expression(cg, env, grace, Some(&CoreType::Int32))?;
+            let budget = expressions::codegen_expression(cg, env, cleanup, Some(&CoreType::Int32))?;
+            cg.builder.build_call(
+                shutdown,
+                &[owner.into(), drain.into(), budget.into()],
+                "group.shutdown",
+            )?
+        }
         [] => {
             let finish = declare(
                 &cg.module,

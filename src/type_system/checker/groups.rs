@@ -163,10 +163,23 @@ impl TypeChecker {
                 self.freeze_operand(job);
             }
             ("finish", &[]) => {}
+            ("shutdown_gracefully", &[_, _]) => {
+                for duration in args {
+                    if self.type_check_expr(duration)? != CoreType::Int32
+                        && super::helpers::extract_integer_constant(duration)
+                            .is_none_or(|value| i32::try_from(value).is_err())
+                    {
+                        return Err(invalid(
+                            duration.span(),
+                            "shutdown budgets must be int32 milliseconds",
+                        ));
+                    }
+                }
+            }
             _ => {
                 return Err(invalid(
                     span,
-                    "expected group.submit(work()) or group.finish()",
+                    "expected group.submit(work()), group.finish() or group.shutdown_gracefully(grace_ms, cleanup_ms)",
                 ));
             }
         }
@@ -177,7 +190,13 @@ impl TypeChecker {
             .get(&key)
             .cloned()
             .unwrap_or_default();
-        // Either cold method can run after lexical close or inside a
+        if member == "shutdown_gracefully" {
+            errors.push(CoreType::Generic {
+                name: "InvalidDurationError".to_owned(),
+                type_args: Vec::new(),
+            });
+        }
+        // A cold method can run after lexical close or inside a
         // descendant of this manager. Even a group with only infallible
         // members therefore uses the checked request packet ABI.
         for failure in ["TaskGroupClosedError", "TaskGroupReentryError"] {

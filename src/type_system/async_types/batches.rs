@@ -28,7 +28,7 @@ impl Layouts {
     /// Only a verified manager method records a promise on its callee.
     /// Ordinary calls with a same-spelled method retain their own ABI.
     pub fn group_request(&self, callee: &Expr) -> Option<&CoreType> {
-        if !matches!(*callee.direct_callee(), Expr::Member {ref member,..} if matches!(member.as_str(),"submit" | "finish"))
+        if !matches!(*callee.direct_callee(), Expr::Member {ref member,..} if matches!(member.as_str(),"submit" | "finish" | "shutdown_gracefully"))
         {
             return None;
         }

@@ -133,8 +133,13 @@ static int32_t simultaneous(void *data) {
     }
     return OPAL_ASYNC_DONE;
 }
+#include "async_group_service.h"
 int main(void) {
-    OpalAsyncTask *root = opal_async_new(sizeof(Parent), drive);
+    OpalAsyncTask *root = opal_async_new(sizeof(Parent), service_parent);
+    opal_async_run_virtual(root);
+    opal_async_release(root);
+    assert(cleaned == 2);
+    root = opal_async_new(sizeof(Parent), drive);
     opal_async_run_virtual(root);
     opal_async_release(root);
     assert(made == 1003 && done == 1000 && discarded == 3);

@@ -657,6 +657,7 @@ static OpalAsyncTask *opal_async_take_ready(OpalAsyncQueue *queue) {
 
 static void opal_deadline_decide(OpalAsyncQueue *, OpalAsyncTask *);
 static void opal_deadline_fire(OpalAsyncTask *);
+static void opal_group_alarm(OpalAsyncTask *);
 static int32_t opal_deadline_step(void *);
 static int32_t opal_batch_step(void *);
 static void opal_batch_completed(OpalAsyncTask *);
@@ -838,7 +839,8 @@ static void opal_timer_wake(OpalAsyncQueue *q) {
     OpalAsyncTimer *timer = opal_async_frame(first);
     if (timer->deadline_owner) {
         first->state = OPAL_COMPLETE;
-        opal_deadline_fire(timer->deadline_owner);
+        if (timer->deadline_owner->resume == opal_group_step) opal_group_alarm(timer->deadline_owner);
+        else opal_deadline_fire(timer->deadline_owner);
     } else opal_async_schedule(q, first);
 }
 

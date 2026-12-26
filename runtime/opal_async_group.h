@@ -17,6 +17,9 @@ typedef struct {
     OpalGroupLease *lease;
     size_t queued;
     int finishing, closing;
+    OpalAsyncTask *alarm;
+    int32_t cleanup_ms;
+    int expired;
 } OpalGroup;
 struct OpalGroupRequest {
     OpalAsyncVoidResult result;
@@ -25,6 +28,8 @@ struct OpalGroupRequest {
     OpalAsyncTask *work;
     void (*dispose)(void *);
     int submitted, waiting, rejected;
+    int graceful;
+    int32_t grace_ms, cleanup_ms;
 };
 
 static void opal_group_release(OpalGroupLease *lease) {
@@ -34,7 +39,7 @@ static void opal_group_release(OpalGroupLease *lease) {
 
 static void opal_group_retire(void *data) {
     OpalGroup *group = data;
-    if (group->first || group->last || group->queued || group->jobs.reserved) abort();
+    if (group->first || group->last || group->queued || group->jobs.reserved || group->alarm) abort();
     group->lease->owner = NULL;
     opal_group_release(group->lease);
 }
@@ -94,6 +99,37 @@ static void opal_group_notify(OpalAsyncTask *owner) {
     opal_group_wake(opal_running_queue, owner, OPAL_EVENT_COMPLETED);
 }
 
+/* The manager owns the alarm, never the finish observer. A cancelled
+ * observer cannot revoke shutdown or leave a pointer into its own frame.
+ * As with timeout, an alarm is a private heap registration, not a job. */
+static void opal_group_disarm(OpalGroup *group) {
+    OpalAsyncTask *alarm = group->alarm;
+    if (!alarm) return;
+    group->alarm = NULL;
+    if (alarm->state == OPAL_WAITING) opal_timer_cancel(opal_running_queue, alarm);
+    if (alarm->state != OPAL_COMPLETE) abort();
+    opal_async_release(alarm);
+}
+
+static void opal_group_arm(OpalGroup *group, int32_t duration) {
+    if (group->alarm) abort();
+    OpalAsyncTask *alarm = opal_async_sleep_ms(duration);
+    group->alarm = alarm;
+    alarm->creation_site = opal_async_owner(group)->creation_site;
+    OpalAsyncTimer *timer = opal_async_frame(alarm);
+    timer->deadline_owner = opal_async_owner(group);
+    alarm->state = OPAL_RUNNING;
+    opal_timer_park(opal_running_queue, alarm);
+}
+
+static void opal_group_alarm(OpalAsyncTask *owner) {
+    OpalGroup *group = opal_async_frame(owner);
+    opal_group_disarm(group);
+    group->expired = 1;
+    opal_each_seal(&group->jobs);
+    opal_group_notify(owner);
+}
+
 static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     opal_async_arm(queue, task);
     task->cancel_wait = opal_group_cancel;
@@ -103,6 +139,11 @@ static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (!request->work && !group->finishing && !group->jobs.sealed) {
         group->finishing = 1;
         opal_group_wake_all(group);
+    }
+    if (request->graceful && !group->expired && !group->alarm) {
+        group->cleanup_ms = request->cleanup_ms;
+        if (request->grace_ms) opal_group_arm(group, request->grace_ms);
+        else opal_group_alarm(request->lease->owner);
     }
     request->previous = group->last;
     if (group->last) group->last->next = request;
@@ -146,6 +187,7 @@ static int32_t opal_group_step(void *data) {
     /* Even a busy manager must wake on stop. Its children can be shielded
      * and depend on a cold capability held by a parked submitter. */
     if (jobs->reserved || (!jobs->sealed && !group->finishing)) return OPAL_ASYNC_GROUP_WAIT;
+    opal_group_disarm(group);
     opal_group_wake_all(group);
     return opal_each_publish(jobs);
 }
@@ -176,6 +218,8 @@ static int32_t opal_group_request(void *data) {
         request->result.error = "TaskGroupClosedError";
     } else if (!request->submitted && opal_group_reentrant(owner, request)) {
         request->result.error = "TaskGroupReentryError";
+    } else if (request->graceful && (request->grace_ms < 0 || request->cleanup_ms <= 0)) {
+        request->result.error = "InvalidDurationError";
     } else if (!request->submitted) {
         if (owner->state != OPAL_COMPLETE) {
             OpalGroup *group = opal_async_frame(owner);
@@ -268,6 +312,14 @@ OpalAsyncTask *opal_std_group_submit(OpalAsyncTask *owner, OpalAsyncTask *work, 
 }
 OpalAsyncTask *opal_std_group_finish(OpalAsyncTask *owner) {
     return opal_std_group_submit(owner, NULL, NULL);
+}
+OpalAsyncTask *opal_std_group_shutdown_gracefully(OpalAsyncTask *owner, int32_t grace, int32_t cleanup) {
+    OpalAsyncTask *task = opal_std_group_finish(owner);
+    OpalGroupRequest *request = opal_async_frame(task);
+    request->graceful = 1;
+    request->grace_ms = grace;
+    request->cleanup_ms = cleanup;
+    return task;
 }
 static int opal_group_closing(OpalAsyncTask *task) {
     return task->resume == opal_group_step && ((OpalGroup *)opal_async_frame(task))->closing;

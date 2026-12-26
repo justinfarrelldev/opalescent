@@ -1,0 +1,40 @@
+import task_group, sleep_ms, yield_now, timeout, reply_channel, send_reply, receive_reply from standard.async
+
+let finish_reply = async f(sender: ReplySender<string>, text: string): void errors InvalidDurationError, AllocationFailureError, ReceiverClosedError =>
+    propagate await sleep_ms(5)
+    propagate send_reply(sender, text)
+    return void
+
+let busy = async f(sender: ReplySender<string>, text: string): void errors InvalidDurationError, AllocationFailureError, ReceiverClosedError =>
+    defer propagate await finish_reply(sender, text)
+    propagate await sleep_ms(10000)
+    expect false to be true
+    return void
+
+scenario graceful service shutdown:
+    it should drain a quick reply and cancel remaining work before joining shielded cleanup:
+        async f(): void errors inferred =>
+            using service = propagate await task_group(3)
+            let sender: first, receiver: reply = propagate reply_channel<string>()
+            let sender: second, receiver: cleaned = propagate reply_channel<string>()
+            let sender: third, receiver: sibling = propagate reply_channel<string>()
+            propagate await service.submit(finish_reply(first, 'quick {1}'))
+            propagate await service.submit(busy(second, 'cleanup {2}'))
+            propagate await service.submit(busy(third, 'cleanup {3}'))
+            propagate await timeout(service.shutdown_gracefully(10, 20), 18)
+            expect propagate await receive_reply(reply) to be 'quick 1'
+            expect propagate await receive_reply(cleaned) to be 'cleanup 2'
+            expect propagate await receive_reply(sibling) to be 'cleanup 3'
+            propagate await service.finish()
+            return void
+
+    it should reject invalid budgets without sealing admission:
+        async f(): void errors inferred =>
+            using service = propagate await task_group(1)
+            guard await service.shutdown_gracefully(-1, 5) else invalid =>
+                expect '{invalid}' to be 'InvalidDurationError'
+                propagate await service.submit(yield_now())
+                propagate await service.shutdown_gracefully(0, 1)
+                return void
+            expect false to be true
+            return void
