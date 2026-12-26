@@ -68,13 +68,29 @@ int main(void) {
     CHECK("GET http:/// HTTP/1.1\r\nHost: local\r\n\r\n", 400);
     CHECK("CONNECT local:443 HTTP/1.1\r\nHost: local\r\n\r\n", 1);
     CHECK("CONNECT local HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("CONNECT local:65536 HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("CONNECT local:00065535 HTTP/1.1\r\nHost: local\r\n\r\n", 1);
+    CHECK("CONNECT local:0 HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("CONNECT local:18446744073709551617 HTTP/1.1\r\nHost: local\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nHost: one,two\r\n\r\n", 400);
+    CHECK("GET / HTTP/1.1\r\nExpect: unsupported\r\n\r\n", 400);
+    CHECK(POST "Expect: other\r\nContent-Length: invalid\r\n\r\n", 400);
     CHECK(POST "Connection: close,\r\n\r\n", 1);
+    CHECK(POST "Transfer-Encoding: , , chunked, chunked,\r\n\r\n", 400);
+    CHECK(POST "Transfer-Encoding: , ,\r\n\r\n", 400);
+    CHECK(POST "Expect: 100-continue, other\r\n\r\n", 417);
+    char long_line[OPAL_REQUEST_TARGET + 64] = "GET /";
+    memset(long_line + 5, 'a', OPAL_REQUEST_TARGET);
+    strcpy(long_line + 5 + OPAL_REQUEST_TARGET, " HTTP/1.1\r\nHost: local\r\n\r\n");
+    check(long_line, strlen(long_line), 414);
+    long_line[OPAL_REQUEST_TARGET] = '#';
+    check(long_line, strlen(long_line), 400);
     CHECK(POST "Content-Length: 18446744073709551616x\r\n\r\n", 400);
     CHECK(POST "Content-Length: 1048577\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
     CHECK(POST "Transfer-Encoding: gzip\r\n\r\n", 400);
     CHECK(POST "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
-    const char chunked[] = POST "Expect: 100-Continue\r\nConnection: , keep-alive,, CLOSE, \t,\r\n"
-                                "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    const char chunked[] = POST "Expect: , 100-Continue,,\r\nConnection: , keep-alive,, CLOSE, \t,\r\n"
+                                "Transfer-Encoding: ,\tchunked,\r\n\r\n0\r\n\r\n";
     OpalRequestHead parsed = {0};
     size_t used;
     assert(opal_head_feed(&parsed, chunked, sizeof(chunked), &used) == 1);

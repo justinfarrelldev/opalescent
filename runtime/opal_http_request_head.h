@@ -14,7 +14,7 @@ enum {
 typedef struct {
     size_t length, start, method, target, fields_start, content;
     unsigned fields;
-    int host, has_length, transfer, expect_continue, close;
+    int host, has_length, transfer, expect_continue, unsupported_expectation, close;
     char data[OPAL_REQUEST_HEAD_LIMIT];
 } OpalRequestHead;
 
@@ -79,8 +79,15 @@ static int opal_head_authority(const char *p, size_t n, int require_port) {
     }
     if (i == n) return !require_port;
     if (p[i++] != ':' || (require_port && i == n)) return 0;
-    for (; i < n; ++i) if (p[i] < '0' || p[i] > '9') return 0;
-    return 1;
+    unsigned long port = 0;
+    for (; i < n; ++i) {
+        if (p[i] < '0' || p[i] > '9') return 0;
+        if (require_port) {
+            port = port * 10 + (unsigned long)(p[i] - '0');
+            if (port > 65535) return 0;
+        }
+    }
+    return !require_port || port != 0;
 }
 
 /* Validate without normalizing the raw target. Absolute form uses the
@@ -107,9 +114,9 @@ static int opal_head_request_line(OpalRequestHead *head, const char *line, size_
     if (!m || m > 32 || m >= n || line[m] != ' ') return 400;
     size_t first = m + 1, end = first;
     while (end < n && line[end] != ' ') ++end;
-    if (end - first > OPAL_REQUEST_TARGET) return 414;
     if (!opal_head_target(line, m, line + first, end - first)) return 400;
     if (n - end != 9 || memcmp(line + end, " HTTP/1.1", 9)) return 400;
+    if (end - first > OPAL_REQUEST_TARGET) return 414;
     head->method = m;
     head->target = end - first;
     head->fields_start = head->length;
@@ -117,6 +124,15 @@ static int opal_head_request_line(OpalRequestHead *head, const char *line, size_
 }
 
 static int opal_head_space(char c) { return c == ' ' || c == '\t'; }
+
+/* Accept empty list elements around a single supported token. Interior
+ * separators remain visible, so a second coding cannot be overlooked. */
+static int opal_head_single(const char *p, size_t n, const char *token) {
+    size_t i = 0;
+    while (i < n && (opal_head_space(p[i]) || p[i] == ',')) ++i;
+    while (n > i && (opal_head_space(p[n-1]) || p[n-1] == ',')) --n;
+    return opal_head_equal(p + i, n - i, token);
+}
 
 static int opal_head_connection(OpalRequestHead *head, const char *p, size_t n) {
     size_t i = 0;
@@ -145,7 +161,7 @@ static int opal_head_field(OpalRequestHead *head, const char *line, size_t n) {
     const char *p = line + start;
     n -= start;
     if (opal_head_equal(line, key, "host")) {
-        if (head->host || !opal_head_authority(p, n, 0)) return 400;
+        if (head->host || memchr(p, ',', n) || !opal_head_authority(p, n, 0)) return 400;
         head->host = 1;
     } else if (opal_head_equal(line, key, "content-length")) {
         if (!n || head->has_length || head->transfer) return 400;
@@ -156,11 +172,12 @@ static int opal_head_field(OpalRequestHead *head, const char *line, size_t n) {
                 head->content = 10 * head->content + (size_t)(p[i] - '0');
         }
     } else if (opal_head_equal(line, key, "transfer-encoding")) {
-        if (head->has_length || head->transfer || !opal_head_equal(p, n, "chunked")) return 400;
+        if (head->has_length || head->transfer || !opal_head_single(p, n, "chunked")) return 400;
         head->transfer = 1;
     } else if (opal_head_equal(line, key, "expect")) {
-        if (head->expect_continue || !opal_head_equal(p, n, "100-continue")) return 417;
-        head->expect_continue = 1;
+        if (head->expect_continue || !opal_head_single(p, n, "100-continue"))
+            head->unsupported_expectation = 1;
+        else head->expect_continue = 1;
     } else if (opal_head_equal(line, key, "connection")) {
         return opal_head_connection(head, p, n);
     }
@@ -182,6 +199,7 @@ static int opal_head_feed(OpalRequestHead *head, const char *data, size_t size, 
         size_t n = head->length - head->start - 2;
         if (!n) {
             if (!head->host) return 400;
+            if (head->unsupported_expectation) return 417;
             /* Syntax and framing errors take precedence over size. */
             return head->content > OPAL_REQUEST_BODY_LIMIT ? 413 : 1;
         }
