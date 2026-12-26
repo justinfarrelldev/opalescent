@@ -78,6 +78,12 @@ int main(void) {
     CHECK(POST "Connection: close,\r\n\r\n", 1);
     CHECK(POST "Transfer-Encoding: , , chunked, chunked,\r\n\r\n", 400);
     CHECK(POST "Transfer-Encoding: , ,\r\n\r\n", 400);
+    CHECK(POST "Transfer-Encoding: ,\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: ,\r\n\r\n", 1);
+    CHECK(POST "Transfer-Encoding: ,\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
+    CHECK(POST "Transfer-Encoding: chunked\r\nTransfer-Encoding: ,\r\nTransfer-Encoding: chunked\r\n\r\n", 400);
+    CHECK(POST "Expect: ,\r\nExpect: 100-continue\r\nExpect: ,\r\n\r\n", 1);
+    CHECK(POST "Expect: ,\r\nExpect: ,\r\n\r\n", 417);
+    CHECK(POST "Expect: unsupported\r\nExpect: ,\r\nExpect: 100-continue\r\n\r\n", 417);
     CHECK(POST "Expect: 100-continue, other\r\n\r\n", 417);
     char long_line[OPAL_REQUEST_TARGET + 64] = "GET /";
     memset(long_line + 5, 'a', OPAL_REQUEST_TARGET);

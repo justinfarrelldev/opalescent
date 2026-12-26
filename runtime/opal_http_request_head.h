@@ -14,7 +14,8 @@ enum {
 typedef struct {
     size_t length, start, method, target, fields_start, content;
     unsigned fields;
-    int host, has_length, transfer, expect_continue, unsupported_expectation, close;
+    int host, has_length, close;
+    int has_transfer, transfer, has_expect, expect_continue, unsupported_expectation;
     char data[OPAL_REQUEST_HEAD_LIMIT];
 } OpalRequestHead;
 
@@ -125,13 +126,15 @@ static int opal_head_request_line(OpalRequestHead *head, const char *line, size_
 
 static int opal_head_space(char c) { return c == ' ' || c == '\t'; }
 
-/* Accept empty list elements around a single supported token. Interior
- * separators remain visible, so a second coding cannot be overlooked. */
+/* Combine repeated field lines without allocating a concatenated list.
+ * Return zero for empty elements, one for the supported token and minus
+ * one for everything else, including two tokens on a single line. */
 static int opal_head_single(const char *p, size_t n, const char *token) {
     size_t i = 0;
     while (i < n && (opal_head_space(p[i]) || p[i] == ',')) ++i;
     while (n > i && (opal_head_space(p[n-1]) || p[n-1] == ',')) --n;
-    return opal_head_equal(p + i, n - i, token);
+    if (i == n) return 0;
+    return opal_head_equal(p + i, n - i, token) ? 1 : -1;
 }
 
 static int opal_head_connection(OpalRequestHead *head, const char *p, size_t n) {
@@ -164,7 +167,7 @@ static int opal_head_field(OpalRequestHead *head, const char *line, size_t n) {
         if (head->host || memchr(p, ',', n) || !opal_head_authority(p, n, 0)) return 400;
         head->host = 1;
     } else if (opal_head_equal(line, key, "content-length")) {
-        if (!n || head->has_length || head->transfer) return 400;
+        if (!n || head->has_length || head->has_transfer) return 400;
         head->has_length = 1;
         for (size_t i = 0; i < n; ++i) {
             if (p[i] < '0' || p[i] > '9') return 400;
@@ -172,12 +175,15 @@ static int opal_head_field(OpalRequestHead *head, const char *line, size_t n) {
                 head->content = 10 * head->content + (size_t)(p[i] - '0');
         }
     } else if (opal_head_equal(line, key, "transfer-encoding")) {
-        if (head->has_length || head->transfer || !opal_head_single(p, n, "chunked")) return 400;
-        head->transfer = 1;
+        head->has_transfer = 1;
+        int coding = opal_head_single(p, n, "chunked");
+        if (head->has_length || coding < 0 || (coding && head->transfer)) return 400;
+        if (coding) head->transfer = 1;
     } else if (opal_head_equal(line, key, "expect")) {
-        if (head->expect_continue || !opal_head_single(p, n, "100-continue"))
-            head->unsupported_expectation = 1;
-        else head->expect_continue = 1;
+        head->has_expect = 1;
+        int expectation = opal_head_single(p, n, "100-continue");
+        if (expectation < 0 || (expectation && head->expect_continue)) head->unsupported_expectation = 1;
+        else if (expectation) head->expect_continue = 1;
     } else if (opal_head_equal(line, key, "connection")) {
         return opal_head_connection(head, p, n);
     }
@@ -198,8 +204,8 @@ static int opal_head_feed(OpalRequestHead *head, const char *data, size_t size, 
         const char *line = head->data + head->start;
         size_t n = head->length - head->start - 2;
         if (!n) {
-            if (!head->host) return 400;
-            if (head->unsupported_expectation) return 417;
+            if (!head->host || (head->has_transfer && !head->transfer)) return 400;
+            if (head->unsupported_expectation || (head->has_expect && !head->expect_continue)) return 417;
             /* Syntax and framing errors take precedence over size. */
             return head->content > OPAL_REQUEST_BODY_LIMIT ? 413 : 1;
         }
