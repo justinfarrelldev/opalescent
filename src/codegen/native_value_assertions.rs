@@ -57,10 +57,11 @@ pub(super) fn lower<'context>(
     } = expectation.matcher
     {
         if *core == CoreType::String {
-            crate::codegen::functions_call::build_error_variant_match(
+            crate::codegen::expressions::expressions_variant::error_matches(
                 codegen,
                 env,
                 actual.into_pointer_value(),
+                &nominal_type.path.join("."),
                 variant,
             )?
         } else {

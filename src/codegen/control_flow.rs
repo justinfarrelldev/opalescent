@@ -19,7 +19,7 @@ use crate::codegen::control_flow_return::{
 use crate::codegen::error::CodegenError;
 use crate::codegen::error_abi::{
     build_error_aggregate_for_return_type, build_success_aggregate, build_void_error_aggregate,
-    build_void_success_aggregate, intern_variant_name, is_error_abi_struct_type,
+    build_void_success_aggregate, is_error_abi_struct_type,
 };
 use crate::codegen::expressions::{CodegenEnv, LoopContext, VariableBinding, codegen_expression};
 use crate::codegen::scope_tracker::cleanup_scopes_to_depth_with_malloc_string_release;
@@ -712,15 +712,26 @@ fn codegen_error_aware_return_statement<'context>(
 
     if values.len() == 1 {
         let labeled_value = &values[0];
-        if labeled_value.label == "err" {
+        let error_variant = if labeled_value.label == "err" {
             super::suspension::supervision::record(
                 codegen_context,
                 env,
                 &labeled_value.value,
                 false,
             )?;
-            let variant_name = extract_error_variant_name(&labeled_value.value)?;
-            let error_ptr = intern_variant_name(codegen_context, env, variant_name.as_str())?;
+            Some(extract_error_variant_name(&labeled_value.value)?)
+        } else if labeled_value.label.is_empty() {
+            extract_guard_wrapper_error_variant(codegen_context, env, &labeled_value.value)?
+        } else {
+            None
+        };
+        if let Some(variant) = error_variant {
+            let error_ptr = super::expressions::expressions_variant::returned_identity(
+                codegen_context,
+                env,
+                &labeled_value.value,
+                &variant,
+            )?;
             let aggregate = if is_error_abi_struct_type(error_return_type)
                 && error_return_type.count_fields() == 2
                 && error_return_type
@@ -737,30 +748,6 @@ fn codegen_error_aware_return_statement<'context>(
                 )?
             };
             return env.emit_error_return(codegen_context, error_ptr, aggregate.into());
-        }
-
-        if labeled_value.label.is_empty() {
-            if let Some(variant_name) =
-                extract_guard_wrapper_error_variant(codegen_context, env, &labeled_value.value)?
-            {
-                let error_ptr = intern_variant_name(codegen_context, env, variant_name.as_str())?;
-                let aggregate = if is_error_abi_struct_type(error_return_type)
-                    && error_return_type.count_fields() == 2
-                    && error_return_type
-                        .get_field_types()
-                        .first()
-                        .is_some_and(|field_type| field_type.is_pointer_type())
-                {
-                    build_void_error_aggregate(codegen_context, error_ptr)?
-                } else {
-                    build_error_aggregate_for_return_type(
-                        codegen_context,
-                        error_return_type,
-                        error_ptr,
-                    )?
-                };
-                return env.emit_error_return(codegen_context, error_ptr, aggregate.into());
-            }
         }
     }
 

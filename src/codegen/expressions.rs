@@ -194,7 +194,7 @@ impl<'context> CodegenEnv<'context> {
 #[path = "expressions_dispatch.rs"]
 mod expressions_dispatch;
 #[path = "expressions_variant.rs"]
-mod expressions_variant;
+pub(super) mod expressions_variant;
 
 use self::expressions_variant::codegen_variant_tag_compare;
 

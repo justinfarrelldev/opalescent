@@ -1,0 +1,15 @@
+import parse_with_wrapper from ./wrapper
+import type WrappedParseError as ReadFailure from ./wrapper.types
+import yield_now, println_async from standard.async
+import type StdoutWriteErrors from standard.errors
+
+## Description: The wrapper and observer use different lexical names. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await parse_with_wrapper('bad') into _value else failure =>
+        await yield_now()
+        if failure is ReadFailure.Reading:
+            propagate await println_async('matched')
+            return void
+        propagate await println_async('not matched')
+        return void
+    return void

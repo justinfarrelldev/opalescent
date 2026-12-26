@@ -53,19 +53,7 @@ pub(super) fn codegen_variant_tag_compare<'context>(
                 .builder
                 .build_load(slot, "guard.identity")?
                 .into_pointer_value();
-            let family = env.adt_layout_key(type_name);
-            let matches = if crate::type_system::terminal_proposal_variant_id(family, variant_name)
-                .is_some()
-            {
-                crate::codegen::functions_call::build_error_variant_match(
-                    codegen_context,
-                    env,
-                    error,
-                    variant_name,
-                )?
-            } else {
-                source_error_matches(codegen_context, error, family, variant_name)?
-            };
+            let matches = error_matches(codegen_context, env, error, type_name, variant_name)?;
             let result = if invert {
                 codegen_context.builder.build_not(matches, "guard.not")?
             } else {
@@ -96,12 +84,17 @@ pub(super) fn codegen_variant_tag_compare<'context>(
 
 /// Error display names intentionally omit the family. Compare the canonical
 /// owner copied into the error graph, never a lexical import alias.
-fn source_error_matches<'ctx>(
+pub(in crate::codegen) fn error_matches<'ctx>(
     cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
     error: inkwell::values::PointerValue<'ctx>,
-    family: &str,
+    type_name: &str,
     variant: &str,
 ) -> Result<IntValue<'ctx>, CodegenError> {
+    let family = env.adt_layout_key(type_name);
+    if crate::type_system::terminal_proposal_variant_id(family, variant).is_some() {
+        return crate::codegen::functions_call::build_error_variant_match(cg, env, error, variant);
+    }
     let owner = cg
         .builder
         .build_global_string_ptr(family, "guard.family")?
@@ -127,6 +120,46 @@ fn source_error_matches<'ctx>(
     Ok(cg
         .builder
         .build_int_compare(IntPredicate::NE, flag, word.const_zero(), "guard.matches")?)
+}
+
+/// Wrapper returns bypass ordinary sum construction. Preserve their family
+/// exactly as for a propagated tagged value, without allocating that value.
+pub(in crate::codegen) fn returned_identity<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    expr: &Expr,
+    variant: &str,
+) -> Result<inkwell::values::PointerValue<'ctx>, CodegenError> {
+    let target = if let Expr::Constructor { callee, .. } = expr {
+        callee.as_ref()
+    } else {
+        expr
+    };
+    let Some((owner, _)) = variant_type_expression_parts(target) else {
+        return crate::codegen::error_abi::intern_variant_name(cg, env, variant);
+    };
+    let family = env.adt_layout_key(owner);
+    if crate::type_system::terminal_proposal_variant_id(family, variant).is_some() {
+        return crate::codegen::error_abi::intern_variant_name(cg, env, variant);
+    }
+    let family_ptr = cg
+        .builder
+        .build_global_string_ptr(family, "return.family")?
+        .as_pointer_value();
+    let name = cg
+        .builder
+        .build_global_string_ptr(variant, "return.variant")?
+        .as_pointer_value();
+    let ptr = name.get_type();
+    let abi = ptr.fn_type(&[ptr.into(), ptr.into()], false);
+    let make = crate::codegen::suspension::declare(&cg.module, "opal_error_source", abi);
+    Ok(cg
+        .builder
+        .build_call(make, &[name.into(), family_ptr.into()], "return.error")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing wrapper identity"))?
+        .into_pointer_value())
 }
 
 /// Only the scalar tag escapes this scope. A directly awaited sum owns its

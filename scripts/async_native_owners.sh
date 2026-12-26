@@ -148,6 +148,17 @@ run map-concurrent 0 '9 passed'
 run each 0 '8 passed'
 run shutdown 0 '2 passed'
 run task-group 0 '24 passed'
+run wrapper-family 0 '1 passed'
+# Ordinary import aliases use a different type map from native callbacks.
+(
+    unset OPAL_NATIVE_BALANCE
+    mkdir "$tmp/wrapper-program"
+    cd "$tmp/wrapper-program"
+    cp -r "$root/test-projects/async-wrapper-family/"{src,opal.toml} .
+    "$compiler" build >/dev/null
+    timeout 10 target/program >out 2>err
+    [[ $(<out) == matched && $(<err) == 'async RC audit passed' ]]
+)
 run defer-await 0 '4 passed'
 run defer-failure 0 '19 passed'
 run propagate-suppression 0 '2 passed'

@@ -1,0 +1,15 @@
+import parse_with_wrapper from ../src/wrapper
+import type WrappedParseError as ReadFailure from ../src/wrapper.types
+import yield_now from standard.async
+
+scenario aliased wrappers:
+    it should agree with the native variant matcher after suspension:
+        async f(): void errors inferred =>
+            guard await parse_with_wrapper('bad') into _value else failure =>
+                let observed = failure
+                await yield_now()
+                expect observed to be the Reading variant of ReadFailure
+                expect observed is ReadFailure.Reading to be true
+                return void
+            expect false to be true
+            return void

@@ -1,0 +1,14 @@
+import type WrappedParseError, ParseError from ./wrapper.types
+
+let parse = f(): int32 errors ParseError =>
+    let _bad = new ParseError.Invalid
+    propagate _bad
+    return 0
+
+## Description: Wrap a source-family error directly in a named guard clause. ##
+public let parse_with_wrapper = async f(text: string): int32 errors WrappedParseError =>
+    guard parse() into value: int32 else err =>
+        return new WrappedParseError.Reading:
+            source: err
+            context: 'bad-input={text}'
+    return value
