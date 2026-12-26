@@ -109,6 +109,78 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
     if (task || root->owner || out.truncated) memcpy(text + out.length, marker, sizeof(marker));
 }
 
+/* A paused writer must never strand the reader behind a lock or an odd
+ * sequence counter. Each party owns one exclusive slot; one atomic exchange
+ * trades it for the middle slot. Only the writer publishes the fresh bit.
+ * Acquiring an index also acquires all prior writes to that slot. */
+#if OPAL_WINDOWS
+#include <windows.h>
+typedef volatile LONG OpalSnapshotIndex;
+#define OPAL_SNAPSHOT_SWAP(slot, value) InterlockedExchange(slot, value)
+#define OPAL_SNAPSHOT_LOAD(slot) InterlockedCompareExchange(slot, 0, 0)
+#else
+#include <stdatomic.h>
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "watchdog requires lock-free exchange");
+typedef atomic_int OpalSnapshotIndex;
+#define OPAL_SNAPSHOT_SWAP(slot, value) atomic_exchange(slot, value)
+#define OPAL_SNAPSHOT_LOAD(slot) atomic_load(slot)
+#endif
+
+enum { OPAL_SNAPSHOT_FRESH = 4 };
+struct OpalAsyncWatchdog {
+    char slots[3][OPAL_SNAPSHOT_BYTES];
+    int writer, reader;
+    OpalSnapshotIndex middle;
+};
+
+OpalAsyncWatchdog *opal_async_watchdog_new(void) {
+    OpalAsyncWatchdog *watch = calloc(1, sizeof(*watch));
+    if (watch) {
+        watch->writer = 1;
+        watch->reader = 2;
+#if !OPAL_WINDOWS
+        atomic_init(&watch->middle, 0);
+#endif
+    }
+    return watch;
+}
+
+void opal_async_set_watchdog(OpalAsyncWatchdog *watch) {
+    if (opal_running_queue) abort();
+    opal_watchdog = watch;
+}
+
+void opal_async_watchdog_free(OpalAsyncWatchdog *watch) {
+    if (watch && watch == opal_watchdog) abort();
+    free(watch);
+}
+
+static void opal_watchdog_publish(const OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    OpalAsyncWatchdog *watch = opal_watchdog;
+    opal_snapshot_format(watch->slots[watch->writer], OPAL_SNAPSHOT_BYTES, queue, task);
+    int prior = OPAL_SNAPSHOT_SWAP(&watch->middle, watch->writer | OPAL_SNAPSHOT_FRESH);
+    watch->writer = prior & ~OPAL_SNAPSHOT_FRESH;
+}
+
+int opal_async_watchdog_read(OpalAsyncWatchdog *watch, char *text, size_t capacity) {
+    static const char stale[] = "[stale] ";
+    _Static_assert(OPAL_SNAPSHOT_BYTES + sizeof(stale) <= OPAL_WATCHDOG_BYTES, "watchdog buffer");
+    if (!watch || !text || capacity < OPAL_WATCHDOG_BYTES) abort();
+    int fresh = OPAL_SNAPSHOT_LOAD(&watch->middle) & OPAL_SNAPSHOT_FRESH;
+    if (fresh) {
+        int prior = OPAL_SNAPSHOT_SWAP(&watch->middle, watch->reader);
+        watch->reader = prior & ~OPAL_SNAPSHOT_FRESH;
+    } else {
+        memcpy(text, stale, sizeof(stale) - 1);
+        text += sizeof(stale) - 1;
+    }
+    const char *snapshot = watch->slots[watch->reader];
+    memcpy(text, snapshot, strlen(snapshot) + 1);
+    return fresh != 0;
+}
+#undef OPAL_SNAPSHOT_LOAD
+#undef OPAL_SNAPSHOT_SWAP
+
 #ifdef OPAL_ERROR_MAX_SUPPRESSED
 /* Store only a frozen rendering. A fresh string for each inspection keeps
  * the nominal allocation out of the string registry, including after join. */

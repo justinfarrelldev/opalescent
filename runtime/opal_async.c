@@ -115,6 +115,7 @@ enum { OPAL_DIAGNOSTIC_CAPACITY = 8 };
 struct OpalAsyncQueue {
     OpalAsyncTask *head;
     OpalAsyncTask *tail;
+    OpalAsyncTask *diagnostic_root; /* Borrowed for the synchronous drive. */
     OpalAsyncRegistry registrations;
     OpalAsyncSuppressed *choice_diagnostics;
     OpalAsyncTask **timers;
@@ -973,6 +974,9 @@ static int32_t opal_async_dispatch(OpalAsyncTask *task) {
 
 static void opal_async_report_notes(const char *, const OpalAsyncSuppressed *);
 
+static OPAL_THREAD_LOCAL OpalAsyncWatchdog *opal_watchdog;
+static void opal_watchdog_publish(const OpalAsyncQueue *, OpalAsyncTask *);
+
 static void opal_async_drain(OpalAsyncQueue *queue) {
     OpalAsyncQueue *previous = opal_running_queue;
     opal_running_queue = queue;
@@ -998,6 +1002,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         task->wait_site = NULL;
         task->last_turn = ++queue->turns;
         if (queue->service_alarms) opal_group_track(queue, task);
+        if (opal_watchdog) opal_watchdog_publish(queue, task);
         int32_t action = opal_async_dispatch(task);
         queue->service_owner = NULL;
         if (task->shield_depth && action != OPAL_ASYNC_WAIT &&
@@ -1042,6 +1047,10 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
                 break;
             default: abort();
         }
+        /* Publish parked waits before an idle poll can block indefinitely.
+         * The dispatched child itself might already have been disposed. */
+        if (opal_watchdog && !queue->head && queue->diagnostic_root)
+            opal_watchdog_publish(queue, queue->diagnostic_root);
     }
     free(queue->io);
     queue->io = NULL;
@@ -1102,6 +1111,7 @@ static void opal_async_report_notes(const char *heading, const OpalAsyncSuppress
 /* A fresh queue per root prevents virtual clock state crossing test cases. */
 static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     OpalAsyncQueue queue = {0};
+    queue.diagnostic_root = root;
     queue.virtual_time = virtual_time;
     queue.ready_budget = OPAL_READY_BUDGET;
     queue.timer_batch = OPAL_TIMER_BATCH;

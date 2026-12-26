@@ -33,8 +33,17 @@ fi
 mkdir "$tmp/service-loop"
 cd "$tmp/service-loop"
 cp -r "$root/test-projects/async-service-loop/"{opal.toml,src} .
-timeout 20 "$compiler" build
-timeout 4 target/program >output
+if [[ $(uname -s) == Linux ]]; then
+    # Link a host reader, not a test switch or thread in ordinary programs.
+    mkdir host
+    cc -std=gnu11 -Wall -Wextra -Werror -I"$root/runtime" -c "$root/tests/async_watchdog.c" -o host/watch.o
+    printf '%s\n' '#!/bin/sh' 'exec "$WATCH_CC" "$@" "$PWD/host/watch.o"' > host/cc
+    chmod +x host/cc
+    WATCH_CC=$(command -v cc) PATH="$PWD/host:$PATH" timeout 20 "$compiler" build
+else
+    timeout 20 "$compiler" build
+fi
+timeout 4 target/program </dev/null >output
 printf 'joined\n' | cmp - output
 echo 'shutdown: descendant loop observed grace expiry without yielding'
 if [[ $(uname -s) == Linux ]]; then
@@ -42,17 +51,24 @@ if [[ $(uname -s) == Linux ]]; then
     # fixture. No join or scheduler turn is possible inside its cleanup.
     timeout 5 python3 - <<'PY'
 import subprocess
-with subprocess.Popen(['target/program', 'stall'], stdout=subprocess.PIPE) as child:
+with subprocess.Popen(['target/program', 'stall'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
     try:
         for _ in range(6):
             line = child.stdout.readline()
             assert line.startswith(b'shutdown cleanup pending: task #'), line
+        for signal, expected in [(b'F', b'progress: turn='), (b'S', b'unchanged: [stale]')]:
+            child.stdin.write(signal)
+            child.stdin.flush()
+            report = child.stderr.readline()
+            assert report.startswith(b'watchdog ' + expected), report
         assert child.poll() is None
     finally:
         child.kill()
         child.wait()
 PY
     echo 'shutdown: diagnostics reached a pipe during non-yielding cleanup'
+    echo 'watchdog: independent reader observed published progress and a stale snapshot'
 fi
 
 run_report supervision 1
