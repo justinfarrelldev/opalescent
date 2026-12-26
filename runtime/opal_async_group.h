@@ -107,6 +107,8 @@ static void opal_group_disarm(OpalGroup *group) {
     OpalAsyncTask *alarm = group->alarm;
     if (!alarm) return;
     group->alarm = NULL;
+    if (!opal_running_queue->service_alarms) abort();
+    --opal_running_queue->service_alarms;
     if (alarm->state == OPAL_WAITING) opal_timer_cancel(opal_running_queue, alarm);
     if (alarm->state != OPAL_COMPLETE) abort();
     opal_async_release(alarm);
@@ -116,6 +118,7 @@ static void opal_group_arm(OpalGroup *group, int32_t duration) {
     if (group->alarm) abort();
     OpalAsyncTask *alarm = opal_async_sleep_ms(duration);
     group->alarm = alarm;
+    ++opal_running_queue->service_alarms;
     alarm->creation_site = opal_async_owner(group)->creation_site;
     OpalAsyncTimer *timer = opal_async_frame(alarm);
     timer->deadline_owner = opal_async_owner(group);
@@ -164,6 +167,32 @@ static void opal_group_alarm(OpalAsyncTask *owner) {
         opal_group_notify(owner);
     } else opal_group_report(owner);
     if (owner->first_child) opal_group_arm(group, group->cleanup_ms);
+}
+
+/* A synchronous loop can monopolize the executor through the grace
+ * boundary. Resolve the closest deadline once per turn, not once per
+ * backedge. No owner in this chain can detach while the leaf is running. */
+static void opal_group_track(OpalAsyncQueue *queue, OpalAsyncTask *leaf) {
+    for (OpalAsyncTask *owner = leaf->owner; owner; owner = owner->owner) {
+        if (owner->resume != opal_group_step) continue;
+        OpalGroup *group = opal_async_frame(owner);
+        if (!group->alarm) continue;
+        OpalAsyncTimer *timer = opal_async_frame(group->alarm);
+        if (!queue->service_owner || timer->deadline < queue->service_deadline) {
+            queue->service_owner = owner;
+            queue->service_deadline = timer->deadline;
+        }
+    }
+}
+
+static void opal_group_poll(OpalAsyncQueue *queue) {
+    if (opal_queue_now(queue) < queue->service_deadline) return;
+    OpalAsyncTask *owner = queue->service_owner;
+    queue->service_owner = NULL;
+    /* Stop traversal protects active cleanup waits. Do not directly set
+     * the polling leaf's stop bit, even when it owns the current turn. */
+    opal_group_alarm(owner);
+    opal_group_track(queue, opal_current_task);
 }
 
 static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {

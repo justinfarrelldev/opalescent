@@ -28,6 +28,22 @@ scenario graceful service shutdown:
             propagate await service.finish()
             return void
 
+    it should preserve the deadline after a parked observer times out while finish still waits:
+        async f(): void errors inferred =>
+            using service = propagate await task_group(1)
+            let sender, receiver = propagate reply_channel<string>()
+            propagate await service.submit(busy(sender, 'joined {42}'))
+            let observer = start independent timeout(service.shutdown_gracefully(10, 20), 2)
+            let joined = start independent timeout(service.finish(), 18)
+            guard await observer else expired =>
+                expect '{expired}' to be 'TimeoutError'
+                propagate await joined
+                expect propagate await receive_reply(receiver) to be 'joined 42'
+                return void
+            propagate await joined
+            expect false to be true
+            return void
+
     it should reject invalid budgets without sealing admission:
         async f(): void errors inferred =>
             using service = propagate await task_group(1)

@@ -1,0 +1,26 @@
+import task_group, yield_now, println_async from standard.async
+
+let compute = async f(text: string): void =>
+    let values = [text, 'held {text}']
+    let mutable turn: int64 = 0
+    while turn < 1000000000000000:
+        turn = turn + 1
+        if turn % 2 is 0:
+            continue
+    if values.length is 2:
+        return void
+    return void
+
+let job = async f(text: string): void =>
+    await yield_now()
+    await yield_now()
+    await compute(text)
+    return void
+
+## Description: The shutdown alarm must interrupt a nested pure loop without another scheduler turn. ##
+entry main = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError, SinkClosedError, WriteFailureError =>
+    using service = propagate await task_group(1)
+    propagate await service.submit(job('input {42}'))
+    propagate await service.shutdown_gracefully(10, 1000)
+    propagate await println_async('joined')
+    return void

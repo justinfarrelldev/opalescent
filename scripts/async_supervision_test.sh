@@ -30,6 +30,14 @@ if [[ $(uname -s) == Linux ]]; then
     echo 'shutdown: repeated cleanup diagnostics and retained reply through join'
 fi
 
+mkdir "$tmp/service-loop"
+cd "$tmp/service-loop"
+cp -r "$root/test-projects/async-service-loop/"{opal.toml,src} .
+timeout 20 "$compiler" build
+timeout 4 target/program >output
+printf 'joined\n' | cmp - output
+echo 'shutdown: descendant loop observed grace expiry without yielding'
+
 run_report supervision 1
 awk '
     NR==1 && /invalid digit/ {primary=1}

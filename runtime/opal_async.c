@@ -118,7 +118,10 @@ struct OpalAsyncQueue {
     OpalAsyncRegistry registrations;
     OpalAsyncSuppressed *choice_diagnostics;
     OpalAsyncTask **timers;
-    size_t timer_count, timer_capacity;
+    size_t timer_count, timer_capacity, service_alarms;
+    /* Borrowed only during dispatch, from a still-attached ancestor. */
+    OpalAsyncTask *service_owner;
+    int64_t service_deadline;
     uint64_t next_order;
     uint64_t replay_seed, slow_turns, turns;
     unsigned ready_budget, timer_batch;
@@ -388,10 +391,13 @@ static int opal_group_closing(OpalAsyncTask *);
 #include "opal_async_scope.h"
 
 static void opal_deadline_poll(OpalAsyncTask *task);
+static void opal_group_track(OpalAsyncQueue *, OpalAsyncTask *);
+static void opal_group_poll(OpalAsyncQueue *);
 
 /* Distinguish non-suspending polls from resumption checks in traces. */
 int32_t opal_async_loop_stop(void) {
     if (!opal_current_task || opal_current_task->state != OPAL_RUNNING) abort();
+    if (opal_running_queue && opal_running_queue->service_owner) opal_group_poll(opal_running_queue);
     if (opal_current_task->shield_depth) return 0;
     if (!opal_current_task->stop_requested && opal_current_task->deadline_owner)
         opal_deadline_poll(opal_current_task);
@@ -969,7 +975,9 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         opal_current_task = task;
         int64_t start = queue->slow_ms ? opal_turn_now() : 0;
         task->last_turn = ++queue->turns;
+        if (queue->service_alarms) opal_group_track(queue, task);
         int32_t action = opal_async_dispatch(task);
+        queue->service_owner = NULL;
         if (task->shield_depth && action != OPAL_ASYNC_WAIT &&
             action != OPAL_ASYNC_DONE && action != OPAL_ASYNC_CANCELLED) abort();
         if (queue->slow_ms) opal_record_turn(queue, start);
