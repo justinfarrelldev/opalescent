@@ -67,6 +67,42 @@ pub(in crate::codegen) fn operation<'ctx>(
     Ok(task)
 }
 
+/// The control is a non-owning alias nested inside the registered listener
+/// scope. Only the original using slot owes a release. Sealing transfers
+/// neither reference; the listener must remain alive through handler join.
+pub(in crate::codegen) fn shutdown<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    callee: &Expr,
+    result: &crate::type_system::types::CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let Expr::Member { ref object, .. } = *callee.direct_callee() else {
+        return Err(CodegenError::new("missing TCP shutdown receiver"));
+    };
+    let listener = super::channel::borrow(cg, env, object)?;
+    if *result != crate::type_system::types::CoreType::Unit {
+        return Ok(listener);
+    }
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    let seal = super::declare(
+        &cg.module,
+        "opal_std_tcp_stop_accepting",
+        raw.fn_type(&[raw.into()], false),
+    );
+    let failure = cg
+        .builder
+        .build_call(seal, &[listener.into()], "tcp.seal")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing TCP seal error"))?;
+    let packet = crate::codegen::error_abi::build_void_success_aggregate(cg)?;
+    Ok(cg
+        .builder
+        .build_insert_value(packet, failure, 1, "tcp.sealed")?
+        .into_struct_value()
+        .into())
+}
+
 /// The runtime transfers one managed string share independent of listener close.
 pub(in crate::codegen) fn address<'ctx>(
     cg: &CodegenContext<'ctx>,

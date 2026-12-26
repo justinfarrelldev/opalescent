@@ -50,6 +50,9 @@ cd "$tmp/each"
 cp -r "$root/test-projects/async-tcp-each/"{opal.toml,src} .
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 timeout 25 python3 "$root/tests/async_tcp_each.py" --audit
+cp "$root/test-projects/async-tcp-each/host/main.op" src/main.op
+PATH="$tmp:$PATH" timeout 30 "$compiler" build
+timeout 20 python3 "$root/tests/async_tcp_stop.py"
 mkdir "$tmp/mutations"
 cd "$tmp/mutations"
 cp -r "$root/test-projects/small-database-mutations/"{opal.toml,src} .

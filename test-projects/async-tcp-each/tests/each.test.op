@@ -1,6 +1,7 @@
 import listen_tcp from standard.async.tcp
 import type TcpConnection, TcpServerErrors from standard.async.tcp
 import for_each_concurrent from standard.async
+import stop from ../src/stop
 
 let ignore = async f(peer: TcpConnection): void =>
     return void
@@ -15,6 +16,14 @@ let serve = async f(supervise: boolean): void errors TcpServerErrors =>
     return void
 
 scenario Scoped handlers:
+    it should not allocate a control for a rejected listener:
+        async f(): void =>
+            guard await stop() else failure =>
+                expect '{failure}' to be 'TcpUnavailableError'
+                return void
+            expect false to be true
+            return void
+
     it should not open any socket in a virtual attempt:
         async f(): void =>
             guard await serve(true) else failure =>

@@ -1,0 +1,8 @@
+import stop from ./stop
+import type TcpServerErrors, TcpFrameErrors from standard.async.tcp
+import type StdoutWriterErrors from standard.errors
+
+## Description: Run the shutdown fixture under an external loopback driver. ##
+entry main = async f(): void errors TcpServerErrors, TcpFrameErrors, StdoutWriterErrors =>
+    propagate await stop()
+    return void

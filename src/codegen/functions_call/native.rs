@@ -29,6 +29,9 @@ pub(super) fn redirect<'ctx>(
     if env.batch_layouts.peer_operation(callee).is_some() {
         return crate::codegen::suspension::tcp::operation(ctx, env, callee, args).map(Some);
     }
+    if let Some(result) = env.batch_layouts.shutdown_method(callee) {
+        return crate::codegen::suspension::tcp::shutdown(ctx, env, callee, result).map(Some);
+    }
     if env.batch_layouts.bound_address(callee) {
         return crate::codegen::suspension::tcp::address(ctx, env, callee).map(Some);
     }

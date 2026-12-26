@@ -49,6 +49,24 @@ impl Layouts {
         self.member(callee).filter(|ty| outcome(ty).is_some())
     }
 
+    /// A verified shutdown method either borrows the listener or seals it.
+    /// Same-spelled ordinary methods retain their own calling convention.
+    pub fn shutdown_method(&self, callee: &Expr) -> Option<&CoreType> {
+        let Expr::Member { ref member, .. } = *callee.direct_callee() else {
+            return None;
+        };
+        let result = self.member(callee)?;
+        match (member.as_str(), result) {
+            ("shutdown_control", &CoreType::Generic { ref name, .. })
+                if name == super::TCP_CONTROL =>
+            {
+                Some(result)
+            }
+            ("stop_accepting", &CoreType::Unit) => Some(result),
+            _ => None,
+        }
+    }
+
     /// Only a checker-certified listener method produces this result marker.
     pub fn bound_address(&self, callee: &Expr) -> bool {
         matches!(*callee.direct_callee(), Expr::Member { ref member, .. } if member == "bound_address")
