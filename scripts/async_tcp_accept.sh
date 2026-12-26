@@ -82,3 +82,18 @@ PATH="$tmp:$PATH" timeout 35 "$compiler" build
 timeout 30 python3 "$root/tests/async_database_service.py" --audit
 timeout 30 python3 "$root/scripts/async_database_client.py" "$PWD/target/program" --audit
 timeout 30 python3 "$root/scripts/async_database_input.py" "$PWD/target/program" --audit
+# Native workers stay offline even for integration cases. Exercise both
+# production clients against their own servers in a separate executable.
+cp "$project/host/loopback/main.op" src/main.op
+PATH="$tmp:$PATH" timeout 35 "$compiler" build
+timeout 20 ./target/program >out 2>log || { head -60 log; exit 1; }
+printf '200 200 200 400 200 1 200 1 1\n' | cmp - out
+printf 'async RC audit passed\n' | cmp - log
+echo 'Database: concurrent Opalescent clients and HTTP/TCP result parity passed'
+mkdir -p "$tmp/repl/tests"
+cd "$tmp/repl"
+cp -r "$project/"{opal.toml,src} .
+cp "$project/host/repl.test.op" tests/
+timeout 40 "$compiler" test --root "$PWD" --kind end_to_end >log 2>&1 || { head -40 log; exit 1; }
+awk '/^6 passed, 0 flaky, 0 failed/ {ok=1} END {exit !ok}' log
+echo 'Database: six end-to-end PTY cases passed'

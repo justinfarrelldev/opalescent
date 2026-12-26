@@ -1,0 +1,59 @@
+import channel, for_each_concurrent, post, println_async, flush_standard_output_async from standard.async
+import listen_tcp, connect_tcp from standard.async.tcp
+import type TcpConnection, TcpClientErrors from standard.async.tcp
+import listen_http, text_body from standard.async.http
+import type HttpExchange, HttpBodyRequest, HttpServerErrors, HttpRequestErrors from standard.async.http
+import type StdoutWriterErrors from standard.errors
+import bytes_from_hex, string_contains from standard
+import empty_database from ./database
+import own from ./owner
+import type Request from ./service.types
+import handle_peer from ./tcp
+import handle_exchange from ./http
+import query_once, exchange from ./client
+
+## Description: Both real listeners and both clients run on the same executor. ##
+entry main = async f(): void errors ChannelErrors, SenderClosedError, HttpServerErrors, TcpClientErrors, HttpRequestErrors, HexDecodeError, InvalidUtf8Error, EmbeddedNulError, StdoutWriterErrors, IndexOutOfBoundsError =>
+    using listener = propagate await listen_tcp('127.0.0.1:0')
+    using server = propagate await listen_http('127.0.0.1:0')
+    let address = listener.bound_address()
+    let http_address = server.bound_address()
+    let sender, receiver = propagate channel<Request>(8, 65536)
+    let owner = start propagate own(receiver, empty_database(), '')
+    let serve = async f(peer: TcpConnection): void errors AllocationFailureError, SenderClosedError =>
+        propagate await handle_peer(peer, propagate sender.clone_sender())
+        return void
+    let route = async f(request: HttpExchange): void errors AllocationFailureError, SenderClosedError =>
+        propagate await handle_exchange(request, propagate sender.clone_sender())
+        return void
+    let tcp_stop = listener.shutdown_control()
+    let http_stop = server.shutdown_control()
+    let tcp = start propagate for_each_concurrent(listener.connections, 8, serve)
+    let http = start propagate for_each_concurrent(server.requests, 8, route)
+    using stalled = propagate await connect_tcp(address)
+    propagate await stalled.write_all(propagate bytes_from_hex('0000'))
+    let created = await query_once(address, 1, 'CREATE TABLE users (id INT, name TEXT);')
+    let first = start query_once(address, 2, 'INSERT INTO users VALUES (42, \'Justin\');')
+    let second = start query_once(address, 3, 'INSERT INTO users VALUES (43, \'Ada\');')
+    let a = await first
+    let b = await second
+    using client = propagate await connect_tcp(address)
+    let bad = propagate await exchange(client, 4, 'BAD QUERY;')
+    let ok = propagate await exchange(client, 5, 'SELECT * FROM users;')
+    let bye = propagate await exchange(client, 6, 'QUIT;')
+    let request = new HttpBodyRequest:
+        body: text_body('SELECT * FROM users;')
+    let reply = propagate await post('http://{http_address}/query', request)
+    let text = propagate reply.text()
+    sender.seal_admission()
+    propagate tcp_stop.stop_accepting()
+    propagate http_stop.stop_accepting()
+    await tcp
+    await http
+    sender.close()
+    await owner
+    let both = string_contains(ok.text, 'Justin') and string_contains(ok.text, 'Ada')
+    let equal = text is ok.text
+    propagate await println_async('{created.status} {a.status} {b.status} {bad.status} {ok.status} {bye.finished} {reply.status} {both} {equal}')
+    propagate await flush_standard_output_async()
+    return void
