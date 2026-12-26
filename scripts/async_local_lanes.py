@@ -1,4 +1,5 @@
 """Two bounded Linux fixture lanes. Never build the compiler or share audit objects."""
+import ctypes
 import os
 from pathlib import Path
 import shutil
@@ -6,11 +7,75 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
-# Keep all worker and host replay suites together. The other lane only runs
-# small, serial C probes and ordinary programs in disposable directories.
-ORDINARY = {'memory_sanitizer', 'output_test', 'output_parity', 'storage_test'}
+# One lane owns all native-test invocations and explicit worker probes. The
+# second runs ordinary programs and their independent sanitizer fixtures.
+ORDINARY = {'memory_sanitizer', 'perceus_differential'}
+stop = 0
+
+
+def interrupted(number, _frame):
+    # Never unwind through Popen or cleanup. A newly spawned child must first
+    # be registered, and another signal must not interrupt the final joins.
+    global stop
+    stop = stop or 128 + number
+
+
+def supervise():
+    # GNU timeout and fixture workers can create new process groups. Adopt
+    # descendants if a shell exits before its watchdog, even across sessions.
+    pr_set_child_subreaper = 36
+    if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), 'cannot supervise fixture descendants')
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    signal.signal(signal.SIGHUP, interrupted)
+
+
+def retire_children():
+    # This process is single-threaded and the sole reaper. Each PID below is
+    # still our child (possibly a zombie), so it cannot be recycled before
+    # the next wait. Killing a parent exposes its surviving children to us.
+    children = Path(f'/proc/self/task/{os.getpid()}/children')
+    deadline = time.monotonic() + 0.5
+    while True:
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            return
+        action = signal.SIGTERM if time.monotonic() < deadline else signal.SIGKILL
+        for pid in children.read_text().split():
+            try:
+                os.kill(int(pid), action)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.01)
+
+
+def sufficient_limits(root, membership):
+    """Check every cgroup v2 ancestor, including shared memory headroom."""
+    parts = Path(membership).parts
+    if not parts or parts[0] != '/' or '..' in parts:
+        return False
+    scope = root
+    try:
+        for part in parts:
+            if part != '/':
+                scope /= part
+            quota, period = (scope / 'cpu.max').read_text().split()
+            if int(period) <= 0 or (quota != 'max' and int(quota) < 4 * int(period)):
+                return False
+            used = int((scope / 'memory.current').read_text())
+            for name in ['memory.max', 'memory.high']:
+                cap = (scope / name).read_text().strip()
+                if cap != 'max' and int(cap) - used < 2 * 1024**3:
+                    return False
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def can_overlap():
@@ -21,83 +86,93 @@ def can_overlap():
                          if line.startswith('MemAvailable:'))
         if int(available.split()[1]) < 3 * 1024 * 1024:
             return False
-        limit = Path('/sys/fs/cgroup/memory.max')
-        if limit.exists() and (cap := limit.read_text().strip()) != 'max':
-            used = int(limit.with_name('memory.current').read_text())
-            if int(cap) - used < 2 * 1024**3:
-                return False
-        return True
+        # Unknown, hybrid or delegated mount layout: stay serial.
+        membership, = Path('/proc/self/cgroup').read_text().splitlines()
+        if not membership.startswith('0::/'):
+            return False
+        mounts = Path('/proc/self/mountinfo').read_text().splitlines()
+        mount, = [line.split() for line in mounts if ' - cgroup2 ' in line]
+        return mount[3] == '/' and sufficient_limits(Path(mount[4]), membership[3:])
     except (OSError, ValueError, StopIteration):
         return False
 
 
-def report(name, log, passed):
+def report(name, log, status):
     with log.open('rb') as source:
         shutil.copyfileobj(source, sys.stdout.buffer)
-    if passed:
-        sys.stdout.buffer.write(f'verified {name}\n'.encode())
+    result = f'failed {name}: status {status}' if status else f'verified {name}'
+    sys.stdout.buffer.write(f'{result}\n'.encode())
     sys.stdout.buffer.flush()
 
 
-def run(suites, scratch):
-    cache = Path(os.environ['OPAL_FIXTURE_OBJECTS'])
-    ordinary = scratch / 'ordinary'
-    ordinary.mkdir()
-    # A lane owns the same store throughout, but never races a second link
-    # against a .pending object. No worker executes cached test results.
+def run(suites, scratch, env):
+    driver = scratch / 'driver'
+    driver.mkdir()
+    (driver / 'cc').symlink_to(Path(__file__).resolve().with_name('async_fixture_link.py'))
+    stores = [scratch / 'native', scratch / 'ordinary']
+    for store in stores:
+        store.mkdir()
+    instrumented = dict(env, OPAL_FIXTURE_CC=shutil.which('cc'), PATH=f"{driver}:{env['PATH']}")
     lanes = [[name for name in suites if name not in ORDINARY],
              [name for name in suites if name in ORDINARY]] if can_overlap() else [suites.copy()]
     active = {}
     completed = {}
     reports = suites.copy()
     failure = 0
-    try:
-        while active or (not failure and any(lanes)):
-            for index, pending in enumerate(lanes):
-                if not pending or index in active or failure:
-                    continue
-                name = pending.pop(0)
-                store = ordinary if name in ORDINARY else cache
-                env = dict(os.environ, OPAL_FIXTURE_OBJECTS=str(store))
-                with (scratch / name).open('wb') as log:
-                    child = subprocess.Popen([f'scripts/async_{name}.sh'], env=env,
-                                             stdout=log, stderr=subprocess.STDOUT,
-                                             start_new_session=True)
-                active[index] = (name, child)
-            # Reap either lane immediately. On failure, stop admitting work
-            # but let the other fixture finish and run its EXIT trap.
-            pid, status = os.wait()
-            index = next(key for key, (_, child) in active.items() if child.pid == pid)
-            name, child = active.pop(index)
-            child.returncode = os.waitstatus_to_exitcode(status)
-            if child.returncode:
-                failure = failure or (child.returncode if child.returncode > 0 else 128 - child.returncode)
-            completed[name] = child.returncode == 0
-            # Report in the same order as serial execution, without keeping
-            # whole fixture logs in memory or interleaving diagnostics.
-            while reports and reports[0] in completed:
-                ready = reports.pop(0)
-                report(ready, scratch / ready, completed[ready])
-    finally:
-        for _, child in active.values():
-            try:
-                os.killpg(child.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-        for _, child in active.values():
-            child.wait()
+    while not stop and (active or (not failure and any(lanes))):
+        for index, pending in enumerate(lanes):
+            if not pending or index in active or failure or stop:
+                continue
+            name = pending.pop(0)
+            store = stores[int(name in ORDINARY)]
+            with (scratch / name).open('wb') as log:
+                child = subprocess.Popen([f'scripts/async_{name}.sh'], start_new_session=True,
+                                         env=dict(instrumented, OPAL_FIXTURE_OBJECTS=str(store)),
+                                         stdout=log, stderr=subprocess.STDOUT)
+            active[index] = (name, child)
+        # Nonblocking waits keep cancellation responsive even if a child has
+        # started a new session. Never reap an unrelated adopted descendant
+        # as the successful completion of a suite.
+        for index, (name, child) in list(active.items()):
+            code = child.poll()
+            if code is not None:
+                del active[index]
+                completed[name] = code if code >= 0 else 128 - code
+                failure = failure or completed[name]
+        while reports and reports[0] in completed:
+            ready = reports.pop(0)
+            report(ready, scratch / ready, completed[ready])
+        if active:
+            time.sleep(0.01)
     for name in reports:
         if name in completed:
             report(name, scratch / name, completed[name])
-    return failure
+    return stop or failure
 
 
-def interrupted(number, _frame):
-    raise SystemExit(128 + number)
+def main(suites):
+    supervise()
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, TMPDIR=tmp)
+        env.pop('OPAL_FIXTURE_CC', None)
+        env.pop('OPAL_FIXTURE_OBJECTS', None)
+        try:
+            status = run(suites, Path(tmp), env)
+            # Use the original toolchain, not the instrumented cc, for the
+            # real input and weather gates. Keep supervising their children.
+            for command in [['python3', 'scripts/async_input_test.py'],
+                            ['timeout', '30', env['OPAL_COMPILER'], 'test', '--root',
+                             'test-projects/weather-greeting']]:
+                if status or stop:
+                    break
+                child = subprocess.Popen(command, env=env, start_new_session=True)
+                while child.poll() is None and not stop:
+                    time.sleep(0.01)
+                status = child.returncode
+        finally:
+            retire_children()
+        return stop or status
 
 
 if __name__ == '__main__':
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGINT, interrupted)
-    with tempfile.TemporaryDirectory() as tmp:
-        sys.exit(run(sys.argv[1:], Path(tmp)))
+    sys.exit(main(sys.argv[1:]))

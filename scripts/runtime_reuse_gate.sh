@@ -21,6 +21,8 @@ lib=$(artifact --lib)
 scripts/test_runtime_reuse.sh "$lib"
 scripts/test_host_path_test.sh
 scripts/async_gate_reporting_test.sh
+python3 scripts/async_lane_limits_test.py
+python3 scripts/async_lane_cleanup_test.py
 scripts/async_fixture_link_test.sh
 if [[ ${1:-} != --quick ]]; then
     integration=$(artifact --features integration --test integration_e2e)

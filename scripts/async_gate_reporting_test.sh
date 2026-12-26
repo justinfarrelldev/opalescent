@@ -26,7 +26,7 @@ cp scripts/async_native_fixture.sh scripts/async_fixture_link.py scripts/async_l
 printf '#!/bin/bash\ntouch "$GATE_ROOT/weather"\n' >"$tmp/opal"
 chmod +x "$tmp/opal"
 export GATE_ROOT=$tmp OPAL_COMPILER=$tmp/opal
-for name in memory_sanitizer native_owners output_test diagnostics_test offline_test; do
+for name in memory_sanitizer native_owners perceus_differential output_test diagnostics_test offline_test; do
     script="$tmp/scripts/async_$name.sh"
     rm -f "$script"
     printf '%s\n' '#!/bin/bash' "name=$name" 'echo "$OPAL_FIXTURE_OBJECTS" >"$GATE_ROOT/$name"' \
@@ -35,7 +35,8 @@ for name in memory_sanitizer native_owners output_test diagnostics_test offline_
 done
 "$tmp/scripts/async_local_test.sh" >"$tmp/report"
 [[ $(<"$tmp/memory_sanitizer") != "$(<"$tmp/native_owners")" ]]
-[[ $(<"$tmp/memory_sanitizer") == "$(<"$tmp/output_test")" ]]
+[[ $(<"$tmp/memory_sanitizer") == "$(<"$tmp/perceus_differential")" ]]
+[[ $(<"$tmp/native_owners") == "$(<"$tmp/output_test")" ]]
 [[ $(<"$tmp/native_owners") == "$(<"$tmp/offline_test")" ]]
 [[ ! -d $(<"$tmp/memory_sanitizer") && ! -d $(<"$tmp/native_owners") && -f $tmp/weather ]]
 awk '/^verified / { if (seen[$2]++) exit 1; n++ } END { if (n!=12) exit 1 }' "$tmp/report"
@@ -44,5 +45,6 @@ for name in memory_sanitizer native_owners; do
     status=0
     FAIL_SUITE=$name "$tmp/scripts/async_local_test.sh" >"$tmp/report" || status=$?
     [[ $status == 43 && ! -f $tmp/weather ]]
+    [[ $(<"$tmp/report") == *"failed $name: status 43"* ]]
     awk -v name="$name" '$1=="verified" && $2==name {exit 1}' "$tmp/report"
 done
