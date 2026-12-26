@@ -431,6 +431,9 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
     let errors =
         super::error_families::stdlib_error_family(family).expect("registered input/output family");
     let mut error_types: Vec<_> = errors.members.iter().map(|error| nominal(error)).collect();
+    if name == "take_input_async" {
+        error_types.push(nominal("InvalidInputLineError"));
+    }
     if name == "path_exists" {
         // Exhaustion or an I/O error must never look like a missing snapshot.
         error_types.push(nominal("ReadFailureError"));

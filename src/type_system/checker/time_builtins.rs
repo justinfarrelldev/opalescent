@@ -48,6 +48,7 @@ impl TypeChecker {
                 .register_type(name.to_owned(), stdlib_error_core_type(name));
         }
         for name in [
+            "InvalidInputLineError",
             "TcpCloseError",
             "TaskGroupClosedError",
             "TaskGroupReentryError",

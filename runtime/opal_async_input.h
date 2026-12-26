@@ -5,7 +5,7 @@ enum { OPAL_INPUT_LIMIT = 65536 };
 typedef struct {
     OpalWorker worker;
     size_t length;
-    int stopped, done, success;
+    int stopped, done, status;
     unsigned char bytes[OPAL_INPUT_LIMIT];
 } OpalInputPacket;
 
@@ -38,7 +38,7 @@ static int opal_input_read_line(OpalInputPacket *packet) {
             return 0;
         }
         if (!count) {
-            if (!packet->length) return 0;
+            if (!packet->length && !invalid) return 0;
             break;
         }
         if (byte == '\n') {
@@ -50,12 +50,12 @@ static int opal_input_read_line(OpalInputPacket *packet) {
         if (!byte || packet->length == OPAL_INPUT_LIMIT) invalid = 1;
         else packet->bytes[packet->length++] = byte;
     }
-    return !invalid && opal_validate_utf8(packet->bytes, packet->length, NULL);
+    return !invalid && opal_validate_utf8(packet->bytes, packet->length, NULL) ? 1 : -1;
 }
 
 static OPAL_WORKER_ENTRY opal_input_worker(void *raw) {
     OpalInputPacket *packet = raw;
-    packet->success = opal_input_read_line(packet);
+    packet->status = opal_input_read_line(packet);
     opal_worker_lock(&packet->worker);
     packet->done = 1;
     opal_worker_unlock(&packet->worker);
@@ -110,7 +110,8 @@ static int32_t opal_input_step(void *data) {
     opal_current_task->notify_worker_stop = NULL;
     opal_worker_join(&packet->worker);
     opal_input_active = 0;
-    if (packet->success && !stop) {
+    if (packet->status < 0) timer->result.error = "InvalidInputLineError";
+    if (packet->status > 0 && !stop) {
         char *text = opal_std_string_alloc_private(packet->length + 1);
         if (text) {
             memcpy(text, packet->bytes, packet->length);

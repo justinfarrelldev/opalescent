@@ -29,8 +29,8 @@ def exercise(data, expected):
 
 exercise('Café\r\n\nfinal'.encode(), 'line: Café\nline: \nline: final\n'.encode())
 exercise(b'', b'')
-exercise(b'bad\xff\n', b'')
-exercise(b'bad\0tail\n', b'')
+exercise(b'bad\xff\nnext\n', b'InvalidInputLineError\nline: next\n')
+exercise(b'bad\0tail\n', b'InvalidInputLineError\n')
 exercise(b'x' * 65536 + b'\n', b'line: ' + b'x' * 65536 + b'\n')
-exercise(b'x' * 65537 + b'\n', b'')
+exercise(b'x' * 65537 + b'\nSAVE;\n', b'InvalidInputLineError\nline: SAVE;\n')
 print('Input: joined timeout, UTF-8, CRLF, blank, EOF, malformed and byte limits passed')

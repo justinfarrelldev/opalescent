@@ -9,6 +9,8 @@ entry main = async f(): void errors StdoutWriterErrors =>
         while true:
             guard await take_input_async() into line else failure =>
                 propagate await println_async('{failure}')
+                if '{failure}' is 'InvalidInputLineError':
+                    continue
                 break
             propagate await print_async('line: {line}')
         return void

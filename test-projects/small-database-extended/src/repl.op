@@ -28,7 +28,10 @@ public let run_repl = async f(initial: Database, filename: string): void errors 
         else:
             propagate await print_text_async('db> ')
         propagate await flush_standard_output_async()
-        guard await take_input_async() into line else _eof =>
+        guard await take_input_async() into line else failure =>
+            if '{failure}' is 'InvalidInputLineError':
+                propagate await print_async('Invalid input line: expected UTF-8 without NUL, at most 65536 bytes.')
+                continue
             break
         if string_is_blank(line):
             continue
