@@ -57,3 +57,30 @@ exec sleep 20
             os.killpg(gate.pid, signal.SIGKILL)
             gate.wait()
     print('async lanes: PID-only termination reaped nested timeout workers and removed both stores')
+
+    # Force overlap only in a synthetic runner with tiny shell fixtures. Keep
+    # stdout open but unread until the reporter has filled the pipe.
+    probe = '''import async_local_lanes as lanes, sys
+lanes.can_overlap = lambda: True
+sys.exit(lanes.main(['provider_test', 'perceus_differential']))'''
+    (scripts / 'async_provider_test.sh').write_text('''#!/bin/bash
+while [[ ! -s blocked.pid ]]; do sleep .01; done
+head -c 1048576 /dev/zero
+''')
+    (scripts / 'async_perceus_differential.sh').write_text('#!/bin/bash\ntimeout 18 ./waiter blocked\n')
+    env = dict(os.environ, PYTHONPATH=str(scripts), TMPDIR=directory, OPAL_COMPILER='/bin/true')
+    gate = subprocess.Popen(['python3', '-B', '-c', probe], cwd=root, env=env,
+                            stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        import select
+        assert select.select([gate.stdout], [], [], 5)[0] and (root / 'blocked.pid').exists()
+        pid, store, _ = (root / 'blocked.pid').read_text().split()
+        gate.terminate()
+        assert gate.wait(timeout=4) == 143
+        assert not Path('/proc', pid).exists() and not Path(store).exists()
+    finally:
+        gate.stdout.close()
+        if gate.poll() is None:
+            gate.terminate()
+            gate.wait(timeout=4)
+    print('async lanes: undrained output did not prevent descendant cleanup')

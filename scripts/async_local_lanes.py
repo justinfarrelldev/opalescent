@@ -97,12 +97,29 @@ def can_overlap():
         return False
 
 
+def shell_status(code):
+    return code if code >= 0 else 128 - code
+
+
+def supervised(command, env):
+    child = subprocess.Popen(command, env=env, start_new_session=True)
+    while not stop:
+        code = child.poll()
+        if code is not None:
+            return shell_status(code)
+        time.sleep(0.01)
+    return stop
+
+
 def report(name, log, status):
-    with log.open('rb') as source:
-        shutil.copyfileobj(source, sys.stdout.buffer)
+    # A slow consumer can block even the final flush. Keep all writes to
+    # inherited stdout in a supervised child, without changing the caller's
+    # file status flags or relying on Python interrupting a buffered write.
     result = f'failed {name}: status {status}' if status else f'verified {name}'
-    sys.stdout.buffer.write(f'{result}\n'.encode())
-    sys.stdout.buffer.flush()
+    with log.open('ab') as output:
+        output.write(f'{result}\n'.encode())
+    copy = 'import shutil,sys; shutil.copyfileobj(open(sys.argv[1], "rb"), sys.stdout.buffer)'
+    return supervised([sys.executable, '-I', '-S', '-c', copy, log], os.environ)
 
 
 def run(suites, scratch, env):
@@ -137,16 +154,18 @@ def run(suites, scratch, env):
             code = child.poll()
             if code is not None:
                 del active[index]
-                completed[name] = code if code >= 0 else 128 - code
+                completed[name] = shell_status(code)
                 failure = failure or completed[name]
-        while reports and reports[0] in completed:
+        while not stop and reports and reports[0] in completed:
             ready = reports.pop(0)
-            report(ready, scratch / ready, completed[ready])
+            error = report(ready, scratch / ready, completed[ready])
+            failure = failure or error
         if active:
             time.sleep(0.01)
     for name in reports:
-        if name in completed:
-            report(name, scratch / name, completed[name])
+        if not stop and name in completed:
+            error = report(name, scratch / name, completed[name])
+            failure = failure or error
     return stop or failure
 
 
@@ -165,10 +184,7 @@ def main(suites):
                              'test-projects/weather-greeting']]:
                 if status or stop:
                     break
-                child = subprocess.Popen(command, env=env, start_new_session=True)
-                while child.poll() is None and not stop:
-                    time.sleep(0.01)
-                status = child.returncode
+                status = supervised(command, env)
         finally:
             retire_children()
         return stop or status

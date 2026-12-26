@@ -48,3 +48,8 @@ sys.exit(lanes.main(['native_owners','memory_sanitizer']))'''
     assert result.stdout.splitlines() == [b'failed native_owners: status 17',
                                          b'failed memory_sanitizer: status 39'], result
     print('async lanes: effective limits and both failure statuses checked')
+    (scripts / 'async_input_test.py').write_text('import os,signal;os.kill(os.getpid(),signal.SIGKILL)')
+    result = subprocess.run([sys.executable, '-B', lanes.__file__], cwd=root, timeout=5,
+                            env=dict(os.environ, OPAL_COMPILER='/bin/false'))
+    assert result.returncode == 137, result
+    print('async lanes: final signal status preserved')
