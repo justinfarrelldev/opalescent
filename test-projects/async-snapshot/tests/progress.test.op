@@ -1,0 +1,71 @@
+import async_snapshot, format_async_snapshot from standard.async.debug
+import channel, sleep_ms, task_group, yield_now from standard.async
+import string_contains from standard
+import observe from ../src/main
+
+let publish = async f(sender: Sender<string>, secret: string): void errors SendErrors =>
+    defer sender.close()
+    propagate await sender.send(secret)
+    propagate await sender.send('another {secret}')
+    return void
+
+let closing = async f(): void errors TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
+    using group = propagate await task_group(1)
+    propagate await group.submit(sleep_ms(10))
+    propagate await sleep_ms(1)
+    return void
+
+scenario bounded progress snapshots:
+    it should not report a previous wait while implicitly joining a group:
+        async f(): void errors inferred =>
+            let parent = start propagate closing()
+            propagate await sleep_ms(2)
+            let text = format_async_snapshot(async_snapshot())
+            await parent
+            expect text to contain 'waiting for task '
+            expect string_contains(text, 'await sleep_ms') to be false
+            return void
+
+    it should distinguish local group admission and completion from external events:
+        async f(): void errors inferred =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(sleep_ms(10))
+            let pending = start independent group.submit(yield_now())
+            propagate await sleep_ms(1)
+            let text = format_async_snapshot(async_snapshot())
+            propagate await pending
+            expect text to contain 'waiting for group activity'
+            expect text to contain 'waiting for group capacity'
+            expect string_contains(text, 'external event') to be false
+            return void
+
+    it should retain timer sites without capturing application strings:
+        async f(): void errors inferred =>
+            let captured = propagate await observe('private query {123}')
+            let text = format_async_snapshot(captured)
+            expect text to contain 'timers=1'
+            expect text to contain 'main.op:'
+            expect text to contain 'Task '
+            expect text to contain 'parent='
+            expect text to contain 'progress='
+            expect string_contains(text, 'private query') to be false
+            expect string_contains(text, 'cycle') to be false
+            expect format_async_snapshot(captured) to be text
+            return void
+
+    it should show a full channel and its waiter without reading either message:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            let worker = start propagate publish(sender, 'private {42}')
+            propagate await sleep_ms(1)
+            let saved = async_snapshot()
+            for await item in receiver:
+                expect item to contain 'private 42'
+            await worker
+            let text = format_async_snapshot(saved)
+            expect text to contain 'waiting to send on channel '
+            expect text to contain '(1/1)'
+            expect text to contain 'progress.test.op:'
+            expect string_contains(text, 'private 42') to be false
+            expect string_contains(text, 'cycle') to be false
+            return void

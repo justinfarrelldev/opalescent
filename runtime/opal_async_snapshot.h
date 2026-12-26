@@ -45,6 +45,13 @@ static void opal_snapshot_task(OpalSnapshotBuffer *out, const OpalAsyncTask *tas
             opal_snapshot_append(out, " to %s on channel %" PRIu64 " (%zu/%zu) bytes=%zu/%zu",
                                  wait->endpoint->sender ? "send" : "receive", channel->diagnostic_id,
                                  channel->count, channel->capacity, channel->bytes, channel->byte_limit);
+        } else if (task->cancel_wait == opal_group_cancel && task->registration.generation) {
+            if (task->resume == opal_group_step) {
+                opal_snapshot_append(out, " for group activity");
+            } else {
+                const OpalGroupRequest *request = (const void *)task->frame;
+                opal_snapshot_append(out, " for group %s", request->work ? "capacity" : "completion");
+            }
         } else if (task->child) {
             opal_snapshot_append(out, " for task %" PRIu64, task->child->diagnostic_id);
         } else if (task->resume == opal_timer_step) {

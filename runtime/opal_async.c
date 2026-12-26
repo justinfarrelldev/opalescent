@@ -993,6 +993,9 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         OpalAsyncTask *saved = opal_current_task;
         opal_current_task = task;
         int64_t start = opal_turn_now();
+        /* A resumed continuation has consumed its previous observation. An
+         * implicit scope join must not inherit that completed await's site. */
+        task->wait_site = NULL;
         task->last_turn = ++queue->turns;
         if (queue->service_alarms) opal_group_track(queue, task);
         int32_t action = opal_async_dispatch(task);
