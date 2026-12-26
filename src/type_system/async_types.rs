@@ -304,6 +304,39 @@ impl Consumer {
 
 /// Runtime identities cannot be spelled by a user-defined product declaration.
 pub const HTTP_RESPONSE: &str = "$HttpResponse";
+
+/// Receiver-bound operations have no independent function address. The
+/// response checks are local; they cannot activate a second request.
+pub fn receiver_method(receiver: &CoreType, member: &str) -> Option<CoreType> {
+    let (parameters, result, errors): (_, _, &[&str]) =
+        if let Some(payload) = channels::message(receiver, member) {
+            (vec![payload.clone()], channels::send_result(), &[])
+        } else if channels::close(receiver, member) {
+            (Vec::new(), CoreType::Unit, &[])
+        } else if matches!(*receiver, CoreType::Generic {ref name, ..} if name == HTTP_RESPONSE) {
+            match member {
+                "ensure_success" => (Vec::new(), CoreType::Unit, &["HttpStatusError"]),
+                "text" => (
+                    Vec::new(),
+                    CoreType::String,
+                    &[
+                        "InvalidUtf8Error",
+                        "EmbeddedNulError",
+                        "AllocationFailureError",
+                    ],
+                ),
+                _ => return None,
+            }
+        } else {
+            return None;
+        };
+    Some(CoreType::Function {
+        generic_params: Vec::new(),
+        parameters,
+        return_types: vec![result],
+        error_types: errors.iter().map(|error| nominal(error)).collect(),
+    })
+}
 /// Opaque response headers use a separate managed allocation.
 pub const HTTP_HEADERS: &str = "$HttpHeaders";
 

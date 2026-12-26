@@ -67,7 +67,7 @@ impl TypeChecker {
     /// # Errors
     /// Returns `TypeError` variants when expression typing fails.
     pub fn type_check_expr(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
-        let ty = self.check_expression_kind(expr)?;
+        let ty = self.check_expression_kind(expr, false)?;
         self.record_expression_result(expr, ty)
     }
 
@@ -81,7 +81,7 @@ impl TypeChecker {
         if let Some(clone) = self.direct_sender_clone(expr)? {
             return self.record_expression_result(expr, clone);
         }
-        let ty = self.check_expression_kind(expr)?;
+        let ty = self.check_expression_kind(expr, true)?;
         if crate::type_system::async_types::channels::intrinsic(&ty) {
             return Ok(ty);
         }
@@ -129,7 +129,11 @@ impl TypeChecker {
         clippy::too_many_lines,
         reason = "Central expression dispatcher intentionally enumerates all expression variants"
     )]
-    fn check_expression_kind(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
+    fn check_expression_kind(
+        &mut self,
+        expr: &Expr,
+        direct_call: bool,
+    ) -> Result<CoreType, TypeError> {
         match *expr {
             Expr::Literal { ref value, .. } => Ok(literal_to_core_type(value)),
             Expr::Identifier { ref name, span, .. } => self.resolve_identifier(name, span),
@@ -195,24 +199,17 @@ impl TypeChecker {
             } => {
                 self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
-                if let Some(payload) =
-                    crate::type_system::async_types::channels::message(&object_type, member)
+                if let Some(method) =
+                    crate::type_system::async_types::receiver_method(&object_type, member)
                 {
-                    self.context.batch_layouts.record(expr, object_type.clone());
-                    return Ok(CoreType::Function {
-                        generic_params: Vec::new(),
-                        parameters: vec![payload.clone()],
-                        return_types: vec![crate::type_system::async_types::channels::send_result()],
-                        error_types: Vec::new(),
-                    });
-                }
-                if crate::type_system::async_types::channels::close(&object_type, member) {
-                    return Ok(CoreType::Function {
-                        generic_params: Vec::new(),
-                        parameters: Vec::new(),
-                        return_types: vec![CoreType::Unit],
-                        error_types: Vec::new(),
-                    });
+                    if !direct_call {
+                        return Err(super::async_effects::invalid(
+                            span,
+                            "call this receiver method directly",
+                        ));
+                    }
+                    self.context.batch_layouts.record(expr, object_type);
+                    return Ok(method);
                 }
                 if let Some(collection_member_type) =
                     self.resolve_collection_member_call(&object_type, member)

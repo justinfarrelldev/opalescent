@@ -50,6 +50,7 @@ impl TypeChecker {
         }
         for name in [
             "InvalidInputLineError",
+            "HttpStatusError",
             "TcpCloseError",
             "TaskGroupClosedError",
             "TaskGroupReentryError",

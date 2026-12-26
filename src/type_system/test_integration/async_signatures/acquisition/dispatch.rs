@@ -36,7 +36,27 @@ fn controls() {
     }
 }
 
+fn buffered_response() {
+    let probe = "import type HttpRequestErrors from standard.async.http\nimport get from standard.async\nentry main = async f(): void errors HttpRequestErrors, HttpStatusError, InvalidUtf8Error, EmbeddedNulError =>\n    let reply = propagate await get('bad')\n    propagate reply.ensure_success()\n    let _text = propagate reply.text()\n    return void\n";
+    accepted(probe);
+    for invalid in [
+        probe.replace(", HttpStatusError", ""),
+        probe.replace(", InvalidUtf8Error", ""),
+        probe.replace(", EmbeddedNulError", ""),
+        probe.replace("propagate reply.ensure_success()", "reply.ensure_success()"),
+        probe.replace("propagate reply.text()", "reply.text"),
+        probe.replace("reply.text()", "reply.text(1)"),
+        probe.replace(
+            "propagate reply.ensure_success()",
+            "defer propagate reply.ensure_success()",
+        ),
+    ] {
+        check(&invalid).expect_err("checked HTTP methods must be invoked directly and handled");
+    }
+}
+
 pub(super) fn connections() {
+    buffered_response();
     controls();
     let each = include_str!("../../../../../test-projects/async-tcp-each/src/main.op");
     accepted(each);

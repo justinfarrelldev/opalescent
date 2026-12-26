@@ -49,6 +49,22 @@ impl Layouts {
         self.member(callee).filter(|ty| outcome(ty).is_some())
     }
 
+    /// Only a private response identity can use the HTTP inspection ABI.
+    pub fn response_method(&self, callee: &Expr) -> Option<&CoreType> {
+        let Expr::Member { ref member, .. } = *callee.direct_callee() else {
+            return None;
+        };
+        if !matches!(self.member(callee.direct_callee())?, &CoreType::Generic {ref name, ..} if name == super::HTTP_RESPONSE)
+        {
+            return None;
+        }
+        match member.as_str() {
+            "text" => Some(&CoreType::String),
+            "ensure_success" => Some(&CoreType::Unit),
+            _ => None,
+        }
+    }
+
     /// A verified shutdown method either borrows the listener or seals it.
     /// Same-spelled ordinary methods retain their own calling convention.
     pub fn shutdown_method(&self, callee: &Expr) -> Option<&CoreType> {

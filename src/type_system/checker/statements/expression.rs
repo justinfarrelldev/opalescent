@@ -59,6 +59,12 @@ impl TypeChecker {
             } => self.bare_await(operand, span).map(|call| call.return_types),
             _ => self.type_check_expr(expr).map(|ty| vec![ty]),
         };
+        if self.context.batch_layouts.response_method(callee).is_some() {
+            return Err(super::super::async_effects::invalid(
+                expr.span(),
+                "defer a named helper that owns the HTTP response",
+            ));
+        }
         // Only the resolved intrinsic has a shutdown layout. Its receiver
         // is a lexical loan, not an owned argument for a deferred action.
         // Sealing after child join would also be too late to wake accepts.
