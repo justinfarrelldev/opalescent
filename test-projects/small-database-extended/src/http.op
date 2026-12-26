@@ -1,0 +1,52 @@
+import bytes_decode_utf8, bytes_encode_utf8 from standard
+import type Bytes from standard
+import timeout, for_each_concurrent, println_async, flush_standard_output_async, wait_for_shutdown from standard.async
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import type StdoutWriterErrors from standard.errors
+import type Request, Response from ./service.types
+import ask, response from ./owner
+
+let query_text = f(body: Bytes): string =>
+    let query = loop =>
+        guard bytes_decode_utf8(body) into text else _invalid =>
+            break query: ''
+        break query: text
+    return query
+
+let route = async f(exchange: HttpExchange, queue: Sender<Request>): Response errors AllocationFailureError =>
+    if exchange.uri is not '/query':
+        return response(404, 'Not found.', false)
+    if exchange.method is not 'POST':
+        return response(405, 'Expected POST.', false)
+    guard await timeout(exchange.body.read_all(4096), 5000) into body else _bad_body =>
+        return response(413, 'Expected a complete bounded body.', false)
+    let text = query_text(body)
+    if text is '':
+        return response(400, 'Expected nonempty UTF-8 without NUL.', false)
+    return propagate await ask(queue, text)
+
+## Description: One POST carries one query and receives one bounded plain text result. ##
+public let handle_exchange = async f(exchange: HttpExchange, queue: Sender<Request>): void errors AllocationFailureError =>
+    let reply = propagate await route(exchange, queue)
+    let body = propagate bytes_encode_utf8(reply.text)
+    guard await timeout(exchange.respond(reply.status, 'text/plain; charset=utf-8', body), 5000) else _lost =>
+        return void
+    return void
+
+## Description: Share the TCP owner's queue and reserve at most eight HTTP response slots. ##
+public let serve_http = async f(queue: Sender<Request>): void errors HttpServerErrors, StdoutWriterErrors, SenderClosedError =>
+    using server = propagate await listen_http('127.0.0.1:0')
+    let address = server.bound_address()
+    propagate await println_async('HTTP http://{address}/query')
+    propagate await flush_standard_output_async()
+    let handle = async f(exchange: HttpExchange): void errors AllocationFailureError, SenderClosedError =>
+        propagate await handle_exchange(exchange, propagate queue.clone_sender())
+        return void
+    let control = server.shutdown_control()
+    let clients = start propagate for_each_concurrent(server.requests, 8, handle)
+    await wait_for_shutdown()
+    queue.seal_admission()
+    propagate control.stop_accepting()
+    await clients
+    return void

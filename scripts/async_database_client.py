@@ -27,7 +27,8 @@ def request(reply, expected=unknown, query='SHOW TABLES;'):
                         peer.shutdown(socket.SHUT_WR)
                         assert not stream.read(1), 'second request sent on original connection'
                 output, errors = child.communicate(timeout=5)
-                assert not errors and not child.returncode, (child.returncode, errors[:500])
+                audit = b'async RC audit passed\n' if '--audit' in sys.argv else b''
+                assert errors == audit and not child.returncode, (child.returncode, errors[:500])
                 assert output == expected, output[:500]
                 server.setblocking(False)
                 try:

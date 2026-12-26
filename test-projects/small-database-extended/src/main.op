@@ -1,0 +1,48 @@
+import channel, print_async, println_async from standard.async
+import type HttpServerErrors from standard.async.http
+import type StdoutWriterErrors, FilesystemPathErrors from standard.errors
+import type Request from ./service.types
+import type StartupError from ./answer.types
+import type Database from ./database.types
+import run_repl, startup from ./repl
+import own from ./owner
+import serve_tcp from ./tcp
+import serve_http from ./http
+import query_once from ./client
+
+let serve = async f(state: Database, filename: string): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError =>
+    let sender, receiver = propagate channel<Request>(8, 65536)
+    let database = start propagate own(receiver, state, filename)
+    let tcp = start propagate serve_tcp(propagate sender.clone_sender())
+    let http = start propagate serve_http(sender)
+    await tcp
+    await http
+    # Both producers have stopped and their admitted sessions have joined.
+    await database
+    return void
+
+## Description: Default to a REPL; --serve and --client use ephemeral loopback endpoints. ##
+entry main = async f(args: string[]): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, FilesystemPathErrors, ReadFailureError, StartupError =>
+    let mode = guard args.at(1) into first: string else ''
+    if mode is '--client' and args.length is 4:
+        let address = propagate args.at(2)
+        let query = propagate args.at(3)
+        let reply = await query_once(address, 1, query)
+        propagate await print_async('{reply.status} {reply.text}')
+        return void
+    if mode is '--client' or args.length > 3 or (mode is not '--serve' and args.length > 2):
+        propagate await println_async('Usage: program [snapshot.odb] | --serve [snapshot.odb] | --client ADDRESS SQL')
+        return void
+    let mutable filename = mode
+    if mode is '--serve':
+        let path = guard args.at(2) into name: string else ''
+        filename = path
+    if filename is '' and ((mode is '--serve' and args.length is 3) or (mode is not '--serve' and args.length is 2)):
+        propagate await println_async('FilesystemFailure: snapshot filename cannot be empty.')
+        return void
+    let state = propagate await startup(filename)
+    if mode is '--serve':
+        propagate await serve(state, filename)
+    else:
+        propagate await run_repl(state, filename)
+    return void

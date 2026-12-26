@@ -5,7 +5,7 @@ import type Packet from ./protocol.types
 public let encode = f(id: int32, text: string): Bytes errors AllocationFailureError =>
     return propagate bytes_encode_utf8('{id}\n{text}')
 
-let parse = f(body: Bytes): Packet errors InvalidUtf8Error, EmbeddedNulError, AllocationFailureError, ParseError, StringRangeErrors, IndexOutOfBoundsError =>
+let parse = f(body: Bytes): Packet errors InvalidUtf8Error, EmbeddedNulError, AllocationFailureError, ParseError, StringRangeOrderError, StringRangeOutOfBoundsError, IndexOutOfBoundsError =>
     let source = propagate bytes_decode_utf8(body)
     let mutable offset: int64 = 0
     while offset < source.length and offset <= 10:

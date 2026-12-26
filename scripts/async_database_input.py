@@ -10,8 +10,11 @@ with tempfile.TemporaryDirectory() as workspace:
     snapshot = Path(workspace) / 'dirty.odb'
 
     def session(commands):
-        return subprocess.run([program, snapshot], input=commands, timeout=10,
-                              capture_output=True, check=True).stdout
+        result = subprocess.run([program, snapshot], input=commands, timeout=10,
+                                capture_output=True, check=True)
+        audit = b'async RC audit passed\n' if '--audit' in sys.argv else b''
+        assert result.stderr == audit, result.stderr[:1000]
+        return result.stdout
 
     transcript = session(b'CREATE TABLE tasks (id INT);\n' + b'x' * 65537 + b'\nSAVE;\n')
     assert b'Invalid input line' in transcript and b'Database saved.' in transcript, transcript[:400]

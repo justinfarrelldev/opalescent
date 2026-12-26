@@ -75,3 +75,10 @@ cp -r "$project/"{opal.toml,src} .
 cp "$project/host/tcp/main.op" src/main.op
 CHECK_DATABASE=1 PATH="$tmp:$PATH" timeout 35 "$compiler" build
 timeout 35 python3 "$root/tests/async_tcp_database.py" --audit
+mkdir "$tmp/service"
+cd "$tmp/service"
+cp -r "$project/"{opal.toml,src} .
+PATH="$tmp:$PATH" timeout 35 "$compiler" build
+timeout 30 python3 "$root/tests/async_database_service.py" --audit
+timeout 30 python3 "$root/scripts/async_database_client.py" "$PWD/target/program" --audit
+timeout 30 python3 "$root/scripts/async_database_input.py" "$PWD/target/program" --audit
