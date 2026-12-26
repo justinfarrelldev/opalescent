@@ -1,0 +1,13 @@
+import channel, discard_promise from standard.async
+
+let hold = async f(_producer: Sender<string>): void =>
+    return void
+
+## Description: A deferred seal cannot hold a producer open across a drain. ##
+entry main = async f(): void errors ChannelErrors =>
+    let sender, receiver = propagate channel<string>(1)
+    defer sender.seal_admission()
+    discard_promise(hold(sender))
+    for await _message in receiver:
+        return void
+    return void

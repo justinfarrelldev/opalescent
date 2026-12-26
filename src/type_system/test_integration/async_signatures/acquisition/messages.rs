@@ -33,7 +33,26 @@ pub(super) fn boundaries() {
         "let _clone = sender.clone_sender",
     );
     check(&bare).expect_err("a bare clone projection is not an invocation");
-    for body in ["sender.close()", "consume(sender)"] {
+    let deferred =
+        include_str!("../../../../../test-projects/async-channel-deferred-seal/src/main.op");
+    accepted(&deferred.replace("defer ", ""));
+    for bad in [
+        deferred.to_owned(),
+        deferred
+            .replace(
+                "defer sender.seal_admission()",
+                "let producer = sender\n    defer producer.seal_admission()",
+            )
+            .replace("hold(sender)", "hold(producer)"),
+    ] {
+        let reason = check(&bad).expect_err("do not delay the last producer's retirement");
+        assert!(reason.contains("call seal_admission directly"), "{reason}");
+    }
+    for body in [
+        "sender.close()",
+        "consume(sender)",
+        "sender.seal_admission()",
+    ] {
         let misuse =
             check(&clone.replace("copy.close()", body)).expect_err("capture must only clone");
         assert!(misuse.contains("captured"), "{misuse}");

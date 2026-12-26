@@ -20,6 +20,12 @@ impl TypeChecker {
                 "defer requires one call",
             ));
         };
+        if self.admission_sender(callee).is_some() {
+            return Err(super::super::async_effects::invalid(
+                expr.span(),
+                "a deferred seal keeps the producer open; call seal_admission directly before draining",
+            ));
+        }
         if matches!(self.consumer(callee), Some((_, Consumer::Cancel))) {
             return Err(super::super::async_effects::invalid(
                 expr.span(),

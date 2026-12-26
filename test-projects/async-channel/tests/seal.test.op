@@ -1,6 +1,17 @@
 import channel, yield_now from standard.async
 
+let observed = f<T>(_signal: T): string =>
+    return 'sealed'
+
 scenario service admission:
+    it should infer a unit result when sealing inside a generic argument:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            let result = observed(sender.seal_admission())
+            expect result to be 'sealed'
+            expect await drain(receiver) to be 'done'
+            return void
+
     it should drain committed work but reject blocked and later submissions:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<string>(1)

@@ -718,6 +718,9 @@ fn infer_member_call_return_type(
         {
             Some(crate::type_system::async_types::channels::send_result())
         }
+        (ty, "seal_admission") if crate::type_system::async_types::channels::seal(ty, member) => {
+            Some(CoreType::Unit)
+        }
         (ty, "close") if crate::type_system::async_types::channels::close(ty, member) => {
             Some(CoreType::Unit)
         }

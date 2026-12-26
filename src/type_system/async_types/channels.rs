@@ -165,6 +165,11 @@ pub fn close(ty: &CoreType, member: &str) -> bool {
         && matches!(*ty, CoreType::Generic { ref name, .. } if matches!(name.as_str(), "Sender" | "Receiver"))
 }
 
+/// Admission is a channel-wide operation on ordinary producers only.
+pub fn seal(ty: &CoreType, member: &str) -> bool {
+    member == "seal_admission" && message(ty, "send").is_some()
+}
+
 /// Inline products inherit the single-use status of their stored endpoints.
 /// An operation carrying such a result still follows the operation rules.
 pub fn affine_value(ty: &CoreType) -> bool {

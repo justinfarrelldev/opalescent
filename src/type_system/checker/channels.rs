@@ -81,6 +81,27 @@ impl TypeChecker {
         Ok(stream)
     }
 
+    /// Resolve the lexical receiver before applying any defer restrictions.
+    pub(super) fn admission_sender<'ast>(
+        &self,
+        callee: &'ast crate::ast::Expr,
+    ) -> Option<&'ast crate::ast::Expr> {
+        use crate::ast::Expr;
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee.direct_callee()
+        else {
+            return None;
+        };
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return None;
+        };
+        let ty = &self.symbol_table.lookup(name)?.core_type;
+        async_types::channels::seal(ty, member).then_some(object)
+    }
+
     /// Seal the shared queue, not just one producer. The operation is a
     /// direct borrow; clone-only closures cannot invoke it on a capture.
     pub(super) fn check_admission_seal(
@@ -89,25 +110,10 @@ impl TypeChecker {
         generics: Option<&[crate::ast::Type]>,
         args: &[crate::ast::Expr],
     ) -> Result<bool, TypeError> {
-        use crate::ast::{AstNode as _, Expr};
-        let Expr::Member {
-            ref object,
-            ref member,
-            ..
-        } = *callee
-        else {
+        use crate::ast::AstNode as _;
+        let Some(object) = self.admission_sender(callee) else {
             return Ok(false);
         };
-        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
-            return Ok(false);
-        };
-        if member != "seal_admission"
-            || !self.symbol_table.lookup(name).is_some_and(|symbol| {
-                async_types::channels::message(&symbol.core_type, "send").is_some()
-            })
-        {
-            return Ok(false);
-        }
         if generics.is_some() || !args.is_empty() {
             return Err(invalid(
                 callee.span(),

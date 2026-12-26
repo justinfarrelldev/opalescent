@@ -248,9 +248,7 @@ pub(in crate::codegen) fn closes(env: &CodegenEnv<'_>, callee: &Expr) -> bool {
         // Iteration registers a synthetic close even for stream types
         // whose public interface does not expose a close method.
         crate::type_system::async_types::channels::close(&binding.core_type, member)
-            || (member == "seal_admission"
-                && crate::type_system::async_types::channels::message(&binding.core_type, "send")
-                    .is_some())
+            || crate::type_system::async_types::channels::seal(&binding.core_type, member)
             || (member == "close"
                 && crate::type_system::async_types::channels::pull(&binding.core_type).is_some())
     })
