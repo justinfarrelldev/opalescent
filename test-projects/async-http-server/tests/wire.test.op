@@ -1,0 +1,53 @@
+import scripted_peer, captured_frames, pending_connections from standard.testing
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import for_each_concurrent, timeout from standard.async
+import bytes_encode_utf8, bytes_decode_utf8 from standard
+
+let respond = async f(exchange: HttpExchange): void errors AllocationFailureError =>
+    guard await timeout(exchange.body.read_all(16), 50) into input else failure =>
+        expect exchange.uri to be '/slow'
+        expect '{failure}' to be 'TimeoutError'
+        let message = propagate bytes_encode_utf8('late')
+        guard await exchange.respond(408, 'text/plain', message) else _lost =>
+            expect false to be true
+            return void
+        return void
+    expect exchange.method to be 'POST'
+    expect exchange.uri to be '/hello'
+    guard await exchange.respond(200, 'text/plain', input) else _lost =>
+        expect false to be true
+        return void
+    return void
+
+let dispatch = async f(address: string): void errors HttpServerErrors =>
+    using server = propagate await listen_http(address)
+    propagate await for_each_concurrent(server.requests, 2, respond)
+    return void
+
+scenario Scripted HTTP sessions:
+    it should parse and reply through the ordinary dispatcher without a socket:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9004'
+            let post = 'POST /hello HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\n\r\nZoë'
+            scripted_peer(address, propagate bytes_encode_utf8('{post}{post}'), 1, false)
+            propagate await dispatch(address)
+            let output = propagate captured_frames(address)
+            let text = propagate bytes_decode_utf8(output)
+            let expected = 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\nZoë'
+            expect text to be '{expected}{expected}'
+            expect pending_connections() to be 0
+            return void
+
+    it should time out a partial upload and drain the final reply without sleeping:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9005'
+            let post = 'POST /slow HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\n\r\nZ'
+            scripted_peer(address, propagate bytes_encode_utf8(post), 8, true)
+            propagate await dispatch(address)
+            let output = propagate captured_frames(address)
+            let text = propagate bytes_decode_utf8(output)
+            expect text to contain '408 Request Timeout'
+            expect text to contain 'Connection: close\r\n\r\nlate'
+            expect pending_connections() to be 0
+            return void

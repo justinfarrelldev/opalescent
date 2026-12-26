@@ -94,7 +94,7 @@ static int32_t opal_server_write_step(void *data) {
         const char *error = opal_server_write_begin(write);
         if (error) return opal_server_write_finish(write, error);
     }
-    if (peer->fd < 0 || (write->io.wait.events & (POLLERR | POLLNVAL)))
+    if (!opal_tcp_live(peer) || (write->io.wait.events & (POLLERR | POLLNVAL)))
         return opal_server_write_finish(write, "TcpWriteError");
     int header = write->io.prefix_used < write->header_length;
     size_t *progress = header ? &write->io.prefix_used : &write->io.written;
@@ -105,7 +105,7 @@ static int32_t opal_server_write_step(void *data) {
 #ifdef MSG_NOSIGNAL
     flags = MSG_NOSIGNAL;
 #endif
-    ssize_t sent = send(peer->fd, bytes + *progress, count, flags);
+    ssize_t sent = opal_tcp_send(peer, bytes + *progress, count, flags);
     if (sent < 0 && errno == EINTR) return OPAL_ASYNC_YIELD;
     if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         int32_t action = opal_io_wait(&write->io.wait, peer->fd, POLLOUT);
@@ -121,7 +121,7 @@ static int32_t opal_server_write_step(void *data) {
     /* A rejection can race the remainder of an upload. Queue the FIN
      * behind the completed reply before lexical close discards unread
      * input; never wait for the rejected sender to finish its upload. */
-    if (exchange->retire) (void)shutdown(peer->fd, SHUT_WR);
+    if (exchange->retire && peer->fd >= 0) (void)shutdown(peer->fd, SHUT_WR);
     return opal_server_write_finish(write, NULL);
 }
 

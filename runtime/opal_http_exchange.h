@@ -124,7 +124,7 @@ static int32_t opal_server_continue(OpalServerRead *read) {
 #ifdef MSG_NOSIGNAL
     flags = MSG_NOSIGNAL;
 #endif
-    ssize_t sent = send(read->exchange->peer->fd, header + read->interim,
+    ssize_t sent = opal_tcp_send(read->exchange->peer, header + read->interim,
                         sizeof(header) - 1 - read->interim, flags);
     if (sent < 0) return opal_server_read_wait(read, POLLOUT);
     if (!sent) return opal_server_read_finish(read, "TcpWriteError");
@@ -137,6 +137,9 @@ static int32_t opal_server_read_step(void *data) {
     OpalServerRead *read = data;
     OpalServerExchange *exchange = read->exchange;
     OpalTcpHandle *peer = exchange->peer;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    opal_script_join(&read->io, peer);
+#endif
     if (opal_async_cancel_requested()) {
         if (read->started) exchange->retire = 1;
         if (read->interim && exchange->head.expect_continue) opal_tcp_retire_partial(peer);
@@ -156,7 +159,7 @@ static int32_t opal_server_read_step(void *data) {
         }
     }
     int sending = read->reading_body && exchange->head.expect_continue && !exchange->consumed;
-    if (peer->fd < 0 || (read->io.wait.events & (POLLERR | POLLNVAL)))
+    if (!opal_tcp_live(peer) || (read->io.wait.events & (POLLERR | POLLNVAL)))
         return opal_server_read_finish(read, sending ? "TcpWriteError" : "TcpReadError");
     if (!read->reading_body && peer->listener && peer->listener->stopped) {
         exchange->retire = 1;
@@ -164,7 +167,10 @@ static int32_t opal_server_read_step(void *data) {
     }
     if (sending) return opal_server_continue(read);
     if (exchange->offset == exchange->length && !(read->reading_body && exchange->consumed)) {
-        ssize_t n = recv(peer->fd, exchange->input, sizeof(exchange->input), 0);
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+        if (opal_script_park(&read->io, peer)) return OPAL_ASYNC_WAIT;
+#endif
+        ssize_t n = opal_tcp_receive(peer, exchange->input, sizeof(exchange->input));
         if (n < 0) return opal_server_read_wait(read, POLLIN);
         if (!n) {
             exchange->retire = 1;

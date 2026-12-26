@@ -61,7 +61,8 @@ typedef struct {
 const char *opal_std_tcp_close(OpalTcpHandle *handle) {
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     if (handle->script) {
-        handle->script->active = 0;
+        if (handle->script->active <= 0) abort();
+        --handle->script->active;
         handle->script = NULL;
     }
 #endif
@@ -91,9 +92,13 @@ const char *opal_std_tcp_stop_accepting(OpalTcpHandle *listener) {
     const char *error = opal_std_tcp_close(listener);
     for (OpalTcpHandle *peer = listener->peers; peer; peer = peer->next) {
         OpalAsyncTask *task = peer->active;
-        if (!task || !task->wait_queue) continue;
+        if (!task) continue;
         OpalTcpOperation *op = opal_async_frame(task);
         if (op->kind != OPAL_TCP_READ) continue;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+        if (op->stall) opal_async_request_stop(op->stall);
+#endif
+        if (!task->wait_queue) continue;
         if (task->wait_queue != opal_running_queue) abort();
         opal_io_cancel(opal_running_queue, task);
     }
@@ -195,6 +200,21 @@ static int opal_tcp_socket(void) {
 }
 
 static const char *opal_tcp_bind(OpalTcpOperation *op) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (opal_running_queue->virtual_time && opal_script_count) {
+        OpalScriptPeer *script = opal_script_find(op->address);
+        if (!script || !script->window || script->active || script->attempts) {
+            opal_script_failure = "unexpected scripted TCP listener";
+            return "TcpUnavailableError";
+        }
+        const char *failure = opal_tcp_adopt(op, -1, op->address);
+        if (!failure) {
+            ((OpalTcpHandle *)op->result.value)->script = script;
+            ++script->active;
+        }
+        return failure;
+    }
+#endif
     struct sockaddr_in local;
     const char *invalid = opal_tcp_address(op, &local, 0);
     if (invalid) return invalid;
@@ -232,7 +252,7 @@ static int32_t opal_tcp_connect_step(void *data) {
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     if (opal_running_queue->virtual_time && opal_script_count) {
         OpalScriptPeer *script = opal_script_find(op->address);
-        if (!script || script->attempts++) {
+        if (!script || script->active || script->attempts++) {
             opal_script_failure = "unexpected scripted TCP connection";
             op->result.error = "TcpUnavailableError";
         } else {
@@ -407,6 +427,20 @@ static int32_t opal_tcp_read_frame(OpalTcpOperation *op) {
     return opal_tcp_finish(op, NULL);
 }
 
+static ssize_t opal_tcp_send(OpalTcpHandle *handle, const void *data, size_t size, int flags) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (handle->script) return opal_script_send(handle->script, data, size);
+#endif
+    return send(handle->fd, data, size, flags);
+}
+
+static int opal_tcp_live(OpalTcpHandle *handle) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (handle->script) return 1;
+#endif
+    return handle->fd >= 0;
+}
+
 static int32_t opal_tcp_write(OpalTcpOperation *op) {
     int header = op->framed && op->prefix_used < sizeof(op->prefix);
     if (header && (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK ||
@@ -420,12 +454,7 @@ static int32_t opal_tcp_write(OpalTcpOperation *op) {
     flags = MSG_NOSIGNAL;
 #endif
     const void *source = header ? (unsigned char *)&op->prefix + op->prefix_used : op->bytes->data + op->written;
-    ssize_t n;
-#ifdef OPAL_VIRTUAL_TEST_REPLAY
-    if (op->handle->script) n = opal_script_send(op->handle->script, source, amount);
-    else
-#endif
-        n = send(op->handle->fd, source, amount, flags);
+    ssize_t n = opal_tcp_send(op->handle, source, amount, flags);
     if (n <= 0) {
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
             return opal_tcp_park(op, POLLOUT);
@@ -440,12 +469,27 @@ static int32_t opal_tcp_write(OpalTcpOperation *op) {
     return op->written == op->bytes->length ? opal_tcp_finish(op, NULL) : OPAL_ASYNC_YIELD;
 }
 
-/* Exclusivity starts with activation, never at cold construction. The
- * non-owning active link is cleared before dropping the operation's share. */
-static int32_t opal_tcp_step(void *data) {
-    OpalTcpOperation *op = data;
-    OpalTcpHandle *handle = op->handle;
+static void opal_tcp_link_peer(OpalTcpHandle *listener, OpalTcpHandle *peer) {
+    opal_rc_inc(listener);
+    peer->listener = listener;
+    peer->next = listener->peers;
+    if (peer->next) peer->next->previous = peer;
+    listener->peers = peer;
+    ++listener->clients;
+}
+
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
+/* Use a real scheduler registration, not a busy yield that prevents the
+ * virtual clock from advancing. The parent must join it even on stop. */
+static int opal_script_park(OpalTcpOperation *op, OpalTcpHandle *handle) {
+    OpalScriptPeer *peer = handle->script;
+    if (!peer || !peer->stall || peer->length != peer->offset) return 0;
+    op->stall = opal_async_sleep_ms(INT32_MAX);
+    opal_async_wait(op, op->stall);
+    return 1;
+}
+
+static void opal_script_join(OpalTcpOperation *op, OpalTcpHandle *handle) {
     if (op->stall) {
         /* An interrupted timer has no packet. A natural expiry means EOF. */
         if (op->stall->result) opal_async_take(op->stall);
@@ -453,6 +497,16 @@ static int32_t opal_tcp_step(void *data) {
         op->stall = NULL;
         if (handle->script) handle->script->stall = 0;
     }
+}
+#endif
+
+/* Exclusivity starts with activation, never at cold construction. The
+ * non-owning active link is cleared before dropping the operation's share. */
+static int32_t opal_tcp_step(void *data) {
+    OpalTcpOperation *op = data;
+    OpalTcpHandle *handle = op->handle;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    opal_script_join(op, handle);
 #endif
     if (opal_current_task->deadline_owner && !opal_current_task->stop_requested)
         opal_deadline_poll(opal_current_task);
@@ -469,7 +523,7 @@ static int32_t opal_tcp_step(void *data) {
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     scripted = handle->script != NULL;
 #endif
-    if (handle->fd < 0 && !scripted) {
+    if (!opal_tcp_live(handle)) {
         const char *failure = op->kind == OPAL_TCP_ACCEPT ? NULL :
             (op->kind == OPAL_TCP_READ ? "TcpReadError" : "TcpWriteError");
         return opal_tcp_finish(op, failure);
@@ -478,15 +532,6 @@ static int32_t opal_tcp_step(void *data) {
     handle->active = opal_current_task;
     if (opal_running_queue->virtual_time && !scripted) return opal_tcp_finish(op, "TcpUnavailableError");
     if (op->kind == OPAL_TCP_READ) {
-#ifdef OPAL_VIRTUAL_TEST_REPLAY
-        if (scripted && handle->script->stall && handle->script->length == handle->script->offset) {
-            /* Park rather than spin: the enclosing virtual deadline must
-             * be able to advance even if no other handler is runnable. */
-            op->stall = opal_async_sleep_ms(INT32_MAX);
-            opal_async_wait(op, op->stall);
-            return OPAL_ASYNC_WAIT;
-        }
-#endif
         if (handle->listener && handle->listener->stopped) {
             /* A prefix or partially filled request was never admitted. The
              * operation drops its private buffer, publishing only EOF. */
@@ -494,10 +539,28 @@ static int32_t opal_tcp_step(void *data) {
             op->result.value = opal_bytes_try_storage(0, 1);
             return opal_tcp_finish(op, op->result.value ? NULL : "AllocationFailureError");
         }
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+        if (opal_script_park(op, handle)) return OPAL_ASYNC_WAIT;
+#endif
         return op->framed ? opal_tcp_read_frame(op) : opal_tcp_read(op);
     }
     if (op->kind == OPAL_TCP_WRITE) return opal_tcp_write(op);
     if (handle->clients >= OPAL_IO_LIMIT) return opal_tcp_finish(op, "TcpCapacityError");
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (scripted) {
+        OpalScriptPeer *script = handle->script;
+        if (script->attempts) return opal_tcp_finish(op, NULL); /* finite source */
+        ++script->attempts;
+        const char *failure = opal_tcp_adopt(op, -1, NULL);
+        if (!failure) {
+            OpalTcpHandle *peer = op->result.value;
+            peer->script = script;
+            ++script->active;
+            opal_tcp_link_peer(handle, peer);
+        }
+        return opal_tcp_finish(op, failure);
+    }
+#endif
 #if defined(__linux__)
     int fd = accept4(handle->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
 #else
@@ -510,15 +573,7 @@ static int32_t opal_tcp_step(void *data) {
     }
     const char *error = opal_tcp_configure(fd) ? opal_tcp_adopt(op, fd, NULL) : "TcpAcceptError";
     if (error) close(fd);
-    else {
-        OpalTcpHandle *peer = op->result.value;
-        opal_rc_inc(handle);
-        peer->listener = handle;
-        peer->next = handle->peers;
-        if (peer->next) peer->next->previous = peer;
-        handle->peers = peer;
-        ++handle->clients;
-    }
+    else opal_tcp_link_peer(handle, op->result.value);
     return opal_tcp_finish(op, error);
 }
 
