@@ -174,6 +174,10 @@ fn register_http_module(resolver: &mut ModuleResolver) {
         ("HttpResponse", HTTP_RESPONSE),
         ("HttpHeaders", HTTP_HEADERS),
         ("HttpBody", HTTP_BODY),
+        (
+            "HttpBodyRequest",
+            crate::type_system::async_types::HTTP_REQUEST,
+        ),
         ("HttpRequestErrors", "HttpRequestErrors"),
     ] {
         let ty = CoreType::Generic {

@@ -822,8 +822,13 @@ fn include_managed_aliases(managed: &mut BTreeSet<String>, env: &CodegenEnv<'_>)
         }
     }
     for (alias, canonical) in &env.adt_layout_aliases {
-        use crate::type_system::async_types::{HTTP_BODY, HTTP_HEADERS, HTTP_RESPONSE};
-        if matches!(canonical.as_str(), HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY) {
+        use crate::type_system::async_types::{
+            HTTP_BODY, HTTP_HEADERS, HTTP_REQUEST, HTTP_RESPONSE,
+        };
+        if matches!(
+            canonical.as_str(),
+            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | HTTP_REQUEST
+        ) {
             managed.insert(alias.clone());
             continue;
         }

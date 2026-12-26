@@ -118,7 +118,14 @@ impl TypeChecker {
         fields: &[ConstructorField],
         span: Span,
     ) -> Result<CoreType, TypeError> {
-        let Some(expected_fields) = self.adt_fields_for_owner(owner_name).cloned() else {
+        // Request aliases resolve to the public record schema, not to a
+        // same-spelled local type. Other transport layouts are read-only.
+        use crate::type_system::async_types::HTTP_REQUEST;
+        let schema = match self.native_source_type(owner_name) {
+            Some(CoreType::Generic { name, .. }) if name == HTTP_REQUEST => HTTP_REQUEST,
+            _ => owner_name,
+        };
+        let Some(expected_fields) = self.adt_fields_for_owner(schema).cloned() else {
             return Err(TypeError::InvalidOperation {
                 operation: "constructor field initialization".to_owned(),
                 type_name: owner_name.to_owned(),

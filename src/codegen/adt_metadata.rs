@@ -74,6 +74,11 @@ impl CodegenEnv<'_> {
     #[must_use]
     pub fn adt_field_layout(&self, owner: &str) -> Option<&Vec<(String, CoreType)>> {
         let key = self.adt_layout_key(owner);
+        if key == crate::type_system::async_types::HTTP_REQUEST {
+            static REQUEST: std::sync::OnceLock<Vec<(String, CoreType)>> =
+                std::sync::OnceLock::new();
+            return Some(REQUEST.get_or_init(crate::type_system::async_types::request_fields));
+        }
         if key == crate::type_system::async_types::HTTP_RESPONSE {
             static FIELDS: std::sync::OnceLock<Vec<(String, CoreType)>> =
                 std::sync::OnceLock::new();
@@ -88,6 +93,10 @@ impl CodegenEnv<'_> {
     #[must_use]
     pub fn adt_field_indices_for(&self, owner: &str) -> Option<&BTreeMap<String, u32>> {
         let key = self.adt_layout_key(owner);
+        if key == crate::type_system::async_types::HTTP_REQUEST {
+            static REQUEST: std::sync::OnceLock<BTreeMap<String, u32>> = std::sync::OnceLock::new();
+            return Some(REQUEST.get_or_init(|| BTreeMap::from([("body".to_owned(), 0)])));
+        }
         if key == crate::type_system::async_types::HTTP_RESPONSE {
             static INDICES: std::sync::OnceLock<BTreeMap<String, u32>> = std::sync::OnceLock::new();
             return Some(INDICES.get_or_init(|| {

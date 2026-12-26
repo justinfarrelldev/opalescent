@@ -1,0 +1,21 @@
+import text_body, bytes_body from standard.async.http
+import type HttpBodyRequest as Upload, HttpBody from standard.async.http
+import bytes_from_hex from standard
+import yield_now from standard.async
+
+let unwrap = async f(request: Upload): HttpBody =>
+    await yield_now()
+    return request.body
+
+scenario typed HTTP requests:
+    it should retain the selected body after retiring its request:
+        async f(): void errors inferred =>
+            let creation = new Upload:
+                body: text_body('new {1}')
+            let replacement = new Upload:
+                body: bytes_body(propagate bytes_from_hex('00ff'))
+            let copied = new Upload:
+                body: await unwrap(creation)
+            let _first = await unwrap(copied)
+            let _second = await unwrap(replacement)
+            return void

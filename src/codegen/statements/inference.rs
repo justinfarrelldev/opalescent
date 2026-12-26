@@ -308,6 +308,7 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
                 }
                 let owner = env.adt_layout_key(name);
                 if env.adt_product_layouts.contains(owner)
+                    || owner == crate::type_system::async_types::HTTP_REQUEST
                     || codegen_context.is_managed_nominal(owner)
                     || env.native_double_descriptors.contains_key(owner)
                 {

@@ -39,6 +39,7 @@ pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
         | super::async_types::HTTP_RESPONSE
         | super::async_types::HTTP_HEADERS
         | super::async_types::HTTP_BODY
+        | super::async_types::HTTP_REQUEST
         | "FilesystemPath"
         | "FileMetadata"
         | "FilePermissions"

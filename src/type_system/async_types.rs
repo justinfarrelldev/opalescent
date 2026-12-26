@@ -309,6 +309,14 @@ impl Consumer {
 pub const HTTP_RESPONSE: &str = "$HttpResponse";
 /// Owned text or binary payload, with no public constructor fields.
 pub const HTTP_BODY: &str = "$HttpBody";
+/// Only this nominal record is accepted by body-bearing request methods.
+pub const HTTP_REQUEST: &str = "$HttpBodyRequest";
+
+/// Single field layout shared by constructor checking and payload lowering.
+pub fn request_fields() -> Vec<(String, CoreType)> {
+    vec![("body".to_owned(), nominal(HTTP_BODY))]
+}
+
 /// Synchronous payload constructors exported only by `standard.async.http`.
 pub const HTTP_CONSTRUCTORS: &[&str] = &["text_body", "bytes_body"];
 
@@ -352,7 +360,7 @@ pub fn transport_identity(ty: &CoreType) -> Option<&str> {
     if let CoreType::Generic { name, .. } = ty {
         if matches!(
             name.as_str(),
-            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | TCP_CONNECTION
+            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | HTTP_REQUEST | TCP_CONNECTION
         ) {
             return Some(name);
         }
