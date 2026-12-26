@@ -62,9 +62,14 @@ def sufficient_limits(root, membership):
         return False
     scope = root
     try:
-        for part in parts:
-            if part != '/':
-                scope /= part
+        # Mountinfo can show '/' for a delegated namespace. The kernel
+        # exposes cgroup.type and resource knobs only below the global
+        # root. Inspect the directory as a whole so unreadable != absent.
+        names = {entry.name for entry in root.iterdir()}
+        if 'cgroup.controllers' not in names or names & {'cgroup.type', 'cpu.max', 'memory.max'}:
+            return False
+        for part in parts[1:]:
+            scope /= part
             quota, period = (scope / 'cpu.max').read_text().split()
             if int(period) <= 0 or (quota != 'max' and int(quota) < 4 * int(period)):
                 return False
@@ -79,9 +84,9 @@ def sufficient_limits(root, membership):
 
 
 def can_overlap():
-    if os.environ.get('OPAL_ASYNC_SERIAL') == '1' or len(os.sched_getaffinity(0)) < 4:
-        return False
     try:
+        if os.environ.get('OPAL_ASYNC_SERIAL') == '1' or len(os.sched_getaffinity(0)) < 4:
+            return False
         available = next(line for line in Path('/proc/meminfo').read_text().splitlines()
                          if line.startswith('MemAvailable:'))
         if int(available.split()[1]) < 3 * 1024 * 1024:

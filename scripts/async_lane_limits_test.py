@@ -13,12 +13,18 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     leaf = root / 'tenant/worker'
     leaf.mkdir(parents=True)
-    for scope in [root, leaf.parent, leaf]:
+    # The global cgroup2 root has no per-group cgroup.type or quota files.
+    # A private namespace can mount its own root at '/' with 'max' limits.
+    (root / 'cgroup.controllers').write_text('cpu memory')
+    for scope in [leaf.parent, leaf]:
         for name, value in [('memory.max', 'max'), ('memory.high', 'max'),
                             ('cpu.max', 'max 100000'), ('memory.current', '0')]:
             (scope / name).write_text(value)
     assert lanes.sufficient_limits(root, '/tenant/worker')
-    for scope in [leaf, leaf.parent, root]:
+    (root / 'cgroup.type').write_text('domain')
+    assert not lanes.sufficient_limits(root, '/tenant/worker')
+    (root / 'cgroup.type').unlink()
+    for scope in [leaf, leaf.parent]:
         for name, value in [('memory.max', '1048576'), ('memory.high', '100000'),
                             ('cpu.max', '150000 100000')]:
             limit = scope / name
