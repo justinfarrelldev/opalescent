@@ -75,6 +75,9 @@ impl TypeChecker {
     /// They have no ordinary function address, even under an import alias.
     pub(super) fn check_direct_callee(&mut self, expr: &Expr) -> Result<CoreType, TypeError> {
         let expr = expr.direct_callee();
+        if let Some(clone) = self.direct_sender_clone(expr)? {
+            return self.record_expression_result(expr, clone);
+        }
         let ty = self.check_expression_kind(expr)?;
         if crate::type_system::async_types::channels::intrinsic(&ty) {
             return Ok(ty);
@@ -189,15 +192,6 @@ impl TypeChecker {
             } => {
                 self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
-                if let Some(clone) =
-                    crate::type_system::async_types::channels::clone_sender(&object_type, member)
-                {
-                    if let Expr::Identifier { span: site, .. } = *object.direct_callee() {
-                        self.context.operations.clones.push(site);
-                    }
-                    self.context.batch_layouts.record(expr, object_type);
-                    return Ok(clone);
-                }
                 if let Some(payload) =
                     crate::type_system::async_types::channels::message(&object_type, member)
                 {

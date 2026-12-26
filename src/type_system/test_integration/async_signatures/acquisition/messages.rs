@@ -28,6 +28,11 @@ pub(super) fn boundaries() {
     );
     let clone = "import channel from standard.async\nlet consume = f(sender: Sender<string>): void =>\n    sender.close()\n    return void\nentry main = async f(): void errors ChannelErrors =>\n    let sender, receiver = propagate channel<string>(1)\n    let callback = async f(): void errors SenderClosedError, AllocationFailureError =>\n        let copy = propagate sender.clone_sender()\n        copy.close()\n        return void\n    return void\n";
     accepted(clone);
+    let bare = clone.replace(
+        "let copy = propagate sender.clone_sender()\n        copy.close()",
+        "let _clone = sender.clone_sender",
+    );
+    check(&bare).expect_err("a bare clone projection is not an invocation");
     for body in ["sender.close()", "consume(sender)"] {
         let misuse =
             check(&clone.replace("copy.close()", body)).expect_err("capture must only clone");

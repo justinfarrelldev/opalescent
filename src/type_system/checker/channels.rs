@@ -81,6 +81,37 @@ impl TypeChecker {
         Ok(stream)
     }
 
+    /// Only a direct invocation can borrow a captured sender. A member
+    /// expression by itself has no callable representation to store.
+    pub(super) fn direct_sender_clone(
+        &mut self,
+        expr: &crate::ast::Expr,
+    ) -> Result<Option<CoreType>, TypeError> {
+        use crate::ast::Expr;
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *expr
+        else {
+            return Ok(None);
+        };
+        let Expr::Identifier { ref name, span, .. } = *object.direct_callee() else {
+            return Ok(None);
+        };
+        let Some(clone) = self
+            .symbol_table
+            .lookup(name)
+            .and_then(|symbol| async_types::channels::clone_sender(&symbol.core_type, member))
+        else {
+            return Ok(None);
+        };
+        let ty = self.type_check_expr(object)?;
+        self.context.operations.clones.push(span);
+        self.context.batch_layouts.record(expr, ty);
+        Ok(Some(clone))
+    }
+
     /// `send_reply` has already inferred its second parameter from the
     /// sender. Use that exact type for contextual literal typing and width.
     pub(super) fn reply_argument(

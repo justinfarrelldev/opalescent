@@ -13,7 +13,26 @@ let forward = async f<T>(sender: Sender<T>, value: T): void errors SendErrors, S
     propagate await copy.send(value)
     return void
 
+let retire = f(_producer: Sender<string>): void =>
+    return void
+
 scenario sender clones:
+    it should let the receiver finish when the original producer is dropped implicitly:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            let handle = async f(): void errors SenderClosedError, AllocationFailureError =>
+                let copy = propagate sender.clone_sender()
+                copy.close()
+                return void
+            retire(sender)
+            for await _value in receiver:
+                expect false to be true
+            guard await handle() else err =>
+                expect '{err}' to be 'SenderClosedError'
+                return void
+            expect false to be true
+            return void
+
     it should keep the enclosing type through a generic clone:
         async f(): void errors ChannelErrors, SendErrors, SenderClosedError =>
             let sender, receiver = propagate channel<string>(1)

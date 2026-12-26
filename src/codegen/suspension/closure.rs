@@ -179,12 +179,16 @@ pub(in crate::codegen) fn create<'ctx>(
         let value = cg
             .builder
             .build_load(env.variables[name].alloca, "closure.capture")?;
-        let value = if i >= capture_end || *ty == CoreType::String {
-            let symbol = if i >= capture_end {
-                "opal_rc_capture_provider"
-            } else {
-                "opal_string_capture"
-            };
+        let adapter = if i >= capture_end {
+            Some("opal_rc_capture_provider")
+        } else if *ty == CoreType::String {
+            Some("opal_string_capture")
+        } else if async_types::channels::message(ty, "send").is_some() {
+            Some("opal_std_channel_capture_sender")
+        } else {
+            None
+        };
+        let value = if let Some(symbol) = adapter {
             let capture = super::declare(&cg.module, symbol, raw.fn_type(&[raw.into()], false));
             cg.builder
                 .build_call(capture, &[value.into()], "capture.owned")?

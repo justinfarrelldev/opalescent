@@ -15,6 +15,25 @@ static void opal_channel_owner_drop(void *data, void ***stack, size_t *count, si
     opal_std_channel_release(owner->endpoint);
 }
 
+/* A reusable closure can inspect the original endpoint's closed state,
+ * but it cannot delay lexical producer retirement. Its wrapper owns only
+ * a transport reference, never the open-producer authority. */
+static void opal_channel_view_drop(void *data, void ***stack, size_t *count, size_t *capacity) {
+    (void)stack; (void)count; (void)capacity;
+    OpalChannelOwner *view = data;
+    opal_std_channel_release(view->endpoint);
+}
+
+OpalChannelOwner *opal_std_channel_capture_sender(OpalChannelOwner *owner) {
+    OpalChannelEndpoint *sender = owner->endpoint;
+    if (!sender || !sender->sender || sender->channel->reply) abort();
+    OpalChannelOwner *view = opal_rc_alloc(sizeof(*view), opal_channel_view_drop);
+    if (!view) abort();
+    opal_std_channel_retain(sender);
+    view->endpoint = sender;
+    return view;
+}
+
 /* Adopt exactly one transport share, rolling it back on allocation failure. */
 static OpalChannelOwner *opal_channel_wrap(OpalChannelEndpoint *endpoint) {
     if (!endpoint) return NULL;
