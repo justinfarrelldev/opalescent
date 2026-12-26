@@ -248,6 +248,17 @@ impl TypeChecker {
         self.context.output.jumps.len()
     }
 
+    /// Nested loops check their own jumps normally, but a dead statement
+    /// cannot publish a break or continue to its enclosing loop.
+    pub(in crate::type_system::checker) fn discard_dead_jumps(
+        &mut self,
+        first: usize,
+        break_seen: bool,
+    ) {
+        self.context.output.jumps.truncate(first);
+        self.context.operations.break_seen = break_seen;
+    }
+
     /// Seed from conflicting orders, then follow only definitions that
     /// reached a backedge. An overwritten store cannot affect the next trip.
     pub(in crate::type_system::checker) fn close_header_labels(

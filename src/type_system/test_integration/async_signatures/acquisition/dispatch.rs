@@ -38,6 +38,21 @@ pub(super) fn connections() {
         &direct,
         &format!("{repeated}\n        return void\n    {direct}"),
     ));
+    for dead in ["continue", "break", "if true:\n            continue"] {
+        for exit in [
+            "return void",
+            "if run:\n            return void\n        else:\n            return void",
+        ] {
+            let body = format!("{repeated}\n        {exit}\n        {dead}\n    {direct}");
+            accepted(&each.replace(&direct, &body));
+        }
+    }
+    let dead_error = each.replace(
+        &direct,
+        &format!("{repeated}\n        return void\n        let bad = missing_symbol\n    {direct}"),
+    );
+    let diagnostic = check(&dead_error).expect_err("dead statements still require type checking");
+    assert!(diagnostic.contains("missing_symbol"), "{diagnostic}");
     for invalid in [
         format!("{branch}\n    {direct}"),
         format!("if true:\n        {launch}\n    {direct}"),

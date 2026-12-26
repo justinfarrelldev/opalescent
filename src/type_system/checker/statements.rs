@@ -46,18 +46,14 @@ impl TypeChecker {
                 });
                 unreachable_warning_emitted = true;
             }
+            let dead =
+                terminator_seen.then(|| (self.first_jump(), self.context.operations.break_seen));
             self.check_sequence_item(statement, &mut remaining, expected_return)?;
             self.update_affine_aggregate_statement_after(statement)?;
-
-            if matches!(
-                statement,
-                &Stmt::Return { .. }
-                    | &Stmt::Break { .. }
-                    | &Stmt::Continue { .. }
-                    | &Stmt::PropagateGuardError { .. }
-            ) {
-                terminator_seen = true;
+            if let Some((first, break_seen)) = dead {
+                self.discard_dead_jumps(first, break_seen);
             }
+            terminator_seen |= Self::branch_exits(statement);
         }
         self.finish_affine_aggregate_statement_sequence()
     }
