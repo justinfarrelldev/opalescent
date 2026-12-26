@@ -248,7 +248,10 @@ static void stop_admission(void) {
     sends = stall = 0;
 }
 
+#include "async_http_exchange.h"
+
 int main(void) {
+    exchange_reads();
     failed_accept_before_stop();
     stop_admission();
     close_order();
