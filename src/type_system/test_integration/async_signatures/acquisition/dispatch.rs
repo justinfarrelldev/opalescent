@@ -10,10 +10,21 @@ pub(super) fn connections() {
         &direct,
         &format!("let clients = start propagate {dispatch}\n    await clients"),
     ));
+    let launch = format!("let clients = start propagate {dispatch}\n        await clients");
+    let branch = format!("if true:\n        {launch}\n    else:\n        {direct}");
+    accepted(&each.replace(&direct, &branch));
+    accepted(&each.replace(
+        &direct,
+        &format!("if true:\n        {launch}\n        return void\n    {direct}"),
+    ));
     for invalid in [
+        format!("{branch}\n    {direct}"),
+        format!("if true:\n        {launch}\n    {direct}"),
         format!("let pending = {dispatch}\n    propagate await pending"),
         format!("let clients = start propagate {dispatch}\n    {direct}\n    await clients"),
-        format!("let clients = start propagate {dispatch}\n    for await other in propagate listener.connections:\n        break\n    await clients"),
+        format!(
+            "let clients = start propagate {dispatch}\n    for await other in propagate listener.connections:\n        break\n    await clients"
+        ),
     ] {
         check(&each.replace(&direct, &invalid)).expect_err("exclusive dispatch must stay scoped");
     }

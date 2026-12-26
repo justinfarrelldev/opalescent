@@ -5,15 +5,19 @@ import for_each_concurrent from standard.async
 let ignore = async f(peer: TcpConnection): void =>
     return void
 
-let serve = async f(): void errors TcpServerErrors =>
+let serve = async f(supervise: boolean): void errors TcpServerErrors =>
     using listener = propagate await listen_tcp('127.0.0.1:0')
-    propagate await for_each_concurrent(listener.connections, 2, ignore)
+    if supervise:
+        let clients = start propagate for_each_concurrent(listener.connections, 2, ignore)
+        await clients
+    else:
+        propagate await for_each_concurrent(listener.connections, 2, ignore)
     return void
 
 scenario Scoped handlers:
     it should not open any socket in a virtual attempt:
         async f(): void =>
-            guard await serve() else failure =>
+            guard await serve(true) else failure =>
                 expect '{failure}' to be 'TcpUnavailableError'
                 return void
             expect false to be true

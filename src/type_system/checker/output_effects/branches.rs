@@ -5,14 +5,16 @@ use super::{BTreeMap, BTreeSet, Edge, Graph, Output, TypeChecker};
 use crate::ast::{Expr, Stmt};
 use crate::type_system::{async_types, types::CoreType};
 
-/// These two tables refer to the same lexical declaration offsets. Keep the
-/// provenance and the producer's ordered labels on matching control edges.
+/// Preserve lexical identity, ordered labels and exclusive listener claims
+/// on the same control edges. An exiting arm contributes no future readers.
 #[derive(Clone, Debug)]
 pub(in crate::type_system::checker) struct State {
     /// Possible call targets at this edge.
     aliases: BTreeMap<usize, Edge>,
     /// Known or ambiguous label orders.
     labels: BTreeMap<usize, Vec<String>>,
+    /// Listeners which may already have handed off their accept stream.
+    exclusive: BTreeMap<usize, usize>,
 }
 
 /// A later assignment cannot change the producer used by an earlier await.
@@ -144,6 +146,7 @@ impl TypeChecker {
         State {
             aliases: self.context.output.aliases.clone(),
             labels: self.context.operations.labels.clone(),
+            exclusive: self.context.operations.sockets.exclusive.clone(),
         }
     }
 
@@ -206,11 +209,22 @@ impl TypeChecker {
         State {
             aliases: core::mem::replace(&mut self.context.output.aliases, incoming.aliases),
             labels: core::mem::replace(&mut self.context.operations.labels, incoming.labels),
+            exclusive: core::mem::replace(
+                &mut self.context.operations.sockets.exclusive,
+                incoming.exclusive,
+            ),
         }
     }
 
     /// Only slots present on both paths are visible to their common successor.
     pub(in crate::type_system::checker) fn join_bindings(&mut self, incoming: State) {
+        // Unlike a known label, a possible claim on either edge is enough
+        // to rule out another reader at the common successor.
+        self.context
+            .operations
+            .sockets
+            .exclusive
+            .extend(incoming.exclusive);
         self.context.operations.join_labels(&incoming.labels);
         for (id, other) in incoming.aliases {
             if let Some(edge) = self.context.output.aliases.get_mut(&id) {
