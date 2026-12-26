@@ -44,14 +44,22 @@ static void http_reject(void) {
     opal_async_drop_cold(opal_std_http_each(listener, 1, &run, http_make, http_drop, peer_dispose, 1));
     assert(run.drops == 1 && !run.calls && listener->fd >= 0);
     run.drops = 0;
+    int reset = dial(listener->address);
+    int vanished = dial(listener->address);
     int bad = dial(listener->address);
     const char malformed[] = "GET /first HTTP/1.1\r\nHost: a:bad\r\n\r\nGET /second HTTP/1.1\r\nHost: local\r\n\r\n";
+    assert(write(vanished, malformed, sizeof(malformed) - 1) == sizeof(malformed) - 1);
     assert(write(bad, malformed, sizeof(malformed) - 1) == sizeof(malformed) - 1);
     int healthy = dial(listener->address);
     const char valid[] = "GET /first HTTP/1.1\r\nHost: a\r\n\r\nGET /second HTTP/1.1\r\nHost: a\r\n\r\n";
     assert(write(healthy, valid, sizeof(valid) - 1) == sizeof(valid) - 1);
-    /* One permit forces rejection and retirement before the valid peer. */
+    /* One permit forces both transport failures, then a full rejection,
+     * before the healthy client can enter. No retry or replacement server. */
+    fail_request_head = fail_rejection = 1;
     complete(opal_std_http_each(listener, 1, &run, http_make, http_drop, peer_dispose, 1), NULL);
+    assert(!fail_request_head && !fail_rejection);
+    close(reset);
+    close(vanished);
     assert(run.drops == 1 && run.calls == 2 && !listener->clients);
     char actual[256];
     const char expected[] = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";

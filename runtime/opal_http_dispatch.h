@@ -109,7 +109,12 @@ static int32_t opal_server_session_step(void *data) {
             opal_async_take_forwarded(child, 1);
             opal_async_release(child);
         } else opal_async_dispose(child);
-        if (error && session->state != OPAL_SERVER_CALL && !strcmp(error, "TimeoutError")) {
+        /* A peer may disappear while sending its head or reading a protocol
+         * rejection. Only those internal transport operations are isolated:
+         * faults in the application handler still reach its supervisor. */
+        if (error && session->state != OPAL_SERVER_CALL &&
+            (!strcmp(error, "TimeoutError") || !strcmp(error, "TcpReadError") ||
+             !strcmp(error, "TcpWriteError"))) {
             opal_string_release((char *)error);
             return opal_server_done(session, NULL);
         }

@@ -94,7 +94,24 @@ static void interrupt_accept(OpalTcpHandle *listener, int stop_accepting) {
 /* Force genuine short sends and a subsequent would-block boundary. */
 static int sends, stall;
 ssize_t __real_send(int, const void *, size_t, int);
+static int fail_request_head, fail_rejection;
+ssize_t __real_recv(int, void *, size_t, int);
+ssize_t __wrap_recv(int fd, void *data, size_t size, int flags) {
+    if (fail_request_head) {
+        fail_request_head = 0;
+        errno = ECONNRESET;
+        return -1;
+    }
+    return __real_recv(fd, data, size, flags);
+}
+
 ssize_t __wrap_send(int fd, const void *data, size_t size, int flags) {
+    if (fail_rejection) {
+        assert(size >= 12 && !memcmp(data, "HTTP/1.1 400", 12));
+        fail_rejection = 0;
+        errno = EPIPE;
+        return -1;
+    }
     if (++sends == 2 && stall) {
         errno = EAGAIN;
         return -1;
