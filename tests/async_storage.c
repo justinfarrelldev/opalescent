@@ -1,6 +1,7 @@
 /* Included only by the standalone sanitizer fixture. Exercise cancellation
  * before publication at the first, middle and final owner-copy boundaries. */
 #include <assert.h>
+#include "async_input_lease.c"
 
 /* Hold the first worker at the read until the owner requests stop. */
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
@@ -82,6 +83,7 @@ static void stop_copy(OpalAsyncTask *task, int point, size_t prefix) {
 int __real_main(int, char **);
 int __wrap_main(int argc, char **argv) {
     assert(argc == 3);
+    check_input_lease();
     for (int text = 0; text <= 1; ++text) {
         stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), READ_GATE, 0);
         stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), 0, OPAL_FILE_CHUNK);

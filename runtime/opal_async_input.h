@@ -14,7 +14,61 @@ typedef struct {
     OpalInputPacket *packet;
 } OpalInputRequest;
 
+/* The executor acquires and releases the lease, never the worker. Distinct
+ * checked images share the process stdin FILE on POSIX. Its lock is recursive,
+ * so also exclude another task on this same executor thread. */
 static OPAL_THREAD_LOCAL int opal_input_active;
+#if OPAL_WINDOWS
+static OPAL_THREAD_LOCAL HANDLE opal_input_lease;
+#endif
+static int opal_input_claim(void) {
+    if (opal_input_active) return 0;
+#if OPAL_WINDOWS
+    /* Images need not share a CRT. Use a process-specific kernel object. */
+    char name[80];
+    snprintf(name, sizeof(name), "Local\\OpalescentInput-%lu", (unsigned long)GetCurrentProcessId());
+    HANDLE lease = CreateSemaphoreA(NULL, 1, 1, name);
+    if (!lease) return 0;
+    if (WaitForSingleObject(lease, 0) != WAIT_OBJECT_0) {
+        CloseHandle(lease);
+        return 0;
+    }
+    opal_input_lease = lease;
+#else
+    if (ftrylockfile(stdin)) return 0;
+#endif
+    opal_input_active = 1;
+    return 1;
+}
+
+static void opal_input_release(void) {
+#if OPAL_WINDOWS
+    ReleaseSemaphore(opal_input_lease, 1, NULL);
+    CloseHandle(opal_input_lease);
+    opal_input_lease = NULL;
+#else
+    funlockfile(stdin);
+#endif
+    opal_input_active = 0;
+}
+
+#if !OPAL_WINDOWS
+/* A readiness notification can go stale before read. Do not leave the
+ * inherited open file description nonblocking while parked or on return. */
+static ssize_t opal_input_byte(unsigned char *byte) {
+    int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0) return -1;
+    if (flags & O_NONBLOCK) return read(STDIN_FILENO, byte, 1);
+    if (fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK)) return -1;
+    ssize_t count = read(STDIN_FILENO, byte, 1);
+    int saved = errno;
+    while (fcntl(STDIN_FILENO, F_SETFL, flags)) {
+        if (errno != EINTR) return -1;
+    }
+    errno = saved;
+    return count;
+}
+#endif
 
 static int opal_input_read_line(OpalInputPacket *packet) {
     int invalid = 0;
@@ -31,7 +85,7 @@ static int opal_input_read_line(OpalInputPacket *packet) {
         int ready = poll(&descriptor, 1, 10);
         if (!ready || (ready < 0 && errno == EINTR)) continue;
         if (ready < 0 || (descriptor.revents & (POLLERR | POLLNVAL))) return 0;
-        ssize_t count = read(STDIN_FILENO, &byte, 1);
+        ssize_t count = opal_input_byte(&byte);
 #endif
         if (count < 0) {
             if (errno == EINTR || errno == EAGAIN) continue;
@@ -80,8 +134,9 @@ static int32_t opal_input_step(void *data) {
     if (!request->packet) {
         if (stop) return OPAL_ASYNC_CANCELLED;
         timer->result.error = "StandardInputReadError";
-        if (opal_running_queue->virtual_time || opal_input_active ||
-            stdout_coordinator_error("StandardInputReadError", "TakeInput", 0, 0)) {
+        if (opal_running_queue->virtual_time ||
+            stdout_coordinator_error("StandardInputReadError", "TakeInput", 0, 0) ||
+            !opal_input_claim()) {
             opal_async_publish(data, &timer->result);
             return OPAL_ASYNC_DONE;
         }
@@ -90,10 +145,10 @@ static int32_t opal_input_step(void *data) {
                                                         opal_input_worker, request->packet)) {
             free(request->packet);
             request->packet = NULL;
+            opal_input_release();
             opal_async_publish(data, &timer->result);
             return OPAL_ASYNC_DONE;
         }
-        opal_input_active = 1;
         opal_current_task->notify_worker_stop = opal_input_stop;
         timer->drain_on_stop = 1;
     }
@@ -109,7 +164,7 @@ static int32_t opal_input_step(void *data) {
     }
     opal_current_task->notify_worker_stop = NULL;
     opal_worker_join(&packet->worker);
-    opal_input_active = 0;
+    opal_input_release();
     if (packet->status < 0) timer->result.error = "InvalidInputLineError";
     if (packet->status > 0 && !stop) {
         char *text = opal_std_string_alloc_private(packet->length + 1);

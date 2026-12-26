@@ -19,7 +19,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  fi' \
     '  args+=("$arg")' \
     'done' \
-    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=main,--wrap=fread,--wrap=fwrite,--wrap=rename "${args[@]}"' >cc
+    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fwrite,--wrap=rename "${args[@]}"' >cc
 chmod +x cc
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 printf '%065535dë%065535d\n' 1 2 >snapshot
