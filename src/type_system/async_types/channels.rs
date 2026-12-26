@@ -165,18 +165,6 @@ pub fn close(ty: &CoreType, member: &str) -> bool {
         && matches!(*ty, CoreType::Generic { ref name, .. } if matches!(name.as_str(), "Sender" | "Receiver"))
 }
 
-/// An unrestricted generic may duplicate any of its stored fields. Function
-/// values are reusable; their argument and result types are checked at calls.
-pub fn contains_endpoint(ty: &CoreType) -> bool {
-    match *ty {
-        CoreType::Array(ref item) => contains_endpoint(item),
-        CoreType::Generic { ref type_args, .. } => {
-            is_endpoint(ty) || type_args.iter().any(contains_endpoint)
-        }
-        _ => false,
-    }
-}
-
 /// Inline products inherit the single-use status of their stored endpoints.
 /// An operation carrying such a result still follows the operation rules.
 pub fn affine_value(ty: &CoreType) -> bool {

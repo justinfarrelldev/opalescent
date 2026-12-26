@@ -1,0 +1,3 @@
+## Description: A reply right is affine even behind a nominal name. ##
+public type Message:
+    answer: ReplySender<string>

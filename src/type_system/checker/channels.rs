@@ -15,6 +15,19 @@ impl TypeChecker {
         })
     }
 
+    /// Type substitution can hide a request in a container even when that
+    /// container is not itself an endpoint. Reusable callables are checked
+    /// separately against the actual parameter and return types.
+    pub(super) fn contains_endpoint(&self, ty: &CoreType) -> bool {
+        match *ty {
+            CoreType::Array(ref item) => self.contains_endpoint(item),
+            CoreType::Generic { ref type_args, .. } => {
+                self.endpoint_owner(ty) || type_args.iter().any(|arg| self.contains_endpoint(arg))
+            }
+            _ => false,
+        }
+    }
+
     /// Use the same observation for definitions, references and projections.
     pub(super) fn observation(&self, ty: &CoreType) -> Option<super::operation_flow::Observation> {
         super::operation_flow::Observation::of(ty, self.endpoint_owner(ty))
@@ -72,6 +85,7 @@ impl TypeChecker {
     /// Generic payloads refer to the enclosing declaration on both sides.
     /// A concrete integer literal may adopt a slot width only when it fits.
     pub(super) fn check_channel_argument(
+        &self,
         generics: &[crate::type_system::types::GenericTypeParameter],
         message: bool,
         expected: &CoreType,
@@ -80,6 +94,9 @@ impl TypeChecker {
     ) -> Result<(), TypeError> {
         use super::helpers::{integer_bounds, type_mismatch_error};
         use crate::ast::AstNode;
+        if message {
+            self.check_channel_payload(actual, arg.span())?;
+        }
         let capacity = generics
             .first()
             .is_some_and(|param| param.name == crate::type_system::async_types::channels::PAYLOAD);
@@ -179,6 +196,9 @@ impl TypeChecker {
                 ));
             }
             match field {
+                CoreType::Function { .. } if !async_types::is_async_callable(&field) => {
+                    return Err(invalid(span, Self::RAW_CALLBACK_CAPTURE));
+                }
                 CoreType::Array(element) => pending.push(*element),
                 CoreType::Generic { name, type_args } => {
                     pending.extend(type_args);

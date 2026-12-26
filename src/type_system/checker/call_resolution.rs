@@ -303,12 +303,13 @@ impl TypeChecker {
     /// Ordinary generics can copy their arguments. The channel factory
     /// instead constructs a fresh pair and never copies a payload value.
     fn check_stored_argument(
+        &self,
         param: &GenericTypeParameter,
         ty: &CoreType,
         span: Span,
     ) -> Result<(), TypeError> {
         use crate::type_system::async_types::{channels, contains_operation};
-        if param.name != channels::PAYLOAD && channels::contains_endpoint(ty) {
+        if param.name != channels::PAYLOAD && self.contains_endpoint(ty) {
             return Err(super::async_effects::invalid(
                 span,
                 "an unrestricted generic cannot hide a channel endpoint; declare its full endpoint type",
@@ -326,6 +327,7 @@ impl TypeChecker {
     /// A callback can introduce T through an endpoint parameter or an
     /// operation result. Recheck it after inference, including explicit T.
     fn validate_specialized_arguments(
+        &self,
         parameters: &[CoreType],
         instantiated: &[CoreType],
         supplied: &[(usize, CoreType)],
@@ -343,7 +345,7 @@ impl TypeChecker {
                 continue;
             }
             if let Some(reason) =
-                super::using_cleanup::hidden_authority(declared, &inference.apply(concrete))
+                super::using_cleanup::hidden_authority(self, declared, &inference.apply(concrete))
             {
                 return Err(super::async_effects::invalid(span, reason));
             }
@@ -539,7 +541,7 @@ impl TypeChecker {
                         &arg_type,
                         arg_expr.span(),
                     )?;
-                    Self::check_channel_argument(
+                    self.check_channel_argument(
                         &generic_params,
                         sender_method || response,
                         &param_type,
@@ -678,7 +680,7 @@ impl TypeChecker {
                 if resolved_return_types.iter().any(|ty| matches!(*ty, CoreType::Array(ref item) if crate::type_system::async_types::contains_operation(item))) {
                     return Err(super::async_effects::invalid(span, "a copyable array cannot contain a single-use promise"));
                 }
-                Self::validate_specialized_arguments(
+                self.validate_specialized_arguments(
                     &parameters,
                     &instantiated_parameters,
                     &generic_arguments,
@@ -698,7 +700,7 @@ impl TypeChecker {
                         CoreType::Variable(declared_generic.type_var.clone()),
                     );
                     let inferred_generic_type = local_inference.apply(&variable_type);
-                    Self::check_stored_argument(declared_generic, &inferred_generic_type, span)?;
+                    self.check_stored_argument(declared_generic, &inferred_generic_type, span)?;
                     if let CoreType::Variable(_) = inferred_generic_type {
                         has_unresolved_generic = true;
                     }

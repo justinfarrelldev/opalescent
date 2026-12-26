@@ -1,0 +1,18 @@
+import type Message from ./message.types
+
+let duplicate = f<T>(value: T): void =>
+    let _first = value
+    let _second = value
+    return void
+
+let apply = f(action: f(Message): void, message: Message): void =>
+    action(message)
+    return void
+
+let _deliver = f(message: Message): void =>
+    apply(duplicate, message)
+    return void
+
+## Description: Rejected before any request can be duplicated. ##
+entry main = f(): void =>
+    return void

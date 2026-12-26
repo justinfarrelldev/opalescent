@@ -386,7 +386,10 @@ fn check_stream() {
     }
 }
 
+mod messages;
+
 fn check_named_request() {
+    messages::boundaries();
     let source = "import send_reply from standard.async\ntype Message:\n    query: string\n    answer: ReplySender<string>\nlet envelope = f(query: string, answer: ReplySender<string>): Message =>\n    return new Message:\n        query: query\n        answer: answer\nlet respond = f(item: Message): void errors AllocationFailureError, ReceiverClosedError =>\n    let text = item.query\n    propagate send_reply(item.answer, text)\n    return void\nentry main = f(): void =>\n    return void\n";
     accepted(source);
     for suffix in [

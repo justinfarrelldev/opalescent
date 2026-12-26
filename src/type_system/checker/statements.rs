@@ -385,9 +385,8 @@ impl TypeChecker {
                 expected
             }
             (Some(expected), None) => {
-                if self.endpoint_owner(&expected)
-                    || crate::type_system::async_types::moves_on_read(&expected)
-                    || crate::type_system::async_types::channels::contains_endpoint(&expected)
+                if crate::type_system::async_types::linear(&expected)
+                    || self.contains_endpoint(&expected)
                 {
                     return Err(super::async_effects::invalid(
                         binding.span,
