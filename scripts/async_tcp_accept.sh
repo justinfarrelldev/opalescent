@@ -17,6 +17,9 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '    if [[ ${CHECK_ACCEPT:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_accept.c" >>audit.c' \
     '      args+=(-Wl,--wrap=opal_async_child_cancelled,--wrap=__opal_using_cleanup_tcp_close)' \
+    '    elif [[ ${CHECK_DATABASE:-} == 1 ]]; then' \
+    '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_database.c" >>audit.c' \
+    '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=connect,--wrap=close)' \
     '    elif [[ ${CHECK_MUTATIONS:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_mutations.c" >>audit.c' \
     '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=opal_std_bytes_decode_utf8_chunked)' \
@@ -65,5 +68,5 @@ cd "$tmp/database"
 project="$root/test-projects/small-database-extended"
 cp -r "$project/"{opal.toml,src} .
 cp "$project/host/tcp/main.op" src/main.op
-PATH="$tmp:$PATH" timeout 35 "$compiler" build
+CHECK_DATABASE=1 PATH="$tmp:$PATH" timeout 35 "$compiler" build
 timeout 35 python3 "$root/tests/async_tcp_database.py" --audit
