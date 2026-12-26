@@ -147,9 +147,12 @@ impl TypeChecker {
         let enclosing = core::mem::take(&mut self.context.operations);
         self.context.operations.labels.clone_from(&enclosing.labels);
         let result = check(self);
-        let facts = core::mem::replace(&mut self.context.operations, enclosing);
+        let mut facts = core::mem::replace(&mut self.context.operations, enclosing);
         self.context.is_async = previous;
         let signature = result?;
+        if is_async && matches!(body, super::operation_flow::Body::Lambda(..)) {
+            facts.lift_clones(owner, &mut self.context.operations);
+        }
         let graph = &mut self.context.output;
         let released = facts.verify(body, graph, owner.start.offset)?;
         if !is_async && !released.is_empty() {

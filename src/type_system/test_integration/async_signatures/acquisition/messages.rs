@@ -19,4 +19,21 @@ pub(super) fn boundaries() {
     accepted(&callback.replace("f(string): string", "string"));
     let error = check(callback).expect_err("a channel cannot retain an unpinned callback");
     assert!(error.contains("synchronous callback provider"), "{error}");
+    let send = "type Request:\n    callback: f(string): string\nlet push = async f(sender: Sender<Request>, message: Request): void errors SendErrors =>\n    propagate await sender.send(message)\n    return void\nentry main = f(): void =>\n    return void\n";
+    accepted(&send.replace("f(string): string", "string"));
+    let send_error = check(send).expect_err("parameter send must also validate its payload");
+    assert!(
+        send_error.contains("synchronous callback provider"),
+        "{send_error}"
+    );
+    let clone = "import channel from standard.async\nlet consume = f(sender: Sender<string>): void =>\n    sender.close()\n    return void\nentry main = async f(): void errors ChannelErrors =>\n    let sender, receiver = propagate channel<string>(1)\n    let callback = async f(): void errors SenderClosedError, AllocationFailureError =>\n        let copy = propagate sender.clone_sender()\n        copy.close()\n        return void\n    return void\n";
+    accepted(clone);
+    for body in ["sender.close()", "consume(sender)"] {
+        let misuse =
+            check(&clone.replace("copy.close()", body)).expect_err("capture must only clone");
+        assert!(misuse.contains("captured"), "{misuse}");
+    }
+    let moved = clone.replace("    let callback", "    consume(sender)\n    let callback");
+    let stale = check(&moved).expect_err("a moved sender cannot be captured");
+    assert!(stale.contains("already consumed"), "{stale}");
 }

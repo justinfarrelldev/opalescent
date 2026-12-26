@@ -48,6 +48,10 @@ pub(super) struct Facts {
     pub(super) producers: BTreeMap<usize, Observation>,
     /// Resolved identifier use offset to declaration offset.
     pub(super) uses: BTreeMap<usize, usize>,
+    /// Only explicit sender cloning may borrow a captured producer.
+    pub(super) clones: Vec<Span>,
+    /// Check the original share when each reusable closure is formed.
+    captures: BTreeMap<usize, Vec<Span>>,
 }
 
 /// A started right cannot be discarded, and its remaining errors depend on
@@ -796,32 +800,6 @@ impl Flow<'_> {
         Ok(())
     }
 
-    /// A resolved use transfers the obligation once, independent of the
-    /// number of times type inference queried this occurrence.
-    fn access(&mut self, span: Span, transfer: bool) -> Result<(), TypeError> {
-        if let Some(id) = self.facts.uses.get(&span.start.offset) {
-            let slot = self
-                .slots
-                .get_mut(id)
-                .ok_or_else(|| invalid(span, "a captured promise cannot escape its owner"))?;
-            if let Some(first) = slot.consumed {
-                return Err(invalid(
-                    span,
-                    &format!(
-                        "'{}' already consumed at line {}; {}",
-                        slot.name,
-                        first.start.line,
-                        slot.origins.describe()
-                    ),
-                ));
-            }
-            if transfer {
-                slot.consumed = Some(span);
-            }
-        }
-        Ok(())
-    }
-
     /// A synchronous call may borrow only if the caller finishes evaluating
     /// all remaining arguments without parking its frame.
     fn require_closed_borrows(&self, span: Span) -> Result<(), TypeError> {
@@ -903,7 +881,8 @@ impl Flow<'_> {
         }
         match expr {
             Expr::Identifier { span, .. } => self.access(*span, true)?,
-            Expr::Literal { .. } | Expr::Lambda { .. } => {}
+            Expr::Literal { .. } => {}
+            Expr::Lambda { span, .. } => self.capture_senders(*span)?,
             Expr::Unary {
                 operator, operand, ..
             } => {

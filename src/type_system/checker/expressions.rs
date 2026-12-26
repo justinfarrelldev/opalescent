@@ -192,6 +192,9 @@ impl TypeChecker {
                 if let Some(clone) =
                     crate::type_system::async_types::channels::clone_sender(&object_type, member)
                 {
+                    if let Expr::Identifier { span: site, .. } = *object.direct_callee() {
+                        self.context.operations.clones.push(site);
+                    }
                     self.context.batch_layouts.record(expr, object_type);
                     return Ok(clone);
                 }

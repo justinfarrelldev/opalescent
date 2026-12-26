@@ -39,6 +39,28 @@ scenario sender clones:
             expect text to be 'first 1second 2'
             return void
 
+    it should permit a reusable handler to clone but not reopen its captured producer:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(2)
+            let handle = async f(text: string): void errors SendErrors, SenderClosedError =>
+                await yield_now()
+                let copy = propagate sender.clone_sender()
+                propagate await copy.send(text)
+                copy.close()
+                return void
+            propagate await handle('a')
+            propagate await handle('b')
+            sender.close()
+            let mutable result = ''
+            for await value in receiver:
+                result = '{result}{value}'
+            expect result to be 'ab'
+            guard await handle('c') else err =>
+                expect '{err}' to be 'SenderClosedError'
+                return void
+            expect false to be true
+            return void
+
     it should not reopen a closed producer:
         async f(): void errors ChannelErrors =>
             let sender, receiver = propagate channel<string>(1)
