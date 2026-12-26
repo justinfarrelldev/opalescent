@@ -60,3 +60,10 @@ CHECK_ACCEPT=0 CHECK_MUTATIONS=1 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 timeout 30 python3 "$root/tests/async_tcp_mutations.py" --audit 2>log || { head -60 log; exit 1; }
 awk '/^mutation transport audit passed$/{db++} /^async RC audit passed$/{rc++} END{exit !(db==1 && rc==1)}' log || { head -60 log; exit 1; }
 echo 'TCP mutations: partial reply, whole-frame expiry and shutdown balanced'
+mkdir "$tmp/database"
+cd "$tmp/database"
+project="$root/test-projects/small-database-extended"
+cp -r "$project/"{opal.toml,src} .
+cp "$project/host/tcp/main.op" src/main.op
+PATH="$tmp:$PATH" timeout 35 "$compiler" build
+timeout 35 python3 "$root/tests/async_tcp_database.py" --audit

@@ -1,0 +1,24 @@
+import channel, print_async from standard.async
+import type TcpServerErrors from standard.async.tcp
+import type StdoutWriterErrors, FilesystemPathErrors from standard.errors
+import type Request from ./service.types
+import type StartupError from ./answer.types
+import own from ./owner
+import serve_tcp from ./tcp
+import startup from ./repl
+import query_once from ./client
+
+## Description: Isolate TCP and the shared state owner in a private loopback test process. ##
+entry main = async f(args: string[]): void errors ChannelErrors, TcpServerErrors, StdoutWriterErrors, IndexOutOfBoundsError, SenderClosedError, FilesystemPathErrors, ReadFailureError, StartupError =>
+    if args.length is 4:
+        let endpoint = propagate args.at(2)
+        let statement = propagate args.at(3)
+        let reply = await query_once(endpoint, 1, statement)
+        propagate await print_async('{reply.status} {reply.text}')
+        return void
+    let state = propagate await startup('loopback.odb')
+    let sender, receiver = propagate channel<Request>(8, 65536)
+    let database = start propagate own(receiver, state, 'loopback.odb')
+    propagate await serve_tcp(sender)
+    await database
+    return void
