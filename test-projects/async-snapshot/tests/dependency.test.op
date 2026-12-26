@@ -1,0 +1,52 @@
+import async_snapshot, format_async_snapshot from standard.async.debug
+import channel, sleep_ms, timeout from standard.async
+import string_contains from standard
+
+let fill = async f(sender: Sender<string>): void errors SendErrors =>
+    defer sender.close()
+    propagate await sender.send('first')
+    propagate await sender.send('blocked')
+    return void
+
+let blocked = async f(): void errors ChannelErrors, SendErrors =>
+    let sender, receiver = propagate channel<string>(1)
+    let producer = start propagate fill(sender)
+    await producer
+    for await _value in receiver:
+        expect false to be true
+    return void
+
+let drain = async f(receiver: Receiver<string>): void errors InvalidDurationError =>
+    propagate await sleep_ms(5)
+    let report = format_async_snapshot(async_snapshot())
+    expect report to contain 'waiting to send on channel'
+    expect string_contains(report, 'wait cycle') to be false
+    for await _value in receiver:
+        let _copy = _value
+    return void
+
+scenario dependency observations:
+    it should explain the cycle without cancelling either owner:
+        async f(): void errors inferred =>
+            let bounded = start independent timeout(blocked(), 10)
+            propagate await sleep_ms(2)
+            let report = format_async_snapshot(async_snapshot())
+            guard await bounded else failure =>
+                expect '{failure}' to be 'TimeoutError'
+                expect report to contain 'wait cycle'
+                expect report to contain 'dependency.test.op:14'
+                expect report to contain 'dependency.test.op:8'
+                expect report to contain 'drain the channel before awaiting the producer'
+                expect report to contain 'timers=1'
+                return void
+            expect false to be true
+            return void
+
+    it should not attribute a moved receiver to its previous owner:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            let consumer = start propagate drain(receiver)
+            let producer = start propagate fill(sender)
+            await producer
+            await consumer
+            return void

@@ -34,6 +34,9 @@ typedef struct {
     OpalChannelPacket *head, *tail;
     size_t count, capacity, bytes, byte_limit;
     uint64_t diagnostic_id;
+    /* The receiver is unique. This observation expires on resumption, even
+     * if the endpoint is later moved into an as-yet unstarted frame. */
+    uint64_t receiver_task, receiver_turn;
     size_t endpoints, senders;
     int receiver_closed, reply, sealed;
 } OpalChannel;

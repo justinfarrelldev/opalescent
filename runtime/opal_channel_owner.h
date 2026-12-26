@@ -15,6 +15,16 @@ static void opal_channel_owner_drop(void *data, void ***stack, size_t *count, si
     opal_std_channel_release(owner->endpoint);
 }
 
+/* Borrowed after evaluating the await operand, when any moves have already
+ * cleared their slots. Neither the task nor the endpoint is retained. */
+void opal_std_channel_wait_owner(const OpalChannelOwner *owner) {
+    if (!owner || !owner->endpoint || owner->endpoint->closed) return;
+    if (!opal_current_task || owner->endpoint->sender) abort();
+    OpalChannel *channel = owner->endpoint->channel;
+    channel->receiver_task = opal_current_task->diagnostic_id;
+    channel->receiver_turn = opal_current_task->last_turn;
+}
+
 /* A reusable closure can inspect the original endpoint's closed state,
  * but it cannot delay lexical producer retirement. Its wrapper owns only
  * a transport reference, never the open-producer authority. */

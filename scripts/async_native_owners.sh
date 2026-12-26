@@ -148,7 +148,7 @@ run map-concurrent 0 '9 passed'
 run each 0 '8 passed'
 run shutdown 0 '2 passed'
 run task-group 0 '24 passed'
-run snapshot 0 '4 passed'
+run snapshot 0 '6 passed'
 (
     unset OPAL_NATIVE_BALANCE
     mkdir "$tmp/snapshot-program"

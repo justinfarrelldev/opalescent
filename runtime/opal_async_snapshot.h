@@ -24,6 +24,26 @@ static void opal_snapshot_append(OpalSnapshotBuffer *out, const char *format, ..
     else out->length += (size_t)count;
 }
 
+/* Follow actual join edges only. A sibling producer, an external wait or
+ * an outstanding timer alone says nothing about who can drain this queue.
+ * A timeout may break the dependency later; we describe it, never cancel. */
+static void opal_snapshot_dependency(OpalSnapshotBuffer *out, const OpalAsyncTask *sender,
+                                     const OpalChannel *channel) {
+    if (!channel->receiver_task) return;
+    const OpalAsyncTask *child = sender;
+    for (int i = 0; i < OPAL_SNAPSHOT_TASKS; ++i) {
+        const OpalAsyncTask *owner = child->waiter;
+        if (!owner || owner->state != OPAL_WAITING || owner->child != child) return;
+        if (owner->diagnostic_id == channel->receiver_task && owner->last_turn == channel->receiver_turn) {
+            opal_snapshot_append(out, " — wait cycle: task %" PRIu64 " holds receiver and waits for task %" PRIu64
+                                 "; drain the channel before awaiting the producer",
+                                 owner->diagnostic_id, child->diagnostic_id);
+            return;
+        }
+        child = owner;
+    }
+}
+
 static void opal_snapshot_task(OpalSnapshotBuffer *out, const OpalAsyncTask *task) {
     const char *state = "cold";
     switch (task->state) {
@@ -45,6 +65,7 @@ static void opal_snapshot_task(OpalSnapshotBuffer *out, const OpalAsyncTask *tas
             opal_snapshot_append(out, " to %s on channel %" PRIu64 " (%zu/%zu) bytes=%zu/%zu",
                                  wait->endpoint->sender ? "send" : "receive", channel->diagnostic_id,
                                  channel->count, channel->capacity, channel->bytes, channel->byte_limit);
+            if (wait->endpoint->sender) opal_snapshot_dependency(out, task, channel);
         } else if (task->cancel_wait == opal_group_cancel && task->registration.generation) {
             if (task->resume == opal_group_step) {
                 opal_snapshot_append(out, " for group activity");

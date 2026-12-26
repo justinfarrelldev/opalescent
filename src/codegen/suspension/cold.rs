@@ -152,6 +152,7 @@ pub(super) fn observe<'ctx>(
         let request = declare(&cg.module, "opal_async_request_cancel", action);
         b.build_call(request, &[task.into()], "")?;
     }
+    super::channel::record_wait_owners(cg, env)?;
     super::supervision::record(cg, env, operand, true)?;
     b.build_call(marker, &[task.into()], "")?;
     b.build_unconditional_branch(continuation)?;

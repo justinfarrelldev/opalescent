@@ -7,6 +7,31 @@ pub(in crate::codegen) mod iteration;
 mod product;
 pub(in crate::codegen) mod reply;
 
+/// Only a still-live local receiver can prove a dependency on its holder.
+/// Inspect the slot after operand evaluation: `take` leaves a null witness
+/// on predecessors that moved it, including into the awaited operation.
+pub(super) fn record_wait_owners<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    for binding in env.variables.values() {
+        let ty = &binding.core_type;
+        if !crate::type_system::async_types::channels::is_endpoint(ty)
+            || !matches!(*ty, CoreType::Generic { ref name, .. } if name == "Receiver")
+        {
+            continue;
+        }
+        let owner = cg.builder.build_load(binding.alloca, "wait.receiver")?;
+        let action = cg
+            .context
+            .void_type()
+            .fn_type(&[owner.get_type().into()], false);
+        let mark = declare(&cg.module, "opal_std_channel_wait_owner", action);
+        cg.builder.build_call(mark, &[owner.into()], "")?;
+    }
+    Ok(())
+}
+
 /// A sender method borrows the lexical owner. Only `clone_sender` adds a
 /// producer, while `send` moves its message into a cold frame.
 pub(in crate::codegen) fn sender_method<'ctx>(
