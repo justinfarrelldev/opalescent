@@ -2,6 +2,7 @@ import async_snapshot, format_async_snapshot from standard.async.debug
 import type AsyncSnapshot from standard.async.debug
 import sleep_ms, yield_now, print_async from standard.async
 import type StdoutWriteErrors from standard.errors
+import inspect_archive from ./archive
 
 ## Description: A snapshot outlives the tasks it describes without retaining their frames. ##
 public let observe = async f(secret: string): AsyncSnapshot errors InvalidDurationError =>
@@ -15,6 +16,8 @@ public let observe = async f(secret: string): AsyncSnapshot errors InvalidDurati
 
 ## Description: Inspect a timer after it has retired. ##
 entry main = async f(): void errors InvalidDurationError, StdoutWriteErrors =>
+    let archived = await inspect_archive()
+    propagate await print_async(archived)
     let snapshot = propagate await observe('not captured')
     let text = format_async_snapshot(snapshot)
     propagate await print_async(text)

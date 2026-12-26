@@ -148,7 +148,7 @@ run map-concurrent 0 '9 passed'
 run each 0 '8 passed'
 run shutdown 0 '2 passed'
 run task-group 0 '24 passed'
-run snapshot 0 '6 passed'
+run snapshot 0 '7 passed'
 (
     unset OPAL_NATIVE_BALANCE
     mkdir "$tmp/snapshot-program"
@@ -156,7 +156,9 @@ run snapshot 0 '6 passed'
     cp -r "$root/test-projects/async-snapshot/"{src,opal.toml} .
     "$compiler" build >/dev/null
     timeout 10 target/program >out 2>err
-    [[ $(<out) == *'created=main.op:8 — start sleep_ms'* && $(<err) == 'async RC audit passed' ]]
+    start_line=$(awk '/let pending = start propagate sleep_ms/ {print NR}' src/main.op)
+    [[ $(<out) == *'await inspect_archive'*"created=main.op:$start_line — start sleep_ms"* ]]
+    [[ $(<err) == 'async RC audit passed' ]]
 )
 run wrapper-family 0 '1 passed'
 # Ordinary import aliases use a different type map from native callbacks.

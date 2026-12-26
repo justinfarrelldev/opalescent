@@ -12,7 +12,6 @@ use crate::token::Span;
 use crate::type_system::checker::TypeChecker;
 use crate::type_system::errors::TypeError;
 use crate::type_system::symbol_table::{SymbolInfo, SymbolType, Visibility};
-use crate::type_system::type_mapping::ast_type_to_core_type;
 use crate::type_system::types::CoreType;
 use alloc::{format, string::String, vec::Vec};
 
@@ -260,12 +259,9 @@ impl TypeChecker {
             TypeDef::Alias {
                 ref target_type, ..
             } => AdtLayoutManifestKind::Alias {
-                target: if self.native_source_type_identities_enabled() {
-                    self.ast_type_to_core_type_with_generics(target_type, &generic_bindings)
-                        .ok()?
-                } else {
-                    ast_type_to_core_type(target_type).ok()?
-                },
+                target: self
+                    .annotation_with_bindings(target_type, &generic_bindings)
+                    .ok()?,
             },
             TypeDef::Opaque { .. } => AdtLayoutManifestKind::Opaque {
                 layout_public: false,
@@ -285,12 +281,9 @@ impl TypeChecker {
         field: &crate::ast::Field,
         generic_bindings: &[(String, CoreType)],
     ) -> Option<AdtFieldManifest> {
-        let core_type = if self.native_source_type_identities_enabled() {
-            self.ast_type_to_core_type_with_generics(&field.type_annotation, generic_bindings)
-                .ok()?
-        } else {
-            ast_type_to_core_type(&field.type_annotation).ok()?
-        };
+        let core_type = self
+            .annotation_with_bindings(&field.type_annotation, generic_bindings)
+            .ok()?;
         Some(AdtFieldManifest {
             name: field.name.clone(),
             requires_drop: Self::core_type_requires_drop(&core_type),

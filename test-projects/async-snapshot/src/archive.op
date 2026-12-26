@@ -1,0 +1,10 @@
+import type Archive from ./archive.types
+import async_snapshot, format_async_snapshot from standard.async.debug
+import yield_now from standard.async
+
+## Description: Suspend with a record as the only owner of an imported snapshot. ##
+public let inspect_archive = async f(): string =>
+    let archive = new Archive:
+        snapshot: async_snapshot()
+    await yield_now()
+    return format_async_snapshot(archive.snapshot)

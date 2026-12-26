@@ -1,0 +1,5 @@
+import type AsyncSnapshot as Saved from standard.async.debug
+
+## Description: Only the declaring module knows the local field alias. ##
+public type Archive:
+    snapshot: Saved

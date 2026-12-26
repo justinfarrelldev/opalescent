@@ -2,6 +2,7 @@ import async_snapshot, format_async_snapshot from standard.async.debug
 import channel, sleep_ms, task_group, yield_now from standard.async
 import string_contains from standard
 import observe from ../src/main
+import inspect_archive from ../src/archive
 
 let publish = async f(sender: Sender<string>, secret: string): void errors SendErrors =>
     defer sender.close()
@@ -16,6 +17,12 @@ let closing = async f(): void errors TaskGroupClosedError, TaskGroupReentryError
     return void
 
 scenario bounded progress snapshots:
+    it should own a field declared with a private import alias:
+        async f(): void =>
+            let archived = await inspect_archive()
+            expect archived to contain 'await inspect_archive'
+            return void
+
     it should not report a previous wait while implicitly joining a group:
         async f(): void errors inferred =>
             let parent = start propagate closing()

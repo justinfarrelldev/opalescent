@@ -52,10 +52,20 @@ impl TypeChecker {
         &self,
         annotation: &Type,
     ) -> Result<CoreType, TypeError> {
+        self.annotation_with_bindings(annotation, &[])
+    }
+
+    /// Export the defining module's lexical identities without changing the
+    /// layout of ordinary source-only generic manifests.
+    pub(in crate::type_system::checker) fn annotation_with_bindings(
+        &self,
+        annotation: &Type,
+        bindings: &[(String, CoreType)],
+    ) -> Result<CoreType, TypeError> {
         // Deferred effects require the current module's error set resolver
         // even outside a native test artifact.
         if self.native_source_type_identities_enabled() || self.needs_source_identity(annotation) {
-            self.ast_type_to_core_type_with_generics(annotation, &[])
+            self.ast_type_to_core_type_with_generics(annotation, bindings)
         } else {
             crate::type_system::type_mapping::ast_type_to_core_type(annotation)
                 .map_err(TypeError::from)
