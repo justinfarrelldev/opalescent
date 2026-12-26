@@ -26,6 +26,13 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
         .expect("unique testing type");
     let specs = [
         (
+            "script_storage",
+            vec![named("FilesystemPath"), CoreType::String],
+            CoreType::Unit,
+            vec![named("InvalidStorageScriptError")],
+            vec![BorrowKind::Owned, BorrowKind::Owned],
+        ),
+        (
             "attempt_file",
             vec![CoreType::String],
             CoreType::String,

@@ -1,0 +1,121 @@
+import attempt_file, script_storage from standard.testing
+import path_from, path_parent_directory, join_path_components, bytes_from_hex from standard
+import read_text, write_text_atomic, write_contents_atomic, path_exists from standard.async
+import save_snapshot, load_snapshot, persist_database, restore_database from ../src/persistence
+import serialize from ../src/snapshot
+import empty_database from ../src/database
+import evaluate from ../src/engine
+import type Database from ../src/database.types
+import type SnapshotResult, SaveResult from ../src/persistence.types
+
+let edited_database = f(): Database errors IndexOutOfBoundsError, AllocationFailureError =>
+    let created = propagate evaluate(empty_database(), 'CREATE TABLE tasks (id INT);')
+    let inserted = propagate evaluate(created.state, 'INSERT INTO tasks VALUES (7);')
+    return inserted.state
+
+scenario asynchronous snapshot storage:
+    it should replace one snapshot without affecting another file:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('tasks.odb'))
+            let other = path_from(propagate attempt_file('other.odb'))
+            let exists = propagate await path_exists(path)
+            expect exists to be false
+            let initial = empty_database()
+            propagate await save_snapshot(path, initial)
+            propagate await save_snapshot(other, initial)
+            let state = propagate edited_database()
+            propagate await save_snapshot(path, state)
+            let loaded = propagate await load_snapshot(path)
+            expect loaded to be the Loaded variant of SnapshotResult
+            if loaded is SnapshotResult.Loaded into result:
+                let snapshot = result.database
+                let text = propagate serialize(ref snapshot)
+                expect text to be 'OPALDB 1\nCREATE TABLE tasks (id INT);\nINSERT INTO tasks VALUES (7);\nEND 1 1\n'
+            let untouched = propagate await read_text(other)
+            expect untouched to be 'OPALDB 1\nEND 0 0\n'
+            return void
+
+    it should reject corrupt, invalid UTF-8 and NUL-bearing snapshots:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('corrupt.odb'))
+            propagate await write_text_atomic(path, 'OPALDB 1\n')
+            let corrupt = propagate await load_snapshot(path)
+            expect corrupt to be the InvalidSnapshot variant of SnapshotResult
+            propagate await write_contents_atomic(path, propagate bytes_from_hex('4f50414c444220310a454e44203020300a006a756e6b'))
+            let nul = propagate await load_snapshot(path)
+            expect nul to be the InvalidSnapshot variant of SnapshotResult
+            propagate await write_contents_atomic(path, propagate bytes_from_hex('4f50414c444220310a454e44203020300aff'))
+            let invalid = await restore_database(path)
+            expect invalid to be the FilesystemFailure variant of SnapshotResult
+            if invalid is SnapshotResult.FilesystemFailure into failure:
+                expect failure.detail to contain 'InvalidUtf8Error'
+            return void
+
+    it should preserve dirty state on a missing directory and reject a directory as input:
+        async f(): void errors inferred =>
+            let base = path_from(propagate attempt_file('missing'))
+            let path = join_path_components(base, ['snapshot.odb'])
+            let state = propagate edited_database()
+            let save = await persist_database(path, state)
+            expect save to be the Failed variant of SaveResult
+            let loaded = await restore_database(path_parent_directory(base))
+            expect loaded to be the FilesystemFailure variant of SnapshotResult
+            if loaded is SnapshotResult.FilesystemFailure into error:
+                expect error.detail to contain 'IsADirectoryError'
+            expect state.dirty to be true
+            return void
+
+    it should leave the old file intact after a refused replacement and allow an explicit retry:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('tasks.odb'))
+            let previous = 'OPALDB 1\nEND 0 0\n'
+            propagate await write_text_atomic(path, previous)
+            let state = propagate edited_database()
+            propagate script_storage(path, 'FilesystemFullError')
+            let tried = await persist_database(path, state)
+            expect tried to be the Failed variant of SaveResult
+            if tried is SaveResult.Failed into error:
+                expect error.detail to contain 'FilesystemFullError'
+            let prior = propagate await read_text(path)
+            expect prior to be previous
+            expect state.dirty to be true
+            let retry = await persist_database(path, state)
+            expect retry to be the Saved variant of SaveResult
+            if retry is SaveResult.Saved into saved:
+                expect saved.database.dirty to be false
+            let actual = propagate await read_text(path)
+            let expected = propagate serialize(ref state)
+            expect actual to be expected
+            return void
+
+    it should report a refused read and keep the in-memory revision intact:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('tasks.odb'))
+            propagate script_storage(path, 'PermissionDeniedError')
+            let state = propagate edited_database()
+            let tried = await restore_database(path)
+            expect tried to be the FilesystemFailure variant of SnapshotResult
+            if tried is SnapshotResult.FilesystemFailure into error:
+                expect error.detail to contain 'PermissionDeniedError'
+            expect state.dirty to be true
+            return void
+
+    it should mark only real changes dirty after a successful save:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('dirty.odb'))
+            let state = propagate edited_database()
+            propagate await save_snapshot(path, state)
+            let loaded = propagate await load_snapshot(path)
+            expect loaded to be the Loaded variant of SnapshotResult
+            if loaded is SnapshotResult.Loaded into snapshot:
+                let clean = snapshot.database
+                expect clean.dirty to be false
+                let same = propagate evaluate(clean, 'UPDATE tasks SET id = 7;')
+                expect same.state.dirty to be false
+                let changed = propagate evaluate(clean, 'UPDATE tasks SET id = 2;')
+                expect changed.state.dirty to be true
+                let removed = propagate evaluate(clean, 'DELETE FROM tasks;')
+                expect removed.state.dirty to be true
+                let bad = propagate evaluate(clean, 'INSERT INTO missing VALUES (1);')
+                expect bad.state.dirty to be false
+            return void

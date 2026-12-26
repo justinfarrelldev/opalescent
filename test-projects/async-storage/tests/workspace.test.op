@@ -1,4 +1,5 @@
-import attempt_file from standard.testing
+import attempt_file, script_storage from standard.testing
+import discard_promise from standard.async
 import path_from from standard
 import write_text_atomic, read_text, path_exists from standard.async
 
@@ -22,6 +23,25 @@ scenario independent attempt storage:
             propagate await write_text_atomic(path, 'second')
             let text = propagate await read_text(path)
             expect text to be 'second'
+            return void
+
+    it should apply a refusal once at activation and only to the selected path and operation:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('selected'))
+            let other = path_from(propagate attempt_file('other'))
+            let pending = write_text_atomic(path, 'first')
+            propagate script_storage(path, 'FilesystemFullError')
+            discard_promise(write_text_atomic(path, 'abandoned'))
+            propagate await write_text_atomic(other, 'other')
+            let present = propagate await path_exists(path)
+            expect present to be false
+            guard await pending else err =>
+                expect '{err}' to be 'FilesystemFullError'
+                propagate await write_text_atomic(path, 'second')
+                let text = propagate await read_text(path)
+                expect text to be 'second'
+                return void
+            expect true to be false
             return void
 
     it should refuse paths instead of resolving them outside the attempt:

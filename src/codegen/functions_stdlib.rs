@@ -999,6 +999,7 @@ pub const STDLIB_NAMES: &[&str] = &[
     "temporary_directory_create",
     "temporary_directory_file",
     "attempt_file",
+    "script_storage",
     "temporary_directory_remove",
     "absolute_path_sync",
     "current_working_directory_sync",

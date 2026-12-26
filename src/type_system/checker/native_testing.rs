@@ -88,6 +88,13 @@ impl TypeChecker {
                 "TestContext is supplied by the test runner and cannot be redeclared in a test artifact",
             ));
         }
+        self.environment_mut().register_type(
+            "InvalidStorageScriptError".to_owned(),
+            CoreType::Generic {
+                name: "InvalidStorageScriptError".to_owned(),
+                type_args: Vec::new(),
+            },
+        );
         let context_type = CoreType::Generic {
             name: "__opal_testing::TestContext".to_owned(),
             type_args: Vec::new(),

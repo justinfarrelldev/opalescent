@@ -28,6 +28,31 @@ typedef struct {
 
 #include "opal_async_replace.h"
 
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+/* One native attempt per process. Consume on owner-side activation, never
+ * in a worker thread, on construction, or for an unrelated file operation. */
+static OPAL_THREAD_LOCAL struct {
+    char path[OPAL_FILE_PATH];
+    OpalFileOperation operation;
+    const char *error;
+} opal_storage_script;
+
+OpalAsyncVoidResult script_storage(const char *path, const char *error) {
+    size_t length = strnlen(path, OPAL_FILE_PATH);
+    if (!length || length == OPAL_FILE_PATH || opal_storage_script.error)
+        return (OpalAsyncVoidResult){NULL, "InvalidStorageScriptError"};
+    if (!strncmp(error, "FilesystemFullError", sizeof("FilesystemFullError"))) {
+        opal_storage_script.operation = OPAL_FILE_REPLACE;
+        opal_storage_script.error = "FilesystemFullError";
+    } else if (!strncmp(error, "PermissionDeniedError", sizeof("PermissionDeniedError"))) {
+        opal_storage_script.operation = OPAL_FILE_READ;
+        opal_storage_script.error = "PermissionDeniedError";
+    } else return (OpalAsyncVoidResult){NULL, "InvalidStorageScriptError"};
+    memcpy(opal_storage_script.path, path, length + 1);
+    return (OpalAsyncVoidResult){0};
+}
+#endif
+
 static const char *opal_file_read_error(int code) {
     switch (code) {
         case ENOENT: return "FileNotFoundError";
@@ -160,6 +185,14 @@ static int32_t opal_file_step(void *data) {
         if (!packet || stop) return opal_file_finish(read, timer->result.error, stop);
         if (!packet->path[0]) return opal_file_finish(read, "InvalidPathError", 0);
         if (!read->admitted) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+            if (opal_storage_script.error && packet->operation == opal_storage_script.operation &&
+                !strcmp(packet->path, opal_storage_script.path)) {
+                const char *failure = opal_storage_script.error;
+                opal_storage_script.error = NULL;
+                return opal_file_finish(read, failure, 0);
+            }
+#endif
             if (opal_file_active >= OPAL_FILE_LANES) return opal_file_finish(read, timer->result.error, 0);
             ++opal_file_active;
             read->admitted = 1;
