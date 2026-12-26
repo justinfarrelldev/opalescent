@@ -61,9 +61,9 @@ fn deliver<'ctx>(
     let request =
         !reply && matches!(*payload, CoreType::Generic { ref name, .. } if name == "ReplySender");
     if matches!(*payload, CoreType::Array(_))
-        || matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair")
+        || matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair" || cg.is_managed_nominal(name))
     {
-        return product::emit(cg, owner, value, payload);
+        return product::emit(cg, env, owner, value, payload);
     }
     if !request && *payload != CoreType::String {
         return offer_scalar(cg, owner, value, payload, reply);

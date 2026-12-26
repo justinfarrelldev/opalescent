@@ -1,0 +1,57 @@
+import type Answer from ../src/answer.types
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+import string_repeat from standard
+
+let answer = f(text: string): Answer =>
+    return new Answer:
+        status: 200
+        text: text
+        finished: false
+        detail: 'detail {42}'
+
+scenario managed database answers:
+    it should preserve both a retained caller snapshot and an independently delivered answer:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate reply_channel<Answer>()
+            let mutable original = answer('row {7}')
+            propagate send_reply(sender, original)
+            original.text = 'changed'
+            await yield_now()
+            let received = propagate await receive_reply(receiver)
+            expect received.text to be 'row 7'
+            expect received.status to be 200
+            expect received.finished to be false
+            expect received.detail to be 'detail 42'
+            expect original.text to be 'changed'
+            return void
+
+    it should release an unread reply and an abandoned send without releasing caller data:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate reply_channel<Answer>()
+            let message = answer('busy {8}')
+            propagate send_reply(sender, message)
+            discard_promise(receive_reply(receiver))
+            let sender: queue, receiver: inbox = propagate channel<Answer>(1, 4096)
+            discard_promise(queue.send(message))
+            queue.close()
+            for await unused in inbox:
+                expect true to be false
+            expect message.text to be 'busy 8'
+            return void
+
+    it should count indirect string storage before admitting a record:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Answer>(1, 512)
+            let large = propagate string_repeat('x', 1024)
+            guard await sender.send(answer(large)) else err =>
+                expect '{err}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send(answer('ok'))
+                sender.close()
+                let mutable count = 0
+                for await item in receiver:
+                    expect item.text to be 'ok'
+                    count = count + 1
+                expect count to be 1
+                return void
+            expect true to be false
+            return void

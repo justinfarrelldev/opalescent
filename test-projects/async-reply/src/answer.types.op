@@ -1,0 +1,6 @@
+## Description: A database reply with mixed alignment and two owned fields. ##
+public type Answer:
+    status: int32
+    text: string
+    finished: boolean
+    detail: string

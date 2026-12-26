@@ -1,6 +1,6 @@
 //! Inline products use target-derived offsets, never a host Rust layout.
 //! Managed leaves carry a runtime disposal kind alongside their offset.
-use super::{BasicValueEnum, CodegenContext, CodegenError, CoreType, declare};
+use super::{BasicValueEnum, CodegenContext, CodegenEnv, CodegenError, CoreType, declare};
 use crate::codegen::types::core_type_to_llvm;
 use inkwell::{AddressSpace, targets::TargetData, types::BasicType};
 
@@ -74,10 +74,37 @@ fn fields(
     )))
 }
 
+/// A nominal value is one RC pointer. Walk the same ordered payload used by
+/// record construction for charging only; its drop visitor owns all fields.
+fn record_fields(
+    cg: &CodegenContext<'_>,
+    env: &CodegenEnv<'_>,
+    target: &TargetData,
+    name: &str,
+    offsets: &mut Vec<(u64, Leaf)>,
+) -> Result<(), CodegenError> {
+    let members = env
+        .adt_field_layout(name)
+        .ok_or_else(|| CodegenError::new(format!("missing channel record layout for {name}")))?;
+    let types = members
+        .iter()
+        .map(|&(_, ref ty)| core_type_to_llvm(cg.context, ty))
+        .collect::<Vec<_>>();
+    let layout = cg.context.struct_type(&types, false);
+    for (index, &(_, ref field)) in (0_u32..).zip(members) {
+        let offset = target
+            .offset_of_element(&layout, index)
+            .ok_or_else(|| CodegenError::new("invalid channel record offset"))?;
+        fields(cg, target, field, offset, offsets)?;
+    }
+    Ok(())
+}
+
 /// The lexical producer borrows the endpoint for a cold send. The reply
 /// producer consumes it and returns the checked error pointer synchronously.
 pub(super) fn emit<'ctx>(
     cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
     owner: BasicValueEnum<'ctx>,
     value: BasicValueEnum<'ctx>,
     payload: &CoreType,
@@ -88,7 +115,24 @@ pub(super) fn emit<'ctx>(
         .ok_or_else(|| CodegenError::new("missing channel target"))?
         .get_target_data();
     let mut offsets = Vec::new();
-    fields(cg, &target, payload, 0, &mut offsets)?;
+    let symbol = match *payload {
+        CoreType::Generic {
+            ref name,
+            ref type_args,
+        } if type_args.is_empty() && cg.is_managed_nominal(name) => {
+            if env.is_tagged_sum(payload) || env.adt_variant_discriminant(name).is_some() {
+                return Err(CodegenError::new(
+                    "tagged channel payload requires a variant visitor",
+                ));
+            }
+            record_fields(cg, env, &target, name, &mut offsets)?;
+            "opal_std_channel_record"
+        }
+        _ => {
+            fields(cg, &target, payload, 0, &mut offsets)?;
+            "opal_std_channel_product"
+        }
+    };
     let layout = core_type_to_llvm(cg.context, payload);
     if layout != value.get_type() {
         return Err(CodegenError::new("inconsistent product message layout"));
@@ -124,7 +168,7 @@ pub(super) fn emit<'ctx>(
         &[raw.into(), raw.into(), word.into(), raw.into(), word.into()],
         false,
     );
-    let send = declare(&cg.module, "opal_std_channel_product", signature);
+    let send = declare(&cg.module, symbol, signature);
     b.build_call(
         send,
         &[

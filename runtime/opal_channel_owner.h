@@ -110,20 +110,29 @@ static void opal_channel_drop_product(void *value) {
 /* Offsets describe the statically bounded managed leaves of an inline
  * product. No caller-owned layout pointer survives this call. Count every
  * retained share conservatively, even if two fields alias the same text. */
-void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size,
-                               const size_t *offsets, size_t count) {
+static void *opal_channel_product(OpalChannelOwner *owner, void *value, size_t size,
+                                  const size_t *offsets, size_t count, int record) {
     OpalChannelEndpoint *sender = owner->endpoint;
-    if (!sender->sender || count > size / sizeof(char *)) abort();
+    if (!sender->sender || (record && size != sizeof(void *))) abort();
+    void *fields = record ? opal_channel_leaf_at(value, 0) : value;
+    size_t extent = record ? opal_std_rc_payload_size(fields) : size;
+    if (count > extent / sizeof(void *)) abort();
     int reply = sender->channel->reply;
     if (reply) sender = opal_std_channel_move(owner);
     int closed = reply && sender->channel->receiver_closed;
     size_t limit = sender->channel->byte_limit;
-    int oversized = size > limit || count > (limit - size) / sizeof(OpalChannelLeaf);
-    size_t charge = oversized ? 0 : size + count * sizeof(OpalChannelLeaf);
+    size_t owners = record ? 1 : count;
+    int oversized = size > limit || owners > (limit - size) / sizeof(OpalChannelLeaf);
+    size_t charge = oversized ? 0 : size + owners * sizeof(OpalChannelLeaf);
+    if (record) {
+        size_t allocation = opal_std_rc_allocation_size(fields);
+        if (allocation > limit - charge) oversized = 1;
+        else charge += allocation;
+    }
     for (size_t i = 0; i < count; ++i) {
         size_t offset = offsets[2*i], kind = offsets[2*i + 1];
-        if (offset > size - sizeof(void *)) abort();
-        void *pointer = opal_channel_leaf_at(value, offset);
+        if (offset > extent - sizeof(void *)) abort();
+        void *pointer = opal_channel_leaf_at(fields, offset);
         size_t bytes;
         switch (kind) {
             case OPAL_FIELD_TEXT: bytes = opal_string_capacity(pointer); break;
@@ -133,6 +142,13 @@ void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size
         }
         if (bytes > limit - charge) oversized = 1;
         else charge += bytes;
+    }
+    /* Record construction materializes strings and pins its drop visitor.
+     * On every path retire the root once, never its borrowed children. */
+    const size_t root[] = {0, OPAL_FIELD_FLAT_RC};
+    if (record) {
+        offsets = root;
+        count = 1;
     }
     OpalChannelPacket *packet = closed || oversized ? NULL :
         opal_std_channel_packet(size, charge, opal_channel_drop_product);
@@ -164,6 +180,16 @@ void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size
     packet->leaf_count = count;
     if (reply) return (void *)opal_std_send_reply(sender, packet);
     return opal_std_channel_send(sender, packet);
+}
+
+void *opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size,
+                               const size_t *offsets, size_t count) {
+    return opal_channel_product(owner, value, size, offsets, count, 0);
+}
+
+void *opal_std_channel_record(OpalChannelOwner *owner, void *value, size_t size,
+                              const size_t *offsets, size_t count) {
+    return opal_channel_product(owner, value, size, offsets, count, 1);
 }
 
 /* A queued request owns the only reply producer. If never dispatched,
