@@ -13,12 +13,18 @@ void opal_string_release(char *);
 void opal_string_drop_child(char *, void ***, size_t *, size_t *);
 
 enum { OPAL_TCP_ADDRESS = 64, OPAL_TCP_BACKLOG = 64 };
-typedef struct {
+typedef struct OpalTcpHandle OpalTcpHandle;
+struct OpalTcpHandle {
     int fd;
     char *address;
     OpalAsyncTask *active;
     const char *deferred_close;
-} OpalTcpHandle;
+    /* Accepted peers retain their listener, never the reverse. The weak
+     * intrusive list is executor-local and bounded by the readiness cap. */
+    OpalTcpHandle *listener, *previous, *next, *peers;
+    size_t clients;
+    int stopped;
+};
 
 typedef enum { OPAL_TCP_ACCEPT, OPAL_TCP_READ, OPAL_TCP_WRITE } OpalTcpKind;
 
@@ -58,6 +64,25 @@ const char *opal_std_tcp_close(OpalTcpHandle *handle) {
     return close(fd) == 0 ? NULL : "TcpCloseError";
 }
 
+/* No application callbacks or scheduler turns occur between sealing the
+ * listener and disarming its parked readers. A write may still carry a
+ * reply for work admitted before this turn, so leave POLLOUT intact. */
+const char *opal_std_tcp_stop_accepting(OpalTcpHandle *listener) {
+    if (!listener->address) abort();
+    if (listener->stopped) return NULL;
+    listener->stopped = 1;
+    const char *error = opal_std_tcp_close(listener);
+    for (OpalTcpHandle *peer = listener->peers; peer; peer = peer->next) {
+        OpalAsyncTask *task = peer->active;
+        if (!task || !task->wait_queue) continue;
+        OpalTcpOperation *op = opal_async_frame(task);
+        if (op->kind != OPAL_TCP_READ) continue;
+        if (task->wait_queue != opal_running_queue) abort();
+        opal_io_cancel(opal_running_queue, task);
+    }
+    return error;
+}
+
 /* Partial progress makes the socket unusable immediately. Leave any
  * close failure for the lexical owner rather than replacing the I/O
  * result or turning cancellation into a checked transport failure. */
@@ -75,8 +100,16 @@ const char *__opal_using_cleanup_tcp_close(OpalTcpHandle *handle) {
 
 static void opal_tcp_drop(void *data, void ***stack, size_t *count, size_t *capacity) {
     OpalTcpHandle *handle = data;
-    if (handle->active) abort();
+    if (handle->active || handle->clients || handle->peers) abort();
     (void)opal_std_tcp_close(handle);
+    OpalTcpHandle *listener = handle->listener;
+    if (listener) {
+        if (handle->previous) handle->previous->next = handle->next;
+        else listener->peers = handle->next;
+        if (handle->next) handle->next->previous = handle->previous;
+        --listener->clients;
+        opal_rc_drop_child(listener, stack, count, capacity);
+    }
     if (handle->address) opal_string_drop_child(handle->address, stack, count, capacity);
 }
 
@@ -349,6 +382,10 @@ static int32_t opal_tcp_step(void *data) {
         opal_tcp_release_operation(op);
         return OPAL_ASYNC_CANCELLED;
     }
+    /* A decided poll error survives a later intentional seal. Disarming
+     * an undecided wait instead clears events and delivers normal EOF. */
+    if (op->kind == OPAL_TCP_ACCEPT && (op->wait.events & (POLLERR | POLLNVAL)))
+        return opal_tcp_finish(op, "TcpAcceptError");
     if (handle->fd < 0) {
         const char *failure = op->kind == OPAL_TCP_ACCEPT ? NULL :
             (op->kind == OPAL_TCP_READ ? "TcpReadError" : "TcpWriteError");
@@ -357,9 +394,18 @@ static int32_t opal_tcp_step(void *data) {
     if (handle->active && handle->active != opal_current_task) return opal_tcp_finish(op, "TcpBusyError");
     handle->active = opal_current_task;
     if (opal_running_queue->virtual_time) return opal_tcp_finish(op, "TcpUnavailableError");
-    if (op->kind == OPAL_TCP_READ) return op->framed ? opal_tcp_read_frame(op) : opal_tcp_read(op);
+    if (op->kind == OPAL_TCP_READ) {
+        if (handle->listener && handle->listener->stopped) {
+            /* A prefix or partially filled request was never admitted. The
+             * operation drops its private buffer, publishing only EOF. */
+            if (op->wait.events & (POLLERR | POLLNVAL)) return opal_tcp_finish(op, "TcpReadError");
+            op->result.value = opal_bytes_try_storage(0, 1);
+            return opal_tcp_finish(op, op->result.value ? NULL : "AllocationFailureError");
+        }
+        return op->framed ? opal_tcp_read_frame(op) : opal_tcp_read(op);
+    }
     if (op->kind == OPAL_TCP_WRITE) return opal_tcp_write(op);
-    if (op->wait.events & (POLLERR | POLLNVAL)) return opal_tcp_finish(op, "TcpAcceptError");
+    if (handle->clients >= OPAL_IO_LIMIT) return opal_tcp_finish(op, "TcpCapacityError");
 #if defined(__linux__)
     int fd = accept4(handle->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
 #else
@@ -372,6 +418,15 @@ static int32_t opal_tcp_step(void *data) {
     }
     const char *error = opal_tcp_configure(fd) ? opal_tcp_adopt(op, fd, NULL) : "TcpAcceptError";
     if (error) close(fd);
+    else {
+        OpalTcpHandle *peer = op->result.value;
+        opal_rc_inc(handle);
+        peer->listener = handle;
+        peer->next = handle->peers;
+        if (peer->next) peer->next->previous = peer;
+        handle->peers = peer;
+        ++handle->clients;
+    }
     return opal_tcp_finish(op, error);
 }
 

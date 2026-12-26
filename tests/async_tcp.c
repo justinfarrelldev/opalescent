@@ -170,7 +170,87 @@ static void interrupted(OpalTcpHandle *peer, int client) {
 #include "async_tcp_frames.h"
 #include "async_tcp_each.h"
 
+/* A backend failure observed before shutdown is not an intentional EOF. */
+static void failed_accept_before_stop(void) {
+    OpalTcpHandle *listener = complete(opal_async_listen_tcp("127.0.0.1:0"), NULL);
+    OpalAsyncQueue q = {0};
+    OpalAsyncTask *pull = opal_std_tcp_accept(listener);
+    opal_running_queue = &q;
+    opal_async_schedule(&q, pull);
+    opal_current_task = opal_async_take_ready(&q);
+    assert(opal_async_dispatch(pull) == OPAL_ASYNC_IO_WAIT);
+    opal_current_task = NULL;
+    q.io->descriptors[0].revents = POLLERR;
+    opal_io_wake(&q, 0, OPAL_EVENT_COMPLETED);
+    assert(!opal_std_tcp_stop_accepting(listener));
+    opal_async_drain(&q);
+    OpalAsyncVoidResult *result = opal_async_take(pull);
+    assert(result->error && !strcmp(result->error, "TcpAcceptError"));
+    opal_async_release(pull);
+    opal_running_queue = NULL;
+    opal_rc_dec(listener);
+}
+
+/* A stop interrupts idle requests, not a reply already being sent. */
+static void stop_admission(void) {
+    OpalTcpHandle *listener = complete(opal_async_listen_tcp("127.0.0.1:0"), NULL);
+    int clients[3];
+    OpalTcpHandle *peers[3];
+    for (int i = 0; i < 3; ++i) {
+        clients[i] = dial(listener->address);
+        peers[i] = complete(opal_std_tcp_accept(listener), NULL);
+    }
+    assert(write(clients[0], "\0\0", 2) == 2);
+    OpalAsyncTask *tasks[] = {opal_std_tcp_read_frame(peers[0], 16),
+        opal_std_tcp_read_bytes(peers[1], 64), ack(peers[2]), opal_std_tcp_accept(listener)};
+    OpalAsyncQueue q = {0};
+    opal_running_queue = &q;
+    sends = 0;
+    stall = 1;
+    for (int i = 0; i < 4; ++i) {
+        OpalAsyncTask *task = tasks[i];
+        opal_async_schedule(&q, task);
+        opal_current_task = opal_async_take_ready(&q);
+        if (i == 0 || i == 2) {
+            assert(opal_async_dispatch(task) == OPAL_ASYNC_YIELD);
+            opal_async_schedule(&q, task);
+            opal_current_task = opal_async_take_ready(&q);
+        }
+        assert(opal_async_dispatch(task) == OPAL_ASYNC_IO_WAIT);
+    }
+    opal_current_task = NULL;
+    assert(q.io->count == 4);
+    assert(!opal_std_tcp_stop_accepting(listener));
+    assert(!opal_std_tcp_stop_accepting(listener));
+    assert(q.io->count == 1 && q.io->descriptors[0].fd == peers[2]->fd);
+    opal_async_drain(&q);
+    opal_running_queue = NULL;
+    for (int i = 0; i < 4; ++i) {
+        OpalAsyncVoidResult *result = opal_async_take(tasks[i]);
+        assert(!tasks[i]->cancelled && !result->error);
+        if (i < 2) {
+            assert(result->value && !((OpalBytes *)result->value)->length);
+            opal_rc_dec(result->value);
+        } else assert(!result->value);
+        opal_async_release(tasks[i]);
+    }
+    char reply[5];
+    assert(recv(clients[2], reply, sizeof(reply), MSG_WAITALL) == 5 && !memcmp(reply, "OK 1\n", 5));
+    assert(write(clients[2], "late", 4) == 4);
+    opal_rc_dec(listener);
+    OpalBytes *late = complete(opal_std_tcp_read_bytes(peers[2], 64), NULL);
+    assert(late && !late->length);
+    opal_rc_dec(late);
+    for (int i = 0; i < 3; ++i) {
+        opal_rc_dec(peers[i]);
+        close(clients[i]);
+    }
+    sends = stall = 0;
+}
+
 int main(void) {
+    failed_accept_before_stop();
+    stop_admission();
     close_order();
     stop_accepted_peer();
     concurrent_peers(0);
