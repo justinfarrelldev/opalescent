@@ -45,6 +45,11 @@ cd "$tmp/frames"
 cp -r "$root/test-projects/async-tcp/"{opal.toml,src} .
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 timeout 30 python3 "$root/scripts/async_tcp_frames.py" --audit
+mkdir "$tmp/each"
+cd "$tmp/each"
+cp -r "$root/test-projects/async-tcp-each/"{opal.toml,src} .
+PATH="$tmp:$PATH" timeout 30 "$compiler" build
+timeout 25 python3 "$root/tests/async_tcp_each.py" --audit
 mkdir "$tmp/mutations"
 cd "$tmp/mutations"
 cp -r "$root/test-projects/small-database-mutations/"{opal.toml,src} .
