@@ -28,6 +28,7 @@ pub(in crate::codegen) fn operation<'ctx>(
     let (symbol, payload, maximum) = match (member, args) {
         ("read_all", &[ref size]) => ("opal_std_http_read_all", None, Some(size)),
         ("respond", &[_, _, ref data]) => ("opal_std_http_respond", Some(data), None),
+        ("respond", &[_, _, ref data, _, _]) => ("opal_std_http_respond_options", Some(data), None),
         ("read_bytes", &[ref size]) => ("opal_std_tcp_read_bytes", None, Some(size)),
         ("read_frame", &[ref size]) => ("opal_std_tcp_read_frame", None, Some(size)),
         ("write_all", &[ref data]) => ("opal_std_tcp_write_all", Some(data), None),
@@ -43,7 +44,7 @@ pub(in crate::codegen) fn operation<'ctx>(
     // Freeze the first operand before a later maximum can suspend, replace
     // a binding, or propagate. The factory retains its own share on success.
     env.enter_operand_scope();
-    if let [ref status, ref media, _] = *args {
+    if let [ref status, ref media, _, ..] = *args {
         let code = codegen_expression(cg, env, status, Some(&CoreType::Int32))?;
         let ty = cg.context.i32_type();
         signature.push(ty.into());
@@ -64,6 +65,19 @@ pub(in crate::codegen) fn operation<'ctx>(
         let value = binding_store::lower_initializer(cg, env, data, &bytes)?;
         signature.push(value.get_type().into());
         values.push(value.into());
+    }
+    if let [_, _, _, ref close, ref allow] = *args {
+        let flag = codegen_expression(cg, env, close, Some(&CoreType::Boolean))?;
+        let ty = cg.context.i32_type();
+        signature.push(ty.into());
+        signature.push(raw.into());
+        values.push(
+            cg.builder
+                .build_int_z_extend(flag.into_int_value(), ty, "http.close")?
+                .into(),
+        );
+        let method = binding_store::lower_initializer(cg, env, allow, &CoreType::String)?;
+        values.push(method.into());
     }
     if let Some(size) = maximum {
         let value = codegen_expression(cg, env, size, Some(&CoreType::Int32))?;

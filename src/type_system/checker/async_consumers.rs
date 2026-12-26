@@ -377,7 +377,7 @@ impl TypeChecker {
         }
         let number = match (read, args) {
             (true, &[ref maximum]) => maximum,
-            (false, &[ref status, _, _]) => status,
+            (false, &[ref status, _, _] | &[ref status, _, _, _, _]) => status,
             _ => {
                 return Err(invalid(
                     span,
@@ -394,13 +394,23 @@ impl TypeChecker {
                 "expected an int32 status or maximum",
             ));
         }
-        if let [_, ref media, ref bytes] = *args {
+        if let [_, ref media, ref bytes, ..] = *args {
             if self.type_check_expr(media)? != CoreType::String
                 || self.type_check_expr(bytes)? != Self::nominal_type("Bytes")
             {
                 return Err(invalid(
                     span,
                     "respond requires a string media type and Bytes payload",
+                ));
+            }
+        }
+        if let [_, _, _, ref close, ref allow] = *args {
+            if self.type_check_expr(close)? != CoreType::Boolean
+                || self.type_check_expr(allow)? != CoreType::String
+            {
+                return Err(invalid(
+                    span,
+                    "respond options require a boolean connection close flag and an allowed method string",
                 ));
             }
         }

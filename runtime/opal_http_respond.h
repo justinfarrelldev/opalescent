@@ -9,7 +9,8 @@ typedef struct {
     OpalServerExchange *exchange;
     int32_t status;
     size_t header_length, body_length;
-    char media[256], header[512];
+    int close;
+    char media[256], allow[48], header[512];
 } OpalServerWrite;
 
 static const char *opal_server_reason(int32_t status) {
@@ -20,6 +21,7 @@ static const char *opal_server_reason(int32_t status) {
         case 400: return "Bad Request";
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
+        case 408: return "Request Timeout";
         case 413: return "Content Too Large";
         case 414: return "URI Too Long";
         case 417: return "Expectation Failed";
@@ -44,13 +46,13 @@ static const char *opal_server_write_begin(OpalServerWrite *write) {
         ((no_length || code == 205) && length)) return "InvalidHttpResponseError";
     if (exchange->method && !strcmp(exchange->method, "CONNECT") && code < 300)
         return "InvalidHttpResponseError"; /* No tunnel handoff. */
-    if (!exchange->consumed || exchange->head.close || (peer->listener && peer->listener->stopped))
+    if (write->close || !exchange->consumed || exchange->head.close || (peer->listener && peer->listener->stopped))
         exchange->retire = 1;
     char size[64] = {0};
     if (!no_length) snprintf(size, sizeof(size), "Content-Length: %zu\r\n", length);
     int n = snprintf(write->header, sizeof(write->header),
-        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\n%s%s\r\n", (int)code,
-        opal_server_reason(code), write->media, size, exchange->retire ? "Connection: close\r\n" : "");
+        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\n%s%s%s\r\n", (int)code,
+        opal_server_reason(code), write->media, size, write->allow, exchange->retire ? "Connection: close\r\n" : "");
     if (n <= 0 || (size_t)n >= sizeof(write->header)) return "InvalidHttpResponseError";
     write->header_length = (size_t)n;
     write->body_length = exchange->method && !strcmp(exchange->method, "HEAD") ? 0 : length;
@@ -116,11 +118,15 @@ static int32_t opal_server_write_step(void *data) {
     if (write->io.prefix_used < write->header_length || write->io.written < write->body_length)
         return OPAL_ASYNC_YIELD;
     exchange->finished = 1;
+    /* A rejection can race the remainder of an upload. Queue the FIN
+     * behind the completed reply before lexical close discards unread
+     * input; never wait for the rejected sender to finish its upload. */
+    if (exchange->retire) (void)shutdown(peer->fd, SHUT_WR);
     return opal_server_write_finish(write, NULL);
 }
 
-OpalAsyncTask *opal_std_http_respond(OpalServerExchange *exchange, int32_t status,
-                                    const char *media, OpalBytes *bytes) {
+OpalAsyncTask *opal_std_http_respond_options(OpalServerExchange *exchange, int32_t status,
+        const char *media, OpalBytes *bytes, int32_t close, const char *allow) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalServerWrite), opal_server_write_step);
     OpalServerWrite *write = opal_async_frame(task);
     write->io.kind = OPAL_TCP_WRITE;
@@ -129,6 +135,13 @@ OpalAsyncTask *opal_std_http_respond(OpalServerExchange *exchange, int32_t statu
     opal_rc_inc(bytes);
     write->io.bytes = bytes;
     write->status = status;
+    write->close = close;
+    /* Only a single validated method token can enter the Allow line. */
+    size_t length = 0;
+    while (length <= 32 && opal_http_token((unsigned char)allow[length])) ++length;
+    if (length > 32 || allow[length]) write->status = 0;
+    else if (length || status == 405)
+        snprintf(write->allow, sizeof(write->allow), "Allow: %s\r\n", allow);
     /* Snapshot without retaining a literal from a reloadable image. Reject
      * non-ASCII, controls and oversized values instead of truncating. */
     size_t n = 0;
@@ -136,6 +149,11 @@ OpalAsyncTask *opal_std_http_respond(OpalServerExchange *exchange, int32_t statu
     if (n < sizeof(write->media) && !media[n]) memcpy(write->media, media, n + 1);
     opal_async_set_cold_drop(task, opal_server_write_drop);
     return task;
+}
+
+OpalAsyncTask *opal_std_http_respond(OpalServerExchange *exchange, int32_t status,
+                                    const char *media, OpalBytes *bytes) {
+    return opal_std_http_respond_options(exchange, status, media, bytes, 0, "");
 }
 #endif
 #endif

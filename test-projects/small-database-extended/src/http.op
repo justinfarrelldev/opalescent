@@ -19,8 +19,14 @@ let route = async f(exchange: HttpExchange, queue: Sender<Request>): Response er
         return response(404, 'Not found.', false)
     if exchange.method is not 'POST':
         return response(405, 'Expected POST.', false)
-    guard await timeout(exchange.body.read_all(4096), 5000) into body else _bad_body =>
-        return response(413, 'Expected a complete bounded body.', false)
+    guard await timeout(exchange.body.read_all(4096), 5000) into body else failure =>
+        if '{failure}' is 'HttpRequestSizeError':
+            return response(413, 'Request exceeds 4096 bytes.', false)
+        if '{failure}' is 'TimeoutError':
+            return response(408, 'Request timed out.', false)
+        if '{failure}' is 'HttpIncompleteBodyError':
+            return response(400, 'Incomplete request body.', false)
+        return response(500, 'Cannot read request.', false)
     let text = query_text(body)
     if text is '':
         return response(400, 'Expected nonempty UTF-8 without NUL.', false)
@@ -30,7 +36,10 @@ let route = async f(exchange: HttpExchange, queue: Sender<Request>): Response er
 public let handle_exchange = async f(exchange: HttpExchange, queue: Sender<Request>): void errors AllocationFailureError =>
     let reply = propagate await route(exchange, queue)
     let body = propagate bytes_encode_utf8(reply.text)
-    guard await timeout(exchange.respond(reply.status, 'text/plain; charset=utf-8', body), 5000) else _lost =>
+    let mutable allow = ''
+    if reply.status is 405:
+        allow = 'POST'
+    guard await timeout(exchange.respond(reply.status, 'text/plain; charset=utf-8', body, reply.finished, allow), 5000) else _lost =>
         return void
     return void
 

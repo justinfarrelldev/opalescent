@@ -37,6 +37,10 @@ def request(connection, statement, status=200, path='/query', method='POST'):
     text = reply.read().decode()
     assert reply.status == status, (reply.status, text)
     assert reply.getheader('Content-Type') == 'text/plain; charset=utf-8'
+    if status == 405:
+        assert reply.getheader('Allow') == 'POST'
+    if statement == 'QUIT;':
+        assert reply.getheader('Connection') == 'close' and connection.sock is None
     return text
 
 
@@ -68,6 +72,14 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack
         assert 'Zoë' in rows and request(http, 'SELECT * FROM users;') == rows
         assert http.sock is original
         request(http, 'SAVE;')
+        assert request(http, 'QUIT;') == 'Goodbye.'
+        assert request(http, 'SELECT * FROM users;') == rows
+        with socket.create_connection(web, timeout=4) as partial:
+            partial.sendall(b'POST /query HTTP/1.1\r\nHost: test\r\nContent-Length: 100\r\n\r\nDELETE FROM users;')
+            partial.shutdown(socket.SHUT_WR)
+            with partial.makefile('rb') as rejected:
+                assert rejected.readline(512).startswith(b'HTTP/1.1 400 ')
+        assert tcp(peer, 20, 'SELECT * FROM users;') == rows
         request(http, b'', 405, method='GET')
         request(http, b'', 404, path='/missing')
         request(http, b'x' * 4097, 413)

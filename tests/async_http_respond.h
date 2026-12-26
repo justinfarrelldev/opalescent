@@ -14,7 +14,9 @@ static void server_response(int interrupt) {
     complete(opal_std_http_respond(exchange, 99, "text/plain", bytes), "InvalidHttpResponseError");
     complete(opal_std_http_respond(exchange, 204, "text/plain", bytes), "InvalidHttpResponseError");
     complete(opal_std_http_respond(exchange, 200, "text/plain\r\nFoo: bar", bytes), "InvalidHttpResponseError");
-    assert(!exchange->committed && !peer->active);
+    complete(opal_std_http_respond_options(exchange, 405, "text/plain", bytes, 1, "POST\r\nX: y"),
+             "InvalidHttpResponseError");
+    assert(!exchange->committed && !peer->active && !exchange->retire);
     char media[] = "application/octet-stream";
     OpalAsyncTask *send_body = opal_std_http_respond(exchange, 200, media, bytes);
     media[0] = 'X';
