@@ -57,6 +57,9 @@ typedef struct OpalErrorMeta {
      * Copy the text before retiring the producer's code image. */
     char *supervision;
     char *observed_origin;
+    /* Source sums can share a display name. Own the lexical family key
+     * independently of the provider, just like the public variant name. */
+    char *family;
 } OpalErrorMeta;
 
 static OpalErrorTruncation opal_error_empty_truncation = {0, 0, 0};
@@ -85,6 +88,7 @@ static void drop_error_metadata(void *data, void ***stack, size_t *top, size_t *
         free(meta->pending);
     }
     free(meta->supervision);
+    free(meta->family);
     free(meta->observed_origin);
     free(meta);
 }
@@ -96,6 +100,14 @@ static OpalErrorMeta* opal_error_alloc_meta(const char* identity) {
     }
     opal_string_set_metadata((char*)identity, meta, drop_error_metadata);
     return meta;
+}
+
+static char *opal_error_copy_family(const char *family) {
+    size_t bytes = strlen(family) + 1;
+    char *copy = malloc(bytes);
+    if (!copy) opal_runtime_error("out of memory copying error family");
+    memcpy(copy, family, bytes);
+    return copy;
 }
 
 static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMeta* source) {
@@ -112,6 +124,7 @@ static OpalErrorMeta* opal_error_clone_meta(const char* clone, const OpalErrorMe
         meta->suppressed[index] = opal_string_retain((char*)source->suppressed[index]);
     }
     meta->truncation = source->truncation;
+    if (source->family) meta->family = opal_error_copy_family(source->family);
     if (source->observed_origin) {
         size_t length = strlen(source->observed_origin) + 1;
         meta->observed_origin = malloc(length);
@@ -145,6 +158,19 @@ char* opal_error_new(const char* variant_name) {
     char *identity = opal_error_duplicate_text(variant_name);
     if (!identity) opal_runtime_error("out of memory creating error identity");
     return identity;
+}
+
+char *opal_error_source(const char *variant, const char *family) {
+    char *identity = opal_error_new(variant);
+    OpalErrorMeta *meta = opal_error_alloc_meta(identity);
+    if (!meta) opal_runtime_error("out of memory creating error metadata");
+    meta->family = opal_error_copy_family(family);
+    return identity;
+}
+
+int32_t opal_error_is_source(const char *identity, const char *family, const char *variant) {
+    const OpalErrorMeta *meta = opal_error_find_meta(identity);
+    return meta && meta->family && !strcmp(meta->family, family) && !strcmp(identity, variant);
 }
 
 static int opal_error_graph_contains_depth(
@@ -199,6 +225,7 @@ static size_t opal_error_graph_bytes_depth(const char* error, int depth) {
     if (meta == NULL) {
         return total;
     }
+    if (meta->family) total += strlen(meta->family) + 1;
     total += opal_error_graph_bytes_depth(meta->cause, depth + 1);
     for (int64_t index = 0; index < meta->suppressed_count; ++index) {
         total += opal_error_graph_bytes_depth(meta->suppressed[index], depth + 1);

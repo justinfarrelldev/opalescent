@@ -1,0 +1,38 @@
+import JobError, OtherError from ../src/job.types
+import task_group, yield_now from standard.async
+
+let missing = async f(job: boolean): void errors JobError, OtherError =>
+    await yield_now()
+    if job:
+        let _job = new JobError.Missing
+        propagate _job
+    let _other = new OtherError.Missing
+    let _prior = new JobError.Refused
+    propagate _other cause _prior
+    return void
+
+let classify = async f(job: boolean): boolean errors JobError, OtherError, TaskGroupClosedError, TaskGroupReentryError =>
+    using group = propagate await task_group(1)
+    propagate await group.submit(missing(job))
+    guard await group.finish() else failure =>
+        let observed = failure
+        await yield_now()
+        if observed is JobError.Missing and observed is not OtherError.Missing:
+            return true
+        if observed is OtherError.Missing and observed is not JobError.Missing:
+            return false
+        propagate failure
+    return false
+
+scenario distinct families:
+    it should preserve job identity across group join and suspension:
+        async f(): void errors inferred =>
+            let result = propagate await classify(true)
+            expect result to be true
+            return void
+
+    it should not confuse another family with the same variant spelling:
+        async f(): void errors inferred =>
+            let result = propagate await classify(false)
+            expect result to be false
+            return void

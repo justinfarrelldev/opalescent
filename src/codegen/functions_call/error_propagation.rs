@@ -9,19 +9,53 @@ use crate::codegen::error_abi::attach_error_cause;
 use crate::codegen::expressions::{CodegenEnv, codegen_expression};
 use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
+/// A borrowed error identity or a pair of static names. Materialize the
+/// latter only on the failure edge: a requested cause may span suspension,
+/// cancellation or a successful call that never consumes it.
+pub(in crate::codegen) struct ErrorOperand<'ctx> {
+    name: PointerValue<'ctx>,
+    family: Option<PointerValue<'ctx>>,
+}
+
+impl<'ctx> ErrorOperand<'ctx> {
+    fn capture(&self, cg: &CodegenContext<'ctx>) -> Result<PointerValue<'ctx>, CodegenError> {
+        let ptr = self.name.get_type();
+        let call = if let Some(family) = self.family {
+            let abi = ptr.fn_type(&[ptr.into(), ptr.into()], false);
+            let source = crate::codegen::suspension::declare(&cg.module, "opal_error_source", abi);
+            cg.builder
+                .build_call(source, &[self.name.into(), family.into()], "error.source")?
+        } else {
+            let abi = ptr.fn_type(&[ptr.into()], false);
+            let capture =
+                crate::codegen::suspension::declare(&cg.module, "opal_string_capture", abi);
+            cg.builder
+                .build_call(capture, &[self.name.into()], "error.forward")?
+        };
+        Ok(call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("missing error identity"))?
+            .into_pointer_value())
+    }
+}
+
 /// Lower an expression that must produce an error pointer.
 pub(in crate::codegen) fn lower_error_pointer_expression<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     expr: &Expr,
     role: &str,
-) -> Result<PointerValue<'context>, CodegenError> {
+) -> Result<ErrorOperand<'context>, CodegenError> {
     let value = codegen_expression(codegen_context, env, expr, None)?;
     if value.is_pointer_value() {
         if let Some(name) = constructed_variant(codegen_context, env, expr, value)? {
             return Ok(name);
         }
-        return Ok(value.into_pointer_value());
+        return Ok(ErrorOperand {
+            name: value.into_pointer_value(),
+            family: None,
+        });
     }
     Err(CodegenError::new(format!(
         "{role} must lower to an error pointer"
@@ -36,7 +70,7 @@ fn constructed_variant<'ctx>(
     env: &CodegenEnv<'ctx>,
     expr: &Expr,
     value: BasicValueEnum<'ctx>,
-) -> Result<Option<PointerValue<'ctx>>, CodegenError> {
+) -> Result<Option<ErrorOperand<'ctx>>, CodegenError> {
     let ty = crate::codegen::statements::inference::infer_core_type_from_expr(cg, env, expr);
     let crate::type_system::types::CoreType::Generic { ref name, .. } = ty else {
         return Ok(None);
@@ -81,7 +115,14 @@ fn constructed_variant<'ctx>(
             "constructed error operand",
         )?;
     }
-    Ok(Some(selected))
+    let family = cg
+        .builder
+        .build_global_string_ptr(env.adt_layout_key(name), "error.family")?
+        .as_pointer_value();
+    Ok(Some(ErrorOperand {
+        name: selected,
+        family: Some(family),
+    }))
 }
 
 /// Return whether an expression is a direct error value accepted by the checker.
@@ -100,25 +141,11 @@ pub(super) fn propagate_error_value_return<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     error_expr: &Expr,
-    requested_cause: Option<PointerValue<'context>>,
+    requested_cause: Option<ErrorOperand<'context>>,
 ) -> Result<BasicValueEnum<'context>, CodegenError> {
     let primary_error =
         lower_error_pointer_expression(codegen_context, env, error_expr, "propagate primary")?;
-    // Retain a published identity, but materialize a selected enum literal
-    // before its defining image or the original payload can be retired.
-    let ptr = primary_error.get_type();
-    let capture = crate::codegen::suspension::declare(
-        &codegen_context.module,
-        "opal_string_capture",
-        ptr.fn_type(&[ptr.into()], false),
-    );
-    let primary_error = codegen_context
-        .builder
-        .build_call(capture, &[primary_error.into()], "error.forward")?
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new("missing forwarded error identity"))?
-        .into_pointer_value();
+    let primary_error = primary_error.capture(codegen_context)?;
     let forwarded_error =
         attach_requested_error_cause(codegen_context, env, primary_error, requested_cause)?;
     emit_cleanup_aware_error_return(
@@ -140,10 +167,16 @@ pub(in crate::codegen) fn attach_requested_error_cause<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
     primary: PointerValue<'context>,
-    cause: Option<PointerValue<'context>>,
+    cause: Option<ErrorOperand<'context>>,
 ) -> Result<PointerValue<'context>, CodegenError> {
     cause.map_or(Ok(primary), |cause_value| {
-        let attached = attach_error_cause(codegen_context, env, primary, cause_value)?;
+        let captured = cause_value.capture(codegen_context)?;
+        let attached = attach_error_cause(codegen_context, env, primary, captured)?;
+        crate::codegen::string_ownership::emit_string_release_pointer(
+            codegen_context,
+            captured,
+            "error.cause",
+        )?;
         crate::codegen::string_ownership::emit_string_release_pointer(
             codegen_context,
             primary,

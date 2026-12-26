@@ -53,12 +53,19 @@ pub(super) fn codegen_variant_tag_compare<'context>(
                 .builder
                 .build_load(slot, "guard.identity")?
                 .into_pointer_value();
-            let matches = crate::codegen::functions_call::build_error_variant_match(
-                codegen_context,
-                env,
-                error,
-                variant_name,
-            )?;
+            let family = env.adt_layout_key(type_name);
+            let matches = if crate::type_system::terminal_proposal_variant_id(family, variant_name)
+                .is_some()
+            {
+                crate::codegen::functions_call::build_error_variant_match(
+                    codegen_context,
+                    env,
+                    error,
+                    variant_name,
+                )?
+            } else {
+                source_error_matches(codegen_context, error, family, variant_name)?
+            };
             let result = if invert {
                 codegen_context.builder.build_not(matches, "guard.not")?
             } else {
@@ -85,6 +92,41 @@ pub(super) fn codegen_variant_tag_compare<'context>(
         &env.next_name("variant.test"),
     )?;
     Ok(Some(comparison.as_basic_value_enum()))
+}
+
+/// Error display names intentionally omit the family. Compare the canonical
+/// owner copied into the error graph, never a lexical import alias.
+fn source_error_matches<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    error: inkwell::values::PointerValue<'ctx>,
+    family: &str,
+    variant: &str,
+) -> Result<IntValue<'ctx>, CodegenError> {
+    let owner = cg
+        .builder
+        .build_global_string_ptr(family, "guard.family")?
+        .as_pointer_value();
+    let name = cg
+        .builder
+        .build_global_string_ptr(variant, "guard.variant")?
+        .as_pointer_value();
+    let word = cg.context.i32_type();
+    let abi = word.fn_type(&[error.get_type().into(); 3], false);
+    let check = crate::codegen::suspension::declare(&cg.module, "opal_error_is_source", abi);
+    let flag = cg
+        .builder
+        .build_call(
+            check,
+            &[error.into(), owner.into(), name.into()],
+            "guard.family.matches",
+        )?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing error family comparison"))?
+        .into_int_value();
+    Ok(cg
+        .builder
+        .build_int_compare(IntPredicate::NE, flag, word.const_zero(), "guard.matches")?)
 }
 
 /// Only the scalar tag escapes this scope. A directly awaited sum owns its
