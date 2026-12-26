@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Serial local-suspension gate. Use the caller's already built compiler: do
-# not cause implicit rebuilds, overlapping native workers or Cargo cleans.
+# Use the caller's already built compiler. Never overlap native worker
+# suites or cause implicit Cargo rebuilds or cleans.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . ./scripts/test_host_path.sh
@@ -14,21 +14,23 @@ export OPAL_COMPILER=$(realpath "$OPAL_COMPILER")
 # Reuse only invariant C translation units for this invocation. Audit drivers
 # still add their own flags and sources before calling this private driver.
 host_path=$PATH
+suites=(provider_test diagnostics_test supervision_test storage_test native_owners native_cancel_test native_leak_test offline_test output_test output_parity perceus_differential memory_sanitizer)
 if [[ $(uname -s) == Linux ]]; then
     gate=$(mktemp -d)
     trap 'rm -rf "$gate"' EXIT
     . ./scripts/async_native_fixture.sh
     use_fixture_objects "$PWD" "$gate"
+    python3 scripts/async_local_lanes.py "${suites[@]}"
+else
+    for suite in "${suites[@]}"; do
+        if "scripts/async_$suite.sh"; then
+            echo "verified $suite"
+        else
+            status=$?
+            [[ $suite == offline_test && $status == 77 ]] || exit "$status"
+        fi
+    done
 fi
-for suite in provider_test diagnostics_test supervision_test storage_test native_owners native_cancel_test native_leak_test offline_test output_test output_parity perceus_differential memory_sanitizer; do
-    # memory_sanitizer also runs the independent scheduler and loader cases.
-    if "scripts/async_$suite.sh"; then
-        echo "verified $suite"
-    else
-        status=$?
-        [[ $suite == offline_test && $status == 77 && $(uname -s) != Linux ]] || exit "$status"
-    fi
-done
 python3 scripts/async_input_test.py
 # The ordinary weather test must never resolve the instrumented driver.
 export PATH=$host_path
