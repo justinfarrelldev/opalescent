@@ -1,0 +1,114 @@
+import channel, cancel_operation, yield_now, for_each_concurrent from standard.async
+import listen_tcp from standard.async.tcp
+import type TcpConnection, TcpServerErrors from standard.async.tcp
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import scripted_peer, captured_frames, pending_connections, script_connect, connection_attempts from standard.testing
+import bytes_encode_utf8, bytes_decode_utf8, bytes_from_hex, bytes_to_hex, bytes_concatenate from standard
+import empty_database from ../src/database
+import own, ask from ../src/owner
+import handle_peer from ../src/tcp
+import handle_exchange from ../src/http
+import query_once from ../src/client
+import encode from ../src/protocol
+import type Request from ../src/service.types
+
+let tcp = async f(address: string, queue: Sender<Request>): void errors TcpServerErrors, SenderClosedError =>
+    using listener = propagate await listen_tcp(address)
+    let handle = async f(peer: TcpConnection): void errors AllocationFailureError, SenderClosedError =>
+        propagate await handle_peer(peer, propagate queue.clone_sender())
+        return void
+    propagate await for_each_concurrent(listener.connections, 1, handle)
+    return void
+
+let http = async f(address: string, queue: Sender<Request>): void errors HttpServerErrors, SenderClosedError =>
+    using server = propagate await listen_http(address)
+    let handle = async f(exchange: HttpExchange): void errors AllocationFailureError, SenderClosedError =>
+        propagate await handle_exchange(exchange, propagate queue.clone_sender())
+        return void
+    propagate await for_each_concurrent(server.requests, 1, handle)
+    return void
+
+scenario the same engine across transports:
+    it should let a healthy peer progress beside a stalled reader and release both:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(4, 32768)
+            let owner = start propagate own(receiver, empty_database(), '')
+            let slow = '127.0.0.1:8001'
+            let healthy = '127.0.0.1:8002'
+            let web = '127.0.0.1:8003'
+            scripted_peer(slow, propagate bytes_from_hex('0000'), 1, true)
+            let create = bytes_concatenate(propagate bytes_from_hex('0000001a'), propagate encode(1, 'CREATE TABLE t (id INT);'))
+            let quit = bytes_concatenate(propagate bytes_from_hex('00000007'), propagate encode(2, 'QUIT;'))
+            scripted_peer(healthy, bytes_concatenate(create, quit), 2, false)
+            let post = 'POST /query HTTP/1.1\r\nHost: local\r\nContent-Length: 25\r\n\r\nINSERT INTO t VALUES (8);'
+            scripted_peer(web, propagate bytes_encode_utf8(post), 3, false)
+            let waiting = start independent tcp(slow, propagate sender.clone_sender())
+            await yield_now()
+            propagate await tcp(healthy, propagate sender.clone_sender())
+            let first = bytes_concatenate(propagate bytes_from_hex('00000018'), propagate encode(1, '200\nTable \'t\' created.'))
+            let second = bytes_concatenate(propagate bytes_from_hex('0000000e'), propagate encode(2, '200\nGoodbye.'))
+            let replies = propagate captured_frames(healthy)
+            expect bytes_to_hex(replies) to be bytes_to_hex(bytes_concatenate(first, second))
+            expect pending_connections() to be 2
+            propagate await cancel_operation(waiting)
+            expect pending_connections() to be 0
+            propagate await http(web, propagate sender.clone_sender())
+            let output = propagate captured_frames(web)
+            let reply = propagate bytes_decode_utf8(output)
+            expect reply to contain 'HTTP/1.1 200 OK'
+            let rows = propagate await ask(sender, 'SELECT * FROM t;')
+            expect rows.text to contain '\n8\n'
+            await owner
+            expect pending_connections() to be 0
+            return void
+
+    it should reject corrupt or incomplete frames without executing a valid prefix:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(4, 32768)
+            let owner = start propagate own(receiver, empty_database(), '')
+            let created = propagate await ask(propagate sender.clone_sender(), 'CREATE TABLE t (name TEXT);')
+            expect created.status to be 200
+            let request = propagate encode(1, 'INSERT INTO t VALUES (\'Zoë\');')
+            let prefix = bytes_concatenate(propagate bytes_from_hex('00000021'), request)
+            let mutable port = 8100
+            for suffix in ['00', 'ff', 'c3']:
+                let address = '127.0.0.1:{port}'
+                port = port + 1
+                scripted_peer(address, bytes_concatenate(prefix, propagate bytes_from_hex(suffix)), 3, false)
+                propagate await tcp(address, propagate sender.clone_sender())
+                let invalid = propagate captured_frames(address)
+                expect invalid.length to be 0
+            let partial = '127.0.0.1:8200'
+            scripted_peer(partial, bytes_concatenate(propagate bytes_from_hex('00000040'), request), 1, false)
+            propagate await tcp(partial, propagate sender.clone_sender())
+            let huge = '127.0.0.1:8201'
+            scripted_peer(huge, propagate bytes_from_hex('ffffffff'), 1, false)
+            propagate await tcp(huge, propagate sender.clone_sender())
+            let truncated_reply = propagate captured_frames(partial)
+            let huge_reply = propagate captured_frames(huge)
+            expect truncated_reply.length to be 0
+            expect huge_reply.length to be 0
+            let good = '127.0.0.1:8202'
+            scripted_peer(good, bytes_concatenate(propagate bytes_from_hex('00000020'), request), 1, false)
+            propagate await tcp(good, propagate sender.clone_sender())
+            let reply = propagate captured_frames(good)
+            let expected = bytes_concatenate(propagate bytes_from_hex('00000015'), propagate encode(1, '200\n1 row inserted.'))
+            expect bytes_to_hex(reply) to be bytes_to_hex(expected)
+            let removed = propagate await ask(sender, 'DELETE FROM t;')
+            expect removed.text to be '1 rows deleted.'
+            await owner
+            expect pending_connections() to be 0
+            return void
+
+    it should distinguish a vanished acknowledgement from a rejected query without retry:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9001'
+            let query = 'INSERT INTO users VALUES (42, \'Justin\');'
+            script_connect(address, propagate encode(42, query))
+            let result = await query_once(address, 42, query)
+            expect result.status to be 504
+            expect result.text to contain 'Outcome unknown'
+            expect connection_attempts(address) to be 1
+            expect pending_connections() to be 0
+            return void
