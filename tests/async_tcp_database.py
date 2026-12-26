@@ -144,7 +144,7 @@ with contextlib.ExitStack() as stack:
             assert query(first, 23, 'SELECT * FROM users;').count('Queued') == 1
     assert all(not peer.recv(1) for peer in held)
     if AUDIT:
-        print('TCP saturation: ninth reader after explicit QUIT, all nine descriptors closed')
+        print('TCP saturation: ninth accept and read after explicit QUIT, all nine descriptors closed')
 
 with service('restart') as address, connect(address) as peer:
     assert query(peer, 10, 'SELECT * FROM users;') == rows

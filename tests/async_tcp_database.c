@@ -1,5 +1,5 @@
-/* Standalone audited database executable only. Observe each admission at
- * the first read, before any request can run. No test hooks in the runtime. */
+/* Standalone audited database executable only. Observe the accept syscall
+ * and first handler read independently. No test hooks in the runtime. */
 #include <assert.h>
 #ifdef NDEBUG
 #error "Database transport evidence requires active assertions"
@@ -13,8 +13,9 @@ int __real_connect(int, const struct sockaddr *, socklen_t);
 static const char insert[] = "1\nINSERT INTO users VALUES (46, 'Committed');";
 static int cut_fd = -1, quit_fd = -1;
 static unsigned requests, connects, prefix, interrupted, received, split, released;
-static unsigned admitted;
-static int active[9];
+static unsigned admitted, accepted;
+static int active[9], descriptors[9];
+static unsigned live;
 
 static int mode(const char *name) {
     const char *value = getenv("OPAL_DATABASE_AUDIT");
@@ -29,8 +30,43 @@ int __wrap_connect(int fd, const struct sockaddr *address, socklen_t size) {
     return __real_connect(fd, address, size);
 }
 
+/* Even an unsuccessful speculative accept is a violation at capacity. */
+static void before_accept(void) {
+    if (!mode("saturation")) return;
+    assert(live < 8);
+    if (accepted == 8) assert(released);
+}
+
+static int after_accept(int fd) {
+    if (fd >= 0 && mode("saturation")) {
+        assert(accepted < 9);
+        descriptors[accepted++] = fd;
+        ++live;
+    }
+    return fd;
+}
+
+#if defined(__linux__)
+int __real_accept4(int, struct sockaddr *, socklen_t *, int);
+int __wrap_accept4(int fd, struct sockaddr *address, socklen_t *length, int flags) {
+    before_accept();
+    return after_accept(__real_accept4(fd, address, length, flags));
+}
+#endif
+int __real_accept(int, struct sockaddr *, socklen_t *);
+int __wrap_accept(int fd, struct sockaddr *address, socklen_t *length) {
+    before_accept();
+    return after_accept(__real_accept(fd, address, length));
+}
+
 int __wrap_close(int fd) {
-    if (mode("saturation")) {
+    if (mode("saturation") && fd >= 0) {
+        for (unsigned i = 0; i < accepted; ++i) {
+            if (descriptors[i] != fd) continue;
+            assert(live && (released || (fd == quit_fd && accepted == 8)));
+            descriptors[i] = -1;
+            --live;
+        }
         for (unsigned i = 0; i < admitted; ++i) {
             if (active[i] != fd) continue;
             if (!released) {
@@ -111,7 +147,7 @@ __attribute__((destructor)) static void verify_database(void) {
     if (mode("client")) assert(connects == 1 && requests == 1 && received == 2);
     else if (mode("mutations")) assert(split && requests == 1 && interrupted == 1 && prefix == 2);
     else if (mode("saturation")) {
-        assert(admitted == 9 && released);
+        assert(accepted == 9 && admitted == 9 && released && !live);
         for (unsigned i = 0; i < admitted; ++i) assert(active[i] == -1);
     } else assert(mode("restart"));
     fprintf(stderr, "database %s verified\n", name);

@@ -19,7 +19,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '      args+=(-Wl,--wrap=opal_async_child_cancelled,--wrap=__opal_using_cleanup_tcp_close)' \
     '    elif [[ ${CHECK_DATABASE:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_database.c" >>audit.c' \
-    '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=connect,--wrap=close)' \
+    '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=connect,--wrap=close,--wrap=accept4,--wrap=accept)' \
     '    elif [[ ${CHECK_MUTATIONS:-} == 1 ]]; then' \
     '      printf "#include \"%s\"\n" "$OPAL_TCP_TESTS/async_tcp_mutations.c" >>audit.c' \
     '      args+=(-Wl,--wrap=send,--wrap=recv,--wrap=opal_std_bytes_decode_utf8_chunked)' \
