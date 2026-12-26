@@ -191,8 +191,7 @@ impl TypeChecker {
         core_type: &CoreType,
     ) -> Result<(), TypeError> {
         self.validate_native_world_parameter_mode(parameter, core_type)?;
-        if matches!(*core_type, CoreType::Generic {ref name, ..} if name == crate::type_system::async_types::TCP_CONNECTION)
-        {
+        if crate::type_system::async_types::scoped_peer(core_type) {
             if !self.context.is_async || parameter.borrow_kind != BorrowKind::Owned {
                 return Err(super::async_effects::invalid(
                     parameter.span,
@@ -350,8 +349,7 @@ impl TypeChecker {
             ));
         }
 
-        if matches!(*parameter_type, CoreType::Generic {ref name, ..} if name == crate::type_system::async_types::TCP_CONNECTION)
-        {
+        if crate::type_system::async_types::scoped_peer(parameter_type) {
             return self.lend_peer(callee, index, argument, parameter_type);
         }
         let argument_type = self.type_check_expr(argument)?;

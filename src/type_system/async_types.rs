@@ -363,7 +363,13 @@ pub fn transport_identity(ty: &CoreType) -> Option<&str> {
     if let CoreType::Generic { name, .. } = ty {
         if matches!(
             name.as_str(),
-            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | HTTP_REQUEST | TCP_CONNECTION | HTTP_SERVER
+            HTTP_RESPONSE
+                | HTTP_HEADERS
+                | HTTP_BODY
+                | HTTP_REQUEST
+                | TCP_CONNECTION
+                | HTTP_SERVER
+                | HTTP_EXCHANGE
         ) {
             return Some(name);
         }
@@ -399,6 +405,70 @@ pub const HTTP_ERRORS: &[&str] = &[
 pub const TCP_LISTENER: &str = "$TcpListener";
 /// Like a listener, but exposes HTTP exchanges rather than raw sockets.
 pub const HTTP_SERVER: &str = "$HttpServer";
+/// A callback borrows the current request, never the underlying connection.
+pub const HTTP_EXCHANGE: &str = "$HttpExchange";
+
+/// Only these arguments may borrow a dispatcher-owned item.
+pub fn scoped_peer(ty: &CoreType) -> bool {
+    matches!(transport_identity(ty), Some(TCP_CONNECTION | HTTP_EXCHANGE))
+}
+
+/// The session manager reads heads and may write a protocol rejection.
+pub const HTTP_SESSION_ERRORS: &[&str] = &[
+    "TcpReadError",
+    "TcpWriteError",
+    "HttpResponseSizeError",
+    "InvalidHttpResponseError",
+    "HttpResponseCommittedError",
+];
+
+/// Direct body reads may also write an informational 100 Continue.
+pub fn exchange_operation(read: bool) -> CoreType {
+    let (value, extra) = if read {
+        (
+            nominal("Bytes"),
+            &[
+                "TcpReadError",
+                "TcpWriteError",
+                "HttpBodyConsumedError",
+                "HttpIncompleteBodyError",
+                "HttpRequestSizeError",
+            ][..],
+        )
+    } else {
+        (
+            CoreType::Unit,
+            &[
+                "TcpWriteError",
+                "HttpResponseSizeError",
+                "InvalidHttpResponseError",
+                "HttpResponseCommittedError",
+            ][..],
+        )
+    };
+    let errors = TCP_IO_ERRORS
+        .iter()
+        .chain(extra)
+        .map(|name| nominal(name))
+        .collect();
+    promise(value, canonical_errors(errors), false)
+}
+
+/// Checked stream of dispatcher-owned HTTP exchanges.
+pub fn requests() -> CoreType {
+    CoreType::Generic {
+        name: "AsyncStream".to_owned(),
+        type_args: core::iter::once(nominal(HTTP_EXCHANGE))
+            .chain(
+                TCP_ACCEPT_ERRORS
+                    .iter()
+                    .chain(HTTP_SESSION_ERRORS)
+                    .map(|error| nominal(error)),
+            )
+            .chain(core::iter::once(nominal("TcpCloseError")))
+            .collect(),
+    }
+}
 /// Non-owning lexical handle. It can signal but never read or close a peer.
 pub const TCP_CONTROL: &str = "$TcpShutdownControl";
 

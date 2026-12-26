@@ -180,6 +180,10 @@ fn register_http_module(resolver: &mut ModuleResolver) {
             crate::type_system::async_types::HTTP_REQUEST,
         ),
         ("HttpServer", crate::type_system::async_types::HTTP_SERVER),
+        (
+            "HttpExchange",
+            crate::type_system::async_types::HTTP_EXCHANGE,
+        ),
         ("HttpServerErrors", "HttpServerErrors"),
         ("HttpRequestErrors", "HttpRequestErrors"),
     ] {
@@ -200,6 +204,7 @@ fn register_http_module(resolver: &mut ModuleResolver) {
     let server: Vec<_> = TCP_BIND_ERRORS
         .iter()
         .chain(TCP_ACCEPT_ERRORS)
+        .chain(crate::type_system::async_types::HTTP_SESSION_ERRORS)
         .copied()
         .chain(["TcpCloseError"])
         .collect::<BTreeSet<_>>()

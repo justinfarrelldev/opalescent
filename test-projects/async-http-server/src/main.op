@@ -1,0 +1,33 @@
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import for_each_concurrent, println_async, flush_standard_output_async, wait_for_shutdown from standard.async
+import type StdoutWriterErrors from standard.errors
+import bytes_encode_utf8 from standard
+
+let serve = async f(exchange: HttpExchange): void errors AllocationFailureError =>
+    let _headers = exchange.headers
+    if exchange.method is 'POST' and exchange.uri is '/echo':
+        guard await exchange.body.read_all(65536) into content else _invalid =>
+            guard await exchange.respond(413, 'text/plain', propagate bytes_encode_utf8('rejected')) else _closed =>
+                return void
+            return void
+        guard await exchange.respond(200, 'application/octet-stream', content) else _lost =>
+            return void
+        return void
+    let note = propagate bytes_encode_utf8('{exchange.method} {exchange.uri}')
+    guard await exchange.respond(404, 'text/plain', note) else _lost =>
+        return void
+    return void
+
+## Description: Serve bounded HTTP exchanges on a private ephemeral listener. ##
+entry main = async f(): void errors HttpServerErrors, StdoutWriterErrors =>
+    using server = propagate await listen_http('127.0.0.1:0')
+    let address = server.bound_address()
+    propagate await println_async('HTTP {address}')
+    propagate await flush_standard_output_async()
+    let stop = server.shutdown_control()
+    let handlers = start propagate for_each_concurrent(server.requests, 2, serve)
+    await wait_for_shutdown()
+    propagate stop.stop_accepting()
+    await handlers
+    return void

@@ -23,6 +23,10 @@ pub(super) fn check_transport_read(
             span,
             "a shutdown control cannot escape; call stop_accepting directly",
         )),
+        async_types::HTTP_EXCHANGE => Err(invalid(
+            span,
+            "a scoped HTTP exchange cannot escape its handler",
+        )),
         async_types::TCP_CONNECTION => Err(invalid(
             span,
             "a scoped TCP peer cannot escape its iteration",
@@ -115,13 +119,21 @@ impl TypeChecker {
         let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
             return self.type_check_expr(source);
         };
-        let Some(listener) = self.symbol_table.lookup(name).filter(|symbol| {
-            matches!(symbol.core_type,
-            CoreType::Generic { name: ref identity, .. } if identity == async_types::TCP_LISTENER)
-        }) else {
+        let Some(listener) = self.symbol_table.lookup(name) else {
             return self.type_check_expr(source);
         };
-        if member != "connections" || iteration == crate::ast::Iteration::Sync {
+        let CoreType::Generic {
+            name: ref identity, ..
+        } = listener.core_type
+        else {
+            return self.type_check_expr(source);
+        };
+        let stream = match (identity.as_str(), member.as_str()) {
+            (async_types::TCP_LISTENER, "connections") => async_types::connections(),
+            (async_types::HTTP_SERVER, "requests") => async_types::requests(),
+            _ => return self.type_check_expr(source),
+        };
+        if iteration == crate::ast::Iteration::Sync {
             return self.type_check_expr(source);
         }
         let owner = listener.source_location.start.offset;
@@ -139,7 +151,6 @@ impl TypeChecker {
             ));
         }
         self.type_check_expr(object)?;
-        let stream = async_types::connections();
         self.context.batch_layouts.record(source, stream.clone());
         Ok(stream)
     }

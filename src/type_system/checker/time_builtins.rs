@@ -21,8 +21,8 @@ const INVALID_FRAME_RATE_ERROR: &str = "InvalidFrameRateError";
 const FRAME_CLOCK_TYPE_NAME: &str = "FrameClock";
 
 impl TypeChecker {
-    /// Register additive time built-ins and their nominal error types.
-    pub(super) fn register_time_builtins(&mut self) {
+    /// Register transport layouts and scoped resource identities.
+    fn register_transport_types(&mut self) {
         self.register_adt_fields(
             crate::type_system::async_types::HTTP_REQUEST.to_owned(),
             crate::type_system::async_types::request_fields()
@@ -42,8 +42,17 @@ impl TypeChecker {
         self.register_affine_resource_type(
             crate::type_system::async_types::TCP_CONNECTION.to_owned(),
         );
+        self.register_affine_resource_type(
+            crate::type_system::async_types::HTTP_EXCHANGE.to_owned(),
+        );
+    }
+
+    /// Register additive time built-ins and their nominal error types.
+    pub(super) fn register_time_builtins(&mut self) {
+        self.register_transport_types();
         for &name in crate::type_system::async_types::HTTP_ERRORS
             .iter()
+            .chain(crate::type_system::async_types::HTTP_SESSION_ERRORS)
             .chain(crate::type_system::async_types::TCP_BIND_ERRORS)
             .chain(crate::type_system::async_types::TCP_CONNECT_ERRORS)
             .chain(crate::type_system::async_types::TCP_ACCEPT_ERRORS)
@@ -58,6 +67,8 @@ impl TypeChecker {
         for name in [
             "InvalidInputLineError",
             "HttpStatusError",
+            "HttpBodyConsumedError",
+            "HttpIncompleteBodyError",
             "TcpCloseError",
             "TaskGroupClosedError",
             "TaskGroupReentryError",

@@ -197,6 +197,9 @@ impl TypeChecker {
                 span,
                 ..
             } => {
+                if let Some(field) = self.exchange_field(object, member, span)? {
+                    return Ok(field);
+                }
                 self.require_tagged_value(object, "read a payload field from")?;
                 let object_type = self.type_check_expr(object.as_ref())?;
                 if let Some(method) =

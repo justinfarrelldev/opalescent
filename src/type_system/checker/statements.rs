@@ -140,6 +140,12 @@ impl TypeChecker {
                 ..
             } => {
                 let iterable_type = self.check_iteration_source(iterable, iteration)?;
+                if iterable_type == crate::type_system::async_types::requests() {
+                    return Err(super::async_effects::invalid(
+                        iterable.span(),
+                        "use for_each_concurrent(server.requests, limit, handler) for scoped HTTP requests",
+                    ));
+                }
                 let element = if iteration == crate::ast::Iteration::Sync {
                     self.iterable_element_type_for(&iterable_type)
                 } else {

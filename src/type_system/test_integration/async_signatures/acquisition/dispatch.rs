@@ -119,7 +119,33 @@ fn buffered_response() {
     }
 }
 
+fn exchanges() {
+    let server = include_str!("../../../../../test-projects/async-http-server/src/main.op");
+    accepted(server);
+    let inspect = "let _headers = exchange.headers";
+    for invalid in [
+        "let _alias = exchange",
+        "let _body = exchange.body",
+        "let _pending = exchange.body.read_all(4)",
+        "let _job = start exchange.body.read_all(4)",
+        "let _capture = async f(): string => exchange.method",
+        "let _field = HttpExchange.method",
+    ] {
+        check(&server.replace(inspect, invalid)).expect_err("a scoped exchange cannot escape");
+    }
+    for (from, to) in [
+        ("server.requests", "server.connections"),
+        ("exchange.body.read_all(65536)", "exchange.read_all(65536)"),
+        ("read_all(65536)", "read_all('bad')"),
+        ("respond(404,", "respond('404',"),
+        ("'text/plain', note", "'text/plain', 'bad'"),
+    ] {
+        check(&server.replace(from, to)).expect_err("invalid HTTP operation");
+    }
+}
+
 pub(super) fn connections() {
+    exchanges();
     typed_uploads();
     buffered_response();
     controls();

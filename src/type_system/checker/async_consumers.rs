@@ -268,6 +268,133 @@ impl TypeChecker {
     }
 
     /// Resolve methods against the registered socket type, not a source spelling.
+    fn borrow_exchange(&mut self, object: &Expr) -> Result<bool, TypeError> {
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return Ok(false);
+        };
+        let Some(binding) = self.symbol_table.lookup(name) else {
+            return Ok(false);
+        };
+        if async_types::transport_identity(&binding.core_type) != Some(async_types::HTTP_EXCHANGE) {
+            return Ok(false);
+        }
+        if !self
+            .context
+            .operations
+            .sockets
+            .owners
+            .contains(&binding.source_location.start.offset)
+        {
+            return Err(invalid(
+                object.span(),
+                "expected an HTTP exchange local to this handler",
+            ));
+        }
+        if let Some(local) = self.symbol_table_mut().lookup_mut(name) {
+            local.read_count = local.read_count.saturating_add(1);
+        }
+        Ok(true)
+    }
+
+    /// Admit data projections, not an independent body reader.
+    pub(super) fn exchange_field(
+        &mut self,
+        object: &Expr,
+        member: &str,
+        span: Span,
+    ) -> Result<Option<CoreType>, TypeError> {
+        if !self.borrow_exchange(object)? {
+            return Ok(None);
+        }
+        match member {
+            "method" | "uri" => Ok(Some(CoreType::String)),
+            "headers" => Ok(Some(Self::nominal_type(async_types::HTTP_HEADERS))),
+            _ => Err(invalid(
+                span,
+                "expected method, uri, headers, or a directly awaited HTTP operation",
+            )),
+        }
+    }
+
+    /// Borrow a request only until the enclosing await resumes.
+    fn exchange_call(
+        &mut self,
+        callee: &Expr,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<CoreType>, TypeError> {
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee.direct_callee()
+        else {
+            return Ok(None);
+        };
+        let (receiver, read) = match (member.as_str(), object.direct_callee()) {
+            (
+                "read_all",
+                &Expr::Member {
+                    ref object,
+                    ref member,
+                    ..
+                },
+            ) if member == "body" => (object, true),
+            ("respond", _) => (object, false),
+            _ => return Ok(None),
+        };
+        if !self.borrow_exchange(receiver)? {
+            return Ok(None);
+        }
+        if generics.is_some()
+            || !self
+                .context
+                .operations
+                .sockets
+                .awaited
+                .contains(&callee.node_id().0)
+        {
+            return Err(invalid(
+                span,
+                "await the HTTP operation directly inside its handler",
+            ));
+        }
+        let number = match (read, args) {
+            (true, &[ref maximum]) => maximum,
+            (false, &[ref status, _, _]) => status,
+            _ => {
+                return Err(invalid(
+                    span,
+                    "expected body.read_all(maximum) or respond(status, media, bytes)",
+                ));
+            }
+        };
+        if self.type_check_expr(number)? != CoreType::Int32
+            && super::helpers::extract_integer_constant(number)
+                .is_none_or(|n| i32::try_from(n).is_err())
+        {
+            return Err(invalid(
+                number.span(),
+                "expected an int32 status or maximum",
+            ));
+        }
+        if let [_, ref media, ref bytes] = *args {
+            if self.type_check_expr(media)? != CoreType::String
+                || self.type_check_expr(bytes)? != Self::nominal_type("Bytes")
+            {
+                return Err(invalid(
+                    span,
+                    "respond requires a string media type and Bytes payload",
+                ));
+            }
+        }
+        let ty = async_types::exchange_operation(read);
+        self.context.batch_layouts.record(callee, ty.clone());
+        Ok(Some(ty))
+    }
+
+    /// Resolve transport operations against a lexical socket owner.
     fn check_tcp_call(
         &mut self,
         callee: &Expr,
@@ -386,6 +513,9 @@ impl TypeChecker {
         let Some((name, kind)) = self.consumer(callee) else {
             if self.check_admission_seal(callee, generics, args)? {
                 return Ok(Some(CoreType::Unit));
+            }
+            if let Some(ty) = self.exchange_call(callee, generics, args, span)? {
+                return Ok(Some(ty));
             }
             if let Some(ty) = self.check_tcp_call(callee, generics, args, span)? {
                 return Ok(Some(ty));
@@ -555,7 +685,7 @@ impl TypeChecker {
         } else {
             self.consume_argument(name, generics, core::slice::from_ref(source), span)?
         };
-        if input == async_types::connections() {
+        if input == async_types::connections() || input == async_types::requests() {
             let sockets = &mut self.context.operations.sockets;
             let site = callee.node_id().0;
             let projection = source.node_id().0;
