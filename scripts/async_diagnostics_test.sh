@@ -101,6 +101,8 @@ reject start-policy build 'requires a policy' 'start independent' 'start propaga
 reject start-uncovered build 'outside a function that declares errors'
 reject start-twice build 'already started handle'
 reject start-escape build 'cannot escape its lexical scope'
+reject channel-tags build 'Duplicate variant ID 1' 'Data' 'Count'
+reject channel-tags test 'Duplicate variant ID 1' 'Data' 'Count'
 reject channel-unsafe build 'channel payload must be safe to drop'
 reject channel-duplicate build "'sender' already consumed at line 6"
 reject stream-array build 'for await requires an asynchronous stream'

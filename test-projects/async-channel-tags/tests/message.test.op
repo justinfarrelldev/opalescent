@@ -1,0 +1,10 @@
+import type Message from ../src/message.types
+import channel from standard.async
+
+scenario invalid message declarations:
+    it should reject the conflicting discriminant during native compilation:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Message>(1)
+            sender.close()
+            receiver.close()
+            return void

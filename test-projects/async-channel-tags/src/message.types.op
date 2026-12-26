@@ -1,0 +1,6 @@
+## Description: Two incompatible payloads must not share a wire tag. ##
+public type Message:
+    Count = 1:
+        value: int64
+    Data:
+        values: int32[]

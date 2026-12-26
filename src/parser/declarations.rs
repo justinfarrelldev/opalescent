@@ -775,6 +775,22 @@ impl Parser {
                 span: def_span,
             })
         } else {
+            // Ordinary manifests and native registries both use the zero-based
+            // declaration index for implicit tags, even after explicit ones.
+            // Different payload layouts must never match the same runtime tag.
+            let mut tags = alloc::collections::BTreeMap::new();
+            for (index, variant) in (0_i64..).zip(&sum_variants) {
+                let tag = variant.explicit_id.unwrap_or(index);
+                if let Some(previous) = tags.insert(tag, &variant.name) {
+                    return Err(ParseError::InvalidSyntax {
+                        message: format!(
+                            "Duplicate variant ID {tag} for '{}' and '{previous}'",
+                            variant.name
+                        ),
+                        span: crate::error::LexError::span_from_span(variant.span),
+                    });
+                }
+            }
             Ok(TypeDef::Sum {
                 variants: sum_variants,
                 span: def_span,

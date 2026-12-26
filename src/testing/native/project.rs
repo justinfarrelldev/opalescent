@@ -58,7 +58,7 @@ pub enum NativeLoadError {
         error: std::io::Error,
     },
     /// Original lexical/parser diagnostics, including original source spans.
-    #[error("test compilation failed in {path:?}")]
+    #[error("test compilation failed in {path:?}: {}", .report.render())]
     Frontend {
         /// Module producing diagnostics.
         path: PathBuf,

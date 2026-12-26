@@ -1,11 +1,11 @@
 ## Description: Unequal variant payload layouts, including a propertyless case. ##
 public type Event:
     Tick
-    Count:
+    Count = 42:
         count: int64
     Data:
         source: string
         values: int32[]
-    Label:
+    Label = 7:
         active: boolean
         name: string

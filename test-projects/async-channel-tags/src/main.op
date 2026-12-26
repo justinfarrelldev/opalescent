@@ -1,0 +1,12 @@
+import type Message from ./message.types
+import channel from standard.async
+
+## Description: Reject ambiguous payloads before building channel descriptors. ##
+entry main = async f(): void errors ChannelErrors, SendErrors =>
+    let sender, receiver = propagate channel<Message>(1)
+    let message: Message = new Message.Count:
+        value: 99
+    propagate await sender.send(message)
+    sender.close()
+    receiver.close()
+    return void
