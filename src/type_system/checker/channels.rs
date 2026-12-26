@@ -55,7 +55,7 @@ impl TypeChecker {
     }
 
     /// A transport record has no default payload, even when reached
-    /// through a product. Visit each declared schema once to bound cycles.
+    /// through a product or a variant. Visit each schema once to bound cycles.
     pub(super) fn contains_transport(&self, ty: &CoreType) -> bool {
         let mut pending = vec![ty];
         let mut visited = BTreeSet::new();
@@ -72,6 +72,15 @@ impl TypeChecker {
                     pending.extend(type_args);
                     if visited.insert(name) {
                         if let Some(fields) = self.adt_fields_for_owner(name) {
+                            pending.extend(fields.values());
+                        }
+                        // Sum fields are keyed by the qualified variant, not
+                        // its parent. The trailing dot excludes prefix peers.
+                        let prefix = format!("{name}.");
+                        for (variant, fields) in self.adt_fields.range(prefix.clone()..) {
+                            if !variant.starts_with(&prefix) {
+                                break;
+                            }
                             pending.extend(fields.values());
                         }
                     }

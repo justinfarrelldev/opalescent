@@ -1,0 +1,6 @@
+import type HttpBodyRequest from standard.async.http
+
+public type Envelope:
+    Empty
+    WithRequest:
+        request: HttpBodyRequest

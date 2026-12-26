@@ -36,7 +36,25 @@ fn controls() {
     }
 }
 
+fn uninitialized_variant() {
+    let envelope =
+        include_str!("../../../../../test-projects/async-http-uninitialized/src/envelope.types.op");
+    let source = format!(
+        "{envelope}\ntype Batch:\n    messages: Envelope[]\nentry main = f(): void =>\n    let missing: Envelope\n    return void\n"
+    );
+    let recursive = source.replace("    Empty", "    Nested:\n        children: Envelope[]");
+    accepted(&recursive.replace("request: HttpBodyRequest", "request: string"));
+    let cyclic = check(&recursive).expect_err("a recursive branch must not hide a request");
+    assert!(cyclic.contains("requires an initializer"), "{cyclic}");
+    for ty in ["Envelope", "Batch", "Pair<Batch, string>"] {
+        let program = source.replace("missing: Envelope", &format!("missing: {ty}"));
+        let error = check(&program).expect_err("a sum variant may own a request");
+        assert!(error.contains("requires an initializer"), "{error}");
+    }
+}
+
 fn initialized_uploads() {
+    uninitialized_variant();
     let uninitialized =
         include_str!("../../../../../test-projects/async-http-uninitialized/src/main.op");
     let rejected =
