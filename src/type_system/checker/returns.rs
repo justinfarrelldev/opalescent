@@ -169,7 +169,7 @@ impl TypeChecker {
                     if let Some(owner) = resolved
                         .return_types
                         .iter()
-                        .find_map(super::operation_flow::Observation::of)
+                        .find_map(|ty| self.observation(ty))
                     {
                         self.context
                             .operations

@@ -66,8 +66,8 @@ pub(super) struct Observation {
 
 impl Observation {
     /// Keep only diagnostic facts, not a copy of the full structural type.
-    pub(super) fn of(ty: &crate::type_system::types::CoreType) -> Option<Self> {
-        if async_types::channels::affine_value(ty) {
+    pub(super) fn of(ty: &crate::type_system::types::CoreType, endpoint: bool) -> Option<Self> {
+        if endpoint {
             return Some(Self {
                 endpoint: true,
                 settled: None,

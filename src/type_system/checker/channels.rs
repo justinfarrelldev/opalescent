@@ -6,6 +6,37 @@ use crate::type_system::{async_types, types::CoreType};
 use alloc::collections::BTreeSet;
 
 impl TypeChecker {
+    /// Nominal messages inherit the same move discipline as inline pairs.
+    /// Follow stored fields, not function signatures or promise outcomes.
+    pub(super) fn endpoint_owner(&self, ty: &CoreType) -> bool {
+        let mut pending = vec![ty];
+        let mut visited = BTreeSet::new();
+        while let Some(item) = pending.pop() {
+            if async_types::channels::affine_value(item) {
+                return true;
+            }
+            if let CoreType::Generic {
+                ref name,
+                ref type_args,
+            } = *item
+            {
+                if name == "Pair" {
+                    pending.extend(type_args);
+                } else if type_args.is_empty() && visited.insert(name) {
+                    if let Some(fields) = self.adt_fields_for_owner(name) {
+                        pending.extend(fields.values());
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Use the same observation for definitions, references and projections.
+    pub(super) fn observation(&self, ty: &CoreType) -> Option<super::operation_flow::Observation> {
+        super::operation_flow::Observation::of(ty, self.endpoint_owner(ty))
+    }
+
     /// The projected stream cannot outlive its listener. Do not materialize a
     /// second close authority or offer the stream as an ordinary value.
     pub(super) fn check_iteration_source(
@@ -124,7 +155,7 @@ impl TypeChecker {
             }
             self.ensure_escaping_errors_allowed(span, errors, span)?;
         }
-        if let Some(observation) = super::operation_flow::Observation::of(item) {
+        if let Some(observation) = self.observation(item) {
             self.context
                 .operations
                 .destructured

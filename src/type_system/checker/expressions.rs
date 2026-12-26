@@ -106,7 +106,7 @@ impl TypeChecker {
         {
             self.context.batch_layouts.record(expr, ty.clone());
         }
-        if let Some(observation) = super::operation_flow::Observation::of(&ty) {
+        if let Some(observation) = self.observation(&ty) {
             if matches!(expr, Expr::If { .. }) {
                 self.context.batch_layouts.record(expr, ty.clone());
             }
@@ -519,7 +519,7 @@ impl TypeChecker {
                     "a scoped TCP peer cannot escape its iteration",
                 ));
             }
-            if super::operation_flow::Observation::of(&core_type).is_some() {
+            if self.observation(&core_type).is_some() {
                 self.context
                     .operations
                     .uses

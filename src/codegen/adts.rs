@@ -345,12 +345,16 @@ pub fn codegen_field_access_expression<'context>(
         let field = codegen_context
             .builder
             .build_load(field_ptr, &env.next_name("field.ptr.load"))?;
-        if owned {
-            let &(_, ref field_type) = env
-                .adt_field_layout(name)
-                .and_then(|fields| fields.iter().find(|&&(ref label, _)| label == member))
-                .ok_or_else(|| CodegenError::new("missing projected field type"))?;
+        let &(_, ref field_type) = env
+            .adt_field_layout(name)
+            .and_then(|fields| fields.iter().find(|&&(ref label, _)| label == member))
+            .ok_or_else(|| CodegenError::new("missing projected field type"))?;
+        // Endpoint consumers take one share. A borrowed record still owns
+        // its field through its drop visitor, even after logical consumption.
+        if owned || crate::type_system::async_types::channels::affine_value(field_type) {
             retain_new_binding_value_if_needed(codegen_context, field_type, field)?;
+        }
+        if owned {
             release_binding_value_if_needed(
                 codegen_context,
                 &object_core_type,

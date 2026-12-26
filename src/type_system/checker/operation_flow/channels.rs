@@ -54,9 +54,7 @@ pub(super) fn project(
     expr: &Expr,
     object: &Expr,
 ) -> Result<(), TypeError> {
-    if !matches!(*expr, Expr::Member { ref member, .. } if matches!(member.as_str(), "first" | "second"))
-        || !owns_endpoint(flow.facts, object)
-    {
+    if !owns_endpoint(flow.facts, object) {
         return flow.expression(object, false);
     }
     let Expr::Identifier { span, .. } = *ungroup(object) else {

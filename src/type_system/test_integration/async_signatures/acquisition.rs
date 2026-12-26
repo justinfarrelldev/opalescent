@@ -386,7 +386,25 @@ fn check_stream() {
     }
 }
 
+fn check_named_request() {
+    let source = "import send_reply from standard.async\ntype Message:\n    query: string\n    answer: ReplySender<string>\nlet envelope = f(query: string, answer: ReplySender<string>): Message =>\n    return new Message:\n        query: query\n        answer: answer\nlet respond = f(item: Message): void errors AllocationFailureError, ReceiverClosedError =>\n    let text = item.query\n    propagate send_reply(item.answer, text)\n    return void\nentry main = f(): void =>\n    return void\n";
+    accepted(source);
+    for suffix in [
+        "let again = item",
+        "let copied = item.query",
+        "let second = item.answer",
+    ] {
+        let duplicate = source.replace(
+            "item.answer, text)",
+            &format!("item.answer, text)\n    {suffix}"),
+        );
+        let error = check(&duplicate).expect_err("reply projection consumes the enclosing record");
+        assert!(error.contains("already consumed"), "{error}");
+    }
+}
+
 fn check_paired_request() {
+    check_named_request();
     check_stream();
     let source = format!(
         "{}\nentry main = f(): void =>\n    return void\n",

@@ -229,7 +229,7 @@ impl TypeChecker {
                 .labels
                 .insert(parameter.span.start.offset, Vec::new());
         }
-        if let Some(observation) = super::operation_flow::Observation::of(core_type) {
+        if let Some(observation) = self.observation(core_type) {
             if parameter.borrow_kind != BorrowKind::Owned {
                 return Err(super::async_effects::invalid(
                     parameter.span,

@@ -385,7 +385,8 @@ impl TypeChecker {
                 expected
             }
             (Some(expected), None) => {
-                if crate::type_system::async_types::moves_on_read(&expected)
+                if self.endpoint_owner(&expected)
+                    || crate::type_system::async_types::moves_on_read(&expected)
                     || crate::type_system::async_types::channels::contains_endpoint(&expected)
                 {
                     return Err(super::async_effects::invalid(
@@ -637,7 +638,7 @@ impl TypeChecker {
 
             self.clear_binding_ownership(binding.name.as_str());
             self.register_owner_binding_if_affine(binding.name.clone(), value_type, binding.span);
-            if let Some(observation) = super::operation_flow::Observation::of(value_type) {
+            if let Some(observation) = self.observation(value_type) {
                 self.context
                     .operations
                     .destructured

@@ -106,7 +106,7 @@ impl TypeChecker {
 
         let should_register_success_binding =
             usage != GuardUsage::Statement || matches!(binding.name, name if name != "_");
-        let operation = super::operation_flow::Observation::of(&success_type);
+        let operation = self.observation(&success_type);
         if let Some(observation) = operation.filter(|_| !should_register_success_binding) {
             return Err(super::async_effects::invalid(
                 binding.span,
