@@ -36,6 +36,19 @@ pub(super) fn variant_tag<'ctx>(
 }
 
 impl CodegenEnv<'_> {
+    /// Ordinary expression reads transfer an operation or an endpoint owner.
+    pub(super) fn moves_on_read(&self, ty: &CoreType) -> bool {
+        crate::type_system::async_types::linear(ty) || self.endpoint_owner(ty)
+    }
+
+    /// Match the checker's move decision using canonical physical fields.
+    pub(super) fn endpoint_owner(&self, ty: &CoreType) -> bool {
+        crate::type_system::async_types::channels::owns_endpoint(ty, |name| {
+            self.adt_field_layout(name)
+                .map(|fields| fields.iter().map(|field| &field.1))
+        })
+    }
+
     /// A source annotation names the family of an error, not necessarily
     /// its representation. The guard ABI delivers a string, not a sum.
     pub(super) fn is_tagged_sum(&self, ty: &CoreType) -> bool {

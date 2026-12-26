@@ -184,6 +184,37 @@ pub fn affine_value(ty: &CoreType) -> bool {
         || matches!(*ty, CoreType::Generic { ref name, ref type_args } if name == "Pair" && type_args.iter().any(affine_value))
 }
 
+/// Share one storage walk between checking and lowering. A callback or a
+/// promise that produces an endpoint does not store that endpoint directly.
+pub fn owns_endpoint<'ty, Fields: Iterator<Item = &'ty CoreType>>(
+    ty: &'ty CoreType,
+    fields: impl Fn(&str) -> Option<Fields>,
+) -> bool {
+    extern crate alloc;
+    use alloc::collections::BTreeSet;
+    let mut pending = vec![ty];
+    let mut visited = BTreeSet::new();
+    while let Some(item) = pending.pop() {
+        if is_endpoint(item) {
+            return true;
+        }
+        if let CoreType::Generic {
+            ref name,
+            ref type_args,
+        } = *item
+        {
+            if name == "Pair" {
+                pending.extend(type_args);
+            } else if type_args.is_empty() && visited.insert(name) {
+                if let Some(children) = fields(name) {
+                    pending.extend(children);
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Two separately owned capabilities, not a copyable pair value.
 pub(super) fn factory(reply: bool) -> CoreType {
     let variable = TypeVar::new(0, PAYLOAD.to_owned());

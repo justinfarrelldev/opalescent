@@ -63,6 +63,44 @@ pub(super) fn pair<'ctx>(
     Ok(pair.into_struct_value().into())
 }
 
+/// A named request lends plain fields. Endpoint projection instead evaluates
+/// the ordinary moving read; the caller retains the field before dropping
+/// the consumed record, leaving exactly one live share of the wrapper.
+pub(super) fn record_receiver<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    object: &Expr,
+    member: &str,
+    ty: &CoreType,
+    owned: bool,
+) -> Result<(BasicValueEnum<'ctx>, bool), CodegenError> {
+    if let (
+        &Expr::Identifier {
+            name: ref local, ..
+        },
+        &CoreType::Generic { ref name, .. },
+    ) = (object.direct_callee(), ty)
+    {
+        if env.endpoint_owner(ty) {
+            let field = env
+                .adt_field_layout(name)
+                .and_then(|fields| fields.iter().find(|field| field.0 == member))
+                .ok_or_else(|| CodegenError::new("missing request field"))?;
+            if !env.endpoint_owner(&field.1) {
+                let binding = env
+                    .variables
+                    .get(local)
+                    .ok_or_else(|| CodegenError::new("missing request binding"))?;
+                return Ok((
+                    cg.builder.build_load(binding.alloca, "request.borrow")?,
+                    false,
+                ));
+            }
+        }
+    }
+    Ok((codegen_expression(cg, env, object, None)?, owned))
+}
+
 /// Plain projections borrow from the intact request. Taking an endpoint
 /// field moves the whole binding and retires its sibling immediately.
 pub(super) fn project_request<'ctx>(

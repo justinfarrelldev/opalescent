@@ -296,7 +296,14 @@ pub fn codegen_field_access_expression<'context>(
         }
         return Ok(length_value);
     }
-    let object_value = codegen_expression(codegen_context, env, object.as_ref(), None)?;
+    let (object_value, owned) = adts_fields::record_receiver(
+        codegen_context,
+        env,
+        object,
+        member,
+        &object_core_type,
+        owned,
+    )?;
     let field_index = product_field_index_for_core_type(env, &object_core_type, member.as_str())
         .ok_or_else(|| {
             CodegenError::new(format!("unknown field '{member}' on receiver expression"))
@@ -345,16 +352,12 @@ pub fn codegen_field_access_expression<'context>(
         let field = codegen_context
             .builder
             .build_load(field_ptr, &env.next_name("field.ptr.load"))?;
-        let &(_, ref field_type) = env
-            .adt_field_layout(name)
-            .and_then(|fields| fields.iter().find(|&&(ref label, _)| label == member))
-            .ok_or_else(|| CodegenError::new("missing projected field type"))?;
-        // Endpoint consumers take one share. A borrowed record still owns
-        // its field through its drop visitor, even after logical consumption.
-        if owned || crate::type_system::async_types::channels::affine_value(field_type) {
-            retain_new_binding_value_if_needed(codegen_context, field_type, field)?;
-        }
         if owned {
+            let &(_, ref field_type) = env
+                .adt_field_layout(name)
+                .and_then(|fields| fields.iter().find(|&&(ref label, _)| label == member))
+                .ok_or_else(|| CodegenError::new("missing projected field type"))?;
+            retain_new_binding_value_if_needed(codegen_context, field_type, field)?;
             release_binding_value_if_needed(
                 codegen_context,
                 &object_core_type,

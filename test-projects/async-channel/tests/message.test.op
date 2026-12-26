@@ -1,0 +1,47 @@
+import type Message from ../src/message.types
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+
+let envelope = f(query: string, answer: ReplySender<string>): Message =>
+    return new Message:
+        query: query
+        answer: answer
+
+scenario named request ownership:
+    it should borrow the query across suspension before taking the reply field:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Message>(1)
+            let sender: response, receiver: pending = propagate reply_channel<string>()
+            let request = envelope('SELECT {7}', response)
+            propagate await sender.send(request)
+            sender.close()
+            for await item in receiver:
+                let query = item.query
+                await yield_now()
+                propagate send_reply(item.answer, 'accepted {query}')
+            let text = propagate await receive_reply(pending)
+            expect text to be 'accepted SELECT 7'
+            return void
+
+    it should close a moved local producer immediately on cold send discard:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Message>(1)
+            let sender: response, receiver: pending = propagate reply_channel<string>()
+            let request = envelope('discard {8}', response)
+            discard_promise(sender.send(request))
+            guard await receive_reply(pending) into unexpected else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect true to be false
+            return void
+
+    it should close the reply producer when a buffered request is discarded:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Message>(1)
+            let sender: response, receiver: pending = propagate reply_channel<string>()
+            propagate await sender.send(envelope('discard {7}', response))
+            receiver.close()
+            guard await receive_reply(pending) into unexpected else err =>
+                expect '{err}' to be 'ReplyMissingError'
+                return void
+            expect true to be false
+            return void
