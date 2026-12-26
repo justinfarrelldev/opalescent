@@ -11,6 +11,37 @@ let session = async f(address: string): void errors TcpClientErrors, TcpFrameErr
     return void
 
 scenario Scripted byte boundaries:
+    it should preserve the stall across two independent deadlines before any bytes arrive:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9006'
+            scripted_peer(address, propagate bytes_from_hex(''), 1, true)
+            using peer = propagate await connect_tcp(address)
+            let mutable expired = 0
+            let durations: int32[] = [10, 20]
+            for duration in durations:
+                guard await timeout(peer.read_frame(4096), duration) into _reply else failure =>
+                    expect '{failure}' to be 'TimeoutError'
+                    expired = expired + 1
+                    continue
+                expect false to be true
+            expect expired to be 2
+            return void
+
+    it should validate read sizes before waiting for a stalled source:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9007'
+            scripted_peer(address, propagate bytes_from_hex(''), 1, true)
+            using peer = propagate await connect_tcp(address)
+            guard await timeout(peer.read_bytes(0), 10) into _data else raw =>
+                expect '{raw}' to be 'InvalidTcpReadSizeError'
+                guard await timeout(peer.read_frame(65537), 10) into _frame else framed =>
+                    expect '{framed}' to be 'InvalidTcpFrameSizeError'
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
     it should feed one byte per turn and capture a complete binary frame:
         async f(): void errors inferred =>
             let address = '127.0.0.1:9002'

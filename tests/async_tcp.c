@@ -276,6 +276,16 @@ static void interrupt_script(void) {
     script_connect(address, body);
     OpalAsyncQueue queue = {.virtual_time = 1};
     opal_running_queue = &queue;
+    scripted_peer("bad:0", body, 1, 0);
+    for (int client = 0; client < 2; ++client) {
+        OpalAsyncTask *invalid = client ? opal_async_connect_tcp("bad:0") : opal_async_listen_tcp("bad:0");
+        opal_async_schedule(&queue, invalid);
+        opal_async_drain(&queue);
+        OpalAsyncVoidResult *result = opal_async_take(invalid);
+        assert(!result->value && !strcmp(result->error, "InvalidTcpAddressError"));
+        assert(!connection_attempts("bad:0") && !pending_connections());
+        opal_async_release(invalid);
+    }
     OpalAsyncTask *dialing = opal_async_connect_tcp(address);
     opal_async_schedule(&queue, dialing);
     opal_async_drain(&queue);

@@ -171,9 +171,14 @@ static const char *opal_tcp_adopt(OpalTcpOperation *op, int fd, const char *addr
 }
 
 static const char *opal_tcp_address(OpalTcpOperation *op, struct sockaddr_in *endpoint, int client) {
-    char *port = strchr(op->address, ':');
+    const char *port = strchr(op->address, ':');
     if (!port || !port[1]) return "InvalidTcpAddressError";
-    *port++ = '\0';
+    char host[INET_ADDRSTRLEN];
+    size_t length = (size_t)(port - op->address);
+    if (length >= sizeof(host)) return "InvalidTcpAddressError";
+    memcpy(host, op->address, length);
+    host[length] = '\0';
+    ++port;
     unsigned number = 0;
     for (; *port; ++port) {
         if (*port < '0' || *port > '9') return "InvalidTcpAddressError";
@@ -182,8 +187,8 @@ static const char *opal_tcp_address(OpalTcpOperation *op, struct sockaddr_in *en
     }
     if (client && !number) return "InvalidTcpAddressError";
     *endpoint = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons((uint16_t)number)};
-    if (inet_pton(AF_INET, op->address, &endpoint->sin_addr) != 1) return "InvalidTcpAddressError";
-    return opal_running_queue->virtual_time ? "TcpUnavailableError" : NULL;
+    if (inet_pton(AF_INET, host, &endpoint->sin_addr) != 1) return "InvalidTcpAddressError";
+    return NULL;
 }
 
 static int opal_tcp_socket(void) {
@@ -200,6 +205,9 @@ static int opal_tcp_socket(void) {
 }
 
 static const char *opal_tcp_bind(OpalTcpOperation *op) {
+    struct sockaddr_in local;
+    const char *invalid = opal_tcp_address(op, &local, 0);
+    if (invalid) return invalid;
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     if (opal_running_queue->virtual_time && opal_script_count) {
         OpalScriptPeer *script = opal_script_find(op->address);
@@ -215,9 +223,7 @@ static const char *opal_tcp_bind(OpalTcpOperation *op) {
         return failure;
     }
 #endif
-    struct sockaddr_in local;
-    const char *invalid = opal_tcp_address(op, &local, 0);
-    if (invalid) return invalid;
+    if (opal_running_queue->virtual_time) return "TcpUnavailableError";
     int fd = opal_tcp_socket();
     if (fd < 0) return "TcpBindError";
     const char *error = "TcpBindError";
@@ -225,7 +231,8 @@ static const char *opal_tcp_bind(OpalTcpOperation *op) {
     if (!bind(fd, (struct sockaddr *)&local, length) &&
         !listen(fd, OPAL_TCP_BACKLOG) && !getsockname(fd, (struct sockaddr *)&local, &length)) {
         char address[OPAL_TCP_ADDRESS];
-        int size = snprintf(address, sizeof(address), "%s:%u", op->address, (unsigned)ntohs(local.sin_port));
+        int size = snprintf(address, sizeof(address), "%.*s:%u", (int)strcspn(op->address, ":"),
+                            op->address, (unsigned)ntohs(local.sin_port));
         if (size > 0 && (size_t)size < sizeof(address)) error = opal_tcp_adopt(op, fd, address);
     }
     if (error) close(fd);
@@ -249,6 +256,14 @@ static int32_t opal_tcp_connect_step(void *data) {
         op->connecting_fd = -1;
         return OPAL_ASYNC_CANCELLED;
     }
+    struct sockaddr_in remote;
+    if (fd == -1) {
+        op->result.error = opal_tcp_address(op, &remote, 1);
+        if (op->result.error) {
+            opal_async_publish(data, &op->result);
+            return OPAL_ASYNC_DONE;
+        }
+    }
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     if (opal_running_queue->virtual_time && opal_script_count) {
         OpalScriptPeer *script = opal_script_find(op->address);
@@ -268,8 +283,7 @@ static int32_t opal_tcp_connect_step(void *data) {
 #endif
     const char *error = "TcpConnectError";
     if (fd == -1) {
-        struct sockaddr_in remote;
-        error = opal_tcp_address(op, &remote, 1);
+        error = opal_running_queue->virtual_time ? "TcpUnavailableError" : NULL;
         if (!error) {
             fd = opal_tcp_socket();
             if (fd < 0) error = "TcpConnectError";
@@ -370,8 +384,6 @@ static ssize_t opal_tcp_receive(OpalTcpHandle *handle, void *target, size_t coun
 }
 
 static int32_t opal_tcp_read(OpalTcpOperation *op) {
-    if (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK)
-        return opal_tcp_finish(op, "InvalidTcpReadSizeError");
     if (!op->bytes) op->bytes = opal_bytes_try_storage((size_t)op->maximum, 1);
     if (!op->bytes) return opal_tcp_finish(op, "AllocationFailureError");
     ssize_t n = opal_tcp_receive(op->handle, op->bytes->data, (size_t)op->maximum);
@@ -391,8 +403,6 @@ static int32_t opal_tcp_read(OpalTcpOperation *op) {
 /* Never request bytes from the next frame. The only empty success is a
  * clean EOF before any prefix byte. Decode as unsigned before allocation. */
 static int32_t opal_tcp_read_frame(OpalTcpOperation *op) {
-    if (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK)
-        return opal_tcp_finish(op, "InvalidTcpFrameSizeError");
     int header = op->prefix_used < sizeof(op->prefix);
     void *target = header ? (unsigned char *)&op->prefix + op->prefix_used :
                             op->bytes->data + op->written;
@@ -492,10 +502,12 @@ static int opal_script_park(OpalTcpOperation *op, OpalTcpHandle *handle) {
 static void opal_script_join(OpalTcpOperation *op, OpalTcpHandle *handle) {
     if (op->stall) {
         /* An interrupted timer has no packet. A natural expiry means EOF. */
-        if (op->stall->result) opal_async_take(op->stall);
+        if (op->stall->result) {
+            opal_async_take(op->stall);
+            if (handle->script) handle->script->stall = 0;
+        }
         opal_async_release(op->stall);
         op->stall = NULL;
-        if (handle->script) handle->script->stall = 0;
     }
 }
 #endif
@@ -539,6 +551,8 @@ static int32_t opal_tcp_step(void *data) {
             op->result.value = opal_bytes_try_storage(0, 1);
             return opal_tcp_finish(op, op->result.value ? NULL : "AllocationFailureError");
         }
+        if (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK)
+            return opal_tcp_finish(op, op->framed ? "InvalidTcpFrameSizeError" : "InvalidTcpReadSizeError");
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
         if (opal_script_park(op, handle)) return OPAL_ASYNC_WAIT;
 #endif
