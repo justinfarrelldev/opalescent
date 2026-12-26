@@ -1,7 +1,19 @@
-import post, put, patch, yield_now from standard.async
+import post, put, patch, yield_now, cancel_operation, timeout from standard.async
 import text_body, bytes_body from standard.async.http
 import type HttpBodyRequest, HttpRequestErrors from standard.async.http
-import bytes_from_hex, string_repeat from standard
+import bytes_from_hex, bytes_encode_utf8, string_repeat from standard
+
+public let interrupt = async f(base: string): boolean errors HttpRequestErrors, StringNegativeCountError, StringEmptyInputError =>
+    let large = new HttpBodyRequest:
+        body: bytes_body(propagate bytes_encode_utf8(propagate string_repeat('x', 524287)))
+    let preparing = start independent post('{base}/unpublished', large)
+    await yield_now()
+    propagate await cancel_operation(preparing)
+    let active = new HttpBodyRequest:
+        body: text_body('exactly once')
+    guard await timeout(post('{base}/interrupt', active), 500) into _unexpected else interrupted =>
+        return '{interrupted}' is 'TimeoutError'
+    return false
 
 public let upload_limit = async f(uri: string): int32 errors HttpRequestErrors, StringNegativeCountError, StringEmptyInputError =>
     let text = propagate string_repeat('é', 524288)

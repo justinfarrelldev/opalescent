@@ -3,6 +3,23 @@
 #include <stdatomic.h>
 static _Atomic unsigned opened, closed, resolved;
 static pid_t resolver;
+
+/* Observe the still-live packet immediately before its private allocation
+ * is retired. No elapsed-time guess about which turn received the stop. */
+void __real_free(void *);
+void __wrap_free(void *memory) {
+    if (memory && opal_current_task && opal_current_task->resume == opal_http_step &&
+        opal_current_task->stop_requested && getenv("FIXTURE_INTERRUPT")) {
+        OpalHttpExchange *exchange = opal_async_frame(opal_current_task);
+        OpalHttpPacket *packet = exchange->packet;
+        if (packet && packet->upload == memory && exchange->scanned == 524287) {
+            assert(packet->upload_length && packet->upload_length < exchange->scanned);
+            assert(!packet->done && !exchange->lane && !exchange->reservation);
+            fprintf(stderr, "cancelled private upload prefix: %zu bytes\n", packet->upload_length);
+        }
+    }
+    __real_free(memory);
+}
 void *__real_calloc(size_t, size_t);
 void *__wrap_calloc(size_t count, size_t size) {
     if (count == 1 && size == sizeof(OpalCurl) && getenv("FIXTURE_BACKEND_OOM")) return NULL;

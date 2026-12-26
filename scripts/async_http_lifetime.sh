@@ -14,7 +14,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n" "$arg" "$FIXTURE" "$AUDIT" >transport.c' \
     '    arg=transport.c' \
-    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose,--wrap=posix_spawn,--wrap=calloc)' \
+    '    args+=(-no-pie -fsanitize=address,undefined -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose,--wrap=posix_spawn,--wrap=calloc,--wrap=free)' \
     '  fi' \
     '  args+=("$arg")' \
     'done' 'exec "$REAL_CC" "${args[@]}"' >"$tmp/cc"
@@ -28,10 +28,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os, socket, subprocess, threading
 
 uploads = []
+interrupted = threading.Event()
 class Handler(BaseHTTPRequestHandler):
     def upload(self):
         data = self.rfile.read(int(self.headers['Content-Length']))
         uploads.append((self.command, data))
+        if self.path == '/interrupt':
+            self.connection.settimeout(4)
+            assert not self.connection.recv(1)
+            interrupted.set()
+            return
         self.send_response(201)
         self.send_header('Content-Length', '5')
         self.end_headers()
@@ -77,6 +83,16 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         uploads.clear()
         bounded = subprocess.check_output([*args[:2], 'upload-limit'], timeout=10)
         assert bounded == b'201\n' and uploads == [('POST', 'é'.encode() * 524288)], bounded
+        uploads.clear()
+        recovered = subprocess.run([*args[:2], 'interrupt'], timeout=10, check=True, capture_output=True,
+                                   env=dict(os.environ, FIXTURE_INTERRUPT='1'))
+        # The follow-up barrier requires all four lanes: even one leaked
+        # reservation or worker packet would prevent its completion.
+        assert recovered.stdout == b'joined\n' and interrupted.wait(2), recovered
+        assert b'async RC audit passed' in recovered.stderr, recovered.stderr
+        assert uploads == [('POST', b'exactly once')], uploads
+        assert recovered.stderr.count(b'cancelled private upload prefix') == 1, recovered.stderr
+        print(recovered.stderr.decode(), end='')
         inspected = subprocess.check_output([*args[:2], 'inspect'], timeout=10)
         assert inspected == ('Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n').encode(), inspected
         failures = []

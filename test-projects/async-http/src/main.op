@@ -1,6 +1,6 @@
 import get, timeout, print_text_async, all from standard.async
 import methods from ./methods
-import publish, upload_limit from ./uploads
+import publish, upload_limit, interrupt from ./uploads
 import type StdoutWriteErrors from standard.errors
 import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
 
@@ -57,7 +57,13 @@ entry main = async f(args: string[]): void errors StdoutWriteErrors =>
             return void
         propagate await print_text_async('{status(found)}\n')
         return void
-    if mode is 'parallel':
+    if mode is 'interrupt':
+        guard await interrupt(base) into stopped else failure =>
+            propagate await print_text_async('{failure}\n')
+            return void
+        if not stopped:
+            return void
+    if mode is 'parallel' or mode is 'interrupt':
         guard await all([concurrent(base), concurrent(base), concurrent(base), concurrent(base)]) else err =>
             propagate await print_text_async('{err}\n')
             return void
