@@ -21,7 +21,13 @@ pub(in crate::codegen) fn operation<'ctx>(
     else {
         return Err(CodegenError::new("missing scoped peer"));
     };
-    let (symbol, payload, maximum) = match (member.as_str(), args) {
+    let (receiver, member) = match (member.as_str(), object.direct_callee()) {
+        ("read_all", &Expr::Member { ref object, .. }) => (object, "read_all"),
+        _ => (object, member.as_str()),
+    };
+    let (symbol, payload, maximum) = match (member, args) {
+        ("read_all", &[ref size]) => ("opal_std_http_read_all", None, Some(size)),
+        ("respond", &[_, _, ref data]) => ("opal_std_http_respond", Some(data), None),
         ("read_bytes", &[ref size]) => ("opal_std_tcp_read_bytes", None, Some(size)),
         ("read_frame", &[ref size]) => ("opal_std_tcp_read_frame", None, Some(size)),
         ("write_all", &[ref data]) => ("opal_std_tcp_write_all", Some(data), None),
@@ -30,13 +36,26 @@ pub(in crate::codegen) fn operation<'ctx>(
         }
         _ => return Err(CodegenError::new("invalid TCP arguments")),
     };
-    let peer = super::channel::borrow(cg, env, object)?;
+    let peer = super::channel::borrow(cg, env, receiver)?;
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
     let mut signature = vec![raw.into()];
     let mut values = vec![peer.into()];
     // Freeze the first operand before a later maximum can suspend, replace
     // a binding, or propagate. The factory retains its own share on success.
     env.enter_operand_scope();
+    if let [ref status, ref media, _] = *args {
+        let code = codegen_expression(cg, env, status, Some(&CoreType::Int32))?;
+        let ty = cg.context.i32_type();
+        signature.push(ty.into());
+        signature.push(raw.into());
+        values.push(
+            cg.builder
+                .build_int_cast(code.into_int_value(), ty, "http.status")?
+                .into(),
+        );
+        let text = binding_store::lower_initializer(cg, env, media, &CoreType::String)?;
+        values.push(text.into());
+    }
     if let Some(data) = payload {
         let bytes = CoreType::Generic {
             name: "Bytes".to_owned(),

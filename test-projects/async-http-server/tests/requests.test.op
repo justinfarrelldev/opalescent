@@ -1,0 +1,23 @@
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import for_each_concurrent from standard.async
+
+let inspect = async f(exchange: HttpExchange): void =>
+    let _method = exchange.method
+    let _uri = exchange.uri
+    let _headers = exchange.headers
+    return void
+
+let dispatch = async f(): void errors HttpServerErrors =>
+    using server = propagate await listen_http('127.0.0.1:0')
+    propagate await for_each_concurrent(server.requests, 2, inspect)
+    return void
+
+scenario HTTP request dispatch:
+    it should check scoped callbacks without enabling sockets on the virtual executor:
+        async f(): void =>
+            guard await dispatch() else failure =>
+                expect '{failure}' to be 'TcpUnavailableError'
+                return void
+            expect false to be true
+            return void

@@ -55,6 +55,18 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         source.write_all(b";\n#define OPAL_DESKTOP_LOCATION 1\n#endif\n")?;
     }
     source.write_all(super::RUNTIME_SOURCE.as_bytes())?;
+    source.write_all(
+        concat!(
+            "\n#if !OPAL_WINDOWS\n",
+            include_str!("../../runtime/opal_http_request_head.h"),
+            include_str!("../../runtime/opal_http_request_body.h"),
+            include_str!("../../runtime/opal_http_exchange.h"),
+            include_str!("../../runtime/opal_http_respond.h"),
+            include_str!("../../runtime/opal_http_dispatch.h"),
+            "\n#endif\n",
+        )
+        .as_bytes(),
+    )?;
     for (name, contents) in [
         header!("opal_portability.h"),
         header!("opal_cancellation.h"),

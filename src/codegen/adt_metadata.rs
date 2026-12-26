@@ -79,6 +79,25 @@ impl CodegenEnv<'_> {
                 std::sync::OnceLock::new();
             return Some(REQUEST.get_or_init(crate::type_system::async_types::request_fields));
         }
+        if key == crate::type_system::async_types::HTTP_EXCHANGE {
+            // Read-only prefix of OpalServerExchange. The remaining session
+            // state is private, never reconstructed by a record update.
+            static EXCHANGE: std::sync::OnceLock<Vec<(String, CoreType)>> =
+                std::sync::OnceLock::new();
+            return Some(EXCHANGE.get_or_init(|| {
+                vec![
+                    ("method".to_owned(), CoreType::String),
+                    ("uri".to_owned(), CoreType::String),
+                    (
+                        "headers".to_owned(),
+                        CoreType::Generic {
+                            name: crate::type_system::async_types::HTTP_HEADERS.to_owned(),
+                            type_args: Vec::new(),
+                        },
+                    ),
+                ]
+            }));
+        }
         if key == crate::type_system::async_types::HTTP_RESPONSE {
             static FIELDS: std::sync::OnceLock<Vec<(String, CoreType)>> =
                 std::sync::OnceLock::new();
@@ -96,6 +115,17 @@ impl CodegenEnv<'_> {
         if key == crate::type_system::async_types::HTTP_REQUEST {
             static REQUEST: std::sync::OnceLock<BTreeMap<String, u32>> = std::sync::OnceLock::new();
             return Some(REQUEST.get_or_init(|| BTreeMap::from([("body".to_owned(), 0)])));
+        }
+        if key == crate::type_system::async_types::HTTP_EXCHANGE {
+            static EXCHANGE: std::sync::OnceLock<BTreeMap<String, u32>> =
+                std::sync::OnceLock::new();
+            return Some(EXCHANGE.get_or_init(|| {
+                BTreeMap::from([
+                    ("method".to_owned(), 0),
+                    ("uri".to_owned(), 1),
+                    ("headers".to_owned(), 2),
+                ])
+            }));
         }
         if key == crate::type_system::async_types::HTTP_RESPONSE {
             static INDICES: std::sync::OnceLock<BTreeMap<String, u32>> = std::sync::OnceLock::new();

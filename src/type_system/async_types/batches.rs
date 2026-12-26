@@ -42,7 +42,7 @@ impl Layouts {
         };
         if !matches!(
             member.as_str(),
-            "read_bytes" | "write_all" | "read_frame" | "write_frame"
+            "read_bytes" | "write_all" | "read_frame" | "write_frame" | "read_all" | "respond"
         ) {
             return None;
         }

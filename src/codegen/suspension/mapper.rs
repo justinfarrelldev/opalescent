@@ -209,7 +209,8 @@ pub(in crate::codegen) fn emit<'ctx>(
     b.position_at_end(caller);
     let dispose = start::visitor(cg, &return_types, &error_types)?;
     env.enter_operand_scope();
-    let scoped = each && source_type == async_types::connections();
+    let http = each && source_type == async_types::requests();
+    let scoped = http || (each && source_type == async_types::connections());
     let inputs = capture_source(cg, env, source, &source_type, scoped)?;
     let length = if each {
         None
@@ -249,7 +250,9 @@ pub(in crate::codegen) fn emit<'ctx>(
             || async_types::channels::pull(&source_type)
                 .is_some_and(|(_, errors)| !errors.is_empty());
         operands.push(flag(checked).into());
-        if scoped {
+        if http {
+            "opal_std_http_each"
+        } else if scoped {
             "opal_std_tcp_each"
         } else {
             "opal_std_channel_each"
