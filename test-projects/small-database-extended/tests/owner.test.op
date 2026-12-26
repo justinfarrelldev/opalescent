@@ -1,0 +1,111 @@
+import channel, reply_channel, receive_reply, discard_promise, cancel_operation, yield_now from standard.async
+import attempt_file from standard.testing
+import empty_database from ../src/database
+import open_database from ../src/session
+import own, ask, envelope from ../src/owner
+import type Request, Response from ../src/service.types
+
+scenario serialized commits:
+    it should publish both simultaneous inserts and route replies to the right requester:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(4, 32768)
+            let owner = start propagate own(receiver, empty_database(), '')
+            let create = propagate await ask(propagate sender.clone_sender(), 'CREATE TABLE users (id INT, name TEXT);')
+            expect create.status to be 200
+            let first = start propagate ask(propagate sender.clone_sender(), 'INSERT INTO users VALUES (42, \'Justin\');')
+            let second = start propagate ask(propagate sender.clone_sender(), 'INSERT INTO users VALUES (43, \'Ada\');')
+            let one = await first
+            let two = await second
+            expect one.text to contain '1 row inserted'
+            expect two.text to contain '1 row inserted'
+            let bad = start propagate ask(propagate sender.clone_sender(), 'SELECT * FROM missing;')
+            let good = start propagate ask(propagate sender.clone_sender(), 'SELECT * FROM users;')
+            let result = await good
+            let problem = await bad
+            expect result.text to contain 'Justin'
+            expect result.text to contain 'Ada'
+            expect problem.status to be 400
+            let bye = propagate await ask(propagate sender.clone_sender(), 'QUIT;')
+            expect bye.finished to be true
+            let still_alive = propagate await ask(sender, 'SHOW TABLES;')
+            expect still_alive.text to be 'Tables: users'
+            await owner
+            return void
+
+    it should withdraw a blocked admission before commit and bound overload:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(1, 8192)
+            let sender: answer, receiver: pending = propagate reply_channel<Response>()
+            propagate await sender.send(envelope('CREATE TABLE users (id INT);', answer))
+            let parked = start independent ask(propagate sender.clone_sender(), 'INSERT INTO users VALUES (1);')
+            await yield_now()
+            propagate await cancel_operation(parked)
+            let busy = propagate await ask(propagate sender.clone_sender(), 'INSERT INTO users VALUES (2);')
+            expect busy.status to be 503
+            let owner = start propagate own(receiver, empty_database(), '')
+            let initial = propagate await receive_reply(pending)
+            expect initial.status to be 200
+            let deleted = propagate await ask(sender, 'DELETE FROM users;')
+            expect deleted.text to be '0 rows deleted.'
+            await owner
+            return void
+
+    it should drain admitted work after the caller reports an unknown outcome:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(1, 8192)
+            # With no owner yet the send commits but the reply deadline expires.
+            let unknown = propagate await ask(propagate sender.clone_sender(), 'CREATE TABLE t (id INT);')
+            expect unknown.status to be 504
+            expect unknown.finished to be true
+            expect unknown.text to contain 'Do not retry'
+            let owner = start propagate own(receiver, empty_database(), '')
+            let visible = propagate await ask(sender, 'SHOW TABLES;')
+            expect visible.text to be 'Tables: t'
+            await owner
+            return void
+
+    it should serialize a save before a queued mutation without overwriting the live revision:
+        async f(): void errors inferred =>
+            let path = propagate attempt_file('ordered.odb')
+            let sender, receiver = propagate channel<Request>(3, 8192)
+            let sender: create, receiver: created = propagate reply_channel<Response>()
+            let sender: save, receiver: saved = propagate reply_channel<Response>()
+            let sender: insert, receiver: inserted = propagate reply_channel<Response>()
+            # Admit all three before starting the owner. The FIFO fixes their order.
+            propagate await sender.send(envelope('CREATE TABLE t (id INT);', create))
+            propagate await sender.send(envelope('SAVE;', save))
+            propagate await sender.send(envelope('INSERT INTO t VALUES (7);', insert))
+            let owner = start propagate own(receiver, empty_database(), path)
+            let first = propagate await receive_reply(created)
+            let second = propagate await receive_reply(saved)
+            let third = propagate await receive_reply(inserted)
+            expect first.status to be 200
+            expect second.text to be 'Database saved.'
+            expect third.text to be '1 row inserted.'
+            let live = propagate await ask(sender, 'DELETE FROM t;')
+            expect live.text to be '1 rows deleted.'
+            await owner
+            let reopened = propagate await open_database(path)
+            let sender: next, receiver: inbox = propagate channel<Request>(1, 8192)
+            let restarted = start propagate own(inbox, reopened.state, path)
+            let durable = propagate await ask(next, 'DELETE FROM t;')
+            expect durable.text to be '0 rows deleted.'
+            await restarted
+            return void
+
+    it should retain an admitted insert after its reply receiver disappears:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Request>(2, 16384)
+            let owner = start propagate own(receiver, empty_database(), '')
+            let created = propagate await ask(propagate sender.clone_sender(), 'CREATE TABLE users (id INT, name TEXT);')
+            expect created.status to be 200
+            let sender: answer, receiver: lost = propagate reply_channel<Response>()
+            propagate await sender.send(envelope('INSERT INTO users VALUES (42, \'Justin\');', answer))
+            # A later reply is a deterministic barrier after the first publication.
+            let visible = propagate await ask(propagate sender.clone_sender(), 'SELECT * FROM users;')
+            expect visible.text to contain 'Justin'
+            discard_promise(receive_reply(lost))
+            let deleted = propagate await ask(sender, 'DELETE FROM users;')
+            expect deleted.text to be '1 rows deleted.'
+            await owner
+            return void

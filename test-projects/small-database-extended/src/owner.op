@@ -1,0 +1,58 @@
+import bytes_encode_utf8 from standard
+import reply_channel, receive_reply, send_reply, discard_promise, timeout from standard.async
+import type Database from ./database.types
+import type Answer, Decision from ./answer.types
+import type Request, Response from ./service.types
+import execute from ./session
+import render from ./render
+
+## Description: One bounded reply, independent of any transport. ##
+public let response = f(status: int32, text: string, finished: boolean): Response =>
+    return new Response:
+        status: status
+        text: text
+        finished: finished
+
+## Description: Move the only producer into this request. ##
+public let envelope = f(source: string, reply: ReplySender<Response>): Request =>
+    return new Request:
+        query: source
+        reply: reply
+
+## Description: Submit once. Only admission timeout can report definitely not admitted. ##
+public let ask = async f(queue: Sender<Request>, source: string): Response errors AllocationFailureError =>
+    let sender, receiver = propagate reply_channel<Response>()
+    let accepted = loop =>
+        guard await timeout(queue.send(envelope(source, sender)), 250) else err =>
+            break result: false
+        break result: true
+    queue.close()
+    if not accepted:
+        discard_promise(receive_reply(receiver))
+        return response(503, 'Busy: request not admitted.', false)
+    let result = loop =>
+        guard await timeout(receive_reply(receiver), 10000) into reply else err =>
+            break result: response(504, 'Outcome unknown. Do not retry automatically.', true)
+        break result: reply
+    return result
+
+let present = f(decision: Decision): Response errors IndexOutOfBoundsError, AllocationFailureError =>
+    let answer = decision.answer
+    let text = propagate render(answer)
+    let bytes = propagate bytes_encode_utf8(text)
+    if bytes.length > 65500:
+        return response(413, 'Result too large. Use LIMIT.', false)
+    if answer is Answer.Rejected:
+        return response(400, text, false)
+    return response(200, text, answer is Answer.Quit)
+
+## Description: Only this task publishes state. A missing reply receiver cannot undo a commit. ##
+public let own = async f(inbox: Receiver<Request>, initial: Database, filename: string): void errors IndexOutOfBoundsError, AllocationFailureError =>
+    let mutable state = initial
+    for await request in inbox:
+        let decision = propagate await execute(state, request.query, filename)
+        state = decision.state
+        let reply = propagate present(decision)
+        guard send_reply(request.reply, reply) else _disconnected =>
+            continue
+    return void

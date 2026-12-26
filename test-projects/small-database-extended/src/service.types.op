@@ -1,0 +1,10 @@
+## Description: One bounded presentation for a client or the console. ##
+public type Response:
+    status: int32
+    text: string
+    finished: boolean
+
+## Description: Only the requester owns the matching one-shot receiver. ##
+public type Request:
+    query: string
+    reply: ReplySender<Response>
