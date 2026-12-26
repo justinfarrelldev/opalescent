@@ -27,7 +27,12 @@ const OpalBytes *opal_std_http_body(const OpalHttpResponse *response) {
     return response->body;
 }
 
+typedef enum {
+    OPAL_HTTP_GET, OPAL_HTTP_HEAD, OPAL_HTTP_OPTIONS, OPAL_HTTP_DELETE
+} OpalHttpMethod;
+
 typedef struct {
+    OpalHttpMethod method;
     char *uri;
     unsigned char *headers, *body;
     size_t header_length, body_length, body_limit;
@@ -449,6 +454,14 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
     if (status != CURLE_OK) return "HttpProtocolError"; \
 } while (0)
     OPAL_SET(URL, packet->uri);
+    /* Set every transfer up after reset. HEAD must change the protocol
+     * state machine, not only the spelling of the request line. */
+    switch (packet->method) {
+        case OPAL_HTTP_GET: break;
+        case OPAL_HTTP_HEAD: OPAL_SET(NOBODY, 1L); break;
+        case OPAL_HTTP_OPTIONS: OPAL_SET(CUSTOMREQUEST, "OPTIONS"); break;
+        case OPAL_HTTP_DELETE: OPAL_SET(CUSTOMREQUEST, "DELETE"); break;
+    }
     /* c-ares is driven and cancelled by curl itself. Other builds must
      * consume a pre-resolved cache entry or fail before starting DNS. */
     if (!api->cares) {
@@ -628,7 +641,7 @@ static int32_t opal_http_step(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
-OpalAsyncTask *opal_async_get_bounded(const char *uri, int32_t limit) {
+static OpalAsyncTask *opal_http_request(OpalHttpMethod method, const char *uri, int32_t limit) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalHttpExchange), opal_http_step);
     OpalHttpExchange *exchange = opal_async_frame(task);
     opal_async_set_cold_drop(task, opal_http_drop);
@@ -641,6 +654,7 @@ OpalAsyncTask *opal_async_get_bounded(const char *uri, int32_t limit) {
         if (exchange->packet) exchange->packet->uri = malloc(length + 1);
         if (!exchange->packet || !exchange->packet->uri) exchange->error = "AllocationFailureError";
         else {
+            exchange->packet->method = method;
             exchange->packet->body_limit = (size_t)limit;
             memcpy(exchange->packet->uri, uri, length + 1);
         }
@@ -648,6 +662,18 @@ OpalAsyncTask *opal_async_get_bounded(const char *uri, int32_t limit) {
     return task;
 }
 
+OpalAsyncTask *opal_async_get_bounded(const char *uri, int32_t limit) {
+    return opal_http_request(OPAL_HTTP_GET, uri, limit);
+}
 OpalAsyncTask *opal_async_get(const char *uri) {
     return opal_async_get_bounded(uri, OPAL_HTTP_BODY);
+}
+OpalAsyncTask *opal_async_head(const char *uri) {
+    return opal_http_request(OPAL_HTTP_HEAD, uri, OPAL_HTTP_BODY);
+}
+OpalAsyncTask *opal_async_options(const char *uri) {
+    return opal_http_request(OPAL_HTTP_OPTIONS, uri, OPAL_HTTP_BODY);
+}
+OpalAsyncTask *opal_async_delete(const char *uri) {
+    return opal_http_request(OPAL_HTTP_DELETE, uri, OPAL_HTTP_BODY);
 }

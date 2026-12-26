@@ -1,0 +1,33 @@
+import head, options, delete, discard_promise from standard.async
+
+scenario bodyless HTTP requests:
+    it should allow cold abandonment without host work:
+        async f(): void =>
+            discard_promise(head('bad'))
+            discard_promise(options('bad'))
+            discard_promise(delete('bad'))
+            return void
+
+    it should validate HEAD at activation:
+        async f(): void =>
+            guard await head('bad') into metadata else failure =>
+                expect '{failure}' to be 'InvalidUriError'
+                return void
+            expect metadata.status to be 0
+            return void
+
+    it should validate OPTIONS at activation:
+        async f(): void =>
+            guard await options('bad') into allowed else failure =>
+                expect '{failure}' to be 'InvalidUriError'
+                return void
+            expect allowed.status to be 0
+            return void
+
+    it should validate DELETE at activation:
+        async f(): void =>
+            guard await delete('bad') into removed else failure =>
+                expect '{failure}' to be 'InvalidUriError'
+                return void
+            expect removed.status to be 0
+            return void

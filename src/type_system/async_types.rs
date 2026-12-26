@@ -134,6 +134,9 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "path_exists",
     "request_locality",
     "get",
+    "head",
+    "options",
+    "delete",
     "print_async",
     "diagnostic",
     "println_async",
@@ -523,12 +526,13 @@ pub fn scheduler_signature(name: &str) -> CoreType {
     if let Some(signature) = input_output_signature(name) {
         return signature;
     }
-    if matches!(name, "listen_tcp" | "connect_tcp" | "get") {
-        let (result, errors) = match name {
-            "listen_tcp" => (TCP_LISTENER, TCP_BIND_ERRORS),
-            "connect_tcp" => (TCP_CONNECTION, TCP_CONNECT_ERRORS),
-            _ => (HTTP_RESPONSE, HTTP_ERRORS),
-        };
+    let transport = match name {
+        "listen_tcp" => Some((TCP_LISTENER, TCP_BIND_ERRORS)),
+        "connect_tcp" => Some((TCP_CONNECTION, TCP_CONNECT_ERRORS)),
+        "get" | "head" | "options" | "delete" => Some((HTTP_RESPONSE, HTTP_ERRORS)),
+        _ => None,
+    };
+    if let Some((result, errors)) = transport {
         return callable(
             CoreType::Function {
                 generic_params: Vec::new(),

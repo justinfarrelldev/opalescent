@@ -11,7 +11,23 @@ import threading
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
+    def resource(self):
+        assert self.path == '/resource' and not self.headers.get('Content-Length')
+        requests.append((self.command, self.client_address))
+        status, body = {'HEAD': (200, b'not delivered'), 'OPTIONS': (200, b'GET'),
+                        'DELETE': (204, b''), 'GET': (404, b'gone')}[self.command]
+        self.send_response(status)
+        if status != 204:
+            self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    do_HEAD = do_OPTIONS = do_DELETE = resource
+
     def do_GET(self):
+        if self.path == '/resource':
+            return self.resource()
         requests.append((self.path, self.client_address))
         if self.path == '/slow':
             self.connection.settimeout(4)
@@ -56,6 +72,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         expected = 'Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n'
         assert result == expected.encode(), result
         assert [path for path, _ in requests] == ['/rain', '/missing', '/utf8', '/nul', '/again']
+        requests.clear()
+        summary = subprocess.check_output([project / 'target/program', base, 'methods'], timeout=10)
+        assert summary == b'200:0 200:3 204:0 404:4\n', summary
+        assert [verb for verb, _ in requests] == ['HEAD', 'OPTIONS', 'DELETE', 'GET']
+        assert len({address for _, address in requests}) == 1
     finally:
         server.shutdown()
         thread.join()
