@@ -307,6 +307,10 @@ impl Consumer {
 
 /// Runtime identities cannot be spelled by a user-defined product declaration.
 pub const HTTP_RESPONSE: &str = "$HttpResponse";
+/// Owned text or binary payload, with no public constructor fields.
+pub const HTTP_BODY: &str = "$HttpBody";
+/// Synchronous payload constructors exported only by `standard.async.http`.
+pub const HTTP_CONSTRUCTORS: &[&str] = &["text_body", "bytes_body"];
 
 /// Receiver-bound operations have no independent function address. The
 /// response checks are local; they cannot activate a second request.
@@ -346,7 +350,10 @@ pub const HTTP_HEADERS: &str = "$HttpHeaders";
 /// Identify an imported runtime product by its private key, never its alias.
 pub fn transport_identity(ty: &CoreType) -> Option<&str> {
     if let CoreType::Generic { name, .. } = ty {
-        if matches!(name.as_str(), HTTP_RESPONSE | HTTP_HEADERS | TCP_CONNECTION) {
+        if matches!(
+            name.as_str(),
+            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | TCP_CONNECTION
+        ) {
             return Some(name);
         }
     }
@@ -481,6 +488,18 @@ pub const TCP_CONNECT_ERRORS: &[&str] = &[
 
 /// Reuse the checked synchronous error families, deferring them until await.
 fn input_output_signature(name: &str) -> Option<CoreType> {
+    if HTTP_CONSTRUCTORS.contains(&name) {
+        return Some(CoreType::Function {
+            generic_params: Vec::new(),
+            parameters: vec![if name == "text_body" {
+                CoreType::String
+            } else {
+                nominal("Bytes")
+            }],
+            return_types: vec![nominal(HTTP_BODY)],
+            error_types: Vec::new(),
+        });
+    }
     let mut parameters = vec![nominal("FilesystemPath")];
     let (result, family) = match name {
         "take_input_async" => {

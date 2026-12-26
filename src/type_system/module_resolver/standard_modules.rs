@@ -155,11 +155,25 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
 
 /// Keep public spellings separate from the runtime's private nominal keys.
 fn register_http_module(resolver: &mut ModuleResolver) {
-    use crate::type_system::async_types::{HTTP_ERRORS, HTTP_HEADERS, HTTP_RESPONSE};
+    use crate::type_system::async_types::{
+        HTTP_BODY, HTTP_CONSTRUCTORS, HTTP_ERRORS, HTTP_HEADERS, HTTP_RESPONSE, scheduler_signature,
+    };
     let mut interface = ModuleInterface::new(String::from("standard.async.http"));
+    for &name in HTTP_CONSTRUCTORS {
+        let symbol = ModuleResolver::module_symbol(
+            name.to_owned(),
+            SymbolType::Function,
+            scheduler_signature(name),
+            Visibility::Public,
+        );
+        if interface.register_symbol(symbol).is_err() {
+            return;
+        }
+    }
     for (public, identity) in [
         ("HttpResponse", HTTP_RESPONSE),
         ("HttpHeaders", HTTP_HEADERS),
+        ("HttpBody", HTTP_BODY),
         ("HttpRequestErrors", "HttpRequestErrors"),
     ] {
         let ty = CoreType::Generic {

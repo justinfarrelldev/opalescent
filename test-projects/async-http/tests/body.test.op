@@ -1,0 +1,32 @@
+import text_body as utf8, bytes_body from standard.async.http
+import type HttpBody as Payload from standard.async.http
+import bytes_from_hex from standard
+import yield_now, discard_promise from standard.async
+
+let keep = async f(payload: Payload): Payload =>
+    await yield_now()
+    return payload
+
+scenario owned HTTP bodies:
+    it should hold temporary text and arbitrary octets across suspension:
+        async f(): void errors inferred =>
+            let text = keep(utf8('snow {42}'))
+            let data = keep(bytes_body(propagate bytes_from_hex('00ff78')))
+            await yield_now()
+            let saved = await text
+            let raw = await data
+            discard_promise(keep(saved))
+            discard_promise(keep(raw))
+            return void
+
+    it should keep an imported constructor callable after suspension:
+        async f(): void =>
+            let make = utf8
+            await yield_now()
+            discard_promise(keep(make('through {7}')))
+            return void
+
+    it should retire a cold literal body without scheduling a transfer:
+        async f(): void =>
+            discard_promise(keep(utf8('literal')))
+            return void

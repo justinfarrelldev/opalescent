@@ -83,10 +83,11 @@ pub(super) fn named<'ctx>(
         .get(name)
         .map_or(name, String::as_str);
     if symbol.strip_prefix("opal_async_").is_some_and(|builtin| {
-        crate::type_system::async_types::SCHEDULER_FUNCTIONS.contains(&builtin)
-    }) && (crate::type_system::async_types::is_async_callable(signature)
-        || symbol == "opal_async_diagnostic")
-    {
+        use crate::type_system::async_types;
+        async_types::HTTP_CONSTRUCTORS.contains(&builtin)
+            || async_types::SCHEDULER_FUNCTIONS.contains(&builtin)
+                && (async_types::is_async_callable(signature) || builtin == "diagnostic")
+    }) {
         return scheduler_value(ctx, env, symbol, signature).map(Some);
     }
     let function = ctx
@@ -192,14 +193,16 @@ fn scheduler_value<'ctx>(
     } else {
         target
     };
-    if diagnostic {
+    // Synchronous builtins use a plain function pointer, not a managed
+    // async closure. Native workers still need the outcome adapter above.
+    if !crate::type_system::async_types::is_async_callable(signature) {
         let erased = super::types::core_type_to_llvm(ctx.context, signature).into_pointer_type();
         return Ok(ctx
             .builder
             .build_pointer_cast(
                 factory.as_global_value().as_pointer_value(),
                 erased,
-                "diagnostic.value",
+                "builtin.value",
             )?
             .into());
     }
@@ -492,7 +495,9 @@ pub(super) fn module_environment<'ctx>(env: &CodegenEnv<'ctx>) -> CodegenEnv<'ct
     nested
         .adt_layout_aliases
         .clone_from(&env.adt_layout_aliases);
-    nested.transitive_layouts.clone_from(&env.transitive_layouts);
+    nested
+        .transitive_layouts
+        .clone_from(&env.transitive_layouts);
     nested
         .adt_variant_discriminants
         .clone_from(&env.adt_variant_discriminants);

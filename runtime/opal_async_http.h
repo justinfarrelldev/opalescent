@@ -27,6 +27,39 @@ const OpalBytes *opal_std_http_body(const OpalHttpResponse *response) {
     return response->body;
 }
 
+/* Scheduler-side ownership only. A worker must receive a bounded byte
+ * snapshot, never a pointer to this object or either of its children. */
+typedef struct {
+    OpalBytes *bytes;
+    char *text;
+    void *provider;
+} OpalHttpBody;
+
+static void opal_http_payload_drop(void *data, void ***stack, size_t *top, size_t *cap) {
+    OpalHttpBody *body = data;
+    if (body->bytes) opal_rc_drop_child(body->bytes, stack, top, cap);
+    else {
+        opal_string_release(body->text);
+        opal_unpin_address(body->provider);
+    }
+}
+
+OpalHttpBody *opal_async_text_body(char *text) {
+    OpalHttpBody *body = opal_rc_alloc(sizeof(*body), opal_http_payload_drop);
+    if (!body) abort();
+    *body = (OpalHttpBody){.text = text, .provider = opal_pin_string_image(text)};
+    opal_string_retain(text);
+    return body;
+}
+
+OpalHttpBody *opal_async_bytes_body(OpalBytes *bytes) {
+    OpalHttpBody *body = opal_rc_alloc(sizeof(*body), opal_http_payload_drop);
+    if (!body) abort();
+    *body = (OpalHttpBody){.bytes = bytes};
+    opal_rc_inc(bytes);
+    return body;
+}
+
 typedef enum {
     OPAL_HTTP_GET, OPAL_HTTP_HEAD, OPAL_HTTP_OPTIONS, OPAL_HTTP_DELETE
 } OpalHttpMethod;
