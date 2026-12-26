@@ -49,8 +49,9 @@ timeout 30 "$compiler" test --root "$tmp/negative" >"$tmp/negative.log" 2>&1 || 
 awk '/infrastructure: unmet scripted TCP request$/ {missing++}
      /infrastructure: unexpected scripted TCP request bytes$/ {wrong++}
      /infrastructure: unexpected scripted TCP connection$/ {extra++}
-     /^0 passed, 0 flaky, 3 failed/ {total++}
-     END {exit !(missing==1 && wrong==1 && extra==1 && total==1)}' "$tmp/negative.log" || {
+     /infrastructure: scripted TCP read before complete request$/ {early++}
+     /^0 passed, 0 flaky, 4 failed/ {total++}
+     END {exit !(missing==1 && wrong==1 && extra==1 && early==1 && total==1)}' "$tmp/negative.log" || {
     head -20 "$tmp/negative.log"; exit 1;
 }
-echo 'TCP scripts: unmet request, wrong payload and extra connection detected after cleanup'
+echo 'TCP scripts: unmet request, premature read, wrong payload and extra connection detected after cleanup'

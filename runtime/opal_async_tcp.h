@@ -101,7 +101,9 @@ const char *opal_std_tcp_stop_accepting(OpalTcpHandle *listener) {
  * close failure for the lexical owner rather than replacing the I/O
  * result or turning cancellation into a checked transport failure. */
 static void opal_tcp_retire_partial(OpalTcpHandle *handle) {
-    if (handle->fd >= 0) handle->deferred_close = opal_std_tcp_close(handle);
+    /* A scripted peer has no descriptor but has the same retirement
+     * obligation. Do not consume an earlier deferred close failure. */
+    if (!handle->deferred_close) handle->deferred_close = opal_std_tcp_close(handle);
 }
 
 /* The cleanup scaffold consumes the lexical share. Pending operations
@@ -323,7 +325,14 @@ enum { OPAL_TCP_CHUNK = 65536 };
 
 static ssize_t opal_tcp_receive(OpalTcpHandle *handle, void *target, size_t count) {
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
-    if (handle->script) return 0; /* Disconnect before acknowledgement. */
+    if (handle->script) {
+        if (handle->script->sent != handle->script->expected) {
+            opal_script_failure = "scripted TCP read before complete request";
+            errno = EIO;
+            return -1;
+        }
+        return 0; /* Disconnect before acknowledgement. */
+    }
 #endif
     return recv(handle->fd, target, count, 0);
 }

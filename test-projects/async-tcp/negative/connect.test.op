@@ -21,6 +21,17 @@ scenario The transport checks expectations even after a caught error:
                 return void
             return void
 
+    it should reject a read before the complete request:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:8002'
+            let request = propagate bytes_encode_utf8('expected')
+            script_connect(address, request)
+            using peer = propagate await connect_tcp(address)
+            guard await peer.read_frame(4096) into _early else _ignored =>
+                return void
+            propagate await peer.write_frame(request, 4096)
+            return void
+
     it should reject an extra connection:
         async f(): void errors inferred =>
             script_connect('127.0.0.1:8002', propagate bytes_encode_utf8('expected'))

@@ -269,7 +269,39 @@ static void stop_admission(void) {
 #include "async_http_respond.h"
 #include "async_http_dispatch.h"
 
+static void interrupt_script(void) {
+    const char address[] = "127.0.0.1:8001";
+    OpalBytes *body = opal_bytes_try_storage(1, 1);
+    *body->data = 'x';
+    script_connect(address, body);
+    OpalAsyncQueue queue = {.virtual_time = 1};
+    opal_running_queue = &queue;
+    OpalAsyncTask *dialing = opal_async_connect_tcp(address);
+    opal_async_schedule(&queue, dialing);
+    opal_async_drain(&queue);
+    OpalTcpHandle *handle = ((OpalAsyncVoidResult *)opal_async_take(dialing))->value;
+    opal_async_release(dialing);
+    assert(handle && pending_connections() == 1);
+    OpalAsyncTask *task = opal_std_tcp_write_frame(handle, body, 1);
+    opal_async_schedule(&queue, task);
+    opal_current_task = opal_async_take_ready(&queue);
+    assert(opal_async_dispatch(task) == OPAL_ASYNC_YIELD);
+    assert(handle->script->sent == 4);
+    opal_current_task = NULL;
+    opal_async_schedule(&queue, task);
+    opal_async_request_stop(task);
+    opal_async_drain(&queue);
+    assert(task->cancelled && !pending_connections() && !handle->script);
+    opal_async_release(task);
+    opal_running_queue = NULL;
+    complete(opal_std_tcp_write_all(handle, body), "TcpWriteError");
+    assert(!strcmp(opal_testing_tcp_verify(), "unmet scripted TCP request"));
+    opal_rc_dec(body);
+    assert(!__opal_using_cleanup_tcp_close(handle));
+}
+
 int main(void) {
+    interrupt_script();
     http_reject();
     http_dispatch(0);
     http_dispatch(1);
