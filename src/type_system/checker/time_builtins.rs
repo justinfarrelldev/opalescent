@@ -35,6 +35,7 @@ impl TypeChecker {
                 .into_iter()
                 .collect(),
         );
+        self.register_affine_resource_type(crate::type_system::async_types::HTTP_SERVER.to_owned());
         self.register_affine_resource_type(
             crate::type_system::async_types::TCP_LISTENER.to_owned(),
         );

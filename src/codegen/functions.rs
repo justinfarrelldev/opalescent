@@ -475,7 +475,9 @@ pub fn codegen_import_declaration<'context>(
             } => {
                 let local_name = alias.as_ref().unwrap_or(name).clone();
                 if (source == "standard.async.http"
-                    && crate::type_system::async_types::HTTP_CONSTRUCTORS.contains(&name.as_str()))
+                    && (name == "listen_http"
+                        || crate::type_system::async_types::HTTP_CONSTRUCTORS
+                            .contains(&name.as_str())))
                     || (source == "standard.async.tcp"
                         && matches!(name.as_str(), "listen_tcp" | "connect_tcp"))
                     || source == "standard.async"

@@ -79,7 +79,7 @@ impl TypeChecker {
             return Ok(None);
         };
         if member != "stop_accepting"
-            || !matches!(symbol.core_type, CoreType::Generic {name: ref id, ..} if matches!(id.as_str(), async_types::TCP_CONTROL | async_types::TCP_LISTENER))
+            || !matches!(symbol.core_type, CoreType::Generic {name: ref id, ..} if matches!(id.as_str(), async_types::TCP_CONTROL | async_types::TCP_LISTENER | async_types::HTTP_SERVER))
         {
             return Ok(None);
         }
@@ -338,7 +338,7 @@ impl TypeChecker {
             self.context.batch_layouts.record(callee, ty.clone());
             return Ok(Some(ty));
         }
-        if !matches!(symbol.core_type, CoreType::Generic {name: ref identity, ..} if identity == async_types::TCP_LISTENER)
+        if !matches!(symbol.core_type, CoreType::Generic {name: ref identity, ..} if matches!(identity.as_str(), async_types::TCP_LISTENER | async_types::HTTP_SERVER))
         {
             return Ok(None);
         }

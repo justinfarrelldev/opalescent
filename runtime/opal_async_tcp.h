@@ -255,6 +255,12 @@ OpalAsyncTask *opal_async_listen_tcp(const char *address) {
     return opal_tcp_acquire(address, opal_tcp_listen_step);
 }
 
+/* The HTTP listener uses the same descriptor and admission discipline;
+ * only its checked request source may consume accepted sockets. */
+OpalAsyncTask *opal_async_listen_http(const char *address) {
+    return opal_async_listen_tcp(address);
+}
+
 OpalAsyncTask *opal_async_connect_tcp(const char *address) {
     return opal_tcp_acquire(address, opal_tcp_connect_step);
 }

@@ -363,7 +363,7 @@ pub fn transport_identity(ty: &CoreType) -> Option<&str> {
     if let CoreType::Generic { name, .. } = ty {
         if matches!(
             name.as_str(),
-            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | HTTP_REQUEST | TCP_CONNECTION
+            HTTP_RESPONSE | HTTP_HEADERS | HTTP_BODY | HTTP_REQUEST | TCP_CONNECTION | HTTP_SERVER
         ) {
             return Some(name);
         }
@@ -397,6 +397,8 @@ pub const HTTP_ERRORS: &[&str] = &[
 
 /// Private identity for the sole lexical owner of a listening socket.
 pub const TCP_LISTENER: &str = "$TcpListener";
+/// Like a listener, but exposes HTTP exchanges rather than raw sockets.
+pub const HTTP_SERVER: &str = "$HttpServer";
 /// Non-owning lexical handle. It can signal but never read or close a peer.
 pub const TCP_CONTROL: &str = "$TcpShutdownControl";
 
@@ -557,6 +559,7 @@ fn transport_signature(name: &str) -> Option<CoreType> {
     let mut parameters = vec![CoreType::String];
     let (result, errors) = match name {
         "listen_tcp" => (TCP_LISTENER, TCP_BIND_ERRORS),
+        "listen_http" => (HTTP_SERVER, TCP_BIND_ERRORS),
         "connect_tcp" => (TCP_CONNECTION, TCP_CONNECT_ERRORS),
         "get" | "head" | "options" | "delete" => (HTTP_RESPONSE, HTTP_ERRORS),
         "post" | "put" | "patch" => {

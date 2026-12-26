@@ -51,6 +51,12 @@ pub(super) struct UsingCleanupObligation {
 /// The exact Task 14 compiler-visible cleanup registry.
 const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
     CleanupRegistration {
+        resource_type: crate::type_system::async_types::HTTP_SERVER,
+        cleanup_operation: "tcp_close",
+        cleanup_errors: &["TcpCloseError"],
+        transfer: None,
+    },
+    CleanupRegistration {
         resource_type: crate::type_system::async_types::TCP_LISTENER,
         cleanup_operation: "tcp_close",
         cleanup_errors: &["TcpCloseError"],
@@ -680,7 +686,7 @@ impl TypeChecker {
         } else {
             SymbolType::Constant
         };
-        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER))
+        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER | crate::type_system::async_types::HTTP_SERVER))
         {
             self.context
                 .operations

@@ -156,10 +156,11 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
 /// Keep public spellings separate from the runtime's private nominal keys.
 fn register_http_module(resolver: &mut ModuleResolver) {
     use crate::type_system::async_types::{
-        HTTP_BODY, HTTP_CONSTRUCTORS, HTTP_ERRORS, HTTP_HEADERS, HTTP_RESPONSE, scheduler_signature,
+        HTTP_BODY, HTTP_CONSTRUCTORS, HTTP_ERRORS, HTTP_HEADERS, HTTP_RESPONSE, TCP_ACCEPT_ERRORS,
+        TCP_BIND_ERRORS, scheduler_signature,
     };
     let mut interface = ModuleInterface::new(String::from("standard.async.http"));
-    for &name in HTTP_CONSTRUCTORS {
+    for name in HTTP_CONSTRUCTORS.iter().copied().chain(["listen_http"]) {
         let symbol = ModuleResolver::module_symbol(
             name.to_owned(),
             SymbolType::Function,
@@ -178,6 +179,8 @@ fn register_http_module(resolver: &mut ModuleResolver) {
             "HttpBodyRequest",
             crate::type_system::async_types::HTTP_REQUEST,
         ),
+        ("HttpServer", crate::type_system::async_types::HTTP_SERVER),
+        ("HttpServerErrors", "HttpServerErrors"),
         ("HttpRequestErrors", "HttpRequestErrors"),
     ] {
         let ty = CoreType::Generic {
@@ -194,15 +197,28 @@ fn register_http_module(resolver: &mut ModuleResolver) {
             return;
         }
     }
-    let members: Vec<_> = HTTP_ERRORS.iter().map(|&name| name.to_owned()).collect();
-    interface.register_error_set_declaration(ModuleErrorSetDeclaration {
-        name: "HttpRequestErrors".to_owned(),
-        source_path: "__stdlib__/standard.async.http".to_owned(),
-        expanded_members: members.clone(),
-        members,
-        visibility: AstVisibility::Public,
-        span: Span::single(Position::start()),
-    });
+    let server: Vec<_> = TCP_BIND_ERRORS
+        .iter()
+        .chain(TCP_ACCEPT_ERRORS)
+        .copied()
+        .chain(["TcpCloseError"])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    for (family, errors) in [
+        ("HttpRequestErrors", HTTP_ERRORS),
+        ("HttpServerErrors", server.as_slice()),
+    ] {
+        let members: Vec<_> = errors.iter().map(|&name| name.to_owned()).collect();
+        interface.register_error_set_declaration(ModuleErrorSetDeclaration {
+            name: family.to_owned(),
+            source_path: "__stdlib__/standard.async.http".to_owned(),
+            expanded_members: members.clone(),
+            members,
+            visibility: AstVisibility::Public,
+            span: Span::single(Position::start()),
+        });
+    }
     resolver.register_module_interface(interface);
 }
 

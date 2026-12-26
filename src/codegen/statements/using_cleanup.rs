@@ -323,6 +323,7 @@ pub(in crate::codegen) fn cleanup_registration_for_type(
         "SystemOwnedWaitRegistration" => Some(("system_owned_wait_registration_drop", &[], None)),
         "ProcessControlSource" => Some(("process_control_source_drop", &[], None)),
         crate::type_system::async_types::TCP_LISTENER
+        | crate::type_system::async_types::HTTP_SERVER
         | crate::type_system::async_types::TCP_CONNECTION => {
             Some(("tcp_close", &["TcpCloseError"], None))
         }

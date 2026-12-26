@@ -1,0 +1,26 @@
+import listen_http from standard.async.http
+import type HttpServerErrors from standard.async.http
+
+let bind = async f(address: string): string errors HttpServerErrors =>
+    using server = propagate await listen_http(address)
+    let bound = server.bound_address()
+    let stop = server.shutdown_control()
+    propagate stop.stop_accepting()
+    return bound
+
+scenario scoped HTTP servers:
+    it should validate addresses before trying to bind:
+        async f(): void =>
+            guard await bind('127.0.0.1:65536') into unexpected else failure =>
+                expect '{failure}' to be 'InvalidTcpAddressError'
+                return void
+            expect unexpected to be 'no address'
+            return void
+
+    it should deny real sockets on a virtual executor:
+        async f(): void =>
+            guard await bind('127.0.0.1:0') into unexpected else failure =>
+                expect '{failure}' to be 'TcpUnavailableError'
+                return void
+            expect unexpected to be 'no address'
+            return void
