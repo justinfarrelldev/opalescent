@@ -37,6 +37,7 @@ pub fn classify_nominal_type(type_name: &str) -> Option<HeapClass> {
         | "ErrorAttachmentTruncation"
         | "Bytes"
         | super::async_types::HTTP_RESPONSE
+        | super::async_types::ASYNC_SNAPSHOT
         | super::async_types::HTTP_HEADERS
         | super::async_types::HTTP_BODY
         | super::async_types::HTTP_REQUEST

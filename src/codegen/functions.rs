@@ -478,6 +478,9 @@ pub fn codegen_import_declaration<'context>(
                     && (name == "listen_http"
                         || crate::type_system::async_types::HTTP_CONSTRUCTORS
                             .contains(&name.as_str())))
+                    || (source == "standard.async.debug"
+                        && crate::type_system::async_types::DEBUG_FUNCTIONS
+                            .contains(&name.as_str()))
                     || (source == "standard.async.tcp"
                         && matches!(name.as_str(), "listen_tcp" | "connect_tcp"))
                     || source == "standard.async"

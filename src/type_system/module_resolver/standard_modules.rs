@@ -46,6 +46,7 @@ fn register_standard_modules(resolver: &mut ModuleResolver) {
     register_numeric_module(resolver);
     register_async_module(resolver);
     register_http_module(resolver);
+    register_debug_module(resolver);
     register_tcp_module(resolver);
     register_process_module(resolver);
     register_core_prerequisite_module(resolver);
@@ -151,6 +152,36 @@ fn register_tcp_module(resolver: &mut ModuleResolver) {
         });
     }
     resolver.register_module_interface(interface);
+}
+
+/// Inspection returns a detached nominal value, not an editable task handle.
+fn register_debug_module(resolver: &mut ModuleResolver) {
+    use crate::type_system::async_types::{ASYNC_SNAPSHOT, DEBUG_FUNCTIONS, scheduler_signature};
+    let mut interface = ModuleInterface::new(String::from("standard.async.debug"));
+    for &name in DEBUG_FUNCTIONS {
+        let symbol = ModuleResolver::module_symbol(
+            name.to_owned(),
+            SymbolType::Function,
+            scheduler_signature(name),
+            Visibility::Public,
+        );
+        if interface.register_symbol(symbol).is_err() {
+            return;
+        }
+    }
+    let snapshot = CoreType::Generic {
+        name: ASYNC_SNAPSHOT.to_owned(),
+        type_args: Vec::new(),
+    };
+    let symbol = ModuleResolver::module_symbol(
+        String::from("AsyncSnapshot"),
+        SymbolType::Type,
+        snapshot,
+        Visibility::Public,
+    );
+    if interface.register_symbol(symbol).is_ok() {
+        resolver.register_module_interface(interface);
+    }
 }
 
 /// Keep public spellings separate from the runtime's private nominal keys.

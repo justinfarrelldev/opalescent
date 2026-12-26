@@ -90,6 +90,7 @@ fn is_stdlib_import_source(import_source: &str) -> bool {
             | "process"
             | "standard.numeric"
             | "standard.async"
+            | "standard.async.debug"
             | "standard.async.http"
             | "standard.async.tcp"
             | "standard.errors"

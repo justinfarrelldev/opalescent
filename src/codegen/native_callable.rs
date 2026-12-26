@@ -85,6 +85,7 @@ pub(super) fn named<'ctx>(
     if symbol.strip_prefix("opal_async_").is_some_and(|builtin| {
         use crate::type_system::async_types;
         async_types::HTTP_CONSTRUCTORS.contains(&builtin)
+            || async_types::DEBUG_FUNCTIONS.contains(&builtin)
             || async_types::SCHEDULER_FUNCTIONS.contains(&builtin)
                 && (async_types::is_async_callable(signature) || builtin == "diagnostic")
     }) {

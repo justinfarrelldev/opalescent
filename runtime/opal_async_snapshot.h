@@ -80,4 +80,23 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
     }
     if (task || root->owner || out.truncated) memcpy(text + out.length, marker, sizeof(marker));
 }
+
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+/* Store only a frozen rendering. A fresh string for each inspection keeps
+ * the nominal allocation out of the string registry, including after join. */
+void *opal_async_async_snapshot(void) {
+    char *text = opal_rc_alloc(OPAL_SNAPSHOT_BYTES, NULL);
+    if (!text) opal_runtime_error("out of memory capturing async snapshot");
+    opal_snapshot_format(text, OPAL_SNAPSHOT_BYTES, opal_running_queue, opal_current_task);
+    return text;
+}
+
+char *opal_async_format_async_snapshot(const char *snapshot) {
+    size_t bytes = strlen(snapshot) + 1;
+    char *copy = opal_string_alloc(bytes);
+    if (!copy) opal_runtime_error("out of memory formatting async snapshot");
+    memcpy(copy, snapshot, bytes);
+    return copy;
+}
+#endif
 #endif

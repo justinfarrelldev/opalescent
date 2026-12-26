@@ -320,6 +320,11 @@ pub fn request_fields() -> Vec<(String, CoreType)> {
     vec![("body".to_owned(), nominal(HTTP_BODY))]
 }
 
+/// A read-only copy, never a capability for scheduler internals.
+pub const ASYNC_SNAPSHOT: &str = "$AsyncSnapshot";
+/// Synchronous observers exported by `standard.async.debug`.
+pub const DEBUG_FUNCTIONS: &[&str] = &["async_snapshot", "format_async_snapshot"];
+
 /// Synchronous payload constructors exported only by `standard.async.http`.
 pub const HTTP_CONSTRUCTORS: &[&str] = &["text_body", "bytes_body"];
 
@@ -363,7 +368,8 @@ pub fn transport_identity(ty: &CoreType) -> Option<&str> {
     if let CoreType::Generic { name, .. } = ty {
         if matches!(
             name.as_str(),
-            HTTP_RESPONSE
+            ASYNC_SNAPSHOT
+                | HTTP_RESPONSE
                 | HTTP_HEADERS
                 | HTTP_BODY
                 | HTTP_REQUEST
@@ -572,6 +578,20 @@ pub const TCP_CONNECT_ERRORS: &[&str] = &[
 
 /// Reuse the checked synchronous error families, deferring them until await.
 fn input_output_signature(name: &str) -> Option<CoreType> {
+    if DEBUG_FUNCTIONS.contains(&name) {
+        let snapshot = nominal(ASYNC_SNAPSHOT);
+        let (parameters, result) = if name == "async_snapshot" {
+            (Vec::new(), snapshot)
+        } else {
+            (vec![snapshot], CoreType::String)
+        };
+        return Some(CoreType::Function {
+            generic_params: Vec::new(),
+            parameters,
+            return_types: vec![result],
+            error_types: Vec::new(),
+        });
+    }
     if HTTP_CONSTRUCTORS.contains(&name) {
         return Some(CoreType::Function {
             generic_params: Vec::new(),
