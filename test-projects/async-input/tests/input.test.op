@@ -1,0 +1,17 @@
+import take_input_async, discard_promise, yield_now from standard.async
+
+scenario standard input isolation:
+    it should discard a cold operation without claiming input:
+        async f(): void =>
+            let input = take_input_async()
+            await yield_now()
+            discard_promise(input)
+            return void
+
+    it should never poll the host terminal on a virtual executor:
+        async f(): void =>
+            guard await take_input_async() into line else err =>
+                expect '{err}' to contain 'StandardInputReadError'
+                return void
+            expect true to be false
+            return void

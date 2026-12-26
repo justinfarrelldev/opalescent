@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/scripts"
+printf 'pass\n' >"$tmp/scripts/async_input_test.py"
 for script in scripts/async_*.sh; do
     case "$script" in
         scripts/async_local_test.sh|scripts/async_offline_test.sh) cp "$script" "$tmp/scripts/" ;;

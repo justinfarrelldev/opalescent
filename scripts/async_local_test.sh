@@ -29,6 +29,7 @@ for suite in provider_test diagnostics_test supervision_test storage_test native
         [[ $suite == offline_test && $status == 77 && $(uname -s) != Linux ]] || exit "$status"
     fi
 done
+python3 scripts/async_input_test.py
 # The ordinary weather test must never resolve the instrumented driver.
 export PATH=$host_path
 unset OPAL_FIXTURE_CC OPAL_FIXTURE_OBJECTS

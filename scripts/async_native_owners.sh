@@ -47,6 +47,7 @@ run() {
     fi
     echo "async-$case: native worker balanced"
 }
+run input 0 '2 passed'
 run storage 0 '11 passed'
 run frame-lexeme 0 '7 passed'
 run mutations 0 '28 passed' "$root/test-projects/small-database-mutations"

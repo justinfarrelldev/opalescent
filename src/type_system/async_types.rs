@@ -127,6 +127,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "sleep_ms",
     "wait_for_shutdown",
     "read_text",
+    "take_input_async",
     "read_contents",
     "write_text_atomic",
     "write_contents_atomic",
@@ -398,9 +399,13 @@ pub const TCP_BIND_ERRORS: &[&str] = &[
 ];
 
 /// Reuse the checked synchronous error families, deferring them until await.
-fn storage_signature(name: &str) -> Option<CoreType> {
+fn input_output_signature(name: &str) -> Option<CoreType> {
     let mut parameters = vec![nominal("FilesystemPath")];
     let (result, family) = match name {
+        "take_input_async" => {
+            parameters.clear();
+            (CoreType::String, "StandardInputErrors")
+        }
         "path_exists" => (CoreType::Boolean, "FilesystemPathErrors"),
         "read_text" => (CoreType::String, "FilesystemTextReadErrors"),
         "read_contents" => (nominal("Bytes"), "FilesystemRawReadErrors"),
@@ -415,7 +420,7 @@ fn storage_signature(name: &str) -> Option<CoreType> {
         _ => return None,
     };
     let errors = super::error_families::stdlib_error_family(family)
-        .expect("registered filesystem family");
+        .expect("registered input/output family");
     let mut error_types: Vec<_> = errors.members.iter().map(|error| nominal(error)).collect();
     if name == "path_exists" {
         // Exhaustion or an I/O error must never look like a missing snapshot.
@@ -434,7 +439,7 @@ fn storage_signature(name: &str) -> Option<CoreType> {
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
 pub fn scheduler_signature(name: &str) -> CoreType {
-    if let Some(signature) = storage_signature(name) {
+    if let Some(signature) = input_output_signature(name) {
         return signature;
     }
     if matches!(name, "listen_tcp" | "get") {
