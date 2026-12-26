@@ -1,0 +1,30 @@
+import script_connect from standard.testing
+import bytes_encode_utf8 from standard
+import connect_tcp from standard.async.tcp
+import type TcpClientErrors, TcpFrameErrors from standard.async.tcp
+
+let call = async f(payload: string): void errors TcpClientErrors, TcpFrameErrors =>
+    using peer = propagate await connect_tcp('127.0.0.1:8002')
+    propagate await peer.write_frame(propagate bytes_encode_utf8(payload), 4096)
+    return void
+
+scenario The transport checks expectations even after a caught error:
+    it should reject an unmet expectation:
+        async f(): void errors inferred =>
+            script_connect('127.0.0.1:8002', propagate bytes_encode_utf8('expected'))
+            return void
+
+    it should reject different bytes of equal length:
+        async f(): void errors inferred =>
+            script_connect('127.0.0.1:8002', propagate bytes_encode_utf8('expected'))
+            guard await call('mismatch') else _ignored =>
+                return void
+            return void
+
+    it should reject an extra connection:
+        async f(): void errors inferred =>
+            script_connect('127.0.0.1:8002', propagate bytes_encode_utf8('expected'))
+            propagate await call('expected')
+            guard await call('expected') else _ignored =>
+                return void
+            return void

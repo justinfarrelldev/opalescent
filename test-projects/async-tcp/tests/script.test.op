@@ -1,0 +1,32 @@
+import script_connect, connection_attempts, pending_connections from standard.testing
+import bytes_encode_utf8 from standard
+import connect_tcp from standard.async.tcp
+import type TcpClientErrors, TcpFrameErrors from standard.async.tcp
+
+let submit = async f(address: string): void errors TcpClientErrors, TcpFrameErrors =>
+    using peer = propagate await connect_tcp(address)
+    let request = propagate bytes_encode_utf8('1\nINSERT Zoë')
+    propagate await peer.write_frame(request, 4096)
+    let reply = propagate await peer.read_frame(65536)
+    expect reply.length to be 0
+    return void
+
+scenario A single scripted client connection:
+    it should verify the complete outgoing frame and disconnect before acknowledgement:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9001'
+            let expected = propagate bytes_encode_utf8('1\nINSERT Zoë')
+            script_connect(address, expected)
+            let cold = submit(address)
+            expect connection_attempts(address) to be 0
+            expect pending_connections() to be 0
+            propagate await cold
+            expect connection_attempts(address) to be 1
+            expect pending_connections() to be 0
+            return void
+
+    it should isolate connection scripts between attempts:
+        async f(): void =>
+            expect connection_attempts('127.0.0.1:9001') to be 0
+            expect pending_connections() to be 0
+            return void

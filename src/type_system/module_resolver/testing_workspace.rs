@@ -26,6 +26,27 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
         .expect("unique testing type");
     let specs = [
         (
+            "script_connect",
+            vec![CoreType::String, named("Bytes")],
+            CoreType::Unit,
+            vec![],
+            vec![BorrowKind::Owned; 2],
+        ),
+        (
+            "connection_attempts",
+            vec![CoreType::String],
+            CoreType::Int64,
+            vec![],
+            vec![BorrowKind::Owned],
+        ),
+        (
+            "pending_connections",
+            vec![],
+            CoreType::Int64,
+            vec![],
+            vec![],
+        ),
+        (
             "script_storage",
             vec![named("FilesystemPath"), CoreType::String],
             CoreType::Unit,
@@ -84,6 +105,13 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
             .expect("unique testing function");
         interface.register_function_borrow_kinds(name.to_owned(), borrows);
     }
+    register_attachments(&mut interface);
+    terminal::register(&mut interface);
+    resolver.register_module_interface(interface);
+}
+
+/// Attachments require a mutable context borrow, not a stored test handle.
+fn register_attachments(interface: &mut ModuleInterface) {
     interface
         .register_symbol(ModuleResolver::module_symbol(
             "attach_text".to_owned(),
@@ -105,8 +133,6 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
         "attach_text".to_owned(),
         vec![BorrowKind::MutableRef, BorrowKind::Owned, BorrowKind::Owned],
     );
-    terminal::register(&mut interface);
-    resolver.register_module_interface(interface);
 }
 
 /// Built-in nominal identities are shared with the native runtime ABI.

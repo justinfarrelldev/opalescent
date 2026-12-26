@@ -81,6 +81,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_async_channel.h"),
         header!("opal_async_channel_wait.h"),
         header!("opal_async_readiness.h"),
+        header!("opal_testing_tcp.h"),
         header!("opal_async_each.h"),
         header!("opal_async_group.h"),
         header!("opal_module_pin.h"),

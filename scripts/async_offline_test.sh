@@ -40,3 +40,17 @@ run_native_fixture "$tmp" 30 "$tmp/inherit" "$root/test-projects/weather-greetin
 awk '/^74 passed, 0 flaky, 0 failed/ {ok=1} END {exit !ok}' "$tmp/results"
 awk '$0 != "denied" {exit 1} END {if (NR != 74) exit 1}' "$tmp/attempts"
 echo 'weather: all 74 workers denied raw IPv4 and IPv6 TCP and UDP sockets'
+mkdir -p "$tmp/negative/tests"
+cp "$root/test-projects/async-tcp/opal.toml" "$tmp/negative/"
+cp "$root/test-projects/async-tcp/negative/connect.test.op" "$tmp/negative/tests/"
+status=0
+timeout 30 "$compiler" test --root "$tmp/negative" >"$tmp/negative.log" 2>&1 || status=$?
+[[ $status == 2 ]] || { head -20 "$tmp/negative.log"; exit 1; }
+awk '/infrastructure: unmet scripted TCP request$/ {missing++}
+     /infrastructure: unexpected scripted TCP request bytes$/ {wrong++}
+     /infrastructure: unexpected scripted TCP connection$/ {extra++}
+     /^0 passed, 0 flaky, 3 failed/ {total++}
+     END {exit !(missing==1 && wrong==1 && extra==1 && total==1)}' "$tmp/negative.log" || {
+    head -20 "$tmp/negative.log"; exit 1;
+}
+echo 'TCP scripts: unmet request, wrong payload and extra connection detected after cleanup'

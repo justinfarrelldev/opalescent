@@ -170,7 +170,12 @@ int main(int argc, char **argv) {
     int failed = opal_test_run_case(descriptor, &result);
     opal_async_set_turn_observer(NULL, NULL);
     opal_std_async_set_leak_observer(NULL, NULL);
-    int status = finish_result(&transport, failed, &result);
+    const char *script_error = NULL;
+#if !OPAL_WINDOWS
+    extern const char *opal_testing_tcp_verify(void);
+    script_error = opal_testing_tcp_verify();
+#endif
+    int status = script_error ? 2 : finish_result(&transport, failed, &result);
     opal_test_set_phase_observer(NULL, NULL);
     opal_test_set_callback_observer(NULL, NULL);
     opal_test_set_attachment_observer(NULL, NULL);
@@ -179,6 +184,7 @@ int main(int argc, char **argv) {
     opal_test_doubles_end();
     opal_test_attempt_end();
     opal_rc_release_module_roots();
+    if (script_error) return infrastructure_failure(stream, script_error);
     if (fclose(stream)) return 2;
     return status;
 }

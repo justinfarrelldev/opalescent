@@ -11,6 +11,9 @@ pub(super) fn is_name(name: &str) -> bool {
             | "temporary_directory_file"
             | "attempt_file"
             | "script_storage"
+            | "script_connect"
+            | "connection_attempts"
+            | "pending_connections"
             | "temporary_directory_remove"
             | "application_executable"
             | "terminal_process_launch"
@@ -53,6 +56,16 @@ pub(super) fn declare<'context>(
                     None,
                 )
             }),
+        "script_connect" => ctx.module.add_function(
+            name,
+            ctx.context
+                .void_type()
+                .fn_type(&[pointer.into(), pointer.into()], false),
+            None,
+        ),
+        "pending_connections" => ctx
+            .module
+            .add_function(name, integer.fn_type(&[], false), None),
         "temporary_directory_create" => declare_fs_result_function(ctx, name, result, &[]),
         "attempt_file" | "temporary_directory_remove" | "terminal_process_stop" => {
             declare_fs_result_function(ctx, name, result, &[pointer.into()])
@@ -95,7 +108,8 @@ pub(super) fn declare<'context>(
             ctx.context.bool_type().fn_type(&[pointer.into()], false),
             None,
         ),
-        "terminal_process_exit_code"
+        "connection_attempts"
+        | "terminal_process_exit_code"
         | "terminal_process_cursor_line"
         | "terminal_process_cursor_column" => {
             ctx.module

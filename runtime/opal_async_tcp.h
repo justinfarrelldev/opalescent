@@ -13,6 +13,9 @@ void opal_string_release(char *);
 void opal_string_drop_child(char *, void ***, size_t *, size_t *);
 
 enum { OPAL_TCP_ADDRESS = 64, OPAL_TCP_BACKLOG = 64 };
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+#include "opal_testing_tcp.h"
+#endif
 typedef struct OpalTcpHandle OpalTcpHandle;
 struct OpalTcpHandle {
     int fd;
@@ -24,6 +27,9 @@ struct OpalTcpHandle {
     OpalTcpHandle *listener, *previous, *next, *peers;
     size_t clients;
     int stopped;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    OpalScriptPeer *script;
+#endif
 };
 
 /* A dispatched request body belongs to an existing handler, not the
@@ -50,6 +56,12 @@ typedef struct {
 /* Invalidate before close (including EINTR). Never retry a possibly reused
  * descriptor. A stopped listener wakes a parked pull with normal EOF. */
 const char *opal_std_tcp_close(OpalTcpHandle *handle) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (handle->script) {
+        handle->script->active = 0;
+        handle->script = NULL;
+    }
+#endif
     int fd = handle->fd;
     if (fd < 0) {
         const char *failure = handle->deferred_close;
@@ -212,6 +224,23 @@ static int32_t opal_tcp_connect_step(void *data) {
         op->connecting_fd = -1;
         return OPAL_ASYNC_CANCELLED;
     }
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (opal_running_queue->virtual_time && opal_script_count) {
+        OpalScriptPeer *script = opal_script_find(op->address);
+        if (!script || script->attempts++) {
+            opal_script_failure = "unexpected scripted TCP connection";
+            op->result.error = "TcpUnavailableError";
+        } else {
+            op->result.error = opal_tcp_adopt(op, -1, NULL);
+            if (!op->result.error) {
+                ((OpalTcpHandle *)op->result.value)->script = script;
+                script->active = 1;
+            }
+        }
+        opal_async_publish(data, &op->result);
+        return OPAL_ASYNC_DONE;
+    }
+#endif
     const char *error = "TcpConnectError";
     if (fd == -1) {
         struct sockaddr_in remote;
@@ -292,12 +321,19 @@ static int32_t opal_tcp_park(OpalTcpOperation *op, short events) {
 
 enum { OPAL_TCP_CHUNK = 65536 };
 
+static ssize_t opal_tcp_receive(OpalTcpHandle *handle, void *target, size_t count) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (handle->script) return 0; /* Disconnect before acknowledgement. */
+#endif
+    return recv(handle->fd, target, count, 0);
+}
+
 static int32_t opal_tcp_read(OpalTcpOperation *op) {
     if (op->maximum < 1 || op->maximum > OPAL_TCP_CHUNK)
         return opal_tcp_finish(op, "InvalidTcpReadSizeError");
     if (!op->bytes) op->bytes = opal_bytes_try_storage((size_t)op->maximum, 1);
     if (!op->bytes) return opal_tcp_finish(op, "AllocationFailureError");
-    ssize_t n = recv(op->handle->fd, op->bytes->data, (size_t)op->maximum, 0);
+    ssize_t n = opal_tcp_receive(op->handle, op->bytes->data, (size_t)op->maximum);
     if (n < 0) {
         if ((errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
             return opal_tcp_park(op, POLLIN);
@@ -321,7 +357,7 @@ static int32_t opal_tcp_read_frame(OpalTcpOperation *op) {
                             op->bytes->data + op->written;
     size_t remaining = header ? sizeof(op->prefix) - op->prefix_used :
                                 op->bytes->length - op->written;
-    ssize_t n = recv(op->handle->fd, target, remaining, 0);
+    ssize_t n = opal_tcp_receive(op->handle, target, remaining);
     if (n < 0) {
         if ((errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
             return opal_tcp_park(op, POLLIN);
@@ -363,7 +399,12 @@ static int32_t opal_tcp_write(OpalTcpOperation *op) {
     flags = MSG_NOSIGNAL;
 #endif
     const void *source = header ? (unsigned char *)&op->prefix + op->prefix_used : op->bytes->data + op->written;
-    ssize_t n = send(op->handle->fd, source, amount, flags);
+    ssize_t n;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (op->handle->script) n = opal_script_send(op->handle->script, source, amount);
+    else
+#endif
+        n = send(op->handle->fd, source, amount, flags);
     if (n <= 0) {
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && !(op->wait.events & POLLERR))
             return opal_tcp_park(op, POLLOUT);
@@ -394,14 +435,18 @@ static int32_t opal_tcp_step(void *data) {
      * an undecided wait instead clears events and delivers normal EOF. */
     if (op->kind == OPAL_TCP_ACCEPT && (op->wait.events & (POLLERR | POLLNVAL)))
         return opal_tcp_finish(op, "TcpAcceptError");
-    if (handle->fd < 0) {
+    int scripted = 0;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    scripted = handle->script != NULL;
+#endif
+    if (handle->fd < 0 && !scripted) {
         const char *failure = op->kind == OPAL_TCP_ACCEPT ? NULL :
             (op->kind == OPAL_TCP_READ ? "TcpReadError" : "TcpWriteError");
         return opal_tcp_finish(op, failure);
     }
     if (handle->active && handle->active != opal_current_task) return opal_tcp_finish(op, "TcpBusyError");
     handle->active = opal_current_task;
-    if (opal_running_queue->virtual_time) return opal_tcp_finish(op, "TcpUnavailableError");
+    if (opal_running_queue->virtual_time && !scripted) return opal_tcp_finish(op, "TcpUnavailableError");
     if (op->kind == OPAL_TCP_READ) {
         if (handle->listener && handle->listener->stopped) {
             /* A prefix or partially filled request was never admitted. The
