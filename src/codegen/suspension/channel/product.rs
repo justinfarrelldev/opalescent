@@ -2,7 +2,12 @@
 //! Managed leaves carry a runtime disposal kind alongside their offset.
 use super::{BasicValueEnum, CodegenContext, CodegenEnv, CodegenError, CoreType, declare};
 use crate::codegen::types::core_type_to_llvm;
-use inkwell::{AddressSpace, targets::TargetData, types::BasicType};
+use inkwell::{
+    AddressSpace,
+    targets::TargetData,
+    types::{BasicType, IntType},
+    values::{IntValue, PointerValue},
+};
 
 /// Mirrors the leaf tags in `opal_channel_owner.h`.
 enum Leaf {
@@ -81,6 +86,7 @@ fn record_fields(
     env: &CodegenEnv<'_>,
     target: &TargetData,
     name: &str,
+    tagged: bool,
     offsets: &mut Vec<(u64, Leaf)>,
 ) -> Result<(), CodegenError> {
     let members = env
@@ -91,13 +97,104 @@ fn record_fields(
         .map(|&(_, ref ty)| core_type_to_llvm(cg.context, ty))
         .collect::<Vec<_>>();
     let layout = cg.context.struct_type(&types, false);
+    let base = if tagged {
+        let tagged_layout = cg
+            .context
+            .struct_type(&[cg.context.i64_type().into(), layout.into()], false);
+        target
+            .offset_of_element(&tagged_layout, 1)
+            .ok_or_else(|| CodegenError::new("invalid variant payload offset"))?
+    } else {
+        0
+    };
     for (index, &(_, ref field)) in (0_u32..).zip(members) {
         let offset = target
             .offset_of_element(&layout, index)
+            .and_then(|field_offset| base.checked_add(field_offset))
             .ok_or_else(|| CodegenError::new("invalid channel record offset"))?;
         fields(cg, target, field, offset, offsets)?;
     }
     Ok(())
+}
+
+/// A private constant is borrowed only during the synchronous charge. The
+/// packet never points back into the emitting module's descriptor storage.
+fn descriptor<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    word: IntType<'ctx>,
+    offsets: Vec<(u64, Leaf)>,
+) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
+    let count = u64::try_from(offsets.len())
+        .map_err(|_overflow| CodegenError::new("too many channel fields"))?;
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    if count == 0 {
+        return Ok((raw.const_null(), word.const_zero()));
+    }
+    let entries = offsets
+        .into_iter()
+        .flat_map(|(offset, kind)| {
+            [
+                word.const_int(offset, false),
+                word.const_int(kind.tag(), false),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let table = word.const_array(&entries);
+    let storage = cg
+        .module
+        .add_global(table.get_type(), None, "channel.fields");
+    storage.set_linkage(inkwell::module::Linkage::Private);
+    storage.set_constant(true);
+    storage.set_initializer(&table);
+    Ok((
+        storage.as_pointer_value().const_cast(raw),
+        word.const_int(count, false),
+    ))
+}
+
+/// Select a descriptor before loading any field. Inactive cases may have
+/// shorter allocations or scalars in place of managed pointers. An unknown
+/// tag leaves an impossible count, rejected by the runtime extent check.
+fn variant_descriptor<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    target: &TargetData,
+    word: IntType<'ctx>,
+    name: &str,
+    value: BasicValueEnum<'ctx>,
+) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
+    let tag = crate::codegen::adt_metadata::variant_tag(cg, value)?;
+    let mut pointer = cg
+        .context
+        .i8_type()
+        .ptr_type(AddressSpace::default())
+        .const_null();
+    let mut count = word.const_all_ones();
+    let prefix = format!("{}.", env.adt_layout_key(name));
+    for (variant, &index) in env.adt_variant_discriminants.range(prefix.clone()..) {
+        if !variant.starts_with(&prefix) {
+            break;
+        }
+        let mut offsets = Vec::new();
+        record_fields(cg, env, target, variant, true, &mut offsets)?;
+        let (table, length) = descriptor(cg, word, offsets)?;
+        let bits = crate::codegen::types::integer_literal_bits(index)?;
+        let selected = cg.builder.build_int_compare(
+            inkwell::IntPredicate::EQ,
+            tag,
+            tag.get_type().const_int(bits, true),
+            "channel.case",
+        )?;
+        pointer = cg
+            .builder
+            .build_select(selected, table, pointer, "channel.fields")?
+            .into_pointer_value();
+        count = cg
+            .builder
+            .build_select(selected, length, count, "channel.count")?
+            .into_int_value();
+    }
+    Ok((pointer, count))
 }
 
 /// The lexical producer borrows the endpoint for a cold send. The reply
@@ -114,56 +211,45 @@ pub(super) fn emit<'ctx>(
         .as_ref()
         .ok_or_else(|| CodegenError::new("missing channel target"))?
         .get_target_data();
-    let mut offsets = Vec::new();
-    let symbol = match *payload {
-        CoreType::Generic {
-            ref name,
-            ref type_args,
-        } if type_args.is_empty() && cg.is_managed_nominal(name) => {
-            if env.is_tagged_sum(payload) || env.adt_variant_discriminant(name).is_some() {
-                return Err(CodegenError::new(
-                    "tagged channel payload requires a variant visitor",
-                ));
-            }
-            record_fields(cg, env, &target, name, &mut offsets)?;
-            "opal_std_channel_record"
-        }
-        _ => {
-            fields(cg, &target, payload, 0, &mut offsets)?;
-            "opal_std_channel_product"
-        }
-    };
     let layout = core_type_to_llvm(cg.context, payload);
     if layout != value.get_type() {
         return Err(CodegenError::new("inconsistent product message layout"));
     }
+    let size = layout
+        .size_of()
+        .ok_or_else(|| CodegenError::new("unsized product message"))?;
+    let word = size.get_type();
+    let mut offsets = Vec::new();
+    let (symbol, (pointer, count)) = match *payload {
+        CoreType::Generic {
+            ref name,
+            ref type_args,
+        } if type_args.is_empty() && cg.is_managed_nominal(name) => {
+            let selected = if env.is_tagged_sum(payload) {
+                variant_descriptor(cg, env, &target, word, name, value)?
+            } else {
+                record_fields(
+                    cg,
+                    env,
+                    &target,
+                    name,
+                    env.adt_variant_discriminant(name).is_some(),
+                    &mut offsets,
+                )?;
+                descriptor(cg, word, offsets)?
+            };
+            ("opal_std_channel_record", selected)
+        }
+        _ => {
+            fields(cg, &target, payload, 0, &mut offsets)?;
+            ("opal_std_channel_product", descriptor(cg, word, offsets)?)
+        }
+    };
     let b = &cg.builder;
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
     let slot = b.build_alloca(layout, "product.message")?;
     b.build_store(slot, value)?;
     let source = b.build_pointer_cast(slot, raw, "product.source")?;
-    let size = layout
-        .size_of()
-        .ok_or_else(|| CodegenError::new("unsized product message"))?;
-    let word = size.get_type();
-    let count = word.const_int(
-        u64::try_from(offsets.len())
-            .map_err(|_overflow| CodegenError::new("too many channel fields"))?,
-        false,
-    );
-    let entries = offsets
-        .into_iter()
-        .flat_map(|(offset, kind)| {
-            [
-                word.const_int(offset, false),
-                word.const_int(kind.tag(), false),
-            ]
-        })
-        .collect::<Vec<_>>();
-    let table = word.const_array(&entries);
-    let storage = b.build_alloca(table.get_type(), "product.fields")?;
-    b.build_store(storage, table)?;
-    let pointer = b.build_pointer_cast(storage, raw, "product.offsets")?;
     let signature = raw.fn_type(
         &[raw.into(), raw.into(), word.into(), raw.into(), word.into()],
         false,

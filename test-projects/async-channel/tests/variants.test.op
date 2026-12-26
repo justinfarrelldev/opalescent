@@ -1,0 +1,78 @@
+import type Event as Update from ../src/event.types
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+import string_repeat from standard
+
+let data = f(source: string): Update =>
+    let values: int32[] = [7, 11, 42]
+    return new Update.Data:
+        source: source
+        values: values
+
+let label = f(text: string): Update =>
+    return new Update.Label:
+        active: true
+        name: text
+
+scenario channel variants:
+    it should select only the active fields and preserve their independent lifetimes:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Update>(4)
+            let tick: Update = new Update.Tick
+            let count: Update = new Update.Count:
+                count: 99
+            let original = data('input {7}')
+            propagate await sender.send(tick)
+            propagate await sender.send(count)
+            propagate await sender.send(original)
+            propagate await sender.send(label('label {8}'))
+            sender.close()
+            let mutable trace = ''
+            for await item in receiver:
+                await yield_now()
+                if item is Update.Tick:
+                    trace = '{trace}T'
+                if item is Update.Count into number:
+                    trace = '{trace}{number.count}'
+                if item is Update.Data into fields:
+                    trace = '{trace}{fields.source}:{fields.values.length}'
+                if item is Update.Label into details:
+                    trace = '{trace}{details.name}'
+            expect trace to be 'T99input 7:3label 8'
+            expect original to be the Data variant of Update
+            return void
+
+    it should charge indirect bytes and leave capacity for the next variant:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Update>(1, 512)
+            let large = propagate string_repeat('x', 1024)
+            guard await sender.send(data(large)) else rejected =>
+                expect '{rejected}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send(label('ok {1}'))
+                sender.close()
+                let mutable seen = false
+                for await item in receiver:
+                    if item is Update.Label into detail:
+                        expect detail.name to be 'ok 1'
+                        seen = true
+                expect seen to be true
+                return void
+            expect false to be true
+            return void
+
+    it should retire discarded sends and unread replies without touching the caller share:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Update>(1)
+            let original = data('shared {3}')
+            discard_promise(sender.send(original))
+            propagate await sender.send(original)
+            receiver.close()
+            sender.close()
+            let sender: reply, receiver: inbox = propagate reply_channel<Update>()
+            propagate send_reply(reply, original)
+            discard_promise(receive_reply(inbox))
+            await yield_now()
+            if original is Update.Data into saved:
+                expect saved.source to be 'shared 3'
+                expect saved.values.length to be 3
+            expect original to be the Data variant of Update
+            return void
