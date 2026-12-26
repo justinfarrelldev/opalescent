@@ -46,7 +46,8 @@ impl Layouts {
         ) {
             return None;
         }
-        self.member(callee).filter(|ty| outcome(ty).is_some())
+        self.member(callee.direct_callee())
+            .filter(|ty| outcome(ty).is_some())
     }
 
     /// Only a private response identity can use the HTTP inspection ABI.

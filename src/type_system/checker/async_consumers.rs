@@ -115,7 +115,7 @@ impl TypeChecker {
                     .operations
                     .sockets
                     .awaited
-                    .insert(callee.node_id().0);
+                    .insert(callee.direct_callee().node_id().0);
                 return;
             }
         }
@@ -294,6 +294,21 @@ impl TypeChecker {
             local.read_count = local.read_count.saturating_add(1);
         }
         Ok(true)
+    }
+
+    /// Projections are snapshots, not assignable fields of a source record.
+    pub(super) fn check_exchange_assignment(&mut self, target: &Expr) -> Result<(), TypeError> {
+        let mut root = target.direct_callee();
+        while let Expr::Member { ref object, .. } | Expr::Index { ref object, .. } = *root {
+            root = object.direct_callee();
+        }
+        if self.borrow_exchange(root)? {
+            return Err(invalid(
+                target.span(),
+                "HTTP exchange metadata is read-only",
+            ));
+        }
+        Ok(())
     }
 
     /// Admit data projections, not an independent body reader.

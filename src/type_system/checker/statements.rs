@@ -770,6 +770,7 @@ impl TypeChecker {
         span: Span,
     ) -> Result<(), TypeError> {
         self.validate_native_world_mutation(target)?;
+        self.check_exchange_assignment(target)?;
         if let Expr::Identifier {
             ref name,
             span: target_span,

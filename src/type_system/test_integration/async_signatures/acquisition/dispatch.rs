@@ -120,9 +120,28 @@ fn buffered_response() {
 }
 
 fn exchanges() {
-    let server = include_str!("../../../../../test-projects/async-http-server/src/main.op");
-    accepted(server);
+    let grouped = include_str!("../../../../../test-projects/async-http-server/src/main.op");
+    let direct = grouped
+        .replace("(exchange.body.read_all)", "exchange.body.read_all")
+        .replace("(exchange.respond)", "exchange.respond");
+    accepted(&direct);
     let inspect = "let _headers = exchange.headers";
+    let action = "defer propagate await exchange.respond(200, 'text/plain', propagate bytes_encode_utf8('late'))";
+    let deferred = direct
+        .replace(
+            "void errors AllocationFailureError =>",
+            "void errors HttpServerErrors =>",
+        )
+        .replace(inspect, action);
+    let failure = check(&deferred).expect_err("defer cannot retain the scoped receiver");
+    assert!(failure.contains("defer cannot own"), "{failure}");
+    for field in ["uri", "method"] {
+        let error = check(&direct.replace(inspect, &format!("exchange.{field} = 'other'")))
+            .expect_err("metadata is read-only");
+        assert!(error.contains("read-only"), "{error}");
+    }
+    accepted(grouped);
+    let server = direct.as_str();
     for invalid in [
         "let _alias = exchange",
         "let _body = exchange.body",

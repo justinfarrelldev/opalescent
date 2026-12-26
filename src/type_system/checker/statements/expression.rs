@@ -59,6 +59,12 @@ impl TypeChecker {
             } => self.bare_await(operand, span).map(|call| call.return_types),
             _ => self.type_check_expr(expr).map(|ty| vec![ty]),
         };
+        if self.context.batch_layouts.peer_operation(callee).is_some() {
+            return Err(super::super::async_effects::invalid(
+                expr.span(),
+                "defer cannot own a scoped peer or exchange; await the operation directly",
+            ));
+        }
         if self.context.batch_layouts.response_method(callee).is_some() {
             return Err(super::super::async_effects::invalid(
                 expr.span(),

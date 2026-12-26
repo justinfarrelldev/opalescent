@@ -7,11 +7,11 @@ import bytes_encode_utf8 from standard
 let serve = async f(exchange: HttpExchange): void errors AllocationFailureError =>
     let _headers = exchange.headers
     if exchange.method is 'POST' and exchange.uri is '/echo':
-        guard await exchange.body.read_all(65536) into content else _invalid =>
+        guard await (exchange.body.read_all)(65536) into content else _invalid =>
             guard await exchange.respond(413, 'text/plain', propagate bytes_encode_utf8('rejected')) else _closed =>
                 return void
             return void
-        guard await exchange.respond(200, 'application/octet-stream', content) else _lost =>
+        guard await (exchange.respond)(200, 'application/octet-stream', content) else _lost =>
             return void
         return void
     let note = propagate bytes_encode_utf8('{exchange.method} {exchange.uri}')
