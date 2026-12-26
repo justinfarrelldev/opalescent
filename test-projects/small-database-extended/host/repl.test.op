@@ -118,13 +118,13 @@ scenario interacting with the database REPL:
 
 scenario reopening a persistent database:
     kind: end_to_end
-    worlds: ReplWorkspace
+    worlds: ReplWorkspace, ReplProcess
 
     it should preserve successive saves but not implicitly save on exit:
-        f(ref workspace: ReplWorkspace): void errors inferred =>
-            let filename: string = temporary_directory_file(ref workspace.state, 'persistent.odb')
-            let path: FilesystemPath = path_from(filename)
-            let mutable first: TerminalProcess = propagate open_database(filename)
+        f(ref workspace: ReplWorkspace, mutable ref repl: ReplProcess): void errors inferred =>
+            let filename = temporary_directory_file(ref workspace.state, 'database.odb')
+            let path = path_from(filename)
+            let mutable first = repl.state
             expect eventually terminal_process_transcript(ref first) to contain 'db> ' within 3 seconds
             propagate send_line(mutable ref first, 'CREATE TABLE tasks (id INT, title TEXT);')
             expect eventually terminal_process_transcript(ref first) to contain 'Table \'tasks\' created.' within 3 seconds
@@ -135,9 +135,11 @@ scenario reopening a persistent database:
             propagate send_line(mutable ref first, 'SAVE;')
             expect eventually terminal_process_transcript(ref first) to contain 'Database saved.' within 3 seconds
             propagate quit_database(mutable ref first)
-            propagate terminal_process_stop(mutable ref first)
 
-            let mutable second: TerminalProcess = propagate open_database(filename)
+            # Keep the prior handle registered until the replacement succeeds.
+            let mutable second = propagate open_database(filename)
+            repl.state = second
+            propagate terminal_process_stop(mutable ref first)
             expect eventually terminal_process_transcript(ref second) to contain 'db> ' within 3 seconds
             propagate send_line(mutable ref second, 'DESCRIBE tasks;')
             expect eventually terminal_process_transcript(ref second) to contain 'id INT, title TEXT' within 3 seconds
@@ -153,21 +155,20 @@ scenario reopening a persistent database:
             expect eventually terminal_process_transcript(ref second) to contain '2 rows deleted.' within 3 seconds
             propagate quit_database(mutable ref second)
             expect terminal_process_transcript(ref second) to contain 'Discarding unsaved changes.'
-            propagate terminal_process_stop(mutable ref second)
 
-            let mutable third: TerminalProcess = propagate open_database(filename)
+            let mutable third = propagate open_database(filename)
+            repl.state = third
+            propagate terminal_process_stop(mutable ref second)
             expect eventually terminal_process_transcript(ref third) to contain 'db> ' within 3 seconds
             propagate send_line(mutable ref third, 'SELECT * FROM tasks;')
             expect eventually terminal_process_transcript(ref third) to contain '1 | First\r\n2 | Second' within 3 seconds
             propagate quit_database(mutable ref third)
-            propagate terminal_process_stop(mutable ref third)
             return void
 
     it should keep the active dirty database when a replacement snapshot is invalid:
-        f(ref workspace: ReplWorkspace): void errors inferred =>
-            let filename: string = temporary_directory_file(ref workspace.state, 'replace.odb')
-            let path: FilesystemPath = path_from(filename)
-            let mutable process: TerminalProcess = propagate open_database(filename)
+        f(ref workspace: ReplWorkspace, mutable ref repl: ReplProcess): void errors inferred =>
+            let path = path_from(temporary_directory_file(ref workspace.state, 'database.odb'))
+            let mutable process = repl.state
             expect eventually terminal_process_transcript(ref process) to contain 'db> ' within 3 seconds
             propagate send_line(mutable ref process, 'CREATE TABLE tasks (id INT);')
             propagate send_line(mutable ref process, 'INSERT INTO tasks VALUES (12);')
@@ -179,21 +180,31 @@ scenario reopening a persistent database:
             expect eventually terminal_process_transcript(ref process) to contain 'id\r\n12\r\n1 rows returned.' within 3 seconds
             propagate quit_database(mutable ref process)
             expect terminal_process_transcript(ref process) to contain 'Discarding unsaved changes.'
-            propagate terminal_process_stop(mutable ref process)
             let contents: string = propagate read_text_sync(path)
             expect contents to be 'OPALDB 1\nEND 2 3\n'
             return void
 
-    it should reject a corrupt startup file without changing it:
-        f(ref workspace: ReplWorkspace): void errors inferred =>
-            let filename: string = temporary_directory_file(ref workspace.state, 'corrupt.odb')
-            let path: FilesystemPath = path_from(filename)
-            propagate write_text_sync(path, 'OPALDB 1\n')
-            let mutable process: TerminalProcess = propagate open_database(filename)
-            expect eventually terminal_process_exited(ref process) to be true within 3 seconds
-            expect terminal_process_exit_code(ref process) to be 1
-            expect terminal_process_transcript(ref process) to contain 'InvalidSnapshot'
+world CorruptStartup:
+    worlds: ReplWorkspace
+    setup: f(ref workspace: ReplWorkspace): TerminalProcess errors inferred =>
+        let filename = temporary_directory_file(ref workspace.state, 'corrupt.odb')
+        propagate write_text_sync(path_from(filename), 'OPALDB 1\n')
+        return propagate open_database(filename)
+    cleanup:
+        f(mutable ref process: TerminalProcess): void errors inferred =>
             propagate terminal_process_stop(mutable ref process)
+            return void
+
+scenario refusing a corrupt database:
+    kind: end_to_end
+    worlds: ReplWorkspace, CorruptStartup
+
+    it should reject a corrupt startup file without changing it:
+        f(ref workspace: ReplWorkspace, ref repl: CorruptStartup): void errors inferred =>
+            let path = path_from(temporary_directory_file(ref workspace.state, 'corrupt.odb'))
+            expect eventually terminal_process_exited(ref repl.state) to be true within 3 seconds
+            expect terminal_process_exit_code(ref repl.state) to be 1
+            expect terminal_process_transcript(ref repl.state) to contain 'InvalidSnapshot'
             let contents: string = propagate read_text_sync(path)
             expect contents to be 'OPALDB 1\n'
             return void
