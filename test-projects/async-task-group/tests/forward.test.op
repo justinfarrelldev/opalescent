@@ -1,0 +1,33 @@
+import JobError from ../src/job.types
+import task_group, yield_now from standard.async
+
+let refuse = async f(): void errors JobError =>
+    await yield_now()
+    let _problem = new JobError.Refused
+    propagate _problem
+    return void
+
+let inspect = async f(empty: boolean): boolean errors TaskGroupClosedError, TaskGroupReentryError, JobError =>
+    using group = propagate await task_group(1)
+    if empty:
+        guard await group.finish() else problem =>
+            if problem is JobError.Refused:
+                return false
+            propagate problem
+        return true
+    propagate await group.submit(refuse())
+    guard await group.finish() else problem =>
+        let observed = problem
+        if observed is not JobError.Missing and observed is JobError.Refused:
+            return true
+        propagate problem
+    return false
+
+scenario forward group observations:
+    it should compare a job error identity before and after discovery:
+        async f(): void errors inferred =>
+            let first = propagate await inspect(true)
+            let second = propagate await inspect(false)
+            expect first to be true
+            expect second to be true
+            return void

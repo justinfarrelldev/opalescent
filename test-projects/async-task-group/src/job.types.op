@@ -1,0 +1,11 @@
+## Description: A job family checked at every group observation site. ##
+public type JobError:
+    Missing
+    Refused
+    Detail:
+        reason: string
+
+## Description: Not part of any submitted job's failure set. ##
+public type OtherError:
+    Missing
+    Absent

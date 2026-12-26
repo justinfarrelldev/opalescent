@@ -679,7 +679,13 @@ impl TypeChecker {
             }
             BinaryOp::Equal | BinaryOp::NotEqual | BinaryOp::Is | BinaryOp::IsNot => {
                 if matches!(*operator, BinaryOp::Is | BinaryOp::IsNot)
-                    && matches!(*right, Expr::Identifier { .. })
+                    && (matches!(*right, Expr::Identifier { .. })
+                        || self.guard_variant_test(
+                            left,
+                            &normalized_left_type,
+                            right,
+                            &normalized_right_type,
+                        ))
                 {
                     return Ok(CoreType::Boolean);
                 }

@@ -1,0 +1,18 @@
+import JobError from ../src/job.types
+import task_group from standard.async
+
+let succeed = async f(): void errors JobError =>
+    return void
+
+scenario group error storage:
+    it should reject extracting a tagged payload from an aliased union identity:
+        async f(): void errors inferred =>
+            using group = propagate await task_group(1)
+            propagate await group.submit(succeed())
+            guard await group.finish() else failure =>
+                let identity = failure
+                if identity is JobError.Detail into detail:
+                    expect detail.reason to be 'missing'
+                    return void
+                propagate failure
+            return void

@@ -1,0 +1,16 @@
+import JobError, OtherError from ../src/job.types
+import task_group from standard.async
+
+let succeed = async f(): void errors JobError =>
+    return void
+
+scenario exact group error membership:
+    it should reject a variant of a family absent even after discovery:
+        async f(): void errors inferred =>
+            using group = propagate await task_group(1)
+            guard await group.finish() else failure =>
+                if failure is OtherError.Missing:
+                    return void
+                propagate failure
+            propagate await group.submit(succeed())
+            return void

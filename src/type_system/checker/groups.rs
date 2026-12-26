@@ -18,6 +18,15 @@ pub(super) struct Groups {
 }
 
 impl Groups {
+    /// A guard on an early observation has only the intrinsic request
+    /// failures until all submitted jobs have been visited. The final pass
+    /// must still check the variant against the converged union.
+    pub(super) fn pending_request_errors(&self, errors: &[CoreType]) -> bool {
+        self.discovering && errors.iter().any(|error| {
+            matches!(*error, CoreType::Generic {ref name,..} if name == "TaskGroupReentryError")
+        })
+    }
+
     /// During discovery only, request errors are lower bounds. Keep the
     /// cold void shape exact and defer equality of the provisional sets.
     pub(super) fn provisional(&self, left: &CoreType, right: &CoreType) -> bool {
@@ -26,9 +35,7 @@ impl Groups {
                 let Some((&[CoreType::Unit], errors)) = async_types::outcome(ty) else {
                     return false;
                 };
-                !async_types::is_started(ty) && errors.iter().any(|error| {
-                matches!(*error, CoreType::Generic {ref name,..} if name == "TaskGroupReentryError")
-            })
+                !async_types::is_started(ty) && self.pending_request_errors(errors)
             })
     }
 }

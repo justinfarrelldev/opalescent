@@ -254,6 +254,7 @@ impl TypeChecker {
                 error_binding_name,
                 else_branch.span(),
                 &error_binding_type,
+                observed,
             );
             self.clear_binding_ownership(error_binding_name);
             self.symbol_table.register(SymbolInfo {
@@ -770,11 +771,13 @@ impl TypeChecker {
                 propagate_span: TypeError::span_from_span(span),
             });
         };
-
         if error_binding != active_error_binding.name || !allow_terminal_propagate {
             return Err(TypeError::GuardPropagateErrNotFinal {
                 propagate_span: TypeError::span_from_span(span),
             });
+        }
+        if let Some(binding) = self.symbol_table_mut().lookup_mut(error_binding) {
+            binding.read_count = binding.read_count.saturating_add(1);
         }
         if self.native_current_callback_infers_errors() {
             let errors = self.active_guard_propagation_error_types(error_binding);
@@ -790,7 +793,6 @@ impl TypeChecker {
             }
             Some(errors) => errors.to_vec(),
         };
-
         let active_guard_errors = self.active_guard_propagation_error_types(error_binding);
         let is_subset = active_guard_errors.iter().all(|error_type| {
             current_fn_error_types
@@ -805,7 +807,6 @@ impl TypeChecker {
                 span,
             ));
         }
-
         self.record_escaping_error_types(active_guard_errors.as_slice());
         Ok(())
     }

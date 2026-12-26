@@ -36,6 +36,24 @@ reject error-argument build 'cannot pass a tagged payload from an error identity
 reject error-member build 'cannot read a payload field from an error identity'
 reject error-payload build 'cannot extract a variant payload from an error identity'
 reject using-helper build 'main -> acquire' 'using source = propagate'
+# Require checker errors, not a later failure to lower a guard identity.
+for name in membership payload; do
+    project="$root/test-projects/async-task-group"
+    mkdir -p "$tmp/group-$name/tests"
+    cd "$tmp/group-$name"
+    cp -r "$project/"{opal.toml,src} .
+    cp "$project/negative/$name.test.op" tests/
+    status=0
+    timeout 20 "$compiler" test >actual 2>&1 || status=$?
+    output=$(<actual)
+    [[ $status == 2 ]] || { head -15 actual; exit 1; }
+    if [[ $name == membership ]]; then
+        [[ $output == *'TypeMismatch'*'GuardErrorContext<'*'::JobError>'*'::OtherError'* ]]
+    else
+        [[ $output == *'ConstraintSolvingFailed'*'cannot extract a variant payload from an error identity'* ]]
+    fi
+    echo "async-task-group: rejected $name during checking"
+done
 reject double-await build "'pending' already consumed at line 8; created at line 7"
 reject missing-await build "'running' created at line 7, first moved at line 8" 'guard await running' 'propagate await running'
 reject blocking-transitive build 'display -> print' 'print_async'

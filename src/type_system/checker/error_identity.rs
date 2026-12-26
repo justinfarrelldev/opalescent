@@ -6,10 +6,61 @@ use crate::token::Span;
 use crate::type_system::types::CoreType;
 
 impl TypeChecker {
-    /// Only source sum types have a distinct tagged success representation.
-    pub(super) fn register_error_identity(&mut self, name: &str, span: Span, ty: &CoreType) {
-        if matches!(*ty, CoreType::Generic { name: ref family, .. } if self.adt_variants.contains_key(family))
+    /// A union guard stores an identity, not a tagged value of any member.
+    /// Only `is Family.Variant` on a direct binding can use this representation.
+    pub(super) fn guard_variant_test(
+        &self,
+        left: &Expr,
+        ty: &CoreType,
+        right: &Expr,
+        family: &CoreType,
+    ) -> bool {
+        let CoreType::Generic {
+            ref name,
+            ref type_args,
+        } = *ty
+        else {
+            return false;
+        };
+        if name != "GuardErrorContext" || !matches!(*left.direct_callee(), Expr::Identifier { .. })
         {
+            return false;
+        }
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *right
+        else {
+            return false;
+        };
+        let Expr::Identifier {
+            name: ref owner, ..
+        } = **object
+        else {
+            return false;
+        };
+        let canonical = self.native_constructor_owner(owner);
+        self.adt_variants
+            .get(&canonical)
+            .is_some_and(|variants| variants.contains(&format!("{canonical}.{member}")))
+            && *family == Self::nominal_type(&canonical)
+            && (self.context.groups.pending_request_errors(type_args) || type_args.contains(family))
+    }
+
+    /// A source sum retains its identity-only representation in a union.
+    /// Built-in error sets and terminal payload adapters retain their own ABI.
+    pub(super) fn register_error_identity(
+        &mut self,
+        name: &str,
+        span: Span,
+        ty: &CoreType,
+        observed: bool,
+    ) {
+        let source_sum = |member: &CoreType| matches!(*member, CoreType::Generic { name: ref family, .. } if self.adt_variants.contains_key(family));
+        let contains_sum = matches!(*ty, CoreType::Generic { name: ref family, ref type_args }
+            if family == "GuardErrorContext" && type_args.iter().any(source_sum));
+        if source_sum(ty) || (observed && contains_sum) {
             self.context
                 .error_identities
                 .insert((span.start.offset, name.to_owned()));
