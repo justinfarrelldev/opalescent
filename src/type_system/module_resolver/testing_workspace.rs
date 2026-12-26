@@ -24,7 +24,34 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
             Visibility::Public,
         ))
         .expect("unique testing type");
+    register_specs(&mut interface, directory);
+    register_attachments(&mut interface);
+    terminal::register(&mut interface);
+    resolver.register_module_interface(interface);
+}
+
+/// A named test capability always has explicit parameter ownership modes.
+fn register_specs(interface: &mut ModuleInterface, directory: CoreType) {
     let specs = [
+        (
+            "scripted_peer",
+            vec![
+                CoreType::String,
+                named("Bytes"),
+                CoreType::Int64,
+                CoreType::Boolean,
+            ],
+            CoreType::Unit,
+            vec![],
+            vec![BorrowKind::Owned; 4],
+        ),
+        (
+            "captured_frames",
+            vec![CoreType::String],
+            named("Bytes"),
+            vec![named("AllocationFailureError")],
+            vec![BorrowKind::Owned],
+        ),
         (
             "script_connect",
             vec![CoreType::String, named("Bytes")],
@@ -105,9 +132,6 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
             .expect("unique testing function");
         interface.register_function_borrow_kinds(name.to_owned(), borrows);
     }
-    register_attachments(&mut interface);
-    terminal::register(&mut interface);
-    resolver.register_module_interface(interface);
 }
 
 /// Attachments require a mutable context borrow, not a stored test handle.

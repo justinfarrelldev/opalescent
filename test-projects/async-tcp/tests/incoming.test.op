@@ -1,0 +1,36 @@
+import scripted_peer, captured_frames, pending_connections from standard.testing
+import connect_tcp from standard.async.tcp
+import type TcpClientErrors, TcpFrameErrors from standard.async.tcp
+import bytes_from_hex, bytes_to_hex from standard
+import timeout from standard.async
+import echo_frame from ../src/frames
+
+let session = async f(address: string): void errors TcpClientErrors, TcpFrameErrors =>
+    using peer = propagate await connect_tcp(address)
+    propagate await echo_frame(peer)
+    return void
+
+scenario Scripted byte boundaries:
+    it should feed one byte per turn and capture a complete binary frame:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9002'
+            let input = propagate bytes_from_hex('0000000400ffc3ab')
+            scripted_peer(address, input, 1, false)
+            propagate await session(address)
+            let output = propagate captured_frames(address)
+            expect bytes_to_hex(output) to be bytes_to_hex(input)
+            expect pending_connections() to be 0
+            return void
+
+    it should disarm a stalled partial frame before a virtual timeout returns:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9003'
+            scripted_peer(address, propagate bytes_from_hex('0000'), 2, true)
+            guard await timeout(session(address), 50) else failure =>
+                expect '{failure}' to be 'TimeoutError'
+                expect pending_connections() to be 0
+                let output = propagate captured_frames(address)
+                expect output.length to be 0
+                return void
+            expect false to be true
+            return void

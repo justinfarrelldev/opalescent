@@ -10,6 +10,9 @@ typedef struct {
     int attempts, active;
     size_t expected, sent;
     unsigned char frame[4 + OPAL_SCRIPT_FRAME];
+    size_t length, offset, window;
+    int stall;
+    unsigned char captured[2 * (4 + OPAL_SCRIPT_FRAME)];
 } OpalScriptPeer;
 
 static OpalScriptPeer opal_script_peers[OPAL_SCRIPT_PEERS];
@@ -37,6 +40,36 @@ void script_connect(const char *address, const OpalBytes *expected) {
     peer->expected = expected->length + sizeof(size);
 }
 
+/* Replay exact wire bytes through the normal prefix and size checks.
+ * A nonzero window distinguishes an incoming peer from a client script. */
+void scripted_peer(const char *address, const OpalBytes *input, int64_t window, _Bool stall) {
+    size_t n = strnlen(address, OPAL_TCP_ADDRESS);
+    if (!n || n == OPAL_TCP_ADDRESS || opal_script_count == OPAL_SCRIPT_PEERS ||
+        window <= 0 || window > OPAL_SCRIPT_FRAME || input->length > OPAL_SCRIPT_FRAME + 4 ||
+        opal_script_find(address)) {
+        opal_script_failure = "invalid or duplicate scripted TCP peer";
+        return;
+    }
+    OpalScriptPeer *peer = &opal_script_peers[opal_script_count++];
+    memcpy(peer->address, address, n + 1);
+    if (input->length) memcpy(peer->frame, input->data, input->length);
+    peer->length = input->length;
+    peer->window = (size_t)window;
+    peer->stall = stall;
+}
+
+OpalAsyncVoidResult captured_frames(const char *address) {
+    OpalScriptPeer *peer = opal_script_find(address);
+    if (!peer || !peer->window) {
+        opal_script_failure = "unknown scripted TCP peer";
+        return (OpalAsyncVoidResult){.error = "AllocationFailureError"};
+    }
+    OpalBytes *bytes = opal_bytes_try_storage(peer->sent, 1);
+    if (!bytes) return (OpalAsyncVoidResult){.error = "AllocationFailureError"};
+    if (peer->sent) memcpy(bytes->data, peer->captured, peer->sent);
+    return (OpalAsyncVoidResult){.value = bytes};
+}
+
 int64_t connection_attempts(const char *address) {
     OpalScriptPeer *peer = opal_script_find(address);
     return peer ? peer->attempts : 0;
@@ -54,13 +87,20 @@ const char *opal_testing_tcp_verify(void) {
     for (size_t i = 0; i < opal_script_count; ++i) {
         OpalScriptPeer *peer = &opal_script_peers[i];
         if (peer->active) return "scripted TCP connection still open";
-        if (peer->attempts != 1 || peer->expected != peer->sent) return "unmet scripted TCP request";
+        if (peer->attempts != 1 || (!peer->window && peer->expected != peer->sent)) return "unmet scripted TCP request";
     }
     return NULL;
 }
 
 static ssize_t opal_script_send(OpalScriptPeer *peer, const void *source, size_t count) {
-    if (count > peer->expected - peer->sent || memcmp(peer->frame + peer->sent, source, count)) {
+    if (peer->window) {
+        if (count > sizeof(peer->captured) - peer->sent) {
+            opal_script_failure = "scripted TCP capture is full";
+            errno = EIO;
+            return -1;
+        }
+        memcpy(peer->captured + peer->sent, source, count);
+    } else if (count > peer->expected - peer->sent || memcmp(peer->frame + peer->sent, source, count)) {
         opal_script_failure = "unexpected scripted TCP request bytes";
         errno = EIO;
         return -1;

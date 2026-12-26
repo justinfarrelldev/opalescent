@@ -50,6 +50,9 @@ typedef struct {
     int framed;
     int32_t maximum;
     int connecting_fd;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    OpalAsyncTask *stall;
+#endif
     char address[OPAL_TCP_ADDRESS];
 } OpalTcpOperation;
 
@@ -326,7 +329,16 @@ enum { OPAL_TCP_CHUNK = 65536 };
 static ssize_t opal_tcp_receive(OpalTcpHandle *handle, void *target, size_t count) {
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     if (handle->script) {
-        if (handle->script->sent != handle->script->expected) {
+        OpalScriptPeer *peer = handle->script;
+        if (peer->window) {
+            size_t n = peer->length - peer->offset;
+            if (n > count) n = count;
+            if (n > peer->window) n = peer->window;
+            if (n) memcpy(target, peer->frame + peer->offset, n);
+            peer->offset += n;
+            return (ssize_t)n;
+        }
+        if (peer->sent != peer->expected) {
             opal_script_failure = "scripted TCP read before complete request";
             errno = EIO;
             return -1;
@@ -433,6 +445,15 @@ static int32_t opal_tcp_write(OpalTcpOperation *op) {
 static int32_t opal_tcp_step(void *data) {
     OpalTcpOperation *op = data;
     OpalTcpHandle *handle = op->handle;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (op->stall) {
+        /* An interrupted timer has no packet. A natural expiry means EOF. */
+        if (op->stall->result) opal_async_take(op->stall);
+        opal_async_release(op->stall);
+        op->stall = NULL;
+        if (handle->script) handle->script->stall = 0;
+    }
+#endif
     if (opal_current_task->deadline_owner && !opal_current_task->stop_requested)
         opal_deadline_poll(opal_current_task);
     if (opal_current_task->stop_requested) {
@@ -457,6 +478,15 @@ static int32_t opal_tcp_step(void *data) {
     handle->active = opal_current_task;
     if (opal_running_queue->virtual_time && !scripted) return opal_tcp_finish(op, "TcpUnavailableError");
     if (op->kind == OPAL_TCP_READ) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+        if (scripted && handle->script->stall && handle->script->length == handle->script->offset) {
+            /* Park rather than spin: the enclosing virtual deadline must
+             * be able to advance even if no other handler is runnable. */
+            op->stall = opal_async_sleep_ms(INT32_MAX);
+            opal_async_wait(op, op->stall);
+            return OPAL_ASYNC_WAIT;
+        }
+#endif
         if (handle->listener && handle->listener->stopped) {
             /* A prefix or partially filled request was never admitted. The
              * operation drops its private buffer, publishing only EOF. */

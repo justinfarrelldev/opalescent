@@ -12,6 +12,8 @@ pub(super) fn is_name(name: &str) -> bool {
             | "attempt_file"
             | "script_storage"
             | "script_connect"
+            | "scripted_peer"
+            | "captured_frames"
             | "connection_attempts"
             | "pending_connections"
             | "temporary_directory_remove"
@@ -56,6 +58,19 @@ pub(super) fn declare<'context>(
                     None,
                 )
             }),
+        "scripted_peer" => ctx.module.add_function(
+            name,
+            ctx.context.void_type().fn_type(
+                &[
+                    pointer.into(),
+                    pointer.into(),
+                    integer.into(),
+                    ctx.context.bool_type().into(),
+                ],
+                false,
+            ),
+            None,
+        ),
         "script_connect" => ctx.module.add_function(
             name,
             ctx.context
@@ -67,7 +82,10 @@ pub(super) fn declare<'context>(
             .module
             .add_function(name, integer.fn_type(&[], false), None),
         "temporary_directory_create" => declare_fs_result_function(ctx, name, result, &[]),
-        "attempt_file" | "temporary_directory_remove" | "terminal_process_stop" => {
+        "captured_frames"
+        | "attempt_file"
+        | "temporary_directory_remove"
+        | "terminal_process_stop" => {
             declare_fs_result_function(ctx, name, result, &[pointer.into()])
         }
         "script_storage" | "terminal_process_send_text" | "terminal_process_send_key" => {
