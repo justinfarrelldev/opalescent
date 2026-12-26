@@ -35,6 +35,10 @@ public type Answer:
     Load
     Quit
 
+## Description: Refuse startup after reporting an unusable snapshot. ##
+public type StartupError:
+    InvalidSnapshot
+
 ## Description: The candidate and its answer travel together until publication. ##
 public type Decision:
     state: Database
