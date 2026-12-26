@@ -118,9 +118,9 @@ impl TypeChecker {
         Some((name, kind))
     }
 
-    /// Only direct imports of GET have the optional byte budget. A stored
-    /// callable keeps its ordinary one-argument ABI, as does a lexical shadow.
-    pub(super) fn apply_http_budget(&self, callee: &Expr, count: usize, ty: &mut CoreType) {
+    /// Direct GET and channel factories accept an optional byte budget.
+    /// Stored callables and lexical shadows retain their declared arity.
+    pub(super) fn apply_byte_budget(&self, callee: &Expr, count: usize, ty: &mut CoreType) {
         let Expr::Identifier { ref name, .. } = *callee else {
             return;
         };
@@ -128,11 +128,14 @@ impl TypeChecker {
             return;
         };
         if count == 2
-            && self.module_resolver.visible_builtin_export(
-                &self.current_module_path,
-                name,
-                symbol.source_location,
-            ) == Some("get")
+            && matches!(
+                self.module_resolver.visible_builtin_export(
+                    &self.current_module_path,
+                    name,
+                    symbol.source_location,
+                ),
+                Some("get" | "channel")
+            )
         {
             if let CoreType::Function {
                 ref mut parameters, ..

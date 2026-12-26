@@ -324,19 +324,29 @@ pub(in crate::codegen) fn create<'ctx>(
         .context
         .struct_type(&[raw.into(), raw.into(), raw.into()], false);
     let storage = cg.builder.build_alloca(packet, "channel.pair")?;
-    let signature = cg.context.void_type().fn_type(
-        &[storage.get_type().into(), word.into(), word.into()],
-        false,
-    );
-    let open = declare(&cg.module, "opal_std_channel_create", signature);
-    cg.builder.build_call(
-        open,
-        &[
-            storage.into(),
-            capacity.into(),
-            word.const_int(u64::from(reply), false).into(),
-        ],
-        "",
-    )?;
+    let mut parameters = vec![storage.get_type().into(), word.into(), word.into()];
+    let mut values = vec![
+        storage.into(),
+        capacity.into(),
+        word.const_int(u64::from(reply), false).into(),
+    ];
+    let symbol = if let Some(arg) = args.get(1) {
+        let bytes =
+            crate::codegen::expressions::codegen_expression(cg, env, arg, Some(&CoreType::Int32))?;
+        let budget = cg.builder.build_int_cast_sign_flag(
+            bytes.into_int_value(),
+            word,
+            true,
+            "channel.bytes",
+        )?;
+        parameters.push(word.into());
+        values.push(budget.into());
+        "opal_std_channel_create_bounded"
+    } else {
+        "opal_std_channel_create"
+    };
+    let signature = cg.context.void_type().fn_type(&parameters, false);
+    let open = declare(&cg.module, symbol, signature);
+    cg.builder.build_call(open, &values, "")?;
     Ok(cg.builder.build_load(storage, "channel.result")?)
 }

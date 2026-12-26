@@ -294,15 +294,14 @@ const char *opal_std_channel_copy_sender(OpalChannelOwner *source, OpalChannelOw
 }
 
 /* Use explicit result storage on all targets. Never publish a half-pair. */
-void opal_std_channel_create(OpalChannelPair *out, int32_t capacity, int32_t reply) {
+void opal_std_channel_create_bounded(OpalChannelPair *out, int32_t capacity, int32_t reply, int32_t bytes) {
     *out = (OpalChannelPair){ .error = "AllocationFailureError" };
-    if (!reply && capacity <= 0) {
+    if (!reply && (capacity <= 0 || bytes <= 0)) {
         out->error = "InvalidChannelCapacityError";
         return;
     }
     OpalChannelEndpoint *tx, *rx;
-    const size_t default_bytes = 8u * 1024u * 1024u;
-    if (reply ? !opal_std_reply_open(&tx, &rx) : !opal_std_channel_open(capacity, default_bytes, &tx, &rx)) return;
+    if (reply ? !opal_std_reply_open(&tx, &rx) : !opal_std_channel_open(capacity, (size_t)bytes, &tx, &rx)) return;
     OpalChannelOwner *sender = opal_channel_wrap(tx);
     if (!sender) {
         opal_std_channel_release(rx);
@@ -314,5 +313,9 @@ void opal_std_channel_create(OpalChannelPair *out, int32_t capacity, int32_t rep
         return;
     }
     *out = (OpalChannelPair){ .sender = sender, .receiver = receiver };
+}
+
+void opal_std_channel_create(OpalChannelPair *out, int32_t capacity, int32_t reply) {
+    opal_std_channel_create_bounded(out, capacity, reply, 8 * 1024 * 1024);
 }
 #endif

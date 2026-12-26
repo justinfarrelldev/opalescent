@@ -1,0 +1,33 @@
+import channel as queue from standard.async
+import string_repeat from standard
+
+scenario explicit channel byte limits:
+    it should reject nonpositive budgets before creating either endpoint:
+        async f(): void =>
+            let zero: int32 = 0
+            let one: int32 = 1
+            let negative = zero - one
+            let limits = [zero, negative]
+            for limit in limits:
+                guard queue<string>(2, limit) into sender, receiver else err =>
+                    expect '{err}' to be 'InvalidChannelCapacityError'
+                    continue
+                expect true to be false
+            return void
+
+    it should reject an oversized message and remain usable within its budget:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate queue<string>(2, 256)
+            let large = propagate string_repeat('x', 512)
+            guard await sender.send(large) else err =>
+                expect '{err}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send('ok')
+                sender.close()
+                let mutable count = 0
+                for await item in receiver:
+                    expect item to be 'ok'
+                    count = count + 1
+                expect count to be 1
+                return void
+            expect true to be false
+            return void
