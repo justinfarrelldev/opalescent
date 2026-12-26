@@ -29,6 +29,23 @@ impl TypeChecker {
         self.native_testing.source_types.is_some()
     }
 
+    /// Production transport imports also need canonical identities when
+    /// nested inside arrays or generic arguments.
+    fn needs_source_identity(&self, annotation: &Type) -> bool {
+        match *annotation {
+            Type::Basic { ref name, .. } => self.native_source_type(name).is_some(),
+            Type::Array {
+                ref element_type, ..
+            } => self.needs_source_identity(element_type),
+            Type::Generic {
+                ref name,
+                ref type_args,
+                ..
+            } => name == "AsyncStream" || type_args.iter().any(|ty| self.needs_source_identity(ty)),
+            Type::Promise { .. } | Type::Function { .. } => true,
+        }
+    }
+
     /// Resolve all ordinary annotation sites consistently inside test artifacts;
     /// preserve the production compiler's existing mapping outside artifact mode.
     pub(in crate::type_system::checker) fn native_annotation_type(
@@ -37,11 +54,7 @@ impl TypeChecker {
     ) -> Result<CoreType, TypeError> {
         // Deferred effects require the current module's error set resolver
         // even outside a native test artifact.
-        if self.native_source_type_identities_enabled()
-            || matches!(*annotation, Type::Basic { ref name, .. } if self.native_source_type(name).is_some())
-            || matches!(*annotation, Type::Promise { .. } | Type::Function { .. })
-            || matches!(*annotation, Type::Generic { ref name, .. } if name == "AsyncStream")
-        {
+        if self.native_source_type_identities_enabled() || self.needs_source_identity(annotation) {
             self.ast_type_to_core_type_with_generics(annotation, &[])
         } else {
             crate::type_system::type_mapping::ast_type_to_core_type(annotation)

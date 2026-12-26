@@ -381,6 +381,12 @@ impl TypeChecker {
                 expected
             }
             (Some(expected), None) => {
+                if self.contains_transport(&expected) {
+                    return Err(super::async_effects::invalid(
+                        binding.span,
+                        "a transport value requires an initializer",
+                    ));
+                }
                 if crate::type_system::async_types::linear(&expected)
                     || self.contains_endpoint(&expected)
                 {

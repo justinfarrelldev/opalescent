@@ -36,7 +36,37 @@ fn controls() {
     }
 }
 
+fn initialized_uploads() {
+    let uninitialized =
+        include_str!("../../../../../test-projects/async-http-uninitialized/src/main.op");
+    let rejected =
+        check(uninitialized).expect_err("a cold upload immediately snapshots the request");
+    assert!(rejected.contains("requires an initializer"), "{rejected}");
+    let type_argument = uninitialized
+        .replace("    let request: Upload\n", "")
+        .replace("'bad', request", "'bad', Upload");
+    check(&type_argument).expect_err("a type name does not hold a request");
+    let request = "import text_body from standard.async.http\nimport type HttpBodyRequest as Upload, HttpBody from standard.async.http\nentry main = f(): void =>\n    let request = new Upload:\n        body: text_body('ok')\n    let requests: Upload[] = [request]\n    return void\n";
+    accepted(request);
+    check(&request.replace("text_body('ok')", "HttpBody")).expect_err("a type is not a payload");
+    for ty in [
+        "HttpBody",
+        "HttpBodyRequest",
+        "HttpHeaders",
+        "HttpResponse",
+        "HttpBodyRequest[]",
+        "Pair<HttpBody, string>",
+    ] {
+        let bad = format!(
+            "import type HttpBody, HttpBodyRequest, HttpResponse, HttpHeaders from standard.async.http\nentry main = f(): void =>\n    let missing: {ty}\n    return void\n"
+        );
+        let error = check(&bad).expect_err("no implicit HTTP defaults");
+        assert!(error.contains("requires an initializer"), "{ty}: {error}");
+    }
+}
+
 fn typed_uploads() {
+    initialized_uploads();
     let probe = "import post, discard_promise from standard.async\nimport text_body from standard.async.http\nimport type HttpBodyRequest, HttpBody from standard.async.http\ntype Other:\n    body: HttpBody\nentry main = f(): void =>\n    let request = new HttpBodyRequest:\n        body: text_body('data')\n    discard_promise(post('bad', request))\n    return void\n";
     for method in ["post", "put", "patch"] {
         let source = probe.replace("post", method);

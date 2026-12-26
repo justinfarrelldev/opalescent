@@ -5,6 +5,32 @@ use crate::token::Span;
 use crate::type_system::{async_types, types::CoreType};
 use alloc::collections::BTreeSet;
 
+/// Ordinary identifier reads cannot materialize a transport type or a
+/// scoped loan. Verified operations borrow the latter via their receiver.
+pub(super) fn check_transport_read(
+    ty: &CoreType,
+    type_name: bool,
+    span: Span,
+) -> Result<(), TypeError> {
+    if type_name && async_types::transport_identity(ty).is_some() {
+        return Err(invalid(span, "a transport type is not a value"));
+    }
+    let CoreType::Generic { ref name, .. } = *ty else {
+        return Ok(());
+    };
+    match name.as_str() {
+        async_types::TCP_CONTROL => Err(invalid(
+            span,
+            "a shutdown control cannot escape; call stop_accepting directly",
+        )),
+        async_types::TCP_CONNECTION => Err(invalid(
+            span,
+            "a scoped TCP peer cannot escape its iteration",
+        )),
+        _ => Ok(()),
+    }
+}
+
 impl TypeChecker {
     /// Nominal messages inherit the same move discipline as inline pairs.
     /// Follow stored fields, not function signatures or promise outcomes.
@@ -26,6 +52,34 @@ impl TypeChecker {
             }
             _ => false,
         }
+    }
+
+    /// A transport record has no default payload, even when reached
+    /// through a product. Visit each declared schema once to bound cycles.
+    pub(super) fn contains_transport(&self, ty: &CoreType) -> bool {
+        let mut pending = vec![ty];
+        let mut visited = BTreeSet::new();
+        while let Some(item) = pending.pop() {
+            if async_types::transport_identity(item).is_some() {
+                return true;
+            }
+            match *item {
+                CoreType::Array(ref element) => pending.push(element),
+                CoreType::Generic {
+                    ref name,
+                    ref type_args,
+                } => {
+                    pending.extend(type_args);
+                    if visited.insert(name) {
+                        if let Some(fields) = self.adt_fields_for_owner(name) {
+                            pending.extend(fields.values());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Use the same observation for definitions, references and projections.

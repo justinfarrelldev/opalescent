@@ -509,20 +509,11 @@ impl TypeChecker {
         if let Some(info) = self.symbol_table_mut().lookup_mut(name) {
             info.read_count = info.read_count.saturating_add(1);
             let (core_type, binding_span) = (info.core_type.clone(), info.source_location);
-            if matches!(core_type, CoreType::Generic {name: ref identity, ..} if identity == crate::type_system::async_types::TCP_CONTROL)
-            {
-                return Err(super::async_effects::invalid(
-                    span,
-                    "a shutdown control cannot escape; call stop_accepting directly",
-                ));
-            }
-            if matches!(core_type, CoreType::Generic {name: ref identity, ..} if identity == crate::type_system::async_types::TCP_CONNECTION)
-            {
-                return Err(super::async_effects::invalid(
-                    span,
-                    "a scoped TCP peer cannot escape its iteration",
-                ));
-            }
+            super::channels::check_transport_read(
+                &core_type,
+                info.symbol_type == SymbolType::Type,
+                span,
+            )?;
             if self.observation(&core_type).is_some() {
                 self.context
                     .operations

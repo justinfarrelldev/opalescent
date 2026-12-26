@@ -1,0 +1,8 @@
+import post, discard_promise from standard.async
+import type HttpBodyRequest as Upload from standard.async.http
+
+## Description: A cold upload must not read an uninitialized request slot. ##
+entry main = f(): void =>
+    let request: Upload
+    discard_promise(post('bad', request))
+    return void
