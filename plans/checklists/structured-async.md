@@ -332,7 +332,7 @@
 ## 4. Networking and storage
 
 - [ ] TCP, ephemeral endpoints, framing, UTF-8, snapshots, async filesystem, graceful shutdown.
-- [ ] Small database mutations then extended TCP server/client, overload, disconnect and commit races. Leave original unchanged.
+- [x] Small database mutations then extended TCP server/client, overload, disconnect and commit races. Leave original unchanged.
 - [ ] Phase 4 multi-reviewer wave and sign-off.
 
 ## 5. Parallel execution

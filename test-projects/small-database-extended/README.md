@@ -45,4 +45,16 @@ On Ctrl+C, the service seals admission and drains accepted work. New submissions
 
 ## Verification
 
-`tests/` contains the original engine and snapshot codec cases plus offline scenarios for state publication, protocol, scripted transports, overload and restart. `host/` keeps real loopback and PTY checks out of default discovery. On Linux, run `scripts/async_tcp_accept.sh` from the repository root after building the compiler. It checks the production clients against private ephemeral listeners, audits ownership and runs six REPL cases in disposable workspaces. `workload/` holds the separate 1,000- and 10,000-row workloads. No external service is required.
+Run the offline suites from the repository root:
+
+```sh
+opal test --root test-projects/small-database-mutations
+opal test --root test-projects/small-database-extended
+opal test --root test-projects/small-database-extended/workload
+```
+
+The first project checks state directly without adding a query endpoint. The extended suite covers the engine, snapshot codec, state publication, framing, scripted transports, overload and restart. The separate workloads exercise 1,000 and 10,000 rows. None needs an external service.
+
+`host/` keeps real loopback and PTY checks out of default discovery. On Linux, run `scripts/async_tcp_accept.sh` from the repository root after building the compiler. It runs production clients against private ephemeral listeners, audits ownership and runs six REPL cases in disposable workspaces. The gate forces short reads of the largest accepted result and checks both protocols again one byte over budget.
+
+For the disconnect checks, the gate pauses a real `SAVE;` before replacement. It confirms the next insert is queued, closes that client, then releases the save. A query sees one inserted row and `LOAD;` restores the earlier revision without it. A separate test interrupts the acknowledgement after publication and checks that the client makes no second attempt.
