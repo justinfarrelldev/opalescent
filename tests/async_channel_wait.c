@@ -149,7 +149,51 @@ static void stop_wave(void) {
     opal_std_channel_release(rx);
 }
 
+enum { PRESSURE = 256 };
+static OpalChannelEndpoint *closing;
+static int32_t close_under_pressure(void *unused) {
+    (void)unused;
+    OpalAsyncQueue *q = opal_running_queue;
+    if (!closing->closed) {
+        assert(q->registrations.live == PRESSURE + 1);
+        opal_std_channel_close(closing);
+        assert(q->ready_count == 1 && q->registrations.live == PRESSURE);
+    }
+    if (closing == rx) return OPAL_ASYNC_DONE;
+    if (q->registrations.live > 1) {
+        assert(q->ready_count == 1);
+        return OPAL_ASYNC_YIELD;
+    }
+    return close_rx(NULL);
+}
+
+/* A closed producer must advance even behind a different, still blocked
+ * producer. The receiver case must not dispatch all writers in one turn. */
+static void pressure(int receiver) {
+    OpalAsyncQueue q = {0};
+    assert(opal_std_channel_open(1, 16, &tx, &rx));
+    OpalChannelEndpoint *other = opal_std_channel_clone_sender(tx);
+    closing = receiver ? rx : tx;
+    OpalChannelPacket *initial = opal_std_channel_packet(1, 1, NULL);
+    assert(opal_channel_push(tx, &initial) == OPAL_CHANNEL_OK);
+    OpalAsyncTask *jobs[PRESSURE + 1];
+    for (int i = 0; i <= PRESSURE; ++i) {
+        jobs[i] = opal_std_channel_send(i ? tx : other, opal_std_channel_packet(1, 1, NULL));
+        opal_async_schedule(&q, jobs[i]);
+    }
+    OpalAsyncTask *closer = opal_async_new(1, close_under_pressure);
+    opal_async_schedule(&q, closer);
+    opal_async_drain(&q);
+    for (int i = 0; i <= PRESSURE; ++i) check(jobs[i], "ReceiverClosedError", 0);
+    opal_async_release(closer);
+    opal_std_channel_release(other);
+    opal_std_channel_release(tx);
+    opal_std_channel_release(rx);
+}
+
 int main(void) {
+    pressure(1);
+    pressure(0);
     stop_wave();
     memset(released, 0, sizeof(released));
     blocked_producers();

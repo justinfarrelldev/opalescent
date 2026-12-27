@@ -43,7 +43,8 @@ typedef struct {
 
 typedef struct {
     OpalChannel *channel;
-    size_t shares, blocked;
+    size_t shares;
+    OpalChannelWait *first, *last; /* Same-endpoint FIFO for bounded close. */
     int sender, closed;
 } OpalChannelEndpoint;
 
@@ -123,7 +124,7 @@ void opal_std_channel_retain(OpalChannelEndpoint *endpoint) {
 }
 
 static void opal_channel_progress(OpalChannel *);
-static void opal_channel_closed(OpalChannelEndpoint *);
+static void opal_channel_progress_endpoint(OpalChannelEndpoint *);
 
 /* Classify the FIFO head without committing it. A registered writer behind
  * a just-woken peer need not still be waiting for receiver capacity. */
@@ -189,7 +190,7 @@ void opal_std_channel_close(OpalChannelEndpoint *endpoint) {
     OpalChannel *channel = endpoint->channel;
     if (endpoint->sender) {
         --channel->senders;
-        opal_channel_closed(endpoint);
+        opal_channel_progress_endpoint(endpoint);
         return;
     }
     /* Detach the whole queue before a payload destructor can close a
@@ -198,7 +199,7 @@ void opal_std_channel_close(OpalChannelEndpoint *endpoint) {
     OpalChannelPacket *packet = channel->head;
     channel->head = channel->tail = NULL;
     channel->count = channel->bytes = 0;
-    opal_channel_closed(endpoint);
+    opal_channel_progress_endpoint(endpoint);
     while (packet) {
         OpalChannelPacket *next = packet->next;
         opal_std_channel_dispose(packet);

@@ -29,15 +29,28 @@ static int32_t peer(void *frame) {
     return OPAL_ASYNC_DONE;
 }
 
+static int immediate;
+static OpalAsyncTask *instant;
 static int32_t flood(void *frame) {
-    (void)frame;
+    if (instant) {
+        OpalAsyncVoidResult *result = opal_async_take(instant);
+        assert(result && !result->error);
+        opal_async_release(instant);
+        instant = NULL;
+    }
     assert(++turns <= 8);
     if (turns == 1) {
         assert(reader->state == OPAL_WAITING);
         assert(timer->state == OPAL_WAITING && q.timer_count == 1);
         assert(write(pair_fd[1], "Q", 1) == 1);
     }
+    if (immediate && turns <= 4) {
+        instant = opal_async_sleep_ms(0);
+        opal_async_wait(frame, instant);
+        return OPAL_ASYNC_WAIT;
+    }
     if (reader->state == OPAL_COMPLETE && timer->state == OPAL_COMPLETE && peers) return OPAL_ASYNC_DONE;
+    assert(!immediate); /* All three must progress within four fast awaits. */
     return OPAL_ASYNC_YIELD;
 }
 
@@ -160,6 +173,11 @@ static void idle_snapshot(void) {
 int main(void) {
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair_fd) == 0);
     fairness();
+    turns = peers = 0;
+    immediate = 1;
+    fairness();
+    assert(turns == 5 && !instant);
+    puts("fairness: readable socket, due alarm and peer within four immediate awaits");
     disarm();
     bounded();
     idle_snapshot();

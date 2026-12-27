@@ -6,6 +6,7 @@ struct OpalChannelWait {
     OpalChannelEndpoint *endpoint;
     OpalChannelPacket *packet;
     OpalChannelWait *previous, *next;
+    OpalChannelWait *local_previous, *local_next;
     OpalAsyncQueue *queue;
     OpalAsyncTicket ticket;
     OpalChannelStatus status;
@@ -44,7 +45,11 @@ static void opal_channel_wake(OpalChannelWait *wait, OpalChannelStatus status) {
     OpalAsyncDecision decision = status == OPAL_CHANNEL_PENDING ? OPAL_EVENT_CANCELLED : OPAL_EVENT_COMPLETED;
     if (!opal_async_decide(q, wait->ticket, decision)) abort();
     if (wait->endpoint->sender) {
-        --wait->endpoint->blocked;
+        if (wait->local_previous) wait->local_previous->local_next = wait->local_next;
+        else wait->endpoint->first = wait->local_next;
+        if (wait->local_next) wait->local_next->local_previous = wait->local_previous;
+        else wait->endpoint->last = wait->local_previous;
+        wait->local_previous = wait->local_next = NULL;
         if (wait->previous) wait->previous->next = wait->next;
         else channel->first = wait->next;
         if (wait->next) wait->next->previous = wait->previous;
@@ -92,18 +97,14 @@ static void opal_channel_progress(OpalChannel *channel) {
     channel->pumping = 0;
 }
 
-static void opal_channel_closed(OpalChannelEndpoint *endpoint) {
+static void opal_channel_progress_endpoint(OpalChannelEndpoint *endpoint) {
     OpalChannel *channel = endpoint->channel;
-    /* Most senders are dropped on a completed operation. Their last share
-     * cannot still own a waiter, so avoid scanning unrelated producers. */
-    OpalChannelWait *first = endpoint->sender && !endpoint->blocked ? NULL : channel->first;
-    for (OpalChannelWait *wait = first, *next; wait; wait = next) {
-        next = wait->next;
-        if (!endpoint->sender || endpoint == wait->endpoint) opal_channel_transfer(wait);
-        /* Deadline delivery may also disarm the saved sibling. A ready
-         * frame stays alive, but its former queue links are no longer valid. */
-        if (next && !next->queue) next = channel->first;
-    }
+    /* A closed producer may be behind an unrelated, permanently blocked
+     * head. Reject one of its own writers independently of the global FIFO.
+     * Each resumed or cancelled writer passes the wake to its successor. */
+    if (endpoint->closed && endpoint->first && endpoint->first != channel->first &&
+        !channel->receiver_closed && !channel->sealed)
+        opal_channel_transfer(endpoint->first);
     opal_channel_progress(channel);
 }
 
@@ -142,7 +143,7 @@ static int32_t opal_channel_step(void *data) {
     OpalChannel *channel = endpoint->channel;
     if (wait->status == OPAL_CHANNEL_PENDING) {
         if (opal_async_loop_stop()) {
-            opal_channel_progress(channel);
+            opal_channel_progress_endpoint(endpoint);
             opal_channel_retire(data);
             return OPAL_ASYNC_CANCELLED;
         }
@@ -171,7 +172,7 @@ static int32_t opal_channel_step(void *data) {
         }
         memcpy((unsigned char *)outcome + wait->response_error, &wait->result.error, sizeof(wait->result.error));
     }
-    opal_channel_progress(channel);
+    opal_channel_progress_endpoint(endpoint);
     opal_channel_retire(data);
     opal_async_publish(data, outcome);
     return OPAL_ASYNC_DONE;
@@ -185,7 +186,10 @@ static void opal_channel_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     wait->ticket = opal_async_arm(queue, task);
     task->cancel_wait = opal_channel_cancel;
     if (wait->endpoint->sender) {
-        ++wait->endpoint->blocked;
+        wait->local_previous = wait->endpoint->last;
+        if (wait->local_previous) wait->local_previous->local_next = wait;
+        else wait->endpoint->first = wait;
+        wait->endpoint->last = wait;
         wait->previous = channel->last;
         if (channel->last) channel->last->next = wait;
         else channel->first = wait;

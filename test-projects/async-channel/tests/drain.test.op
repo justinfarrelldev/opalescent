@@ -10,6 +10,11 @@ let automatic = async f(sender: Sender<string>): void errors SendErrors =>
     propagate await sender.send('last {3}')
     return void
 
+let rejected = async f(sender: Sender<string>, id: int64): boolean =>
+    guard await sender.send('waiting {id}') else err =>
+        return '{err}' is 'ReceiverClosedError'
+    return false
+
 scenario bounded iteration:
     it should reach EOF when the moved producer drops its sender without a defer:
         async f(): void errors ChannelErrors, SendErrors =>
@@ -46,19 +51,21 @@ scenario bounded iteration:
                 expect true to be false
             return void
 
-    it should wake a blocked sender on break:
-        async f(): void errors ChannelErrors, SendErrors =>
+    it should wake the entire blocked writer queue on break:
+        async f(): void errors ChannelErrors, SendErrors, SenderClosedError =>
             let sender, receiver = propagate channel<string>(1)
             propagate await sender.send('first {1}')
             let second = start independent sender.send('second {2}')
-            let third = start independent sender.send('third {3}')
+            let third = start rejected(propagate sender.clone_sender(), 3)
+            let fourth = start rejected(propagate sender.clone_sender(), 4)
+            let fifth = start rejected(propagate sender.clone_sender(), 5)
+            await yield_now()
             await yield_now()
             for await name in receiver:
                 expect name to be 'first 1'
                 break
             propagate await second
-            guard await third else err =>
-                expect '{err}' to be 'ReceiverClosedError'
-                return void
-            expect true to be false
+            expect await fifth to be true
+            expect await fourth to be true
+            expect await third to be true
             return void
