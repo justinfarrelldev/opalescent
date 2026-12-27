@@ -5,9 +5,16 @@
 #include <assert.h>
 #include <poll.h>
 #include <string.h>
-#include <time.h>
 
-enum { CLOSE_WITHOUT_REPLY = 11, CLOSE_WITH_PARTIAL_REPLY, TRAILING_APPLICATION_ERROR, REAP_DURING_DIAGNOSTIC };
+enum {
+    STOP_THEN_EXIT_NONZERO = 4,
+    STOP_THEN_EXIT_ZERO = 10,
+    CLOSE_WITHOUT_REPLY,
+    CLOSE_WITH_PARTIAL_REPLY,
+    TRAILING_APPLICATION_ERROR,
+    REAP_DURING_DIAGNOSTIC,
+    MALFORMED_REPLY_THEN_EXIT,
+};
 
 static unsigned kill_calls;
 int __real_kill(pid_t pid, int signal);
@@ -48,11 +55,11 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
         alarm(5);
         assert(opal_isolated_child_diagnostic(child, (const uint8_t *)"r", 1));
         for (;;) pause();
-    case 4:
-    case 10:
+    case STOP_THEN_EXIT_NONZERO:
+    case STOP_THEN_EXIT_ZERO:
         assert(opal_isolated_child_diagnostic(child, (const uint8_t *)"r", 1));
         wait_for_stop(child);
-        _exit(entry == 4 ? 9 : 0);
+        _exit(entry == STOP_THEN_EXIT_NONZERO ? 9 : 0);
     case 5:
         assert(!opal_isolated_child_reply(child, OPAL_ISOLATED_SUCCESS, note, sizeof(note)));
         return;
@@ -99,6 +106,16 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
         assert(poll(&ready, 1, 3000) == 1);
         assert(recv(ready.fd, &byte, 1, 0) == 1 && byte == '!');
         _exit(0);
+    }
+    case MALFORMED_REPLY_THEN_EXIT: {
+        uint8_t header[OPAL_ISOLATED_HEADER_SIZE];
+        opal_isolated_header(header, OPAL_ISOLATED_APPLICATION_ERROR, 0, 0);
+        header[0] = 0;
+        assert(send(OPAL_ISOLATED_CHILD_DATA, header, sizeof(header), MSG_NOSIGNAL) == (ssize_t)sizeof(header));
+        wait_for_stop(child);
+        assert(size == 1);
+        if (bytes[0]) assert(raise(SIGTERM) == 0);
+        _exit(9);
     }
     default:
         assert(opal_isolated_child_transfer_failure(child));
@@ -238,6 +255,54 @@ static void incomplete_eof_stops_and_reaps(const char *image) {
     opal_isolated_pool_drop(pool);
 }
 
+static void incomplete_eof_before_reap_preserves_exit(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    const uint32_t entries[] = {STOP_THEN_EXIT_NONZERO, STOP_THEN_EXIT_ZERO};
+    for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i) {
+        OpalIsolated *job = reserve(pool, entries[i], 0, 0, &input);
+        opal_isolated_launch(job, image);
+        wait_started(job);
+        struct pollfd eof = {opal_isolated_interest(job).data, POLLIN, 0};
+        opal_isolated_cancel(job, 0);
+        assert(poll(&eof, 1, 3000) == 1);
+
+        /* Observe socket teardown when the owner still cannot collect status. */
+        interrupt_nonblocking_wait = true;
+        assert(!opal_isolated_step(job, 0, NULL, NULL));
+        assert(opal_isolated_interest(job).data == -1);
+        assert(!opal_isolated_outcome(job));
+        interrupt_nonblocking_wait = false;
+
+        unsigned before = kill_calls;
+        const OpalIsolatedOutcome *result = finish(job, 9);
+        assert(kill_calls == before && result->cancelled && !result->terminated && result->unknown_outcome);
+        assert(result->status == OPAL_ISOLATED_UNEXPECTED_EXIT && result->os_error == 0);
+        assert(result->exit_code == (entries[i] == STOP_THEN_EXIT_NONZERO ? 9 : 0) && !result->signal);
+        assert(result->kind == OPAL_ISOLATED_NO_PACKET && !result->bytes && !result->size);
+        opal_isolated_release(job);
+    }
+    opal_isolated_pool_drop(pool);
+}
+
+static void malformed_reply_stop_preserves_exit(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    for (unsigned signaled = 0; signaled <= 1; ++signaled) {
+        OpalIsolated *job = reserve(pool, MALFORMED_REPLY_THEN_EXIT, 1, 0, &input);
+        *input = (uint8_t)signaled;
+        opal_isolated_launch(job, image);
+        unsigned before = kill_calls;
+        const OpalIsolatedOutcome *result = finish(job, 0);
+        assert(kill_calls == before && !result->cancelled && !result->terminated && result->unknown_outcome);
+        assert(result->status == OPAL_ISOLATED_UNEXPECTED_EXIT && result->os_error == 0);
+        assert(result->exit_code == (signaled ? 0 : 9) && result->signal == (signaled ? SIGTERM : 0));
+        assert(result->kind == OPAL_ISOLATED_NO_PACKET && !result->bytes && !result->size);
+        opal_isolated_release(job);
+    }
+    opal_isolated_pool_drop(pool);
+}
+
 static void trailing_application_error_is_not_a_packet(const char *image) {
     OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
     uint8_t *input;
@@ -336,23 +401,6 @@ static void typed_failures(const char *image) {
         assert(result->status == expected[entry - 5] && result->unknown_outcome);
         opal_isolated_release(job);
     }
-    const uint32_t abrupt[] = {4, 10};
-    for (size_t i = 0; i < sizeof(abrupt) / sizeof(*abrupt); ++i) {
-        job = reserve(pool, abrupt[i], 0, 0, &input);
-        opal_isolated_launch(job, image);
-        wait_started(job);
-        sigset_t child_exit, previous;
-        assert(sigemptyset(&child_exit) == 0 && sigaddset(&child_exit, SIGCHLD) == 0);
-        assert(sigprocmask(SIG_BLOCK, &child_exit, &previous) == 0);
-        opal_isolated_cancel(job, 0);
-        struct timespec limit = {.tv_sec = 3};
-        assert(sigtimedwait(&child_exit, NULL, &limit) == SIGCHLD);
-        assert(sigprocmask(SIG_SETMASK, &previous, NULL) == 0);
-        result = finish(job, 9);
-        assert(result->cancelled && !result->terminated && result->unknown_outcome);
-        assert(result->status == OPAL_ISOLATED_UNEXPECTED_EXIT && result->exit_code == (i == 0 ? 9 : 0));
-        opal_isolated_release(job);
-    }
     opal_isolated_pool_drop(pool);
 }
 
@@ -360,6 +408,8 @@ int main(int argc, char **argv) {
     if (opal_isolated_child_requested(argc, argv)) return opal_isolated_child_main(dispatch);
     assert(opal_isolated_child_main(dispatch) != 0); /* No unauthenticated dispatch. */
     if (argc == 2 && !strcmp(argv[1], "incomplete-eof")) incomplete_eof_stops_and_reaps(argv[0]);
+    else if (argc == 2 && !strcmp(argv[1], "eof-before-reap")) incomplete_eof_before_reap_preserves_exit(argv[0]);
+    else if (argc == 2 && !strcmp(argv[1], "malformed-then-exit")) malformed_reply_stop_preserves_exit(argv[0]);
     else if (argc == 2 && !strcmp(argv[1], "trailing-byte")) trailing_application_error_is_not_a_packet(argv[0]);
     else if (argc == 2 && !strcmp(argv[1], "changed-sigchld")) changed_sigchld_policy_prevents_escalation(argv[0]);
     else if (argc == 2 && !strcmp(argv[1], "lost-reap")) lost_reap_prevents_packet_adoption(argv[0]);
@@ -370,6 +420,8 @@ int main(int argc, char **argv) {
         cancel_and_join(argv[0]);
         typed_failures(argv[0]);
         incomplete_eof_stops_and_reaps(argv[0]);
+        incomplete_eof_before_reap_preserves_exit(argv[0]);
+        malformed_reply_stop_preserves_exit(argv[0]);
         trailing_application_error_is_not_a_packet(argv[0]);
         changed_sigchld_policy_prevents_escalation(argv[0]);
         lost_reap_prevents_packet_adoption(argv[0]);

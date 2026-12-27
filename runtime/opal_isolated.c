@@ -9,6 +9,14 @@
 struct OpalIsolatedPool { size_t slots, capacity, jobs, bytes; uint32_t grace_ms; };
 
 typedef enum { ISOLATED_QUEUED, ISOLATED_LAUNCHING, ISOLATED_PUBLISHED, ISOLATED_SKIPPED } OpalIsolatedLaunch;
+#if OPAL_ISOLATED_POSIX
+typedef enum {
+    ISOLATED_REPLY_UNCONFIRMED,
+    ISOLATED_REPLY_FRAMED,
+    ISOLATED_REPLY_INCOMPLETE_EOF,
+    ISOLATED_REPLY_MALFORMED,
+} OpalIsolatedReplyState;
+#endif
 struct OpalIsolated {
     OpalIsolatedPool *pool;
     size_t input_size, output_limit;
@@ -18,9 +26,10 @@ struct OpalIsolated {
     OpalIsolatedOutcome outcome;
 #if OPAL_ISOLATED_POSIX
     OpalIsolatedProcess process;
-    bool stopping, kill_sent, reply_framed;
+    bool stopping, kill_sent;
     uint64_t stop_started;
     int stream_error;
+    OpalIsolatedReplyState reply_state;
     size_t sent, header_received, received, output_size;
     uint32_t reply_tag;
     uint8_t reply_header[OPAL_ISOLATED_HEADER_SIZE];
@@ -130,7 +139,7 @@ static bool opal_isolated_reap(OpalIsolated *job) {
         if (errno != ECHILD) abort();
         job->process.pid = 0;
         opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, ECHILD);
-        job->reply_framed = false;
+        job->reply_state = ISOLATED_REPLY_UNCONFIRMED;
         opal_isolated_close(&job->process.data);
     }
     return false;
@@ -154,7 +163,7 @@ static void opal_isolated_parse_reply(OpalIsolated *job) {
                                (tag == OPAL_ISOLATED_WIRE_STOPPED && job->stopping));
     if (!valid || opal_isolated_read_word(job->reply_header) != OPAL_ISOLATED_MAGIC ||
         opal_isolated_read_word(job->reply_header + 12) != 0) {
-        opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, EPROTO);
+        job->reply_state = ISOLATED_REPLY_MALFORMED;
     } else if (size > job->output_limit || tag == OPAL_ISOLATED_WIRE_TRANSFER_FAILURE) {
         opal_isolated_note(job, OPAL_ISOLATED_TRANSFER_FAILURE, 0);
     } else {
@@ -168,13 +177,13 @@ static void opal_isolated_parse_reply(OpalIsolated *job) {
 }
 
 static void opal_isolated_end_reply(OpalIsolated *job) {
-    /* A parsed header and payload are provisional until EOF proves framing. */
-    job->reply_framed = job->reply_tag && job->received == job->output_size;
+    /* EOF proves framing, or starts grace without yet classifying the exit.
+     * EOF following our kill is not itself a protocol failure. */
+    if (job->reply_tag && job->received == job->output_size)
+        job->reply_state = ISOLATED_REPLY_FRAMED;
+    else if (!job->kill_sent)
+        job->reply_state = ISOLATED_REPLY_INCOMPLETE_EOF;
     opal_isolated_close(&job->process.data);
-    if (job->reply_framed || !job->process.pid || job->kill_sent) return;
-    /* Preserve the exit status if the child exited between wait and read. */
-    opal_isolated_reap(job);
-    if (job->process.pid) opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, EPROTO);
 }
 
 static void opal_isolated_receive(OpalIsolated *job) {
@@ -194,7 +203,7 @@ static void opal_isolated_receive(OpalIsolated *job) {
         } else if (left) {
             job->received += (size_t)n;
         } else {
-            opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, EPROTO);
+            job->reply_state = ISOLATED_REPLY_MALFORMED;
             opal_isolated_close(&job->process.data);
         }
     } else if (!n) {
@@ -237,11 +246,15 @@ static void opal_isolated_escalate(OpalIsolated *job, uint64_t now_ms) {
 
 static void opal_isolated_complete(OpalIsolated *job) {
     OpalIsolatedOutcome *result = &job->outcome;
-    bool packet = job->reply_framed;
-    if (!result->terminated) {
-        if (result->signal || result->exit_code) {
-            opal_isolated_note(job, OPAL_ISOLATED_UNEXPECTED_EXIT, 0);
-        } else if (job->stream_error || (job->header_received && !packet)) {
+    bool packet = job->reply_state == ISOLATED_REPLY_FRAMED;
+    /* Protocol-driven shutdown is provisional: a genuine abnormal exit wins. */
+    if (!result->terminated && (result->signal || result->exit_code)) {
+        opal_isolated_note(job, OPAL_ISOLATED_UNEXPECTED_EXIT, 0);
+    } else if (job->reply_state == ISOLATED_REPLY_MALFORMED ||
+               (job->reply_state == ISOLATED_REPLY_INCOMPLETE_EOF && result->terminated)) {
+        opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, EPROTO);
+    } else if (!result->terminated) {
+        if (job->stream_error || (job->header_received && !packet)) {
             opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, job->stream_error ? job->stream_error : EPROTO);
         } else if (!packet) {
             opal_isolated_note(job, OPAL_ISOLATED_UNEXPECTED_EXIT, 0);
@@ -274,8 +287,10 @@ bool opal_isolated_step(OpalIsolated *job, uint64_t now_ms, OpalIsolatedDiagnost
     if (job->process.pid) opal_isolated_reap(job);
     opal_isolated_send_input(job);
     opal_isolated_receive(job);
+    if (job->reply_state == ISOLATED_REPLY_INCOMPLETE_EOF || job->reply_state == ISOLATED_REPLY_MALFORMED ||
+        job->stream_error || job->outcome.status != OPAL_ISOLATED_OK)
+        opal_isolated_stop(job, now_ms);
     opal_isolated_drain_diagnostics(job, diagnostic, context);
-    if (job->stream_error || job->outcome.status != OPAL_ISOLATED_OK) opal_isolated_stop(job, now_ms);
     opal_isolated_escalate(job, now_ms);
     if (job->process.pid || job->process.data >= 0) return false;
     opal_isolated_complete(job);
