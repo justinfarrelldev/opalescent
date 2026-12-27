@@ -97,7 +97,7 @@ fn deliver<'ctx>(
     let request =
         !reply && matches!(*payload, CoreType::Generic { ref name, .. } if name == "ReplySender");
     if matches!(*payload, CoreType::Array(_))
-        || matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair" || cg.is_managed_nominal(name))
+        || matches!(*payload, CoreType::Generic { ref name, .. } if matches!(name.as_str(), "Pair" | "Bytes") || cg.is_managed_nominal(name))
     {
         let outcome = product::emit(cg, env, owner, value, payload)?;
         // A stopped charge walk retired the transferred share and returned

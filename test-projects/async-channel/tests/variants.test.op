@@ -27,7 +27,10 @@ scenario channel variants:
                 sender.close()
                 for await entries in receiver:
                     await yield_now()
-                    let last = propagate entries.at(3)
+                    let sender: reply, receiver: answer = propagate reply_channel<Update[]>()
+                    propagate send_reply(reply, entries)
+                    let echoed = propagate await receive_reply(answer)
+                    let last = propagate echoed.at(3)
                     if last is Update.Label into value:
                         expect value.name to be 'ok 3'
                         return void

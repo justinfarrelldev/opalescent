@@ -3,6 +3,28 @@ import string_repeat from standard
 import type Catalog, Archive from ../src/message.types
 
 scenario arrays of managed records:
+    it should move an array of inline record pairs through both channel kinds:
+        async f(): void errors inferred =>
+            let catalog = new Catalog:
+                title: 'current {7}'
+                names: ['name {8}']
+            let pair: Pair<Catalog, string> = new Pair:
+                first: catalog
+                second: 'label {9}'
+            let sender, receiver = propagate channel<Pair<Catalog, string>[]>(1)
+            propagate await sender.send([pair])
+            sender.close()
+            for await pairs in receiver:
+                let sender: reply, receiver: answer = propagate reply_channel<Pair<Catalog, string>[]>()
+                propagate send_reply(reply, pairs)
+                let received = propagate await receive_reply(answer)
+                let value = propagate received.at(0)
+                expect value.first.names to be ['name 8']
+                expect value.second to be 'label 9'
+                return void
+            expect false to be true
+            return void
+
     it should account for nested records and preserve shared fields on rejection:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<Archive>(1, 1024)

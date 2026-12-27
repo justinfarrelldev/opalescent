@@ -15,6 +15,8 @@ enum Leaf {
     Text,
     /// The only response capability for an outstanding request.
     Reply,
+    /// A single contiguous RC allocation, including its trailing octets.
+    Bytes,
     /// Relative subtable for an array of products or an indirect record.
     Layout(Vec<u64>),
     /// A single array root owns every initialized layer below it. The low
@@ -38,6 +40,7 @@ impl Leaf {
             table.push(match field {
                 Self::Text => 0,
                 Self::Reply => 1,
+                Self::Bytes => 2, // OPAL_FIELD_FLAT_RC, no child traversal
                 Self::Array { rank, text } => (rank << 1_u32) | u64::from(text),
                 Self::Layout(words) => {
                     tails.push((table.len(), words));
@@ -174,6 +177,10 @@ fn fields(
         ref type_args,
     } = *ty
     {
+        if name == "Bytes" && type_args.is_empty() {
+            offsets.push((base, Leaf::Bytes));
+            return Ok(());
+        }
         if name == "ReplySender" && type_args.len() == 1 {
             offsets.push((base, Leaf::Reply));
             return Ok(());
