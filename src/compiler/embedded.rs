@@ -74,6 +74,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_async_replace.h"),
         header!("opal_scoped_file.h"),
         header!("opal_http_window.h"),
+        header!("opal_async_download.h"),
         header!("opal_async_shutdown.h"),
         header!("opal_async_observer.h"),
         header!("opal_async_scope.h"),

@@ -46,6 +46,19 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_PATCH = upload
 
     def do_GET(self):
+        if self.path.startswith('/download/'):
+            mode = int(self.path.rsplit('/', 1)[1])
+            self.send_response(404 if not mode else 200)
+            self.send_header('Content-Length', str((5, 5, 5, 5, 0, 2097152)[mode]))
+            self.end_headers()
+            if mode in (2, 3):
+                self.wfile.write(bytes(range(3)))
+            if mode <= 2:
+                self.connection.settimeout(4)
+                assert not self.connection.recv(1)
+            if mode == 5:
+                self.wfile.write(bytes(range(256)) * 8192)
+            return
         if self.path == '/parked':
             overlap.wait(3)
             self.connection.settimeout(4)
@@ -78,6 +91,10 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
+        tasks = subprocess.run(args, timeout=12, capture_output=True,
+                               env=dict(os.environ, CHECK_DOWNLOAD_TASKS=args[1]))
+        assert not tasks.returncode and b'six downloads released a single lane' in tasks.stderr, tasks
+        print(tasks.stderr.decode(), end='')
         sent = subprocess.check_output([*args[:2], 'uploads'], timeout=10)
         assert sent == b'saved\n' and uploads == [('POST', 'café 7'.encode()), ('PUT', b'\x00\xff\x00A'), ('PATCH', b'')]
         uploads.clear()

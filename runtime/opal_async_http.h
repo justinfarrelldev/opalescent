@@ -762,8 +762,7 @@ static int32_t opal_http_step(void *data) {
     return OPAL_ASYNC_DONE;
 }
 
-static OpalAsyncTask *opal_http_request(OpalHttpMethod method, const char *uri, int32_t limit) {
-    OpalAsyncTask *task = opal_async_new(sizeof(OpalHttpExchange), opal_http_step);
+static void opal_http_capture(OpalAsyncTask *task, OpalHttpMethod method, const char *uri, int32_t limit) {
     OpalHttpExchange *exchange = opal_async_frame(task);
     opal_async_set_cold_drop(task, opal_http_drop);
     size_t length = 0;
@@ -780,6 +779,13 @@ static OpalAsyncTask *opal_http_request(OpalHttpMethod method, const char *uri, 
             memcpy(exchange->packet->uri, uri, length + 1);
         }
     }
+}
+
+#include "opal_async_download.h"
+
+static OpalAsyncTask *opal_http_request(OpalHttpMethod method, const char *uri, int32_t limit) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalHttpExchange), opal_http_step);
+    opal_http_capture(task, method, uri, limit);
     return task;
 }
 

@@ -1,0 +1,198 @@
+/* A successful acquisition moves the packet from the cold exchange into
+ * the response. Only the raw window and packet are visible to curl. */
+#ifndef OPAL_ASYNC_DOWNLOAD_H
+#define OPAL_ASYNC_DOWNLOAD_H
+
+typedef struct {
+    OpalHttpResponse response; /* Same status/header inspection ABI as buffered GET. */
+    OpalHttpExchange transfer;
+    int claimed, active;
+} OpalDownload;
+
+typedef struct {
+    OpalHttpExchange exchange;
+    OpalDownload *pending;
+} OpalDownloadOpen;
+
+typedef struct {
+    OpalAsyncTimer poll;
+    OpalDownload *owner;
+    int requested, close;
+} OpalDownloadAction;
+
+static int32_t opal_download_poll(OpalAsyncTimer *poll) {
+    poll->armed = 0;
+    poll->duration = 2;
+    poll->drain_on_stop = 1;
+    return OPAL_ASYNC_TIMER;
+}
+
+/* One retirement point, shared by failed opens, stopped pulls, iteration
+ * cleanup and the enclosing using. Worker reset precedes done publication. */
+static int opal_download_retire(OpalHttpExchange *exchange) {
+    OpalHttpLane *lane = exchange->lane;
+    if (!lane) return 1;
+    OpalHttpPacket *packet = exchange->packet;
+    opal_worker_lock(&lane->worker);
+    if (!packet->done) {
+        packet->stopped = 1;
+        opal_worker_signal(&lane->worker);
+        opal_worker_unlock(&lane->worker);
+        return 0;
+    }
+    if (lane->packet != packet) abort();
+    lane->packet = NULL;
+    opal_worker_unlock(&lane->worker);
+    exchange->lane = NULL;
+    free(packet->stream);
+    opal_http_drop(exchange);
+    return 1;
+}
+
+static int32_t opal_download_open(void *data) {
+    OpalDownloadOpen *open = data;
+    OpalHttpExchange *exchange = &open->exchange;
+    OpalHttpPacket *packet = exchange->packet;
+    int stop = opal_async_cancel_requested();
+    if (!stop && !exchange->error && !exchange->lane) {
+        exchange->error = opal_http_reserve(exchange);
+        if (!exchange->error) {
+            open->pending = calloc(1, sizeof(OpalDownload));
+            packet->stream = calloc(1, sizeof(OpalHttpWindow));
+            if (!open->pending || !packet->stream) {
+                free(packet->stream);
+                packet->stream = NULL;
+                exchange->error = "AllocationFailureError";
+            } else {
+                packet->stream->lane = exchange->reservation;
+                opal_http_dispatch(exchange);
+            }
+        }
+    }
+    if (!stop && !exchange->error) {
+        OpalWorker *worker = &exchange->lane->worker;
+        opal_worker_lock(worker);
+        int ready = packet->stream->headers_ready;
+        if (packet->done) exchange->error = packet->error ? packet->error : "HttpProtocolError";
+        opal_worker_unlock(worker);
+        if (!ready && !exchange->error) return opal_download_poll(&exchange->poll);
+        /* Published headers park the callback until demand or cancellation. */
+        if (ready && !exchange->error) {
+            OpalDownload *owner = open->pending;
+            owner->response.status = packet->stream->status;
+            owner->response.headers = opal_http_bytes(packet->headers, packet->header_length);
+            if (owner->response.headers) {
+                owner->transfer.packet = packet;
+                owner->transfer.lane = exchange->lane;
+                exchange->packet = NULL;
+                exchange->lane = NULL;
+                exchange->poll.result.value = owner;
+                open->pending = NULL;
+            } else exchange->error = "AllocationFailureError";
+        }
+    }
+    if (exchange->lane) {
+        if (!opal_download_retire(exchange)) return opal_download_poll(&exchange->poll);
+    } else opal_http_drop(exchange);
+    free(open->pending);
+    if (stop) return OPAL_ASYNC_CANCELLED;
+    exchange->poll.result.error = exchange->error;
+    opal_async_publish(data, &exchange->poll.result);
+    return OPAL_ASYNC_DONE;
+}
+
+OpalAsyncTask *opal_async_get_stream(const char *uri) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalDownloadOpen), opal_download_open);
+    opal_http_capture(task, OPAL_HTTP_GET, uri, 0);
+    return task;
+}
+
+/* A rejected second iterator owns no lease, even if nested inside the
+ * first loop. Its close must not disturb the original consumer. */
+OpalDownload *opal_std_download_begin(OpalDownload *owner) {
+    if (owner->claimed) return NULL;
+    owner->claimed = owner->active = 1;
+    return owner;
+}
+
+static int32_t opal_download_pull_step(void *data) {
+    OpalDownloadAction *action = data;
+    OpalDownload *owner = action->owner;
+    OpalAsyncVoidResult *result = &action->poll.result;
+    int stop = opal_async_cancel_requested();
+    if (!owner) result->error = "HttpBodyConsumedError";
+    else if (stop) {
+        if (!opal_download_retire(&owner->transfer)) return opal_download_poll(&action->poll);
+    } else {
+        if (!owner->active) abort();
+        OpalHttpPacket *packet = owner->transfer.packet;
+        OpalHttpWindow *window = packet->stream;
+        OpalWorker *worker = &window->lane->worker;
+        opal_worker_lock(worker);
+        if (!action->requested) {
+            action->requested = window->demand = 1;
+            opal_worker_signal(worker);
+        }
+        size_t length = window->length;
+        int done = packet->done;
+        if (done) result->error = packet->error;
+        window->length = 0;
+        opal_worker_unlock(worker);
+        /* No new demand until the loop body completes. The callback still
+         * owns its stack, but cannot overwrite these bytes during adoption. */
+        if (length) {
+            result->value = opal_http_bytes(window->bytes, length);
+            if (!result->value) result->error = "AllocationFailureError";
+        } else if (!done) return opal_download_poll(&action->poll);
+    }
+    if (stop) return OPAL_ASYNC_CANCELLED;
+    opal_async_publish(data, result);
+    return OPAL_ASYNC_DONE;
+}
+
+OpalAsyncTask *opal_std_download_pull(OpalDownload *owner) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalDownloadAction), opal_download_pull_step);
+    ((OpalDownloadAction *)opal_async_frame(task))->owner = owner;
+    return task;
+}
+
+int32_t opal_std_download_take(OpalAsyncTask *task, void *out, size_t size, const char **failure) {
+    if (size != sizeof(OpalBytes *) || task->resume != opal_download_pull_step) abort();
+    OpalAsyncVoidResult *packet = opal_std_async_take_checked(task, offsetof(OpalAsyncVoidResult, error));
+    *failure = packet->error;
+    int32_t present = !packet->error && packet->value;
+    if (present) memcpy(out, &packet->value, size);
+    opal_async_release(task);
+    return present;
+}
+
+static int32_t opal_download_cleanup(void *data) {
+    OpalDownloadAction *action = data;
+    OpalDownload *owner = action->owner;
+    if (owner) {
+        if (!opal_download_retire(&owner->transfer)) return opal_download_poll(&action->poll);
+        if (action->close) {
+            if (owner->active) abort();
+            opal_rc_dec(owner->response.headers);
+            free(owner);
+        } else {
+            if (!owner->active) abort();
+            owner->active = 0;
+        }
+    }
+    opal_async_publish(data, &action->poll.result);
+    return OPAL_ASYNC_DONE;
+}
+
+OpalAsyncTask *opal_std_download_end(OpalDownload *owner) {
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalDownloadAction), opal_download_cleanup);
+    ((OpalDownloadAction *)opal_async_frame(task))->owner = owner;
+    return task;
+}
+
+OpalAsyncTask *opal_std_download_close(OpalDownload *owner) {
+    OpalAsyncTask *task = opal_std_download_end(owner);
+    ((OpalDownloadAction *)opal_async_frame(task))->close = 1;
+    return task;
+}
+#endif

@@ -4,8 +4,13 @@
 static _Atomic unsigned opened, closed, resolved;
 static pid_t resolver;
 #include "async_download_window.h"
+#include "async_download_task.h"
 
 __attribute__((constructor)) static void check_download(void) {
+    if (getenv("CHECK_DOWNLOAD_TASKS")) {
+        download_tasks(getenv("CHECK_DOWNLOAD_TASKS"));
+        exit(0);
+    }
     if (getenv("CHECK_DOWNLOAD_WINDOW")) {
         download_window(0);
         download_window(1);
