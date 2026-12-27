@@ -266,7 +266,6 @@ pub(in crate::codegen) fn emit<'ctx>(
     }
     let checked = !error_types.is_empty();
     let target = resolve_callee_function(cg, env, callee.direct_callee(), generic_args.as_deref())?;
-    let ctx = cg.context;
     let b = &cg.builder;
     let caller = b
         .get_insert_block()
@@ -296,6 +295,22 @@ pub(in crate::codegen) fn emit<'ctx>(
             &mut records,
         )?);
     }
+    let job = capture(cg, entry, &parameters, result, checked, values)?;
+    cleanup_call_argument_temporaries(cg, env, depth, &records)?;
+    Ok(job)
+}
+
+/// Create the owner-local job while all borrowed operands are still live.
+fn capture<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    entry: PointerValue<'ctx>,
+    parameters: &[CoreType],
+    result: &CoreType,
+    checked: bool,
+    values: Vec<BasicValueEnum<'ctx>>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let ctx = cg.context;
+    let b = &cg.builder;
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
     let int = ctx.i32_type();
     let make = declare(
@@ -316,7 +331,7 @@ pub(in crate::codegen) fn emit<'ctx>(
             make,
             &[
                 entry.into(),
-                ordinal(cg, args.len())?,
+                ordinal(cg, parameters.len())?,
                 int.const_zero().into(),
                 int.const_int(kind, false).into(),
             ],
@@ -325,7 +340,7 @@ pub(in crate::codegen) fn emit<'ctx>(
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing cold worker task"))?;
-    for (index, (value, param)) in values.into_iter().zip(&parameters).enumerate() {
+    for (index, (value, param)) in values.into_iter().zip(parameters).enumerate() {
         let (name, payload) = if *param == CoreType::String {
             ("opal_std_work_capture_text", value)
         } else {
@@ -340,6 +355,41 @@ pub(in crate::codegen) fn emit<'ctx>(
             "",
         )?;
     }
-    cleanup_call_argument_temporaries(cg, env, depth, &records)?;
     Ok(task)
+}
+
+/// The factory runs only on the owner. Its element borrow ends after
+/// capture, before the independently owned child can be scheduled.
+pub(in crate::codegen) fn mapped_job<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    mapper: &Expr,
+    signature: &CoreType,
+    value: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let CoreType::Function {
+        ref parameters,
+        ref return_types,
+        ref error_types,
+        ..
+    } = *signature
+    else {
+        return Err(CodegenError::new("missing worker mapper signature"));
+    };
+    let [ref result] = *return_types.as_slice() else {
+        return Err(CodegenError::new("missing worker mapper result"));
+    };
+    let Expr::Identifier { ref name, .. } = *mapper.direct_callee() else {
+        return Err(CodegenError::new("expected named worker mapper"));
+    };
+    let block = cg
+        .builder
+        .get_insert_block()
+        .ok_or_else(|| CodegenError::new("missing worker factory"))?;
+    let target = resolve_callee_function(cg, env, mapper.direct_callee(), None)?;
+    let scan = crate::codegen::suspension::scans::Scan::binding(env, target, name);
+    let checked = !error_types.is_empty();
+    let entry = thunk(cg, target, scan, parameters, result, checked)?;
+    cg.builder.position_at_end(block);
+    capture(cg, entry, parameters, result, checked, vec![value])
 }

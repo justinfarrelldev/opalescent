@@ -2,7 +2,25 @@ import map_threaded, discard_promise, yield_now from standard.async
 import string_to_int64 from standard
 import label from ../src/main
 
+let identity = f(text: string): string => text
+let consume = f(_text: string): void =>
+    return void
+
 scenario parallel mapping:
+    it should keep returned aliases alive after retiring the source:
+        async f(): void =>
+            let items = await map_threaded(['one {1}', 'two {2}'], identity)
+            await yield_now()
+            expect items to be ['one 1', 'two 2']
+            return void
+
+    it should join packetless jobs and empty windows:
+        async f(): void =>
+            let empty: string[] = []
+            await map_threaded(empty, consume)
+            await map_threaded(['one {1}', 'two {2}'], consume)
+            return void
+
     it should preserve managed successes in order beyond the worker queue:
         async f(): void =>
             let mutable numbers: int64[] = [0]

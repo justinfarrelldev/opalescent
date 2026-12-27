@@ -457,7 +457,67 @@ static void impossible_input(void) {
     abort();
 }
 
+static size_t labels, retired;
+static void return_index(void *packet) {
+    opal_std_work_return_word(packet, opal_std_work_word(packet, 0));
+}
+static OpalAsyncTask *indexed(void *source, void *unused, uint64_t index) {
+    assert(source == &labels && !unused && index == labels++);
+    OpalMap *map = opal_async_frame(opal_current_task);
+    assert(map->result.items->capacity <= 6 && index < opal_array_len(map->values) + 6);
+    OpalAsyncTask *job = opal_std_work_new(return_index, 1, 0, OPAL_WORK_VALUE);
+    opal_std_work_capture_word(job, 0, index);
+    return job;
+}
+static void retire_source(void *source, void *unused) {
+    assert(source == &labels && !unused);
+    ++retired;
+}
+static void dispose_index(void *packet) { assert(packet); }
+static int32_t stop_window(void *data) {
+    OpalAsyncTask **child = data;
+    if (!*child) {
+        *child = opal_async_map_concurrent(&labels, 100, 6, NULL, indexed,
+                                           retire_source, dispose_index, 0, 0);
+        opal_std_map_values(*child, sizeof(uint64_t), _Alignof(uint64_t), NULL);
+        opal_async_start(*child);
+    }
+    if (labels <= 6) return OPAL_ASYNC_YIELD;
+    if ((*child)->state != OPAL_COMPLETE) {
+        OpalMap *map = opal_async_frame(*child);
+        assert(opal_array_len(map->values) && map->result.items->count);
+        opal_async_request_stop(*child);
+        opal_async_wait(data, *child);
+        return OPAL_ASYNC_WAIT;
+    }
+    assert((*child)->cancelled && !(*child)->result && retired == 1 && labels < 100);
+    opal_async_release(*child);
+    return OPAL_ASYNC_DONE;
+}
+static void ordered_workers(void) {
+    for (size_t count = 0; count <= 100; count += 100) {
+        labels = retired = 0;
+        OpalAsyncTask *job = opal_async_map_concurrent(&labels, count, 6, NULL, indexed,
+                                                       retire_source, unexpected_disposal, 0, 0);
+        opal_std_map_values(job, sizeof(uint64_t), _Alignof(uint64_t), NULL);
+        assert(!labels && !retired);
+        opal_async_run(job);
+        void *array = *(void **)opal_async_take(job);
+        opal_async_release(job);
+        assert(labels == count && retired == 1 && opal_array_len(array) == count);
+        uint64_t *values = opal_array_data(array, _Alignof(uint64_t));
+        for (size_t i = 0; i < count; ++i) assert(values[i] == i);
+        opal_rc_dec(array);
+    }
+    labels = retired = 0;
+    OpalAsyncTask *parent = opal_async_new(sizeof(OpalAsyncTask *), stop_window);
+    opal_async_run(parent);
+    opal_async_release(parent);
+    assert(!opal_runtime_live_heap_bytes());
+}
+
 int main(int argc, char **argv) {
+    ordered_workers();
     owner = 1;
     if (argc == 2 && !strcmp(argv[1], "oversize")) impossible_input();
     byte_pressure();

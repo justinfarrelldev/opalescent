@@ -26,7 +26,7 @@ fn parameter(function: FunctionValue<'_>, index: u32) -> Result<BasicValueEnum<'
 fn drop_inputs<'ctx>(
     cg: &CodegenContext<'ctx>,
     source: Option<&CoreType>,
-    callback: &CoreType,
+    callback: Option<&CoreType>,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
     // A stream's runtime owner already retires the receiver itself.
@@ -37,7 +37,7 @@ fn drop_inputs<'ctx>(
         .add_function("__opal.map.drop", ty, Some(Linkage::Internal));
     cg.builder
         .position_at_end(cg.context.append_basic_block(drop, "entry"));
-    let captures = [(u32::from(source.is_some()), Some(callback)), (0, source)];
+    let captures = [(u32::from(source.is_some()), callback), (0, source)];
     for (index, capture) in captures {
         let Some(capture) = capture else {
             continue;
@@ -60,6 +60,7 @@ fn factory<'ctx>(
     env: &mut CodegenEnv<'ctx>,
     callback: &CoreType,
     each: bool,
+    parallel: Option<&Expr>,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let CoreType::Function {
         ref parameters,
@@ -73,15 +74,8 @@ fn factory<'ctx>(
     let [ref element] = *parameters.as_slice() else {
         return Err(CodegenError::new("expected unary mapper"));
     };
-    let (abi, outcome) = if native_callable::active(cg) {
-        let (ty, outcome) = indirect::abi(cg, parameters, return_types, error_types)?;
-        (ty, Some(outcome))
-    } else {
-        (
-            indirect::application_abi(cg, parameters, return_types, error_types)?,
-            None,
-        )
-    };
+    // Query the caller before switching to the adapter's non-native block.
+    let native_caller = native_callable::active(cg);
     let ctx = cg.context;
     let b = &cg.builder;
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
@@ -114,6 +108,21 @@ fn factory<'ctx>(
         unsafe { b.build_in_bounds_gep(data, &[index], "map.slot")? }
     };
     let value = b.build_load(slot, "map.value")?;
+    if let Some(mapper) = parallel {
+        let job =
+            crate::codegen::functions_call::worker::mapped_job(cg, env, mapper, callback, value)?;
+        b.build_return(Some(&job))?;
+        return Ok(make.as_global_value().as_pointer_value());
+    }
+    let (abi, outcome) = if native_caller {
+        let (abi, outcome) = indirect::abi(cg, parameters, return_types, error_types)?;
+        (abi, Some(outcome))
+    } else {
+        (
+            indirect::application_abi(cg, parameters, return_types, error_types)?,
+            None,
+        )
+    };
     let code = closure::code(cg, receiver)?;
     let signature = closure::signature(cg, abi, 1)?;
     let typed = b.build_pointer_cast(
@@ -174,10 +183,14 @@ pub(in crate::codegen) fn emit<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     args: &[Expr],
-    each: bool,
+    kind: async_types::Consumer,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    let [ref source, ref limit, ref mapper] = *args else {
-        return Err(CodegenError::new("invalid bounded mapping"));
+    let each = kind == async_types::Consumer::Each;
+    let parallel = kind == async_types::Consumer::MapThreaded;
+    let (source, limit, mapper) = match *args {
+        [ref source, ref mapper] if parallel => (source, None, mapper),
+        [ref source, ref limit, ref mapper] if !parallel => (source, Some(limit), mapper),
+        _ => return Err(CodegenError::new("invalid bounded mapping")),
     };
     let callback = inference::batch_operand(env, mapper)
         .ok_or_else(|| CodegenError::new("missing checked mapper signature"))?;
@@ -204,8 +217,12 @@ pub(in crate::codegen) fn emit<'ctx>(
     let caller = b
         .get_insert_block()
         .ok_or_else(|| CodegenError::new("missing map capture block"))?;
-    let make = factory(cg, env, &callback, each)?;
-    let release = drop_inputs(cg, (!each).then_some(&source_type), &callback)?;
+    let make = factory(cg, env, &callback, each, parallel.then_some(mapper))?;
+    let release = drop_inputs(
+        cg,
+        (!each).then_some(&source_type),
+        (!parallel).then_some(&callback),
+    )?;
     b.position_at_end(caller);
     let dispose = start::visitor(cg, &return_types, &error_types)?;
     env.enter_operand_scope();
@@ -222,17 +239,16 @@ pub(in crate::codegen) fn emit<'ctx>(
             "map",
         )?)
     };
-    let proof = async_types::limits::constant_limit(limit);
-    let capacity = if let Some(n) = proof {
-        let positive = u64::try_from(n)
-            .map_err(|err| CodegenError::new(format!("invalid checked limit: {err}")))?;
-        ctx.i32_type().const_int(positive, false)
+    let (capacity, dynamic) = admission(cg, env, limit)?;
+    let receiver = if parallel {
+        ctx.i8_type()
+            .ptr_type(AddressSpace::default())
+            .const_null()
+            .into()
     } else {
-        expressions::codegen_expression(cg, env, limit, Some(&CoreType::Int32))?.into_int_value()
+        binding_store::lower_initializer(cg, env, mapper, &callback)?
     };
-    let receiver = binding_store::lower_initializer(cg, env, mapper, &callback)?;
     let flag = |value| ctx.i32_type().const_int(u64::from(value), false);
-    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
     let mut operands = vec![inputs];
     if let Some(count) = length {
         operands.push(count.into());
@@ -245,7 +261,7 @@ pub(in crate::codegen) fn emit<'ctx>(
         dispose.into(),
     ]);
     let name = if each {
-        let checked = proof.is_none()
+        let checked = dynamic
             || !error_types.is_empty()
             || async_types::channels::pull(&source_type)
                 .is_some_and(|(_, errors)| !errors.is_empty());
@@ -259,20 +275,88 @@ pub(in crate::codegen) fn emit<'ctx>(
         }
     } else {
         operands.push(flag(!error_types.is_empty()).into());
-        operands.push(flag(proof.is_none()).into());
+        operands.push(flag(dynamic).into());
         "opal_async_map_concurrent"
     };
+    let job = construct(cg, name, operands)?;
+    if parallel && error_types.is_empty() {
+        configure_values(cg, job, &return_types)?;
+    }
+    env.finish_construction(cg)?;
+    Ok(job)
+}
+
+/// Parallel maps reserve a window of two running and four queued jobs.
+/// Only an explicit dynamic limit adds an admission error lane.
+fn admission<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    limit: Option<&Expr>,
+) -> Result<(inkwell::values::IntValue<'ctx>, bool), CodegenError> {
+    let Some(expr) = limit else {
+        return Ok((cg.context.i32_type().const_int(6, false), false));
+    };
+    if let Some(n) = async_types::limits::constant_limit(expr) {
+        let positive = u64::try_from(n)
+            .map_err(|err| CodegenError::new(format!("invalid checked limit: {err}")))?;
+        return Ok((cg.context.i32_type().const_int(positive, false), false));
+    }
+    let value = expressions::codegen_expression(cg, env, expr, Some(&CoreType::Int32))?;
+    Ok((value.into_int_value(), true))
+}
+
+/// Invoke the selected cold constructor using the checked target ABI.
+fn construct<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    name: &str,
+    operands: Vec<BasicValueEnum<'ctx>>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
     let signature = operands
         .iter()
         .map(|v| v.get_type().into())
         .collect::<Vec<_>>();
     let constructor = declare(&cg.module, name, raw.fn_type(&signature, false));
     let values = operands.into_iter().map(Into::into).collect::<Vec<_>>();
-    let job = b
+    cg.builder
         .build_call(constructor, &values, "map.cold")?
         .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new("missing map handle"))?;
-    env.finish_construction(cg)?;
-    Ok(job)
+        .ok_or_else(|| CodegenError::new("missing map handle"))
+}
+
+/// A packetless void map uses a zero stride. Every non-void element
+/// moves from a worker's local import into the published array prefix.
+fn configure_values<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    job: BasicValueEnum<'ctx>,
+    results: &[CoreType],
+) -> Result<(), CodegenError> {
+    use crate::codegen::expressions_array::{array_drop_children_fn_ptr, array_element_layout};
+    let [ref element] = *results else {
+        return Err(CodegenError::new("missing map result"));
+    };
+    let word = cg.context.i64_type();
+    let (size, align) = if *element == CoreType::Unit {
+        (word.const_zero(), word.const_int(1, false))
+    } else {
+        array_element_layout(cg, element)?
+    };
+    let drop = array_drop_children_fn_ptr(cg, element)?;
+    let signature = cg.context.void_type().fn_type(
+        &[
+            job.get_type().into(),
+            word.into(),
+            word.into(),
+            drop.get_type().into(),
+        ],
+        false,
+    );
+    let configure = declare(&cg.module, "opal_std_map_values", signature);
+    cg.builder.build_call(
+        configure,
+        &[job.into(), size.into(), align.into(), drop.into()],
+        "",
+    )?;
+    Ok(())
 }

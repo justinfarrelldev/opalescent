@@ -132,6 +132,30 @@ impl Graph {
         !self.aliases.contains_key(&slot) && !self.lazy.slots.contains(&slot)
     }
 
+    /// An immutable module declaration cannot change on a loop backedge.
+    /// Its symbolic alias may nevertheless be wrapped in a loop header by
+    /// another callback. Preserve the actual callee for this direct call.
+    pub(super) fn record_direct_target(
+        &mut self,
+        symbol: &crate::type_system::symbol_table::SymbolInfo,
+        owner: usize,
+        site: usize,
+        span: Span,
+    ) -> bool {
+        if !self.worker_target(symbol) {
+            return false;
+        }
+        self.workers.direct.insert(site);
+        let Some(&target) = self.bindings.get(&symbol.source_location.start.offset) else {
+            return false;
+        };
+        self.calls
+            .entry(owner)
+            .or_default()
+            .insert(site, (Edge::Local(target), span));
+        true
+    }
+
     /// Record the caller separately from the target: arguments execute on
     /// the caller, so their effects are not worker dependencies.
     pub(in crate::type_system::checker) fn worker_call(

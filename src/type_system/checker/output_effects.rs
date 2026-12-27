@@ -905,8 +905,8 @@ impl TypeChecker {
             return Ok(());
         };
         let graph = &mut self.context.output;
-        if graph.worker_target(symbol) {
-            graph.workers.direct.insert(site);
+        if graph.record_direct_target(symbol, id, site, span) {
+            return Ok(());
         }
         // A cold body does not run now, but it will invoke its synchronous
         // arguments on a scheduler. Preserve the substitution even when a

@@ -45,9 +45,8 @@ pub(super) fn redirect<'ctx>(
     if consumer == Some(Consumer::Group) {
         return crate::codegen::suspension::group::acquire(ctx, env, args).map(Some);
     }
-    if let Some(kind @ (Consumer::Map | Consumer::Each)) = consumer {
-        return crate::codegen::suspension::mapper::emit(ctx, env, args, kind == Consumer::Each)
-            .map(Some);
+    if let Some(kind @ (Consumer::Map | Consumer::MapThreaded | Consumer::Each)) = consumer {
+        return crate::codegen::suspension::mapper::emit(ctx, env, args, kind).map(Some);
     }
     if let Some(Consumer::Batch(mode)) = consumer {
         return crate::codegen::suspension::start::batch(ctx, env, args, mode).map(Some);
