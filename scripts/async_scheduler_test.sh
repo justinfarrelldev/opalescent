@@ -27,6 +27,7 @@ for case in "$@"; do
         case "$case" in
             group|group_acquire|group_failure|group_scope|channel|channel_deadline|registrations|timers|timer_cancel|scope) bundle=scheduler ;;
             group_deadline|group_stop|join|channel_wait|reply) bundle=wait ;;
+            scheduler|start|deadline|barrier|shield|each) bundle=admission ;;
         esac
     fi
     source=("tests/async_$case.c")

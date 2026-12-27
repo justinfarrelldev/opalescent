@@ -2,7 +2,7 @@
  * delivery order of timer callbacks. No real sleep or wall-time assertion. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 static int started, dropped, disposed;
 static int64_t delay;
@@ -98,4 +98,5 @@ int main(void) {
     delay = 2;
     check(&queue, make(5), "TimeoutError", NULL);
     assert(queue.virtual_ms == INT64_MAX);
+    return 0;
 }

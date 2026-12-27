@@ -2,7 +2,7 @@
  * controller advances virtual time and releases a shielded cleanup child. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct { int pc; OpalAsyncTask *child; } Wait;
 static OpalAsyncTask *caller, *wrapper, *body;
@@ -103,4 +103,5 @@ int main(void) {
     assert(observed == 1 && !queue.timer_count && !queue.registrations.live);
     opal_async_release(peer);
     opal_async_release(caller);
+    return 0;
 }

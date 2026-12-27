@@ -1,7 +1,7 @@
 /* Independent scheduler ABI test. Compile as C11 with assertions enabled. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct {
     int turns;
@@ -67,4 +67,5 @@ int main(void) {
     opal_async_run(root);
     assert(((Parent *)opal_async_frame(root))->phase == 2);
     opal_async_release(root);
+    return 0;
 }

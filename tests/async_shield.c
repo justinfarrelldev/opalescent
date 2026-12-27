@@ -2,7 +2,7 @@
  * during its wait. A shield never protects earlier sibling work. */
 #define _GNU_SOURCE
 #include <assert.h>
-#include "../runtime/opal_async.c"
+#include "async_scheduler_fixture.h"
 
 typedef struct {
     OpalAsyncTask *cleanup, *sibling;
@@ -73,4 +73,5 @@ int main(void) {
         assert(!strcmp(((OpalAsyncVoidResult *)opal_async_take(root))->error, "TimeoutError"));
         opal_async_release(root);
     }
+    return 0;
 }
