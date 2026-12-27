@@ -47,10 +47,12 @@ let present = f(decision: Decision, budget: int64): Response errors IndexOutOfBo
             return response(200, 'Table created.', false)
     let text = propagate render(answer)
     let remaining = propagate charge_text(budget, text)
+    if answer is Answer.Rejected:
+        if remaining < 0:
+            return response(400, 'Query rejected: diagnostic exceeds the reply limit.', false)
+        return response(400, text, false)
     if remaining < 0:
         return response(413, 'Result too large. Use LIMIT.', false)
-    if answer is Answer.Rejected:
-        return response(400, text, false)
     return response(200, text, answer is Answer.Quit)
 
 ## Description: Only this task publishes state. A missing reply receiver cannot undo a commit. ##

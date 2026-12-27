@@ -112,6 +112,14 @@ let apply = f(state: Database, statement: Statement, budget: int64): Decision er
         if result is InsertResult.IncorrectValueCount into mismatch:
             return reject(state, new Problem.IncorrectValueCount, 'IncorrectValueCount: table \'{mismatch.table_name}\' expects {mismatch.expected} values, received {mismatch.actual}.')
         if result is InsertResult.TypeMismatch into wrong:
+            # Unlike names from the bounded request, the column comes from
+            # the stored schema and can be much wider than a network frame.
+            if budget >= 0:
+                let wrapper = 'TypeMismatch: value for column \'\' does not match its type in table \'\'.'
+                let room = propagate charge_text(budget - wrapper.length, wrong.table_name)
+                let left = propagate charge_text(room, wrong.column_name)
+                if left < 0:
+                    return reject(state, new Problem.TypeMismatch, 'TypeMismatch: value does not match the declared column type.')
             return reject(state, new Problem.TypeMismatch, 'TypeMismatch: value for column \'{wrong.column_name}\' does not match its type in table \'{wrong.table_name}\'.')
         return reject(state, new Problem.TypeMismatch, 'TypeMismatch: invalid value for {insert.name}.')
     if statement is Statement.Update into update:

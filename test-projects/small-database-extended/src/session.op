@@ -8,14 +8,23 @@ import type SnapshotResult, SaveResult from ./persistence.types
 import type Database from ./database.types
 import type Answer, Decision, Problem from ./answer.types
 
-let load = async f(state: Database, filename: string): Decision =>
+# Snapshot detail can originate outside the request. Reserve space for
+# the label and line number, allowing four UTF-8 bytes per scalar.
+let storage_detail = f(text: string, budget: int64): string =>
+    if budget >= 0 and text.length * 4 + 96 > budget:
+        return '[detail omitted]'
+    return text
+
+let load = async f(state: Database, filename: string, budget: int64): Decision =>
     let result = await restore_database(path_from(filename))
     if result is SnapshotResult.Loaded into loaded:
         return notice(loaded.database, 'Database loaded.')
     if result is SnapshotResult.InvalidSnapshot into invalid:
-        return reject(state, new Problem.Storage, 'InvalidSnapshot at line {invalid.line}: {invalid.detail}')
+        let detail = storage_detail(invalid.detail, budget)
+        return reject(state, new Problem.Storage, 'InvalidSnapshot at line {invalid.line}: {detail}')
     if result is SnapshotResult.UnsupportedVersion into unsupported:
-        return reject(state, new Problem.Storage, 'UnsupportedVersion: snapshot version {unsupported.version} is not supported.')
+        let version = storage_detail(unsupported.version, budget)
+        return reject(state, new Problem.Storage, 'UnsupportedVersion: snapshot version {version} is not supported.')
     if result is SnapshotResult.FilesystemFailure into failure:
         return reject(state, new Problem.Storage, 'FilesystemFailure: {failure.detail}')
     return reject(state, new Problem.Storage, 'InvalidSnapshot')
@@ -28,7 +37,7 @@ public let open_database = async f(filename: string): Decision errors Filesystem
     let exists = propagate await path_exists(path_from(filename))
     if not exists:
         return notice(initial, '')
-    return await load(initial, filename)
+    return await load(initial, filename, -1)
 
 ## Description: Bound service output without truncating interactive results or changing persistence ordering. ##
 public let execute_with_budget = async f(state: Database, query: string, filename: string, budget: int64): Decision errors IndexAccessErrors, AllocationErrors =>
@@ -38,7 +47,7 @@ public let execute_with_budget = async f(state: Database, query: string, filenam
         if filename is '':
             return reject(state, new Problem.Storage, 'FilesystemFailure: no snapshot filename configured.')
         if answer is Answer.Load:
-            return await load(state, filename)
+            return await load(state, filename, budget)
         let result = await persist_database(path_from(filename), state)
         if result is SaveResult.Saved into saved:
             return notice(saved.database, 'Database saved.')
