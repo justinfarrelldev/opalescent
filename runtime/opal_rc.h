@@ -217,6 +217,8 @@ void opal_rc_dec(void *obj);
  * runs after the last application or native-test callback, never on a read. */
 void opal_rc_register_module_root(void *obj);
 void opal_rc_release_module_roots(void);
+/* Worker-local drain; never invalidates the serialized host's caches. */
+void opal_rc_release_domain_roots(void);
 
 /**
  * opal_rc_drop_iterative — iteratively drop an RC object and all its children.

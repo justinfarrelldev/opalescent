@@ -51,13 +51,15 @@ typedef struct OpalRcDebugCounterEntry {
     size_t live_count;
 } OpalRcDebugCounterEntry;
 
-static size_t opal_runtime_live_bytes = 0;
-static size_t opal_runtime_peak_bytes = 0;
-static OpalRcDebugCounterEntry opal_rc_debug_counters[OPAL_RC_DEBUG_COUNTER_KIND_COUNT];
+/* Each execution domain stays on its owning thread. Neither these totals
+ * nor the RC headers they account for travel with a submitted job. */
+static OPAL_THREAD_LOCAL size_t opal_runtime_live_bytes;
+static OPAL_THREAD_LOCAL size_t opal_runtime_peak_bytes;
+static OPAL_THREAD_LOCAL OpalRcDebugCounterEntry opal_rc_debug_counters[OPAL_RC_DEBUG_COUNTER_KIND_COUNT];
 
 #if defined(OPAL_ENABLE_INTERNAL_TESTING)
-static int opal_test_fail_next_allocation = 0;
-static size_t opal_test_reuse_count = 0;
+static OPAL_THREAD_LOCAL int opal_test_fail_next_allocation;
+static OPAL_THREAD_LOCAL size_t opal_test_reuse_count;
 
 static int opal_test_should_fail_allocation(void) {
     if (!opal_test_fail_next_allocation) {
@@ -329,7 +331,7 @@ int opal_rc_is_unique(const void *obj) {
 }
 
 /* Only pay for checking descendants when a dynamic weak observer exists. */
-static size_t dynamic_observers;
+static OPAL_THREAD_LOCAL size_t dynamic_observers;
 
 void opal_rc_mark_visitor(void *obj) {
     if (obj) header_to_allocation(obj_to_header(obj))->traversal = OPAL_VISITOR;
@@ -676,7 +678,7 @@ typedef struct OpalModuleRoot {
     void *value;
     struct OpalModuleRoot *previous;
 } OpalModuleRoot;
-static OpalModuleRoot *module_roots;
+static OPAL_THREAD_LOCAL OpalModuleRoot *module_roots;
 
 /* The checked project loader serializes invocations. Retain no addresses
  * of module globals here: accessors compare their own local stamp instead. */
@@ -694,14 +696,20 @@ void opal_rc_register_module_root(void *obj) {
     module_roots = root;
 }
 
-void opal_rc_release_module_roots(void) {
-    if (++opal_std_root_generation == 0) abort();
+/* Worker teardown cannot advance the host's generation: a checked image
+ * may still have live caches on its invoking thread. */
+void opal_rc_release_domain_roots(void) {
     while (module_roots) {
         OpalModuleRoot *root = module_roots;
         module_roots = root->previous;
         opal_rc_dec(root->value);
         free(root);
     }
+}
+
+void opal_rc_release_module_roots(void) {
+    if (++opal_std_root_generation == 0) abort();
+    opal_rc_release_domain_roots();
 }
 
 static void opal_weak_drop_payload(void *payload, void ***stack, size_t *top, size_t *cap) {

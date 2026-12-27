@@ -34,8 +34,10 @@ typedef struct OpalManagedStringEntry {
  * rollback. The reversible address mix retains every bit, even for foreign
  * unaligned pointers. Eight root bits and two per descent bound any path
  * to 29 nodes on 64-bit targets. Never dereference an unknown pointer. */
-static OpalManagedStringEntry *string_roots[256];
-static size_t registered_string_count;
+/* Error metadata lives on these entries, in the same domain as the
+ * identity string. Only exported text bytes may cross the worker queue. */
+static OPAL_THREAD_LOCAL OpalManagedStringEntry *string_roots[256];
+static OPAL_THREAD_LOCAL size_t registered_string_count;
 
 static OpalManagedStringEntry **opal_string_find_slot(const char *value) {
     uint64_t key = (uintptr_t)value;
