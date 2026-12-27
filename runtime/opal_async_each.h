@@ -23,6 +23,7 @@ typedef struct {
     OpalEachFactory make;
     void (*drop)(void *), (*dispose)(void *);
     OpalAsyncTask *pull, *first, *last, *primary;
+    OpalAsyncTask *producer; /* A source task is not a handler permit. */
     uint64_t primary_admission;
     int32_t limit, reserved, checked;
     int ended, sealed;
@@ -30,7 +31,7 @@ typedef struct {
 
 static void opal_each_drop(void *data) {
     OpalEach *each = data;
-    if (each->reserved || each->first || each->pull) abort();
+    if (each->reserved || each->first || each->pull || each->producer) abort();
     if (each->scoped) {
         if (!each->source) abort();
         each->scoped->release(each->source);
@@ -57,8 +58,11 @@ static void opal_each_seal(OpalEach *each) {
     if (each->scoped) {
         const char *error = each->scoped->seal(each->source);
         if (error) opal_async_stage_note(owner, error, OPAL_CLEANUP_NOTE);
-    } else if (each->receiver) opal_std_channel_close(each->receiver);
-    else opal_group_wake_all(each);
+    } else if (each->receiver) {
+        /* A stream's stopped producer can still be using its source in
+         * shielded cleanup. Close only after observing that child. */
+        if (!each->producer) opal_std_channel_close(each->receiver);
+    } else opal_group_wake_all(each);
 }
 
 /* Use the now-idle ready link for one bounded completion queue. A parked
@@ -66,7 +70,8 @@ static void opal_each_seal(OpalEach *each) {
 static void opal_each_completed(OpalAsyncQueue *queue, OpalAsyncTask *job) {
     OpalAsyncTask *owner = job->owner;
     OpalEach *each = opal_async_frame(owner);
-    if (!each->reserved || job->waiter || job->next) abort();
+    if ((!each->reserved && job != each->producer) || job->waiter || job->next) abort();
+    if (job == each->producer && job->result) abort();
     opal_scope_detach(job);
     if (each->last) each->last->next = job;
     else each->first = job;
@@ -146,6 +151,13 @@ static void opal_each_accept(OpalEach *each, OpalAsyncTask *pull, int primary) {
 }
 
 static void opal_each_observe(OpalEach *each, OpalAsyncTask *job) {
+    if (job == each->producer) {
+        if (job == each->primary) each->primary = NULL;
+        each->producer = NULL;
+        opal_async_dispose(job);
+        if (each->sealed) opal_std_channel_close(each->receiver);
+        return;
+    }
     if (!each->reserved) abort();
     int primary = job == each->primary;
     if (primary) each->primary = NULL;
@@ -245,10 +257,16 @@ static int32_t opal_each_step(void *data) {
     if (!opal_each_drain(each, &budget)) return OPAL_ASYNC_YIELD;
     if (!each->sealed && !each->ended && !each->pull && each->reserved < each->limit) {
         ++each->reserved;
+        /* Only the first validated pull may activate the source. Waiting for
+         * a permit, a cold discard or an invalid limit starts no producer. */
+        if (each->receiver && each->receiver->producer) {
+            each->producer = opal_channel_take_producer(each->receiver);
+            opal_async_start(each->producer);
+        }
         each->pull = each->scoped ? each->scoped->next(each->source) : opal_std_channel_next(each->receiver);
         opal_async_start(each->pull);
     }
-    if (each->reserved) return OPAL_ASYNC_MAP_WAIT;
+    if (each->reserved || each->producer) return OPAL_ASYNC_MAP_WAIT;
     opal_each_drop(data);
     return opal_each_publish(each);
 }

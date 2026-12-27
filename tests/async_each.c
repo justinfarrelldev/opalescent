@@ -125,7 +125,39 @@ static int32_t cancel_selected(void *data) {
     return parent->direct ? OPAL_ASYNC_DONE : OPAL_ASYNC_CANCELLED;
 }
 
+static int producer_turns, producer_drops;
+static void discard_source(void *data) {
+    (void)data;
+    ++producer_drops;
+}
+
+static int32_t finish_source(void *data) {
+    (void)data;
+    /* End of input and producer completion are different events. */
+    assert(!sender->channel->receiver_closed && !opal_current_task->stop_requested);
+    if (!producer_turns) opal_std_channel_close(sender);
+    return ++producer_turns < 20 ? OPAL_ASYNC_YIELD : OPAL_ASYNC_DONE;
+}
+
+static void source_lifecycle(int permits) {
+    producer_turns = producer_drops = 0;
+    OpalAsyncTask *owner = prepare(0, permits, 1);
+    OpalEach *each = opal_async_frame(owner);
+    OpalAsyncTask *producer = opal_async_new(1, finish_source);
+    opal_async_set_cold_drop(producer, discard_source);
+    each->receiver->producer = producer;
+    opal_async_run_virtual(owner);
+    OpalAsyncVoidResult *result = opal_async_take(owner);
+    if (permits) assert(!result->error && producer_turns == 20 && !producer_drops);
+    else assert(!strcmp(result->error, "InvalidConcurrencyLimitError") && !producer_turns && producer_drops == 1);
+    assert(!made && !each->producer && !each->reserved && closed && sender->channel->receiver_closed);
+    opal_async_release(owner);
+    opal_std_channel_release(sender);
+}
+
 int main(void) {
+    source_lifecycle(0);
+    source_lifecycle(1);
     for (int direct = 1; direct >= 0; --direct) {
         OpalAsyncTask *parent = opal_async_new(sizeof(Parent), cancel_selected);
         ((Parent *)opal_async_frame(parent))->direct = direct;

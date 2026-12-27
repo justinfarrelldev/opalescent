@@ -57,6 +57,14 @@ typedef struct {
     int sender, closed;
 } OpalChannelEndpoint;
 
+/* The iterator or dispatcher takes the sole activation and join right.
+ * Clearing this field removes the endpoint's cold-drop obligation. */
+static inline OpalAsyncTask *opal_channel_take_producer(OpalChannelEndpoint *endpoint) {
+    OpalAsyncTask *task = endpoint->producer;
+    endpoint->producer = NULL;
+    return task;
+}
+
 /* Reserve before moving any input. The caller computes retained payload
  * bytes including indirect buffers; fixed inline storage is always charged.
  * Initializing the payload and handing it to its first owner cannot park. */
@@ -210,9 +218,7 @@ void opal_std_channel_close(OpalChannelEndpoint *endpoint) {
      * nested reply sender. No destructor observes partially drained state. */
     channel->receiver_closed = 1;
     if (endpoint->producer) {
-        OpalAsyncTask *cold = endpoint->producer;
-        endpoint->producer = NULL;
-        opal_async_drop_cold(cold);
+        opal_async_drop_cold(opal_channel_take_producer(endpoint));
     }
     OpalChannelPacket *packet = channel->head;
     channel->head = channel->tail = NULL;

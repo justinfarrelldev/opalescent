@@ -4,6 +4,7 @@
 extern OpalAsyncTask *consume(OpalChannelOwner *);
 extern OpalAsyncTask *first_only(OpalChannelOwner *);
 extern OpalAsyncTask *joined_first(OpalChannelOwner *, OpalChannelOwner *);
+extern OpalAsyncTask *joined_handlers(OpalChannelOwner *, OpalChannelOwner *);
 
 typedef struct {
     OpalChannelOwner *sender;
@@ -110,7 +111,7 @@ static void failed_pull(int early) {
     opal_rc_dec(pair.sender);
 }
 
-static void producer_backed(int discard) {
+static void producer_backed(int discard, int concurrent) {
     OpalChannelPair stream, signal;
     opal_std_channel_create(&stream, 1, 0);
     opal_std_channel_create(&signal, 1, 1);
@@ -122,8 +123,9 @@ static void producer_backed(int discard) {
     producer->notification = signal.receiver->endpoint->channel;
     opal_async_set_cold_drop(task, retire_producer);
     opal_std_stream_bind(stream.receiver, task);
-    OpalAsyncTask *consumer = joined_first(stream.receiver, signal.sender);
-    if (discard) opal_rc_dec(stream.receiver);
+    OpalAsyncTask *consumer = concurrent ? joined_handlers(stream.receiver, signal.sender) :
+                                          joined_first(stream.receiver, signal.sender);
+    if (discard || concurrent) opal_rc_dec(stream.receiver);
     opal_rc_dec(signal.sender);
     if (discard) {
         opal_async_drop_cold(consumer);
@@ -135,11 +137,16 @@ static void producer_backed(int discard) {
         opal_async_schedule(&q, gate);
         opal_async_drain(&q);
         assert(cleaning && barrier && retired && !q.registrations.live);
-        assert(stream.receiver->endpoint->closed && !stream.receiver->endpoint->channel->count);
-        opal_rc_dec(stream.receiver);
+        if (!concurrent) {
+            assert(stream.receiver->endpoint->closed && !stream.receiver->endpoint->channel->count);
+            opal_rc_dec(stream.receiver);
+        }
         assert(!((OpalAsyncVoidResult *)opal_async_take(consumer))->error);
         OpalChannelPacket *packet = signal.receiver->endpoint->channel->head;
-        assert(packet && !strcmp(*(char **)packet->payload, "first"));
+        assert(packet);
+        const char *reply = *(char **)packet->payload;
+        if (concurrent) assert(strstr(reply, "invalid digit"));
+        else assert(!strcmp(reply, "first"));
         opal_async_release(consumer);
         opal_async_release(gate);
     }
@@ -148,8 +155,10 @@ static void producer_backed(int discard) {
 }
 
 int __wrap_main(void) {
-    producer_backed(1);
-    producer_backed(0);
+    for (int concurrent = 0; concurrent <= 1; ++concurrent) {
+        producer_backed(1, concurrent);
+        producer_backed(0, concurrent);
+    }
     discard_consumer();
     failed_pull(0);
     failed_pull(1);

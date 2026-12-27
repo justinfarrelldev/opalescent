@@ -1,4 +1,5 @@
-import print_async, yield_now, send_reply from standard.async
+import print_async, yield_now, send_reply, for_each_concurrent from standard.async
+import string_to_int64 from standard
 
 ## Description: Forward errors from individual pulls, not stream construction. ##
 public let consume = async f(messages: AsyncStream<string errors ParseError>): void errors ParseError, StdoutWriteErrors =>
@@ -22,6 +23,19 @@ public let joined_first = async f(messages: AsyncStream<string>, notify: ReplySe
         await yield_now()
         break
     propagate send_reply(notify, first)
+    return void
+
+let refuse = async f(message: string): void errors ParseError =>
+    await yield_now()
+    await yield_now()
+    let _number = propagate string_to_int64(message)
+    return void
+
+## Description: Propagate handler failure only after a blocked producer has joined. ##
+public let joined_handlers = async f(messages: AsyncStream<string>, notify: ReplySender<string>): void errors ReceiverClosedError, AllocationFailureError =>
+    guard await for_each_concurrent(messages, 1, refuse) else failure =>
+        propagate send_reply(notify, '{failure}')
+        return void
     return void
 
 ## Description: Compile the stream consumer without opening an external source. ##

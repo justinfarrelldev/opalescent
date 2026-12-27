@@ -333,10 +333,8 @@ void opal_std_stream_bind(OpalChannelOwner *receiver, OpalAsyncTask *producer) {
 }
 
 OpalAsyncTask *opal_std_stream_begin(OpalChannelOwner *receiver) {
-    OpalChannelEndpoint *endpoint = receiver->endpoint;
-    OpalAsyncTask *producer = endpoint->producer;
+    OpalAsyncTask *producer = opal_channel_take_producer(receiver->endpoint);
     if (producer) {
-        endpoint->producer = NULL;
         producer->stream_producer = OPAL_STREAM_ACTIVE;
         opal_async_start(producer);
     }
