@@ -4,7 +4,14 @@
 #include <assert.h>
 #include "../runtime/opal_async.c"
 #include "../runtime/opal_rc.h"
+static int poll_count, stop_at;
+static int charge_poll(void) {
+    if (stop_at && ++poll_count == stop_at) return 1;
+    return opal_async_helper_poll();
+}
+#define opal_async_helper_poll charge_poll
 #include "../runtime/opal_channel_owner.h"
+#undef opal_async_helper_poll
 
 static int fail_after;
 void *__real_opal_rc_alloc(size_t, void (*)(void *, void ***, size_t *, size_t *));
@@ -170,7 +177,39 @@ static void array_capacity(void) {
     opal_rc_dec(pair.receiver);
 }
 
+/* Cancel inside a row after traversing the outer array. The caller keeps
+ * a separate share; the transferred root must be retired exactly once. */
+static void stop_in_row(void) {
+    const size_t layout[] = {0, OPAL_FIELD_TEXT_ARRAY + 2};
+    for (int reply = 0; reply <= 1; ++reply) {
+        size_t baseline = opal_runtime_live_heap_bytes();
+        OpalChannelPair pair;
+        opal_std_channel_create(&pair, 1, reply);
+        void *row = opal_array_alloc(sizeof(char *), _Alignof(char *), 64, 64, NULL);
+        void *matrix = opal_array_alloc(sizeof(void *), _Alignof(void *), 2, 2, NULL);
+        assert(row && matrix && !pair.error);
+        char **texts = opal_array_data(row, _Alignof(char *));
+        for (size_t i = 0; i < 64; ++i) texts[i] = "literal";
+        void **rows = opal_array_data(matrix, _Alignof(void *));
+        rows[0] = rows[1] = row;
+        opal_rc_inc(matrix);
+        poll_count = 0;
+        stop_at = 2;
+        void *result = opal_std_channel_product(pair.sender, &matrix, sizeof(matrix), layout, 1);
+        assert(!result && poll_count == stop_at && opal_rc_is_unique(matrix));
+        assert(!pair.receiver->endpoint->channel->count);
+        assert((pair.sender->endpoint == NULL) == reply);
+        stop_at = 0;
+        opal_rc_dec(matrix);
+        opal_rc_dec(row);
+        opal_rc_dec(pair.sender);
+        opal_rc_dec(pair.receiver);
+        assert(opal_runtime_live_heap_bytes() == baseline);
+    }
+}
+
 int main(void) {
+    stop_in_row();
     array_capacity();
     product_rollback();
     construct_send();

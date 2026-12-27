@@ -8,7 +8,11 @@ scenario nested arrays in transit:
             let row: int64[] = [12, 34]
             let empty: int64[] = []
             let matrix: int64[][] = [row, empty, row]
-            propagate await sender.send(matrix)
+            let sender: answer, receiver: pending = propagate reply_channel<int64[][]>()
+            propagate send_reply(answer, matrix)
+            let reply = propagate await receive_reply(pending)
+            expect reply to be [row, empty, row]
+            propagate await sender.send(reply)
             sender.close()
             for await item in receiver:
                 await yield_now()
