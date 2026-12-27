@@ -92,6 +92,7 @@ scenario dependency observations:
             guard await bounded else failure =>
                 expect '{failure}' to be 'TimeoutError'
                 expect report to contain 'wait cycle'
+                expect report to contain 'receiver=task#'
                 expect report to contain 'dependency.test.op:14'
                 expect report to contain 'dependency.test.op:8'
                 expect report to contain 'drain the channel before awaiting the producer'

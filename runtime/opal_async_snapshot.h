@@ -96,6 +96,53 @@ static void opal_snapshot_task(OpalSnapshotBuffer *out, const OpalAsyncTask *tas
     opal_snapshot_append(out, "\n");
 }
 
+/* One shared budget bounds the inventory even when each channel has many
+ * writers. Follow registration tickets, never payloads or capture pointers. */
+static void opal_snapshot_channels(OpalSnapshotBuffer *out, const OpalAsyncQueue *queue,
+                                   OpalAsyncTask *root) {
+    int remaining = OPAL_SNAPSHOT_TASKS;
+    for (const OpalChannel *channel = opal_live_channels; channel; channel = channel->older) {
+        if (out->truncated || !remaining--) {
+            out->truncated = 1;
+            return;
+        }
+        opal_snapshot_append(out, "Channel %" PRIu64 " creator=%" PRIu64
+                             " buffered=%zu/%zu bytes=%zu/%zu senders=%zu",
+                             channel->diagnostic_id, channel->creator, channel->count, channel->capacity,
+                             channel->bytes, channel->byte_limit, channel->senders);
+        if (channel->receiver_closed) opal_snapshot_append(out, " receiver=closed");
+        else if (channel->receiver_task) {
+            OpalAsyncTask *task = root;
+            for (int i = 0; task && i < OPAL_SNAPSHOT_TASKS; ++i) {
+                if (task->diagnostic_id == channel->receiver_task && task->state == OPAL_WAITING &&
+                    task->last_turn == channel->receiver_turn) {
+                    opal_snapshot_append(out, " receiver=task#%" PRIu64, task->diagnostic_id);
+                    break;
+                }
+                task = opal_scope_next(root, task, 1);
+            }
+        }
+        opal_snapshot_append(out, " waiters=");
+        const char *separator = "";
+        for (int sender = 0; sender <= 1; ++sender) {
+            const OpalChannelWait *wait = sender ? channel->first : channel->reader;
+            for (; wait; wait = wait->next) {
+                if (out->truncated || !remaining--) {
+                    out->truncated = 1;
+                    return;
+                }
+                OpalAsyncRegistration *slot = opal_async_lookup(wait->queue, wait->ticket);
+                if (wait->queue == queue && slot && slot->owner)
+                    opal_snapshot_append(out, "%s%s#%" PRIu64, separator, sender ? "send" : "receive",
+                                         slot->owner->diagnostic_id);
+                else opal_snapshot_append(out, "%s[stale]", separator);
+                separator = ",";
+            }
+        }
+        opal_snapshot_append(out, "%s\n", *separator ? "" : "none");
+    }
+}
+
 /* The walk has a fixed ancestor and descendant budget, even when inspecting
  * deeply recursive tasks. A cut-off root is explicitly marked incomplete. */
 static inline void opal_snapshot_format(char *text, size_t capacity, const OpalAsyncQueue *queue,
@@ -131,6 +178,7 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
         opal_snapshot_append(&out, "timer task=%" PRIu64 " owner=%" PRIu64 " deadline_ms=%" PRId64 " kind=%s\n",
                              alarm->diagnostic_id, owner ? owner->diagnostic_id : 0, timer->deadline, kind);
     }
+    opal_snapshot_channels(&out, queue, root);
     if (task || root->owner || i < queue->timer_count || out.truncated)
         memcpy(text + out.length, marker, sizeof(marker));
 }

@@ -105,14 +105,30 @@ scenario bounded progress snapshots:
     it should show a full channel and its waiter without reading either message:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('queued secret')
+            let idle = async_snapshot()
             let worker = start propagate publish(sender, 'private {42}')
             propagate await sleep_ms(1)
             let saved = async_snapshot()
+            let mutable received: int64 = 0
             for await item in receiver:
-                expect item to contain 'private 42'
+                if received is 0:
+                    expect item to be 'queued secret'
+                else:
+                    expect item to contain 'private 42'
+                received = received + 1
+            expect received to be 3
             await worker
+            let before = format_async_snapshot(idle)
+            expect before to contain 'Channel '
+            expect before to contain 'buffered=1/1'
+            expect before to contain 'senders=1'
+            expect before to contain 'waiters=none'
+            expect string_contains(before, 'queued secret') to be false
+            expect string_contains(format_async_snapshot(async_snapshot()), 'Channel ') to be false
             let text = format_async_snapshot(saved)
             expect text to contain 'waiting to send on channel '
+            expect text to contain 'waiters=send#'
             expect text to contain '(1/1)'
             expect text to contain 'progress.test.op:'
             expect string_contains(text, 'private 42') to be false

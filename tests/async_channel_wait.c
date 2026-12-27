@@ -191,7 +191,29 @@ static void pressure(int receiver) {
     opal_std_channel_release(rx);
 }
 
+static void inventory(void) {
+    OpalAsyncQueue q = {0};
+    OpalAsyncTask *root = opal_async_new(1, close_rx);
+    char report[OPAL_SNAPSHOT_BYTES];
+    OpalChannelEndpoint *senders[OPAL_SNAPSHOT_TASKS + 1];
+    assert(!opal_live_channels);
+    for (int i = 0; i <= OPAL_SNAPSHOT_TASKS; ++i) {
+        assert(opal_std_channel_open(1, 16, &senders[i], &rx));
+        opal_std_channel_release(rx);
+    }
+    opal_snapshot_format(report, sizeof(report), &q, root);
+    assert(strstr(report, "receiver=closed waiters=none") && strstr(report, "[truncated]"));
+    /* Remove alternating channels out of creation order, including tail. */
+    for (int i = 0; i <= OPAL_SNAPSHOT_TASKS; i += 2) opal_std_channel_release(senders[i]);
+    opal_snapshot_format(report, sizeof(report), &q, root);
+    assert(strstr(report, "Channel ") && !strstr(report, "[truncated]"));
+    for (int i = 1; i <= OPAL_SNAPSHOT_TASKS; i += 2) opal_std_channel_release(senders[i]);
+    assert(!opal_live_channels);
+    opal_async_drop_cold(root);
+}
+
 int main(void) {
+    inventory();
     pressure(1);
     pressure(0);
     stop_wave();

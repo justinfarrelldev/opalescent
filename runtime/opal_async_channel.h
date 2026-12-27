@@ -28,7 +28,9 @@ typedef struct OpalChannelPacket {
 } OpalChannelPacket;
 
 typedef struct OpalChannelWait OpalChannelWait;
-typedef struct {
+typedef struct OpalChannel {
+    struct OpalChannel *older, *newer;
+    uint64_t creator;
     OpalChannelWait *first, *last, *reader;
     int pumping;
     OpalChannelPacket *head, *tail;
@@ -40,6 +42,10 @@ typedef struct {
     size_t endpoints, senders;
     int receiver_closed, reply, sealed;
 } OpalChannel;
+
+/* Non-owning, executor-local inventory. A channel can predate a drive or
+ * survive it, so never install a pointer into a stack-allocated queue. */
+static OPAL_THREAD_LOCAL OpalChannel *opal_live_channels;
 
 typedef struct {
     OpalChannel *channel;
@@ -106,6 +112,10 @@ int32_t opal_std_channel_open(int32_t capacity, size_t byte_limit,
         free(channel);
         return 0;
     }
+    channel->creator = opal_current_task ? opal_current_task->diagnostic_id : 0;
+    channel->older = opal_live_channels;
+    if (channel->older) channel->older->newer = channel;
+    opal_live_channels = channel;
     *sender = tx;
     *receiver = rx;
     return 1;
@@ -211,7 +221,13 @@ void opal_std_channel_release(OpalChannelEndpoint *endpoint) {
     if (!endpoint->shares) abort();
     if (--endpoint->shares) return;
     opal_std_channel_close(endpoint);
-    if (!--endpoint->channel->endpoints) free(endpoint->channel);
+    OpalChannel *channel = endpoint->channel;
+    if (!--channel->endpoints) {
+        if (channel->newer) channel->newer->older = channel->older;
+        else opal_live_channels = channel->older;
+        if (channel->older) channel->older->newer = channel->newer;
+        free(channel);
+    }
     free(endpoint);
 }
 #endif
