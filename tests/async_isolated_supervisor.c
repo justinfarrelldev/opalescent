@@ -5,6 +5,27 @@
 #include <assert.h>
 #include <poll.h>
 #include <string.h>
+#include <time.h>
+
+enum { CLOSE_WITHOUT_REPLY = 11, CLOSE_WITH_PARTIAL_REPLY, TRAILING_APPLICATION_ERROR, REAP_DURING_DIAGNOSTIC };
+
+static unsigned kill_calls;
+int __real_kill(pid_t pid, int signal);
+int __wrap_kill(pid_t pid, int signal) {
+    assert(pid > 0 && signal == SIGKILL);
+    ++kill_calls;
+    return __real_kill(pid, signal);
+}
+
+static bool interrupt_nonblocking_wait;
+pid_t __real_waitpid(pid_t pid, int *status, int options);
+pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
+    if (interrupt_nonblocking_wait && options == WNOHANG) {
+        errno = EINTR;
+        return -1;
+    }
+    return __real_waitpid(pid, status, options);
+}
 
 static void wait_for_stop(OpalIsolatedChild *child) {
     struct pollfd pending = {OPAL_ISOLATED_CHILD_DATA, POLLIN, 0};
@@ -24,6 +45,7 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
         assert(opal_isolated_child_reply(child, OPAL_ISOLATED_APPLICATION_ERROR, note, sizeof(note)));
         return;
     case 3:
+        alarm(5);
         assert(opal_isolated_child_diagnostic(child, (const uint8_t *)"r", 1));
         for (;;) pause();
     case 4:
@@ -51,6 +73,32 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
         assert(dropped > 0);
         assert(opal_isolated_child_reply(child, OPAL_ISOLATED_SUCCESS, NULL, 0));
         return;
+    }
+    case CLOSE_WITHOUT_REPLY:
+    case CLOSE_WITH_PARTIAL_REPLY:
+        if (entry == CLOSE_WITH_PARTIAL_REPLY) {
+            uint8_t header[OPAL_ISOLATED_HEADER_SIZE];
+            opal_isolated_header(header, OPAL_ISOLATED_APPLICATION_ERROR, sizeof(note), 0);
+            assert(send(OPAL_ISOLATED_CHILD_DATA, header, sizeof(header), MSG_NOSIGNAL) == (ssize_t)sizeof(header));
+            assert(send(OPAL_ISOLATED_CHILD_DATA, note, 1, MSG_NOSIGNAL) == 1);
+        }
+        assert(close(OPAL_ISOLATED_CHILD_DATA) == 0);
+        alarm(5); /* Bound the child lifetime even if the probe aborts. */
+        assert(opal_isolated_child_diagnostic(child, (const uint8_t *)"r", 1));
+        for (;;) pause();
+    case TRAILING_APPLICATION_ERROR:
+        assert(opal_isolated_child_diagnostic(child, (const uint8_t *)"r", 1));
+        wait_for_stop(child);
+        assert(opal_isolated_child_reply(child, OPAL_ISOLATED_APPLICATION_ERROR, note, sizeof(note)));
+        assert(send(OPAL_ISOLATED_CHILD_DATA, "!", 1, MSG_NOSIGNAL) == 1);
+        return;
+    case REAP_DURING_DIAGNOSTIC: {
+        struct pollfd ready = {OPAL_ISOLATED_CHILD_DIAGNOSTICS, POLLIN, 0};
+        char byte;
+        assert(opal_isolated_child_diagnostic(child, (const uint8_t *)"r", 1));
+        assert(poll(&ready, 1, 3000) == 1);
+        assert(recv(ready.fd, &byte, 1, 0) == 1 && byte == '!');
+        _exit(0);
     }
     default:
         assert(opal_isolated_child_transfer_failure(child));
@@ -146,6 +194,14 @@ static void cancel_and_join(const char *image) {
     opal_isolated_cancel(stuck, 20);
     assert(!opal_isolated_step(stuck, 29, NULL, NULL));
     opal_isolated_cancel(stuck, 29); /* Must not extend grace. */
+    assert(!opal_isolated_step(stuck, 30, NULL, NULL));
+    struct pollfd data = {opal_isolated_interest(stuck).data, POLLIN, 0};
+    assert(poll(&data, 1, 3000) == 1);
+    /* EOF during a supervisor kill is not a new protocol failure, even if
+     * IPC teardown is visible before the owner can collect the exit status. */
+    interrupt_nonblocking_wait = true;
+    assert(!opal_isolated_step(stuck, 30, NULL, NULL));
+    interrupt_nonblocking_wait = false;
     const OpalIsolatedOutcome *result = finish(stuck, 30);
     assert(result->cancelled && result->terminated && result->unknown_outcome);
     assert(result->status == OPAL_ISOLATED_OK && result->kind == OPAL_ISOLATED_NO_PACKET);
@@ -157,6 +213,108 @@ static void cancel_and_join(const char *image) {
     assert(result->kind == OPAL_ISOLATED_APPLICATION_ERROR && result->size == sizeof("late failure"));
     assert(!memcmp(result->bytes, "late failure", result->size));
     opal_isolated_release(cooperative);
+    opal_isolated_pool_drop(pool);
+}
+
+static void incomplete_eof_stops_and_reaps(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    for (uint32_t entry = CLOSE_WITHOUT_REPLY; entry <= CLOSE_WITH_PARTIAL_REPLY; ++entry) {
+        OpalIsolated *job = reserve(pool, entry, 0, 32, &input), *waiting;
+        opal_isolated_launch(job, image);
+        wait_started(job);
+        for (int turn = 0; opal_isolated_interest(job).data >= 0 && turn < 5; ++turn)
+            assert(!opal_isolated_step(job, 0, NULL, NULL));
+        assert(opal_isolated_interest(job).data == -1);
+        assert(opal_isolated_reserve(pool, 1, 0, 0, &waiting, &input) == OPAL_ISOLATED_WAIT);
+        unsigned before = kill_calls;
+        assert(!opal_isolated_step(job, 9, NULL, NULL) && kill_calls == before);
+        const OpalIsolatedOutcome *result = finish(job, 10);
+        assert(kill_calls == before + 1 && result->terminated && result->unknown_outcome);
+        assert(!result->cancelled && result->status == OPAL_ISOLATED_COMMUNICATION_FAILURE && result->os_error == EPROTO);
+        assert(result->kind == OPAL_ISOLATED_NO_PACKET && !result->bytes && !result->size);
+        opal_isolated_release(job);
+    }
+    opal_isolated_pool_drop(pool);
+}
+
+static void trailing_application_error_is_not_a_packet(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    OpalIsolated *job = reserve(pool, TRAILING_APPLICATION_ERROR, 0, 32, &input);
+    opal_isolated_launch(job, image);
+    wait_started(job);
+    opal_isolated_cancel(job, 0);
+    const OpalIsolatedOutcome *result = finish(job, 9);
+    assert(result->cancelled && result->unknown_outcome && !result->terminated);
+    assert(result->status == OPAL_ISOLATED_COMMUNICATION_FAILURE && result->os_error == EPROTO);
+    assert(result->kind == OPAL_ISOLATED_NO_PACKET && !result->bytes && !result->size);
+    opal_isolated_release(job);
+    opal_isolated_pool_drop(pool);
+}
+
+static void changed_sigchld_policy_prevents_escalation(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    OpalIsolated *job = reserve(pool, 3, 0, 0, &input);
+    opal_isolated_launch(job, image);
+    wait_started(job);
+    opal_isolated_cancel(job, 0);
+    struct sigaction ignore = {.sa_handler = SIG_IGN}, original;
+    unsigned before = kill_calls;
+    assert(sigaction(SIGCHLD, &ignore, &original) == 0);
+    assert(!opal_isolated_step(job, 10, NULL, NULL));
+    assert(sigaction(SIGCHLD, &original, NULL) == 0);
+    assert(kill_calls == before);
+    const OpalIsolatedOutcome *result = finish(job, 10);
+    assert(kill_calls == before + 1 && result->signal == SIGKILL && result->terminated);
+    assert(result->cancelled && result->unknown_outcome);
+    assert(result->status == OPAL_ISOLATED_COMMUNICATION_FAILURE && result->os_error == ENOTSUP);
+    opal_isolated_release(job);
+    opal_isolated_pool_drop(pool);
+}
+
+static void lost_reap_prevents_packet_adoption(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    OpalIsolated *job = reserve(pool, 2, 0, 32, &input);
+    opal_isolated_launch(job, image);
+    wait_started(job);
+    opal_isolated_cancel(job, 0);
+    int status;
+    assert(waitpid(-1, &status, 0) > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    unsigned before = kill_calls;
+    const OpalIsolatedOutcome *result = finish(job, 10);
+    assert(kill_calls == before && result->cancelled && !result->terminated && result->unknown_outcome);
+    assert(result->status == OPAL_ISOLATED_COMMUNICATION_FAILURE && result->os_error == ECHILD);
+    assert(result->kind == OPAL_ISOLATED_NO_PACKET && !result->bytes && !result->size);
+    opal_isolated_release(job);
+    opal_isolated_pool_drop(pool);
+}
+
+static void reap_from_diagnostic(void *context, const uint8_t *bytes, size_t size) {
+    int fd = *(int *)context, status;
+    assert(size == 1 && bytes[0] == 'r');
+    assert(send(fd, "!", 1, MSG_NOSIGNAL) == 1);
+    assert(waitpid(-1, &status, 0) > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void reap_rechecked_after_diagnostic(const char *image) {
+    OpalIsolatedPool *pool = opal_isolated_pool_new(1, 64, 10);
+    uint8_t *input;
+    OpalIsolated *job = reserve(pool, REAP_DURING_DIAGNOSTIC, 0, 0, &input);
+    opal_isolated_launch(job, image);
+    assert(!opal_isolated_step(job, 0, NULL, NULL));
+    struct pollfd ready = {opal_isolated_interest(job).diagnostics, POLLIN, 0};
+    assert(poll(&ready, 1, 3000) == 1);
+    opal_isolated_cancel(job, 0);
+    unsigned before = kill_calls;
+    bool done = opal_isolated_step(job, 10, reap_from_diagnostic, &ready.fd);
+    assert(kill_calls == before && done);
+    const OpalIsolatedOutcome *result = opal_isolated_outcome(job);
+    assert(result->status == OPAL_ISOLATED_COMMUNICATION_FAILURE && result->os_error == ECHILD);
+    assert(result->cancelled && !result->terminated && result->unknown_outcome);
+    opal_isolated_release(job);
     opal_isolated_pool_drop(pool);
 }
 
@@ -183,7 +341,13 @@ static void typed_failures(const char *image) {
         job = reserve(pool, abrupt[i], 0, 0, &input);
         opal_isolated_launch(job, image);
         wait_started(job);
+        sigset_t child_exit, previous;
+        assert(sigemptyset(&child_exit) == 0 && sigaddset(&child_exit, SIGCHLD) == 0);
+        assert(sigprocmask(SIG_BLOCK, &child_exit, &previous) == 0);
         opal_isolated_cancel(job, 0);
+        struct timespec limit = {.tv_sec = 3};
+        assert(sigtimedwait(&child_exit, NULL, &limit) == SIGCHLD);
+        assert(sigprocmask(SIG_SETMASK, &previous, NULL) == 0);
         result = finish(job, 9);
         assert(result->cancelled && !result->terminated && result->unknown_outcome);
         assert(result->status == OPAL_ISOLATED_UNEXPECTED_EXIT && result->exit_code == (i == 0 ? 9 : 0));
@@ -195,9 +359,22 @@ static void typed_failures(const char *image) {
 int main(int argc, char **argv) {
     if (opal_isolated_child_requested(argc, argv)) return opal_isolated_child_main(dispatch);
     assert(opal_isolated_child_main(dispatch) != 0); /* No unauthenticated dispatch. */
-    admission_and_transfer(argv[0]);
-    cancel_and_join(argv[0]);
-    typed_failures(argv[0]);
+    if (argc == 2 && !strcmp(argv[1], "incomplete-eof")) incomplete_eof_stops_and_reaps(argv[0]);
+    else if (argc == 2 && !strcmp(argv[1], "trailing-byte")) trailing_application_error_is_not_a_packet(argv[0]);
+    else if (argc == 2 && !strcmp(argv[1], "changed-sigchld")) changed_sigchld_policy_prevents_escalation(argv[0]);
+    else if (argc == 2 && !strcmp(argv[1], "lost-reap")) lost_reap_prevents_packet_adoption(argv[0]);
+    else if (argc == 2 && !strcmp(argv[1], "callback-reap")) reap_rechecked_after_diagnostic(argv[0]);
+    else {
+        assert(argc == 1);
+        admission_and_transfer(argv[0]);
+        cancel_and_join(argv[0]);
+        typed_failures(argv[0]);
+        incomplete_eof_stops_and_reaps(argv[0]);
+        trailing_application_error_is_not_a_packet(argv[0]);
+        changed_sigchld_policy_prevents_escalation(argv[0]);
+        lost_reap_prevents_packet_adoption(argv[0]);
+        reap_rechecked_after_diagnostic(argv[0]);
+    }
     assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
     return 0;
 }

@@ -2,6 +2,7 @@
 #include "../runtime/opal_isolated_posix.h"
 #include <assert.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -35,6 +36,24 @@ static void expect_byte(int fd, char expected) {
     assert(recv(fd, &actual, 1, 0) == 1 && actual == expected);
 }
 
+static void reject_closed_stdio(const char *image) {
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd) {
+        int saved = fcntl(fd, F_DUPFD_CLOEXEC, OPAL_ISOLATED_CLOSE_FROM);
+        assert(saved >= OPAL_ISOLATED_CLOSE_FROM && close(fd) == 0);
+        OpalIsolatedProcess process;
+        int status = opal_isolated_spawn(&process, image);
+        bool still_closed = fcntl(fd, F_GETFD) == -1 && errno == EBADF;
+        if (!status) {
+            assert(waitpid(process.pid, NULL, 0) == process.pid);
+            opal_isolated_close(&process.data);
+            opal_isolated_close(&process.diagnostics);
+        }
+        assert(dup2(saved, fd) == fd && close(saved) == 0);
+        assert(status == EBADF && still_closed);
+        assert(!process.pid && process.data == -1 && process.diagnostics == -1);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], OPAL_ISOLATED_CHILD_ARGUMENT)) return child();
     assert(argc == 1);
@@ -50,7 +69,11 @@ int main(int argc, char **argv) {
     struct sigaction ignore = {.sa_handler = SIG_IGN}, original;
     assert(sigaction(SIGCHLD, &ignore, &original) == 0);
     assert(opal_isolated_spawn(&process, argv[0]) == ENOTSUP);
+    struct sigaction no_wait = {.sa_handler = SIG_DFL, .sa_flags = SA_NOCLDWAIT};
+    assert(sigaction(SIGCHLD, &no_wait, NULL) == 0);
+    assert(opal_isolated_spawn(&process, argv[0]) == ENOTSUP);
     assert(sigaction(SIGCHLD, &original, NULL) == 0);
+    reject_closed_stdio(argv[0]);
 
     assert(opal_isolated_spawn(&process, argv[0]) == 0);
     expect_byte(process.data, 'D');

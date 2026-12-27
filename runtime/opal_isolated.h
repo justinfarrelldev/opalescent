@@ -54,18 +54,22 @@ OpalIsolatedStatus opal_isolated_reserve(OpalIsolatedPool *pool, uint32_t entry,
 /* Call exactly once on a launch service after filling the reserved input.
  * Cancel before the launch CAS prevents spawning. A stop latched during
  * launch is sent by the owner after publication, starting grace. The service
- * must wake the owner after publication. Keep the image and operation alive
- * until the callback returns (or disarm it); use a trusted, immutable absolute image path. Linux
- * requires the parent to be the sole reaper, with default SIGCHLD disposition. */
+ * must wake the owner after publication. Keep the operation alive until the
+ * callback returns (or disarm it); use a trusted, pinned image at an absolute
+ * path. The Linux host must keep fds 0, 1 and 2 occupied throughout launch,
+ * including concurrent launches. From before launch until all children are
+ * reaped, keep SIGCHLD at SIG_DFL without SA_NOCLDWAIT and leave all waits for
+ * these children to the supervisor (no overlapping wait-any). Numeric-PID
+ * signaling relies on these invariants; point-in-time checks cannot enforce them. */
 void opal_isolated_launch(OpalIsolated *operation, const char *image);
 void opal_isolated_cancel(OpalIsolated *operation, uint64_t now_ms);
 
 /* Bounded, nonblocking owner turn. Use the same monotonic clock for step
  * and cancel. Completion waits for exit/reap and IPC quiescence. The owner
- * arbitrates timeout and inherited cancellation, and records a genuine late
- * status or APPLICATION_ERROR without adopting a cancelled success. Route
- * through the parent's nonblocking diagnostic coordinator; do not retain
- * bytes or forward them across coordinator ownership transitions. */
+ * arbitrates timeout and inherited cancellation before adopting any result,
+ * and records a genuine late status or APPLICATION_ERROR without adopting a
+ * cancelled success. Route through the parent's nonblocking diagnostic
+ * coordinator; do not retain bytes or forward them across ownership transitions. */
 bool opal_isolated_step(OpalIsolated *operation, uint64_t now_ms,
                         OpalIsolatedDiagnostic diagnostic, void *context);
 /* NULL while pending; outcome and its raw packet are borrowed until release. */
