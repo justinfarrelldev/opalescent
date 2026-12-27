@@ -1,0 +1,5 @@
+let replies = ['original']
+
+## Description: Read the reply cached in this generation. ##
+public lookup = f(): string =>
+    return guard replies.at(0) into reply else 'missing reply'
