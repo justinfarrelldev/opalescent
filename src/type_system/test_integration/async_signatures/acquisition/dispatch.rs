@@ -177,9 +177,53 @@ fn writers() {
     }
 }
 
+fn file_deadlines() {
+    let source = include_str!("../../../../../test-projects/async-file-copy/negative/deadline.op");
+    let immediate = source.replace("defer propagate", "propagate");
+    accepted(&immediate);
+    for delayed in [
+        source.to_owned(),
+        source.replace(
+            "bounded((writer.write_text)('late'), 1000)",
+            "bounded(bounded(writer.write_text('late'), 1000), 2000)",
+        ),
+    ] {
+        let error = check(&delayed).expect_err("a deferred timeout still holds the file loan");
+        assert!(error.contains("defer cannot own"), "{error}");
+    }
+    let eager = "import open_reader from standard.async
+import path_from from standard
+import type FilesystemTextReadErrors from standard.errors
+let consume = async f(_text: string): void =>
+    return void
+entry main = async f(): void errors FilesystemTextReadErrors, FileScopeLimitError =>
+    using reader = propagate await open_reader(path_from('input'))
+    defer await consume(propagate await reader.read_text())
+    return void";
+    accepted(eager);
+    let echo = include_str!("../../../../../test-projects/async-tcp-echo/src/main.op");
+    accepted(echo);
+    let delayed = echo.replace(
+        "propagate await timeout(acknowledge",
+        "defer propagate await timeout(acknowledge",
+    );
+    let error = check(&delayed).expect_err("a borrowed helper cannot be delayed by timeout");
+    assert!(error.contains("defer cannot own"), "{error}");
+}
+
 fn files() {
+    file_deadlines();
     let source = include_str!("../../../../../test-projects/async-file-copy/src/main.op");
     accepted(source);
+    accepted("import type TerminalDiagnosticDetail from standard.terminal
+import type FilesystemOverwriteErrors from standard.errors
+import open_writer from standard.async
+let save = async f(destination: FilesystemPath, detail: TerminalDiagnosticDetail): void errors FilesystemOverwriteErrors, FileScopeLimitError =>
+    using writer = propagate await open_writer(destination)
+    propagate await writer.write_text(detail)
+    return void
+entry main = f(): void =>
+    return void");
     for (from, to) in [
         ("using reader =", "let reader ="),
         ("using writer =", "let writer ="),

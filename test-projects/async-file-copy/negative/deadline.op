@@ -1,0 +1,9 @@
+import open_writer, timeout as bounded from standard.async
+import path_from from standard
+import type FilesystemOverwriteErrors from standard.errors
+
+## Description: A deadline cannot make a deferred file loan immediate. ##
+entry main = async f(): void errors FilesystemOverwriteErrors, FileScopeLimitError, TimeoutError, InvalidDurationError =>
+    using writer = propagate await open_writer(path_from('never-opened'))
+    defer propagate await bounded((writer.write_text)('late'), 1000)
+    return void

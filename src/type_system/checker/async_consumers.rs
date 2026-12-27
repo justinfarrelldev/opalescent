@@ -21,6 +21,8 @@ pub(super) struct SocketBorrows {
     control_site: Option<(usize, usize)>,
     /// Callee IDs directly under await, optionally inside a checked timeout.
     awaited: BTreeSet<usize>,
+    /// Ordinary helpers and dispatchers that acquired an immediate scoped loan.
+    borrowed_calls: BTreeSet<usize>,
     /// Directly started stream visitors have a lexical join obligation.
     pub(super) dispatch: BTreeSet<usize>,
     /// Verified projection site to lexical listener identity.
@@ -96,8 +98,9 @@ impl TypeChecker {
         Ok(Some(async_types::stop_accepting()))
     }
 
-    /// Record only the operand, not arbitrary calls nested in its arguments.
-    pub(super) fn record_socket_await(&mut self, operand: &Expr) {
+    /// Only a resolved deadline forwards its operand's activation. Eager
+    /// argument evaluation (including other awaits) is a distinct site.
+    fn activated_callee<'expr>(&self, operand: &'expr Expr) -> Option<&'expr Expr> {
         let mut expr = operand.direct_callee();
         while let Expr::Call {
             ref callee,
@@ -106,19 +109,36 @@ impl TypeChecker {
         } = *expr
         {
             if matches!(self.consumer(callee), Some((_, Consumer::Timeout))) {
-                let Some(inner) = args.first() else {
-                    return;
-                };
-                expr = inner.direct_callee();
+                expr = args.first()?.direct_callee();
             } else {
-                self.context
-                    .operations
-                    .sockets
-                    .awaited
-                    .insert(callee.direct_callee().node_id().0);
-                return;
+                return Some(callee.direct_callee());
             }
         }
+        None
+    }
+
+    /// Record only the operand, not arbitrary calls nested in its arguments.
+    pub(super) fn record_socket_await(&mut self, operand: &Expr) {
+        if let Some(callee) = self.activated_callee(operand) {
+            self.context
+                .operations
+                .sockets
+                .awaited
+                .insert(callee.node_id().0);
+        }
+    }
+
+    /// A deferred deadline cannot turn a scoped capability into owned data.
+    pub(super) fn deferred_loan(&self, call: &Expr) -> bool {
+        self.activated_callee(call).is_some_and(|callee| {
+            self.context.batch_layouts.peer_operation(callee).is_some()
+                || self
+                    .context
+                    .operations
+                    .sockets
+                    .borrowed_calls
+                    .contains(&callee.node_id().0)
+        })
     }
 
     /// Only a concrete async declaration may receive a peer. The operation
@@ -182,6 +202,11 @@ impl TypeChecker {
         if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
             binding.read_count = binding.read_count.saturating_add(1);
         }
+        self.context
+            .operations
+            .sockets
+            .borrowed_calls
+            .insert(callee.direct_callee().node_id().0);
         Ok(ty.clone())
     }
 
@@ -392,7 +417,11 @@ impl TypeChecker {
         }
         match (expected, args) {
             (None, &[]) => {}
-            (Some(input), &[ref arg]) if self.type_check_expr(arg)? == input => {}
+            (Some(input), &[ref arg])
+                if {
+                    let actual = self.type_check_expr(arg)?;
+                    self.types_compatible(&input, &actual)
+                } => {}
             _ => return Err(invalid(span, "invalid arguments for scoped file operation")),
         }
         self.context.batch_layouts.record(object, receiver);
@@ -853,6 +882,7 @@ impl TypeChecker {
             let Some(&owner) = sockets.streams.get(&projection) else {
                 return Err(invalid(span, "expected a direct listener projection"));
             };
+            sockets.borrowed_calls.insert(site);
             if sockets.dispatch.contains(&site) {
                 sockets.exclusive.insert(owner, projection);
             } else if !sockets.awaited.contains(&site) {

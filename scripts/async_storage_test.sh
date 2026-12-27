@@ -64,4 +64,12 @@ copy_case closes destination 0 2 $'WriteFailureError\ntotal 1\nsuppressed ReadFa
 copy_case all destination 0 2 $'FilesystemFullError\ntotal 2\nsuppressed WriteFailureError\nsuppressed ReadFailureError\n'
 copy_case late-reader destination 1 1 ''
 copy_case late-writer destination 1 2 ''
+late_failure() {
+    FAIL_LATE_CLOSE=1 copy_case "$1" destination 1 "$2" ''
+    awk -v failure="$3" '/^Opalescent: async entry cancelled$/{cancelled++}
+        /^  Suppressed: /{notes++; if ($2 == failure) correct++}
+        END {exit !(cancelled==1 && notes==1 && correct==1)}' log || { head -40 log; exit 1; }
+}
+late_failure late-reader 1 ReadFailureError
+late_failure late-writer 2 WriteFailureError
 echo 'File copy: displaced receipt, reverse close, suppressed failures and both late acquisitions balanced'

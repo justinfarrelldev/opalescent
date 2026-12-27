@@ -9,11 +9,13 @@ impl TypeChecker {
     pub(super) fn type_check_defer(&mut self, expr: &Expr) -> Result<(), TypeError> {
         use crate::ast::AstNode;
         use crate::type_system::async_types::Consumer;
-        let Some(&Expr::Call {
-            ref callee,
-            ref args,
-            ..
-        }) = crate::ast::deferred_call(expr)
+        let Some(
+            deferred @ &Expr::Call {
+                ref callee,
+                ref args,
+                ..
+            },
+        ) = crate::ast::deferred_call(expr)
         else {
             return Err(super::super::async_effects::invalid(
                 expr.span(),
@@ -59,10 +61,10 @@ impl TypeChecker {
             } => self.bare_await(operand, span).map(|call| call.return_types),
             _ => self.type_check_expr(expr).map(|ty| vec![ty]),
         };
-        if self.context.batch_layouts.peer_operation(callee).is_some() {
+        if self.deferred_loan(deferred) {
             return Err(super::super::async_effects::invalid(
                 expr.span(),
-                "defer cannot own a scoped peer or exchange; await the operation directly",
+                "defer cannot own a scoped file, peer, exchange or listener; await the operation directly",
             ));
         }
         if self.context.batch_layouts.response_method(callee).is_some() {

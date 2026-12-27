@@ -25,7 +25,8 @@ size_t __wrap_fwrite(const void *p, size_t size, size_t count, FILE *file) {
 
 int __real_fclose(FILE *);
 int __wrap_fclose(FILE *file) {
-    int failed = inject("all") || inject("closes") || (inject("reader") && !writer(file));
+    int failed = inject("all") || inject("closes") || (inject("reader") && !writer(file)) ||
+        (getenv("FAIL_LATE_CLOSE") && inject(writer(file) ? "late-writer" : "late-reader"));
     int status = __real_fclose(file);
     if (!failed) return status;
     errno = EIO;
