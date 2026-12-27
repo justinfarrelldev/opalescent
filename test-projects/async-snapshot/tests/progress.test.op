@@ -21,6 +21,9 @@ let hold = async f(item: string): void errors InvalidDurationError =>
     expect item to be 'hidden payload'
     return void
 
+let inspect_later = async f(): string =>
+    return format_async_snapshot(async_snapshot())
+
 scenario bounded progress snapshots:
     it should identify private deadlines and remove them from the live inventory after drain:
         async f(): void errors inferred =>
@@ -87,13 +90,20 @@ scenario bounded progress snapshots:
 
     it should retain timer sites without capturing application strings:
         async f(): void errors inferred =>
+            let cold = inspect_later()
+            await yield_now()
+            let started = start cold
+            let inside = await started
+            expect inside to contain 'created=tests/progress.test.op:93 — construct inspect_later'
+            expect inside to contain 'admitted=tests/progress.test.op:95 — start cold'
             let captured = propagate await observe('private query {123}')
             let text = format_async_snapshot(captured)
             expect text to contain 'timers=1'
             expect text to contain 'timer task='
             expect text to contain 'deadline_ms=10'
             expect text to contain 'kind=sleep'
-            expect text to contain 'main.op:'
+            expect text to contain 'created=src/main.op:9 — construct sleep_ms'
+            expect text to contain 'admitted=src/main.op:9 — start sleep_ms'
             expect text to contain 'Task '
             expect text to contain 'parent='
             expect text to contain 'progress='

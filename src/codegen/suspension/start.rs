@@ -436,7 +436,7 @@ pub(in crate::codegen) fn emit<'ctx>(
     if policy == StartPolicy::Propagate && !errors.is_empty() {
         super::supervision::attach(cg, env, operand, task, success, errors)?;
     }
-    // Creation sites serve ordinary on-demand snapshots as well as native
+    // Admission sites serve ordinary on-demand snapshots as well as native
     // leak reports. The parent pins the label until its child detaches.
     {
         let label = super::supervision::site(cg, env, operand, "start")?;

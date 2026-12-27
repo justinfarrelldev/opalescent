@@ -159,7 +159,7 @@ run entry-fallible-pair 0 '2 passed'
     "$compiler" build >/dev/null
     timeout 10 target/program >out 2>err
     start_line=$(awk '/let pending = start propagate sleep_ms/ {print NR}' src/main.op)
-    [[ $(<out) == *'await inspect_archive'*"created=main.op:$start_line — start sleep_ms"* ]]
+    [[ $(<out) == *'await inspect_archive'*"created=main.op:$start_line — construct sleep_ms admitted=main.op:$start_line — start sleep_ms"* ]]
     [[ $(<err) == 'async RC audit passed' ]]
 )
 run wrapper-family 0 '1 passed'

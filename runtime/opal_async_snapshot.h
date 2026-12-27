@@ -56,8 +56,9 @@ static void opal_snapshot_task(OpalSnapshotBuffer *out, const OpalAsyncTask *tas
         case OPAL_COMPLETE: state = "complete"; break;
     }
     opal_snapshot_append(out, "Task %" PRIu64 " parent=%" PRIu64 " progress=%" PRIu64
-                         " created=%s %s", task->diagnostic_id,
+                         " created=%s admitted=%s %s", task->diagnostic_id,
                          task->owner ? task->owner->diagnostic_id : 0, task->last_turn,
+                         task->construction_site ? task->construction_site : "runtime",
                          task->creation_site ? task->creation_site : "runtime", state);
     if (task->scoped_item) opal_snapshot_append(out, " owns=scoped-peer");
     if (task->state == OPAL_WAITING) {

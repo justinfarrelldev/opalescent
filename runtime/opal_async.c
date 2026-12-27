@@ -89,7 +89,8 @@ struct OpalAsyncTask {
      * The transferred failure, unlike the sites, is an owned share. */
     const char *supervision_site, *wait_site, *origin;
     /* Borrow the admission label from the still-live owner's pinned image. */
-    const char *creation_site;
+    const char *creation_site; /* Membership registration, used by leak reports. */
+    const char *construction_site; /* Immutable, even if failure changes origin. */
     uint64_t diagnostic_id, last_turn;
     char *supervised_error;
     size_t error_offset;
@@ -324,9 +325,10 @@ void opal_async_pin_callable(OpalAsyncTask *task, const void *address) {
  * failing application body can still replace it with its precise origin. */
 void opal_std_async_constructed(OpalAsyncTask *task, const char *site) {
     if (!task || task->state != OPAL_COLD) abort();
-    if (!task->origin) {
+    if (!task->construction_site) {
         opal_async_pin_callable(task, site);
-        task->origin = site;
+        task->construction_site = site;
+        if (!task->origin) task->origin = site;
     }
 }
 

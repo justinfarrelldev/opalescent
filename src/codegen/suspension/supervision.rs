@@ -134,7 +134,7 @@ pub(super) fn joined_abort<'ctx>(
     Ok(())
 }
 
-/// A fallible cold operation can be moved before admission. Record its
+/// Any cold operation can be moved before admission. Record its
 /// constructor while the source expression and provider image are available.
 pub(in crate::codegen) fn constructed<'ctx>(
     cg: &CodegenContext<'ctx>,
@@ -147,9 +147,7 @@ pub(in crate::codegen) fn constructed<'ctx>(
         return Ok(());
     }
     let ty = crate::codegen::statements::inference::infer_core_type_from_expr(cg, env, expr);
-    if async_types::outcome(&ty).is_none_or(|(_, errors)| errors.is_empty())
-        || async_types::is_started(&ty)
-    {
+    if async_types::outcome(&ty).is_none() || async_types::is_started(&ty) {
         return Ok(());
     }
     let label = site(cg, env, expr, "construct")?;
