@@ -81,6 +81,12 @@ static size_t opal_http_header(char *bytes, size_t size, size_t count, void *dat
     size_t length = size * count;
     if (!length) return 0;
     packet->header_bytes += length;
+    /* Curl delivers obsolete continuations as separate lines. Never use
+     * the first line alone as a complete policy header. */
+    if (*bytes == ' ' || *bytes == '\t') {
+        packet->error = "HttpProtocolError";
+        return 0;
+    }
     if (packet->headers_complete) return length;
     if (!packet->header_length) {
         packet->status = opal_http_status_line(bytes, length);

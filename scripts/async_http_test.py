@@ -16,7 +16,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle(self):
         try:
             super().handle()
-        except ConnectionResetError:
+        except (BrokenPipeError, ConnectionResetError):
             if not getattr(self, 'path', '').startswith(('/redirect/', '/gzip/')):
                 raise
 
@@ -82,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(307, f'http://user@127.0.0.1:{self.server.server_port}/redirect/final')
         if name == 'ambiguous':
             return self.redirect(302, 'final', 'other')
+        if name == 'folded-location':
+            return self.redirect(302, 'final\r\n invalid')
         if name == 'no-location':
             return self.redirect(302)
         raise AssertionError(self.path)
@@ -136,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         elif name == 'checksum':
             body = body[:-8] + bytes([body[-8] ^ 1]) + body[-7:]
         self.send_response(200)
-        self.send_header('Content-Encoding', 'gZiP')
+        self.send_header('Content-Encoding', 'gzip\r\n\t, br' if name == 'folded-coding' else 'gZiP')
         if name == 'stacked':
             self.send_header('Content-Encoding', 'gzip')
         self.send_header('Content-Length', str(len(body)))
@@ -190,14 +192,15 @@ with (ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server,
         compressed = subprocess.check_output([project / 'target/program', base, 'gzip'], timeout=12)
         redirected = subprocess.check_output([project / 'target/program', base, 'redirects'], timeout=10)
         expected_redirects = (b'200:4\n200:4\n' + b'HttpRedirectError\n' * 4 +
-                              b'302:0\nHEAD 200:0\nPOST 307:0\nstream 4\n')
-        expected_gzip = (b'256\n256\nHttpResponseSizeError\n' + b'HttpProtocolError\n' * 4 +
-                         b'stream 256\nHttpProtocolError\nHttpResponseSizeError\n')
-        assert (redirected, compressed) == (expected_redirects, expected_gzip), (redirected, compressed)
+                              b'HttpProtocolError\n302:0\nHEAD 200:0\nPOST 307:0\nstream 4\n')
+        expected_gzip = (b'256\n256\nHttpResponseSizeError\n' + b'HttpProtocolError\n' * 5 +
+                         b'stream 256\nHttpProtocolError\nHttpResponseSizeError\nHttpProtocolError\n')
+        assert redirected == expected_redirects, redirected
+        assert compressed == expected_gzip, compressed
         paths = [path for path, _ in requests]
         assert paths == (['/redirect/relative', '/redirect/final', '/redirect/cross-origin', '/redirect/final'] +
                          ['/redirect/loop'] * 6 + ['/redirect/bad-target', '/redirect/userinfo',
-                         '/redirect/ambiguous', '/redirect/no-location'] +
+                         '/redirect/ambiguous', '/redirect/folded-location', '/redirect/no-location'] +
                          ['/redirect/relative', '/redirect/final'] * 2), paths
         assert uploads == [('POST', text, b'write once')], uploads
         requests.clear()
