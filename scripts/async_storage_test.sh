@@ -29,7 +29,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  fi' \
     '  args+=("$arg")' \
     'done' \
-    'wrap=--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fdopen,--wrap=rename' \
+    'wrap=--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fdopen,--wrap=rename,--wrap=unlink' \
     'if [[ ${OPAL_STORAGE_AUDIT:-} == async_file_copy ]]; then wrap=--wrap=opal_async_child_cancelled,--wrap=opal_std_file_close; fi' \
     'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,"$wrap",--wrap=fwrite,--wrap=fclose "${args[@]}"' >cc
 chmod +x cc

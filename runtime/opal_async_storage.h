@@ -14,6 +14,8 @@ typedef struct {
     unsigned char *data;
     size_t length;
     const char *error;
+    /* Raw static names only, reported on the owner after joining. */
+    const char *close_error, *unlink_error;
 } OpalFilePacket;
 
 typedef struct OpalFileRequest {
@@ -203,8 +205,12 @@ static int32_t opal_file_finish(OpalFileRequest *read, const char *error, int st
     }
     /* A joined worker can have failed after its last stop check. Preserve
      * that outcome once, never the placeholder used before launch. */
-    if (stop && read->joined && error)
-        opal_async_stage_note(opal_current_task, error, OPAL_CHILD_NOTE);
+    if (read->joined) {
+        if (stop && error) opal_async_stage_note(opal_current_task, error, OPAL_CHILD_NOTE);
+        if (read->packet->close_error) opal_async_suppress_cleanup(read->packet->close_error);
+        if (read->packet->unlink_error) opal_async_suppress_cleanup(read->packet->unlink_error);
+        if (!stop && error) error = opal_async_finish_error((char *)error);
+    }
     opal_file_drop(read);
     if (stop) return OPAL_ASYNC_CANCELLED;
     if (read->operation == OPAL_FILE_EXISTS) {

@@ -31,9 +31,20 @@ size_t __wrap_fwrite(const void *buffer, size_t width, size_t count, FILE *file)
     return n;
 }
 
+static int fail_unlink, fail_rename;
+static char stranded[OPAL_FILE_PATH + 40];
+int __real_unlink(const char *);
+int __wrap_unlink(const char *path) {
+    if (!fail_unlink) return __real_unlink(path);
+    assert(!stranded[0] && strlen(path) < sizeof(stranded));
+    strcpy(stranded, path);
+    errno = EACCES;
+    return -1;
+}
+
 int __real_rename(const char *, const char *);
 int __wrap_rename(const char *from, const char *to) {
-    if (blocked == FAILED_RENAME_GATE) {
+    if (fail_rename || blocked == FAILED_RENAME_GATE) {
         at_gate(FAILED_RENAME_GATE);
         errno = ENOSPC;
         return -1;
@@ -79,14 +90,37 @@ static void stop_copy(OpalAsyncTask *task, int point, size_t prefix) {
     assert(action == OPAL_ASYNC_CANCELLED && !opal_file_active && !task->result);
     assert(!read->packet && !read->poll.result.value);
     if (point == FAILED_RENAME_GATE) {
-        assert(task->suppressed && task->suppressed->count == 1);
+        assert(task->suppressed && task->suppressed->count == (fail_unlink ? 2 : 1));
         assert(!strcmp(task->suppressed->names[0], "FilesystemFullError"));
-    } else assert(!task->suppressed);
+    } else if (fail_unlink) assert(task->suppressed && task->suppressed->count == 1);
+    else assert(!task->suppressed);
+    if (fail_unlink) {
+        assert(!strcmp(task->suppressed->names[point == FAILED_RENAME_GATE], "PermissionDeniedError"));
+        assert(stranded[0] && !__real_unlink(stranded));
+        stranded[0] = 0;
+    }
     opal_current_task = NULL;
     opal_running_queue = NULL;
     task->state = OPAL_COMPLETE;
     task->cancelled = 1;
     opal_async_release(task);
+}
+
+static void failed_cleanup(const char *destination) {
+    fail_rename = fail_unlink = 1;
+    OpalAsyncTask *save = opal_async_write_text_atomic(destination, "unpublished");
+    opal_async_run(save);
+    OpalAsyncVoidResult *outcome = opal_async_take(save);
+    assert(!strcmp(outcome->error, "FilesystemFullError"));
+    assert(error_suppressed_length(outcome->error) == 1);
+    FsStringResult note = error_suppressed_at(outcome->error, 0);
+    assert(!strcmp(note.value, "PermissionDeniedError"));
+    opal_string_release(note.value);
+    opal_string_release((char *)outcome->error);
+    opal_async_release(save);
+    assert(stranded[0] && !__real_unlink(stranded));
+    stranded[0] = 0;
+    fail_rename = fail_unlink = 0;
 }
 
 #include "async_file_scope.h"
@@ -103,7 +137,13 @@ int __wrap_main(int argc, char **argv) {
     }
     FILE *old = fopen(argv[2], "wb");
     assert(old && fputs("old", old) >= 0 && !fclose(old));
+    failed_cleanup(argv[2]);
     for (int point = WRITE_GATE; point <= PUBLISHED_GATE; ++point) {
+        if (point != PUBLISHED_GATE) {
+            fail_unlink = 1;
+            stop_copy(opal_async_write_text_atomic(argv[2], "new"), point, 0);
+            fail_unlink = 0;
+        }
         stop_copy(opal_async_write_text_atomic(argv[2], "new"), point, 0);
         FILE *check = fopen(argv[2], "rb");
         char content[4] = {0};

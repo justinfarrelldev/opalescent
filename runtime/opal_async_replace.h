@@ -11,7 +11,14 @@ static const char *opal_replace_error(int code) {
     }
 }
 
-static FILE *opal_replace_create(char *temporary, const char *path) {
+/* The OS may refuse to remove an exclusive temporary. A stopped write
+ * still owes that error to its owner; never replace an earlier failure. */
+static void opal_replace_remove(OpalFilePacket *packet, const char *path) {
+    if (opal_unlink(path) && errno != ENOENT) packet->unlink_error = opal_replace_error(errno);
+}
+
+static FILE *opal_replace_create(char *temporary, OpalFilePacket *packet) {
+    const char *path = packet->path;
     /* Never extend a valid NAME_MAX component. Keep the directory (including
      * a drive-relative Windows prefix) and choose a distinct initial byte so
      * even an absent destination cannot be created as its own temporary. */
@@ -39,8 +46,8 @@ static FILE *opal_replace_create(char *temporary, const char *path) {
     FILE *file = fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ? NULL : fdopen(fd, "wb");
     if (!file) {
         int failure = errno;
-        close(fd);
-        opal_unlink(temporary);
+        if (close(fd)) packet->close_error = opal_replace_error(errno);
+        opal_replace_remove(packet, temporary);
         errno = failure;
     }
     return file;
@@ -58,7 +65,7 @@ static const char *opal_replace_raw(OpalFilePacket *packet) {
     struct opal_stat_result info;
     if (!opal_stat(packet->path, &info) && info.is_directory) return "IsADirectoryError";
     char temporary[OPAL_FILE_PATH + 40];
-    FILE *file = opal_replace_create(temporary, packet->path);
+    FILE *file = opal_replace_create(temporary, packet);
     if (!file) return opal_replace_error(errno);
     const char *failure = NULL;
     size_t offset = 0;
@@ -71,12 +78,15 @@ static const char *opal_replace_raw(OpalFilePacket *packet) {
         }
         offset += n;
     }
-    if (fclose(file) && !failure) failure = opal_replace_error(errno);
+    if (fclose(file)) {
+        if (failure) packet->close_error = opal_replace_error(errno);
+        else failure = opal_replace_error(errno);
+    }
     if (!failure && !opal_replace_stopped(packet)) {
         if (!opal_replace_path(temporary, packet->path)) return NULL;
         failure = opal_replace_error(errno);
     }
-    opal_unlink(temporary);
+    opal_replace_remove(packet, temporary);
     return failure;
 }
 
