@@ -39,7 +39,7 @@ typedef struct {
     size_t copied, input_bytes;
     int32_t index, measured;
     int charged;
-    int blocking, packetless, reserved, submitted, joined;
+    int blocking, result_kind, reserved, submitted, joined;
     char *captures[];
 } OpalWorkRequest;
 
@@ -249,6 +249,10 @@ static char *opal_work_failure(OpalWorkPacket *packet, int inherited) {
     return primary;
 }
 
+/* Generated ABI: checked void and checked values both have an error
+ * field. An infallible result never has a place for a cleanup error. */
+enum { OPAL_WORK_VALUE, OPAL_WORK_VOID, OPAL_WORK_CHECKED };
+
 static int32_t opal_work_step(void *frame) {
     OpalWorkRequest *request = frame;
     OpalWorkPacket *packet = request->packet;
@@ -291,7 +295,7 @@ static int32_t opal_work_step(void *frame) {
     OpalAsyncVoidResult *result = &request->poll.result;
     if (packet->failure.bytes || packet->cleanup) {
         /* An explicit cancel still observes a real checked failure. */
-        stop = opal_async_cleanup_stop();
+        stop = request->result_kind != OPAL_WORK_CHECKED || opal_async_cleanup_stop();
         result->error = opal_work_failure(packet, stop);
     } else if (stop) opal_string_release(result->value);
     else if (packet->output.bytes) {
@@ -311,13 +315,14 @@ static int32_t opal_work_step(void *frame) {
     if (stop) return OPAL_ASYNC_CANCELLED;
     /* Infallible void has no take. Fallible void still owns the checked
      * two-word ABI, even when the failure field is null. */
-    if (!request->packetless) opal_async_publish(frame, result);
+    if (request->result_kind != OPAL_WORK_VOID) opal_async_publish(frame, result);
     else if (result->error || result->value) abort();
     return OPAL_ASYNC_DONE;
 }
 
 OpalAsyncTask *opal_std_work_new(void (*entry)(void *), int32_t count,
-                                 int32_t blocking, int32_t packetless) {
+                                 int32_t blocking, int32_t result_kind) {
+    if (result_kind < OPAL_WORK_VALUE || result_kind > OPAL_WORK_CHECKED) abort();
     if (!entry || count < 0 || blocking < 0 || blocking > 1) abort();
     OpalAsyncTask *task = opal_async_new(sizeof(OpalWorkRequest) + (size_t)count * sizeof(char *), opal_work_step);
     OpalWorkRequest *request = opal_async_frame(task);
@@ -328,7 +333,7 @@ OpalAsyncTask *opal_std_work_new(void (*entry)(void *), int32_t count,
     packet->count = count;
     request->packet = packet;
     request->blocking = blocking;
-    request->packetless = packetless;
+    request->result_kind = result_kind;
     request->poll.duration = 1;
     request->poll.drain_on_stop = 1;
     opal_async_pin_callable(task, (const void *)entry);

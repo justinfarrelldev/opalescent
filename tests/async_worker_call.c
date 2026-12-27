@@ -108,9 +108,9 @@ static void cancel_queued(void) {
     opal_current_task = NULL;
     /* Release the workers before another scheduler turn. A cancelled
      * queued job must already have been removed by the stop callback. */
-    atomic_store(&release_workers, 1);
     OpalWorkRequest *request = opal_async_frame(task);
-    while (!opal_pool_poll(&request->packet->work, 0)) {}
+    assert(opal_pool_poll(&request->packet->work, 0));
+    atomic_store(&release_workers, 1);
     for (unsigned i = 0; i < OPAL_WORK_WIDTH; ++i)
         while (!opal_pool_poll(&blockers[i], 0)) {}
     assert(!atomic_load(&ran));
@@ -119,7 +119,7 @@ static void cancel_queued(void) {
     opal_async_release(task);
 }
 
-typedef struct { OpalAsyncTask *child; int waiting, inherited, supervised, cleanup; } Parent;
+typedef struct { OpalAsyncTask *child; int waiting, inherited, supervised, cleanup, result_kind; } Parent;
 static atomic_int running, proceed;
 static void late_error(void *packet) {
     atomic_store(&running, 1);
@@ -137,7 +137,8 @@ static void unexpected_disposal(void *packet) { (void)packet; abort(); }
 static int32_t cancel_running(void *data) {
     Parent *parent = data;
     if (!parent->child) {
-        parent->child = opal_std_work_new(parent->cleanup ? cancelled_cleanup : late_error, 0, 1, 0);
+        parent->child = opal_std_work_new(parent->cleanup ? cancelled_cleanup : late_error,
+                                          0, 1, parent->result_kind);
         if (parent->supervised)
             opal_async_supervise(parent->child, offsetof(OpalAsyncVoidResult, error), 1, "start propagate");
         opal_async_start_owned(parent->child, unexpected_disposal);
@@ -154,7 +155,8 @@ static int32_t cancel_running(void *data) {
         return OPAL_ASYNC_WAIT;
     }
     assert(!child->notify_worker_stop);
-    if (parent->inherited) {
+    if (parent->inherited || parent->result_kind != OPAL_WORK_CHECKED) {
+        if (!parent->inherited) assert(!opal_async_cancel_result(child, -1));
         assert(child->cancelled && child->suppressed && child->suppressed->count == (parent->cleanup ? 2 : 1));
         if (parent->cleanup) assert(!strcmp(child->suppressed->names[1], "Cleanup"));
         assert(!strcmp(child->suppressed->names[0], "Rejected"));
@@ -169,7 +171,7 @@ static int32_t cancel_running(void *data) {
     return parent->inherited ? OPAL_ASYNC_CANCELLED : OPAL_ASYNC_DONE;
 }
 
-static void stop_failure(int inherited, int supervised, int cleanup) {
+static void stop_failure(int inherited, int supervised, int cleanup, int result_kind) {
     atomic_store(&running, 0);
     atomic_store(&proceed, 0);
     OpalAsyncTask *owner_task = opal_async_new(sizeof(Parent), cancel_running);
@@ -177,8 +179,9 @@ static void stop_failure(int inherited, int supervised, int cleanup) {
     parent->inherited = inherited;
     parent->supervised = supervised;
     parent->cleanup = cleanup;
+    parent->result_kind = result_kind;
     opal_async_run(owner_task);
-    assert(!!owner_task->suppressed == inherited);
+    assert(!!owner_task->suppressed == (inherited || result_kind != OPAL_WORK_CHECKED));
     opal_async_release(owner_task);
     assert(!opal_runtime_live_heap_bytes());
 }
@@ -277,15 +280,17 @@ int main(int argc, char **argv) {
     opal_async_run(unit);
     assert(!unit->result && !unit->cancelled && atomic_load(&ran) == 1);
     opal_async_release(unit);
-    OpalAsyncTask *checked = opal_std_work_new(count_call, 0, 0, 0);
+    OpalAsyncTask *checked = opal_std_work_new(count_call, 0, 0, OPAL_WORK_CHECKED);
     opal_async_run(checked);
     OpalAsyncVoidResult *success = opal_async_take(checked);
     assert(!success->error && atomic_load(&ran) == 2);
     opal_async_release(checked);
+    stop_failure(0, 0, 1, OPAL_WORK_VOID);
+    stop_failure(0, 0, 1, OPAL_WORK_VALUE);
     for (int cleanup = 0; cleanup <= 1; ++cleanup) {
-        stop_failure(0, 0, cleanup);
-        stop_failure(0, 1, cleanup);
-        stop_failure(1, 0, cleanup);
+        stop_failure(0, 0, cleanup, OPAL_WORK_CHECKED);
+        stop_failure(0, 1, cleanup, OPAL_WORK_CHECKED);
+        stop_failure(1, 0, cleanup, OPAL_WORK_CHECKED);
     }
     partial(0);
     partial(1);
@@ -299,7 +304,7 @@ int main(int argc, char **argv) {
     opal_async_release(task);
     assert(!opal_cpu_pool.width && !opal_runtime_live_heap_bytes());
 
-    task = opal_std_work_new(refuse, 0, 1, 0);
+    task = opal_std_work_new(refuse, 0, 1, OPAL_WORK_CHECKED);
     opal_async_run_virtual(task);
     OpalAsyncVoidResult *result = opal_async_take(task);
     assert(opal_error_is_source(result->error, "RecordError", "Rejected"));
