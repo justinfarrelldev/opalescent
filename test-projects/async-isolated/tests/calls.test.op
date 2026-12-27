@@ -1,0 +1,33 @@
+import describe from ../src/main
+import cancel_operation, discard_promise from standard.async
+import string_to_int64 from standard
+
+let number = f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+scenario supervised isolated calls:
+    it should observe a copied result using locally evaluated arguments:
+        async f(): void errors inferred =>
+            let mutable value = 42
+            let pending = isolated describe(value)
+            value = 43
+            expect propagate await pending to be 'value 42'
+            expect propagate await isolated describe(value) to be 'value 43'
+            return void
+
+    it should preserve the declared application error:
+        async f(): void errors inferred =>
+            guard await isolated number('bad') into _unexpected else failure =>
+                expect '{failure}' to contain 'invalid digit'
+                return void
+            expect false to be true
+            return void
+
+    it should discard a cold operation and join a cancelled child without cancelling its peer:
+        async f(): void errors inferred =>
+            discard_promise(isolated describe(1))
+            let cancelled = start independent isolated describe(2)
+            let peer = start independent isolated describe(3)
+            propagate await cancel_operation(cancelled)
+            expect propagate await peer to be 'value 3'
+            return void

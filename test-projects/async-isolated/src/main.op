@@ -1,0 +1,11 @@
+import print_async from standard.async
+
+## Description: Work on an owned value in a fresh process. ##
+public let describe = f(number: int64): string =>
+    return 'value {number}'
+
+## Description: Observe a result after the isolated child exits. ##
+entry main = async f(): void errors inferred =>
+    let result = propagate await isolated describe(42)
+    propagate await print_async(result)
+    return void
