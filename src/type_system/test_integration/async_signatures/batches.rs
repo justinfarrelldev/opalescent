@@ -40,7 +40,13 @@ fn batch_rejects_multiple_success_fields_before_observation() {
 fn mapper_checks_admission_and_deferred_validation() {
     let parallel = include_str!("../../../../test-projects/async-map-threaded/src/main.op");
     accepted(parallel);
+    accepted(&parallel.replace(", label)", ", ((label)))"));
     for (source, diagnostic) in [
+        (
+            include_str!("../../../../test-projects/async-map-threaded/negative/template.op")
+                .to_owned(),
+            "generic mapper",
+        ),
         (
             parallel.replace("label = f", "label = async f"),
             "unary synchronous",

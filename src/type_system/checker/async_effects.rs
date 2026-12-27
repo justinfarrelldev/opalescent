@@ -481,11 +481,17 @@ impl TypeChecker {
             ref parameters,
             ref return_types,
             ref error_types,
-            ..
+            ref generic_params,
         } = signature
         else {
             return Err(invalid(mapper.span(), "expected a synchronous mapper"));
         };
+        if !generic_params.is_empty() {
+            return Err(invalid(
+                mapper.span(),
+                "map_threaded cannot dispatch a generic mapper; pass a concrete synchronous wrapper",
+            ));
+        }
         if async_types::is_async_callable(&signature)
             || parameters.as_slice() != core::slice::from_ref(element.as_ref())
         {
@@ -496,8 +502,11 @@ impl TypeChecker {
         }
         let mut inputs = super::output_effects::CallInputs::default();
         self.snapshot_input(&mut inputs, 0, input);
-        self.record_output_call(mapper, &[])?;
-        self.finish_output_call(mapper, &[], inputs);
+        // Effects use the declaration reference; the layout below belongs
+        // to the original argument, including any grouping parentheses.
+        let direct = mapper.direct_callee();
+        self.record_output_call(direct, &[])?;
+        self.finish_output_call(direct, &[], inputs);
         let member =
             self.worker_operation(mapper, parameters, return_types, error_types.clone(), span)?;
         let mode = if error_types.is_empty() {

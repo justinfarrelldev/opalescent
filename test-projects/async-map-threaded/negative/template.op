@@ -1,0 +1,8 @@
+import map_threaded from standard.async
+
+let echo = f<T>(value: int64): int64 => value
+
+## Description: An unconstrained generic argument has no worker target. ##
+entry main = async f(): void =>
+    let _results = await map_threaded([1], echo)
+    return void

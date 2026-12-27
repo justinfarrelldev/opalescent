@@ -28,7 +28,7 @@ scenario parallel mapping:
             while next < 100:
                 numbers.push(next)
                 next = next + 1
-            let pending = map_threaded(numbers, label)
+            let pending = map_threaded(numbers, ((label)))
             numbers.push(100)
             let values = await pending
             await yield_now()
@@ -41,7 +41,7 @@ scenario parallel mapping:
 
     it should keep checked failures in their original slots:
         async f(): void =>
-            let results = await map_threaded(['1', 'bad {2}', '3'], string_to_int64)
+            let results = await map_threaded(['1', 'bad {2}', '3'], (string_to_int64))
             let mutable index: int64 = 0
             for result in results:
                 index = index + 1
