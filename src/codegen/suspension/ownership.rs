@@ -9,7 +9,8 @@ use crate::type_system::{
     types::CoreType,
 };
 use inkwell::values::{
-    AsValueRef, BasicValue, FunctionValue, InstructionOpcode, InstructionValue, Operand,
+    AsValueRef, BasicValue, CallSiteValue, FunctionValue, InstructionOpcode, InstructionValue,
+    Operand,
 };
 extern crate alloc;
 use alloc::collections::BTreeMap;
@@ -160,6 +161,55 @@ fn checked_event(
     })
 }
 
+/// Verify a consuming close against its actual handle operand. Slot balance
+/// alone cannot detect a retirement emitted *after* the destructor. The only
+/// permitted intervening operation is entry to a synchronous cleanup shield.
+fn verify_close(call: InstructionValue<'_>, retire: u32) -> Result<(), CodegenError> {
+    let Some(target) = CallSiteValue::try_from(call)
+        .ok()
+        .and_then(CallSiteValue::get_called_fn_value)
+    else {
+        return Ok(());
+    };
+    let name = target.get_name().to_bytes();
+    if !matches!(
+        name,
+        b"__opal_using_cleanup_tcp_close"
+            | b"__opal_using_cleanup_http_abort"
+            | b"opal_std_group_end_close"
+    ) {
+        return Ok(());
+    }
+    let invalid = || CodegenError::new("missing exact slot retirement before consuming close");
+    let load = call
+        .get_operand(0)
+        .and_then(Operand::value)
+        .and_then(|arg| arg.as_instruction_value())
+        .ok_or_else(invalid)?;
+    if load.get_opcode() == InstructionOpcode::ExtractValue && name != b"opal_std_group_end_close" {
+        // Displaced successes are extracted directly from the checked packet.
+        // They never initialized a lexical owner.
+        return Ok(());
+    }
+    let mut store = call.get_previous_instruction().ok_or_else(invalid)?;
+    if CallSiteValue::try_from(store)
+        .ok()
+        .and_then(CallSiteValue::get_called_fn_value)
+        .is_some_and(|f| f.get_name().to_bytes() == b"opal_async_shield_enter")
+    {
+        store = store.get_previous_instruction().ok_or_else(invalid)?;
+    }
+    if load.get_opcode() != InstructionOpcode::Load
+        || store.get_opcode() != InstructionOpcode::Store
+        || store.get_metadata(retire).is_none()
+        || load.get_operand(0).and_then(Operand::value)
+            != store.get_operand(1).and_then(Operand::value)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Use dense indices for reproducible errors instead of leaking LLVM pointer
 /// values into diagnostics. Every store targets the exact alloca, not a name.
 pub(super) fn verify(root: FunctionValue<'_>) -> Result<(), CodegenError> {
@@ -172,11 +222,8 @@ pub(super) fn verify(root: FunctionValue<'_>) -> Result<(), CodegenError> {
     let mut slots = BTreeMap::new();
     let mut graph = Vec::with_capacity(blocks.len());
     let ctx = root.get_type().get_context();
-    let tags = [
-        ctx.get_kind_id(INIT),
-        ctx.get_kind_id(DROP),
-        ctx.get_kind_id(MOVE),
-    ];
+    let retire = ctx.get_kind_id(DROP);
+    let tags = [ctx.get_kind_id(INIT), retire, ctx.get_kind_id(MOVE)];
     for block in blocks {
         let mut events = Vec::new();
         for inst in block.get_instructions() {
@@ -186,6 +233,8 @@ pub(super) fn verify(root: FunctionValue<'_>) -> Result<(), CodegenError> {
                 } else {
                     Event::Suspend
                 });
+            } else if inst.get_opcode() == InstructionOpcode::Call {
+                verify_close(inst, retire)?;
             } else if inst.get_opcode() == InstructionOpcode::Return {
                 events.push(Event::Terminal);
             } else if inst.get_opcode() == InstructionOpcode::Store {

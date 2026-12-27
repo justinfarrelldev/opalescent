@@ -49,6 +49,10 @@ fn scoped_slots() {
             &["listener", "peer"][..],
         ),
         (
+            include_str!("../../../test-projects/async-tcp-accept/src/main.op"),
+            &["listener", "_peer", "_next"][..],
+        ),
+        (
             include_str!("../../../test-projects/async-service-loop/src/main.op"),
             &["service"][..],
         ),
@@ -348,8 +352,56 @@ fn captured_callback_and_nested_literal_are_protected_before_invocation() {
     assert!(ir.contains("call i8* @opal_string_move_to_heap("), "{ir}");
 }
 
+/// An otherwise balanced schedule must not close a live owner and clear
+/// its slot afterwards, or retire a different owner with the same layout.
+fn misordered_resource_close(operation: &str, swapped: bool) {
+    let context = Context::create();
+    let module = context.create_module("misordered");
+    let pointer = context.i8_type().ptr_type(inkwell::AddressSpace::default());
+    let signature = context.void_type().fn_type(&[pointer.into()], false);
+    let close = module.add_function(operation, signature, None);
+    let function = module.add_function("broken", signature, None);
+    let builder = context.create_builder();
+    builder.position_at_end(context.append_basic_block(function, "entry"));
+    let slot = builder.build_alloca(pointer, "owner").expect("owner");
+    let other = builder.build_alloca(pointer, "other").expect("other");
+    let input = function.get_first_param().expect("handle");
+    let store = |target, value: inkwell::values::BasicValueEnum<'_>, marker| {
+        builder
+            .build_store(target, value)
+            .expect("store")
+            .set_metadata(context.metadata_node(&[]), context.get_kind_id(marker))
+            .expect("marker");
+    };
+    store(slot, input, "opal.owner.publish");
+    store(other, input, "opal.owner.publish");
+    let handle = builder.build_load(slot, "handle").expect("load");
+    if swapped {
+        store(other, pointer.const_null().into(), "opal.owner.retire");
+    }
+    builder
+        .build_call(close, &[handle.into()], "")
+        .expect("consume");
+    store(slot, pointer.const_null().into(), "opal.owner.retire");
+    if !swapped {
+        store(other, pointer.const_null().into(), "opal.owner.retire");
+    }
+    builder.build_return(None).expect("return");
+    module.verify().expect("valid LLVM");
+    let error = super::ownership::verify(function).expect_err("live slot at consuming close");
+    assert!(error.to_string().contains("consuming close"), "{error}");
+}
+
 #[test]
 fn retirement_metadata_cannot_substitute_for_clearing_the_owner() {
+    for operation in [
+        "__opal_using_cleanup_tcp_close",
+        "__opal_using_cleanup_http_abort",
+        "opal_std_group_end_close",
+    ] {
+        misordered_resource_close(operation, false);
+        misordered_resource_close(operation, true);
+    }
     let context = Context::create();
     let module = context.create_module("broken_cleanup");
     let pointer = context.i8_type().ptr_type(inkwell::AddressSpace::default());
