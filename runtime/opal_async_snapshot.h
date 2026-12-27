@@ -163,6 +163,7 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
     opal_snapshot_append(&out, "turn=%" PRIu64 " ready=%zu timers=%zu registrations=%zu busy_ms=%" PRIu64 "\n",
                          queue->turns, queue->ready_count, queue->timer_count,
                          queue->registrations.live, queue->busy_ms);
+    if (queue->missing_count) opal_snapshot_append(&out, "pending missing replies=%zu\n", queue->missing_count);
     OpalAsyncTask *root = current;
     for (int i = 0; i < OPAL_SNAPSHOT_TASKS && root->owner; ++i) root = root->owner;
     OpalAsyncTask *task = root;

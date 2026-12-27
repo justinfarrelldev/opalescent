@@ -63,6 +63,24 @@ static void opal_channel_wake(OpalChannelWait *wait, OpalChannelStatus status) {
     OpalAsyncTask *task = opal_async_drain_ticket(q, wait->ticket);
     if (!task || opal_async_frame(task) != wait) abort();
     wait->queue = NULL;
+    if (channel->reply && status == OPAL_CHANNEL_END) {
+        /* Dropping a buffered request can close many independent replies.
+         * Commit and disarm immediately, but do not flood the runnable FIFO.
+         * The structured parent still owns this activated, parked frame. */
+        if (task->next || !task->activated) abort();
+        if (q->missing_tail) q->missing_tail->next = task;
+        else q->missing_head = task;
+        q->missing_tail = task;
+        ++q->missing_count;
+    } else opal_async_schedule(q, task);
+}
+
+static void opal_channel_resume_missing(OpalAsyncQueue *q) {
+    OpalAsyncTask *task = q->missing_head;
+    q->missing_head = task->next;
+    if (!q->missing_head) q->missing_tail = NULL;
+    task->next = NULL;
+    --q->missing_count;
     opal_async_schedule(q, task);
 }
 

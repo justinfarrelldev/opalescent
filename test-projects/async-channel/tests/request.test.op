@@ -43,13 +43,18 @@ scenario moved request capability:
             expect text to be 'served 42'
             return void
 
-    it should signal a missing response when the queue drops a request:
+    it should notify every parked reader when the queue drops multiple requests:
         async f(): void errors ChannelErrors, SendErrors =>
-            let sender, receiver = propagate channel<ReplySender<string>>(1)
+            let sender, receiver = propagate channel<ReplySender<string>>(2)
             let sender: answer, receiver: response = propagate reply_channel<string>()
+            let sender: other, receiver: another = propagate reply_channel<string>()
+            let first = start expect_missing(response)
+            let second = start expect_missing(another)
             propagate await sender.send(answer)
+            propagate await sender.send(other)
             receiver.close()
-            await expect_missing(response)
+            await second
+            await first
             return void
 
     it should signal a missing response when cold admission is discarded:

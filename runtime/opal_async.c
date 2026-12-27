@@ -116,6 +116,8 @@ enum { OPAL_DIAGNOSTIC_CAPACITY = 8 };
 struct OpalAsyncQueue {
     OpalAsyncTask *head;
     OpalAsyncTask *tail;
+    OpalAsyncTask *missing_head, *missing_tail;
+    size_t missing_count;
     OpalAsyncTask *diagnostic_root; /* Borrowed for the synchronous drive. */
     OpalAsyncRegistry registrations;
     OpalAsyncSuppressed *choice_diagnostics;
@@ -987,7 +989,11 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
     opal_terminal_output_barrier = opal_output_barrier;
 #endif
     unsigned remaining = opal_next_budget(queue);
-    while (queue->head || queue->timer_count || opal_output_pending(queue) || opal_io_pending(queue)) {
+    while (queue->head || queue->missing_head || queue->timer_count ||
+           opal_output_pending(queue) || opal_io_pending(queue)) {
+        /* Admit one committed missing reply per turn, before any blocking
+         * poll. An older runnable peer always retains its place in the FIFO. */
+        if (queue->missing_head) opal_channel_resume_missing(queue);
         if (!remaining || !queue->head) {
             opal_output_poll(queue, queue->head || queue->timer_count || opal_io_pending(queue) ? 0 : -1);
             opal_io_poll(queue, queue->head || queue->timer_count ? 0 : -1);

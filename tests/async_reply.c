@@ -109,7 +109,59 @@ static void nested_deadline(void) {
     opal_async_release(root);
     opal_async_release(peer);
 }
+enum { REQUESTS = 257 };
+static OpalChannelEndpoint *inbox;
+static OpalAsyncTask *clients[REQUESTS];
+
+static int32_t close_many(void *frame) {
+    int *turns = frame;
+    OpalAsyncQueue *q = opal_running_queue;
+    if (!(*turns)++) {
+        assert(q->registrations.live == REQUESTS);
+        opal_std_channel_release(inbox);
+        assert(!q->registrations.live);
+        assert(q->ready_count == 0 && q->missing_count == REQUESTS);
+        char report[512];
+        opal_snapshot_format(report, sizeof(report), q, opal_current_task);
+        assert(strstr(report, "pending missing replies=257"));
+        /* Cancellation after terminal delivery cannot withdraw the outcome. */
+        opal_async_request_stop(clients[REQUESTS - 1]);
+    }
+    /* Each turn admits at most one reader; the yielding peer cannot be
+     * overtaken by the entire batch on its next turn. */
+    if (*turns == 2) assert(q->missing_count == REQUESTS - 1);
+    assert(*turns < 1024);
+    return clients[REQUESTS - 1]->state == OPAL_COMPLETE ? OPAL_ASYNC_DONE : OPAL_ASYNC_YIELD;
+}
+
+static void reply_pressure(void) {
+    OpalAsyncQueue queue = { .ready_budget = 4 };
+    OpalChannelEndpoint *tx;
+    assert(opal_std_channel_open(REQUESTS, REQUESTS * 64, &tx, &inbox));
+    for (int i = 0; i < REQUESTS; ++i) {
+        pair();
+        clients[i] = client;
+        opal_async_schedule(&queue, client);
+        OpalChannelPacket *request = opal_std_channel_packet(sizeof(sender), 64, drop_request);
+        *(OpalChannelEndpoint **)opal_std_channel_payload(request) = sender;
+        assert(opal_channel_push(tx, &request) == OPAL_CHANNEL_OK);
+    }
+    OpalAsyncTask *closer = opal_async_new(sizeof(int), close_many);
+    opal_async_schedule(&queue, closer);
+    opal_async_drain(&queue);
+    for (int i = 0; i < REQUESTS; ++i) {
+        OpalAsyncVoidResult *result = opal_async_take(clients[i]);
+        assert(!result->value && !strcmp(result->error, "ReplyMissingError"));
+        opal_async_release(clients[i]);
+    }
+    opal_async_release(closer);
+    opal_std_channel_release(tx);
+    assert(!opal_live_channels && !queue.ready_count && !queue.missing_count);
+    assert(!queue.missing_head && !queue.missing_tail);
+}
+
 int main(void) {
+    reply_pressure();
     nested_deadline();
     run(abandon);
     assert(!drops);
