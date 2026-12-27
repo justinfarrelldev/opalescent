@@ -3,6 +3,7 @@
 #include <assert.h>
 extern OpalAsyncTask *consume(OpalChannelOwner *);
 extern OpalAsyncTask *first_only(OpalChannelOwner *);
+extern OpalAsyncTask *exhaust(OpalChannelOwner *);
 extern OpalAsyncTask *joined_first(OpalChannelOwner *, OpalChannelOwner *);
 extern OpalAsyncTask *joined_handlers(OpalChannelOwner *, OpalChannelOwner *);
 
@@ -154,7 +155,45 @@ static void producer_backed(int discard, int concurrent) {
     assert(!opal_live_channels);
 }
 
+static int tail_turns, cancel_join;
+static int32_t finish_after_eof(void *data) {
+    Producer *producer = data;
+    assert(!producer->sender->endpoint->channel->receiver_closed);
+    if (cancel_join && tail_turns == 8) {
+        OpalAsyncTask *consumer = opal_current_task->owner;
+        assert(consumer->child == opal_current_task && consumer->shield_depth);
+        opal_async_request_stop(consumer);
+        assert(opal_current_task->stop_requested);
+        retire_producer(data);
+        return OPAL_ASYNC_CANCELLED;
+    }
+    assert(!opal_current_task->stop_requested);
+    if (!tail_turns) opal_std_channel_close(producer->sender->endpoint);
+    if (++tail_turns < 16) return OPAL_ASYNC_YIELD;
+    retire_producer(data);
+    return OPAL_ASYNC_DONE;
+}
+
+static void exhaust_source(int cancel) {
+    cancel_join = cancel;
+    OpalChannelPair stream;
+    opal_std_channel_create(&stream, 1, 0);
+    retired = tail_turns = 0;
+    OpalAsyncTask *task = opal_async_new(sizeof(Producer), finish_after_eof);
+    ((Producer *)opal_async_frame(task))->sender = stream.sender;
+    opal_async_set_cold_drop(task, retire_producer);
+    opal_std_stream_bind(stream.receiver, task);
+    OpalAsyncTask *consumer = exhaust(stream.receiver);
+    opal_rc_dec(stream.receiver);
+    opal_async_run(consumer);
+    assert(consumer->cancelled == cancel && retired == 1 && !opal_live_channels);
+    assert(tail_turns == (cancel ? 8 : 16));
+    opal_async_release(consumer);
+}
+
 int __wrap_main(void) {
+    exhaust_source(0);
+    exhaust_source(1);
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
         producer_backed(1, concurrent);
         producer_backed(0, concurrent);

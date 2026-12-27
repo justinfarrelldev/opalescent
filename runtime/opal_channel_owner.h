@@ -341,14 +341,23 @@ OpalAsyncTask *opal_std_stream_begin(OpalChannelOwner *receiver) {
     return producer;
 }
 
+/* Only the successful, empty pull edge proves exhaustion. A break, stopped
+ * pull or failure still needs cancellation, even if the sender has closed. */
+void opal_std_stream_exhausted(OpalAsyncTask *producer) {
+    if (!producer) return;
+    if (producer->stream_producer != OPAL_STREAM_ACTIVE || producer->owner != opal_current_task) abort();
+    producer->stream_producer = OPAL_STREAM_EOF;
+}
+
 /* Join the existing child, not a second child that waits on its sibling.
  * The lexical receiver remains live throughout the shielded join. */
 OpalAsyncTask *opal_std_stream_end(OpalAsyncTask *producer) {
     if (!producer) return opal_async_yield_now();
-    if (producer->stream_producer != OPAL_STREAM_ACTIVE || producer->owner != opal_current_task ||
-        !opal_current_task->shield_depth) abort();
+    int exhausted = producer->stream_producer == OPAL_STREAM_EOF;
+    if ((!exhausted && producer->stream_producer != OPAL_STREAM_ACTIVE) ||
+        producer->owner != opal_current_task || !opal_current_task->shield_depth) abort();
     producer->stream_producer = OPAL_STREAM_JOINING;
-    opal_async_request_stop(producer);
+    if (!exhausted || opal_current_task->stop_requested) opal_async_request_stop(producer);
     return producer;
 }
 

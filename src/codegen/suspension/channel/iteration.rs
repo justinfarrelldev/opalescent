@@ -154,6 +154,34 @@ fn begin_iterator<'ctx>(
     Ok(lease)
 }
 
+/// Only a successful empty pull reaches this edge. A break targets the
+/// shared exit directly and must still stop a live producer before joining.
+fn branch_on_item<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    producer: Option<BasicValueEnum<'ctx>>,
+    present: inkwell::values::IntValue<'ctx>,
+    iteration: inkwell::basic_block::BasicBlock<'ctx>,
+    exit: inkwell::basic_block::BasicBlock<'ctx>,
+) -> Result<(), CodegenError> {
+    let b = &cg.builder;
+    let ctx = cg.context;
+    if let Some(task) = producer {
+        let eof = ctx.append_basic_block(expressions::current_function(cg)?, "stream.exhausted");
+        b.build_conditional_branch(present, iteration, eof)?;
+        b.position_at_end(eof);
+        let mark = declare(
+            &cg.module,
+            "opal_std_stream_exhausted",
+            ctx.void_type().fn_type(&[task.get_type().into()], false),
+        );
+        b.build_call(mark, &[task.into()], "")?;
+        b.build_unconditional_branch(exit)?;
+    } else {
+        b.build_conditional_branch(present, iteration, exit)?;
+    }
+    Ok(())
+}
+
 /// The receiver close is registered before parking. Break, return, stopped
 /// pulls, and native assertions all use ordinary lexical cleanup ordering.
 pub(in crate::codegen) fn iterate<'ctx>(
@@ -168,6 +196,7 @@ pub(in crate::codegen) fn iterate<'ctx>(
     let _scope = env.enter_scope();
     let streaming = crate::type_system::async_types::channels::is_request_body(receiver);
     let download = crate::type_system::async_types::channels::is_download(receiver);
+    let mut producer = None;
     let owner = if is_peer(item) || streaming || download {
         let Expr::Member { ref object, .. } = *source.direct_callee() else {
             return Err(CodegenError::new("missing scoped stream owner"));
@@ -194,7 +223,7 @@ pub(in crate::codegen) fn iterate<'ctx>(
                 name: "$StreamLease".to_owned(),
                 type_args: Vec::new(),
             };
-            begin_iterator(cg, env, value, &lease, false)?;
+            producer = Some(begin_iterator(cg, env, value, &lease, false)?);
         }
         value
     };
@@ -230,7 +259,7 @@ pub(in crate::codegen) fn iterate<'ctx>(
     b.position_at_end(header);
     suspension::loop_checkpoint(cg, env)?;
     let present = pull(cg, env, source, &input, slot, item, failure)?;
-    b.build_conditional_branch(present, iteration, exit)?;
+    branch_on_item(cg, producer, present, iteration, exit)?;
     b.position_at_end(iteration);
     let depth = env.current_scope_depth();
     let _iteration_scope = env.enter_scope();

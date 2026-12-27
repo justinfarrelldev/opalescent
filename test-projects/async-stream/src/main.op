@@ -25,6 +25,12 @@ public let joined_first = async f(messages: AsyncStream<string>, notify: ReplySe
     propagate send_reply(notify, first)
     return void
 
+## Description: Let the source finish normally on EOF without stopping its final work. ##
+public let exhaust = async f(messages: AsyncStream<string>): void =>
+    for await _message in messages:
+        await yield_now()
+    return void
+
 let refuse = async f(message: string): void errors ParseError =>
     await yield_now()
     await yield_now()
