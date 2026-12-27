@@ -16,15 +16,58 @@ typedef struct {
     const char *error;
 } OpalFilePacket;
 
-typedef struct {
+typedef struct OpalFileRequest {
     OpalAsyncTimer poll;
+    struct OpalFileRequest *previous, *next;
     OpalFilePacket *packet;
     OpalFileOperation operation;
     FsBooleanResult presence;
     size_t copied;
     void *input;
-    int admitted, joined;
+    int admitted, launched, joined, waiting;
 } OpalFileRequest;
+
+/* Intrusive FIFO: retain only the already-owned cold inputs while waiting.
+ * A timer must return through the request on stop, not bypass its destructor
+ * via the packetless cancellation path used by ordinary sleeps. */
+static OPAL_THREAD_LOCAL OpalFileRequest *opal_file_head, *opal_file_tail;
+
+static void opal_file_unlink(OpalFileRequest *io) {
+    if (!io->waiting) return;
+    if (io->previous) io->previous->next = io->next;
+    else opal_file_head = io->next;
+    if (io->next) io->next->previous = io->previous;
+    else opal_file_tail = io->previous;
+    io->previous = io->next = NULL;
+    io->waiting = 0;
+}
+
+static int opal_file_admit(OpalFileRequest *io) {
+    if (io->admitted) return 1;
+    if (opal_file_active >= OPAL_FILE_LANES || (opal_file_head && opal_file_head != io)) {
+        if (!io->waiting) {
+            io->waiting = 1;
+            io->previous = opal_file_tail;
+            if (opal_file_tail) opal_file_tail->next = io;
+            else opal_file_head = io;
+            opal_file_tail = io;
+        }
+        io->poll.armed = 0;
+        io->poll.drain_on_stop = 1;
+        io->poll.duration = 2;
+        return 0;
+    }
+    opal_file_unlink(io);
+    ++opal_file_active;
+    io->admitted = 1;
+    return 1;
+}
+
+static void opal_file_depart(OpalFileRequest *io) {
+    opal_file_unlink(io);
+    if (io->admitted) --opal_file_active;
+    io->admitted = 0;
+}
 
 #include "opal_async_replace.h"
 
@@ -152,7 +195,7 @@ static void opal_file_drop(void *data) {
 }
 
 static int32_t opal_file_finish(OpalFileRequest *read, const char *error, int stop) {
-    if (read->admitted) --opal_file_active;
+    opal_file_depart(read);
     if (stop && read->poll.result.value) {
         if (read->packet->text) opal_string_release(read->poll.result.value);
         else opal_rc_dec(read->poll.result.value);
@@ -184,21 +227,19 @@ static int32_t opal_file_step(void *data) {
     OpalFilePacket *packet = read->packet;
     OpalAsyncTimer *timer = &read->poll;
     int stop = opal_async_cancel_requested();
-    if (!timer->drain_on_stop) {
+    if (!read->launched) {
         if (!packet || stop) return opal_file_finish(read, timer->result.error, stop);
         if (!packet->path[0]) return opal_file_finish(read, "InvalidPathError", 0);
         if (!read->admitted) {
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
-            if (opal_storage_script.error && packet->operation == opal_storage_script.operation &&
+            if (!read->waiting && opal_storage_script.error && packet->operation == opal_storage_script.operation &&
                 !strcmp(packet->path, opal_storage_script.path)) {
                 const char *failure = opal_storage_script.error;
                 opal_storage_script.error = NULL;
                 return opal_file_finish(read, failure, 0);
             }
 #endif
-            if (opal_file_active >= OPAL_FILE_LANES) return opal_file_finish(read, timer->result.error, 0);
-            ++opal_file_active;
-            read->admitted = 1;
+            if (!opal_file_admit(read)) return OPAL_ASYNC_TIMER;
         }
         if (packet->operation == OPAL_FILE_REPLACE) {
             int prepared = opal_replace_copy(read);
@@ -208,7 +249,7 @@ static int32_t opal_file_step(void *data) {
         if (!opal_worker_try_start(&packet->worker, opal_file_worker, packet))
             return opal_file_finish(read, timer->result.error, 0);
         opal_current_task->notify_worker_stop = opal_file_stop;
-        timer->drain_on_stop = 1;
+        read->launched = timer->drain_on_stop = 1;
     }
     if (!read->joined) {
         opal_worker_lock(&packet->worker);

@@ -1,7 +1,11 @@
 /* A scoped descriptor lives on one raw worker from open through fclose.
- * Its reserved lane also guarantees close admission under pool saturation.
+ * Its lifetime reservation guarantees close even under I/O saturation.
+ * Only active commands occupy the shared transient executor lanes.
  * A single command owns packet.data until the worker acknowledges it; the
  * owner alone touches the cold task, its borrowed capability and RC values. */
+enum { OPAL_FILE_SCOPES = 8 };
+static OPAL_THREAD_LOCAL unsigned opal_file_scopes;
+
 typedef enum { OPAL_SCOPE_OPEN, OPAL_SCOPE_READ, OPAL_SCOPE_WRITE, OPAL_SCOPE_CLOSE } OpalFileCommand;
 typedef struct {
     OpalFilePacket packet;
@@ -110,6 +114,7 @@ static void opal_scoped_drop(void *data) {
 static int32_t opal_scoped_complete(OpalScopedRequest *request, const char *error, int stop) {
     OpalScopedFile *file = request->file;
     OpalAsyncVoidResult *result = &request->io.poll.result;
+    opal_file_depart(&request->io);
     if (request->claimed) {
         free(file->packet.data);
         file->packet.data = NULL;
@@ -150,12 +155,19 @@ static int32_t opal_scoped_start(OpalScopedRequest *request) {
         const char *failure = opal_scoped_failure(request->writer);
         if (!file) return opal_scoped_complete(request, failure, 0);
         if (!packet->path[0]) return opal_scoped_complete(request, "InvalidPathError", 0);
-        if (opal_file_active >= OPAL_FILE_LANES ||
-            !opal_worker_try_start(&packet->worker, opal_scoped_worker, file))
+        if (!opal_file_admit(&request->io)) return OPAL_ASYNC_TIMER;
+        /* Waiting for a lifetime slot held by a lexical ancestor could
+         * deadlock the very scope that must release it. This is a distinct
+         * checked resource limit, not transient executor saturation. */
+        if (opal_file_scopes >= OPAL_FILE_SCOPES)
+            return opal_scoped_complete(request, "FileScopeLimitError", 0);
+        if (!opal_worker_try_start(&packet->worker, opal_scoped_worker, file))
             return opal_scoped_complete(request, failure, 0);
-        ++opal_file_active;
+        ++opal_file_scopes;
         request->sent = request->io.poll.drain_on_stop = 1;
     } else {
+        if (request->command != OPAL_SCOPE_CLOSE && !opal_file_admit(&request->io))
+            return OPAL_ASYNC_TIMER;
         if (!request->claimed) {
             if (file->busy || (request->command != OPAL_SCOPE_CLOSE &&
                 file->writer != (request->command == OPAL_SCOPE_WRITE)))
@@ -202,7 +214,7 @@ static int32_t opal_scoped_file_step(void *data) {
             poll->result.value = request->file;
         } else if (request->command == OPAL_SCOPE_OPEN || request->command == OPAL_SCOPE_CLOSE) {
             opal_worker_join(&packet->worker);
-            --opal_file_active;
+            --opal_file_scopes;
             const char *error = packet->error;
             free(request->file);
             request->file = NULL;
