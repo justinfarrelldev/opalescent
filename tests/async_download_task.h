@@ -2,11 +2,32 @@
  * observing a dispatched pull, without guessing the worker's timing. */
 enum DownloadEdge {
     NORMAL, STOP_PULL, STOP_OPEN, EXPIRE_PENDING, TIMELY_PULL, LATE_PULL,
-    TIMELY_OPEN, LATE_OPEN, STOP_DRAINING_OPEN, STOP_DRAINING_PULL
+    TIMELY_OPEN, LATE_OPEN, STOP_DRAINING_OPEN, STOP_DRAINING_PULL,
+    STOP_FAILED_OPEN, STOP_FAILED_PULL
 };
+
+static void download_wait_for_failure(OpalAsyncTask *task, enum DownloadEdge edge, const char *error) {
+    OpalHttpExchange *exchange;
+    if (edge == STOP_FAILED_OPEN) {
+        OpalDownloadOpen *open = opal_async_frame(task);
+        exchange = &open->exchange;
+        assert(write(atoi(getenv("DOWNLOAD_GATE")), "R", 1) == 1);
+    } else {
+        OpalDownloadAction *pull = opal_async_frame(task);
+        assert(pull->requested);
+        exchange = &pull->owner->transfer;
+    }
+    OpalWorker *worker = &exchange->lane->worker;
+    opal_worker_lock(worker);
+    while (!exchange->packet->done) opal_worker_wait(worker, 10);
+    assert(exchange->packet->error && !strcmp(exchange->packet->error, error));
+    opal_worker_unlock(worker);
+}
 
 static OpalAsyncVoidResult download_action(OpalAsyncTask *task, enum DownloadEdge edge) {
     int interrupted = edge == STOP_DRAINING_OPEN || edge == STOP_DRAINING_PULL;
+    const char *worker_error = edge == STOP_FAILED_OPEN ? "HttpRedirectError" :
+        edge == STOP_FAILED_PULL ? "HttpProtocolError" : NULL;
     enum DownloadEdge stop = edge == STOP_DRAINING_OPEN ? LATE_OPEN :
         edge == STOP_DRAINING_PULL ? LATE_PULL : edge;
     int draining = 0;
@@ -54,6 +75,7 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, enum DownloadEdg
                 }
                 opal_worker_unlock(worker);
             }
+            if (worker_error) download_wait_for_failure(task, edge, worker_error);
             if (stop) opal_async_request_stop(task);
         }
         sched_yield();
@@ -63,10 +85,11 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, enum DownloadEdg
     OpalAsyncVoidResult result = {0};
     if (stop || interrupted) {
         assert(action == OPAL_ASYNC_CANCELLED && !task->result);
-        if (interrupted) {
+        const char *note = interrupted ? "HttpDeadlineError" : worker_error;
+        if (note) {
             assert(task->suppressed && task->suppressed->count == 1);
-            assert(!strcmp(task->suppressed->names[0], "HttpDeadlineError"));
-        }
+            assert(!strcmp(task->suppressed->names[0], note));
+        } else assert(!task->suppressed);
         task->cancelled = 1;
     } else {
         assert(action == OPAL_ASYNC_DONE && task->result);
@@ -204,6 +227,18 @@ static void download_tasks(const char *base) {
             assert(!download_action(opal_std_download_close(stream), 0).error);
         }
     }
+    snprintf(late, sizeof(late), "%s/download-redirect", base);
+    download_action(opal_async_get_stream(late), STOP_FAILED_OPEN);
+    assert(queue.http->count == 1 && !queue.http->lanes[0].packet);
+    snprintf(late, sizeof(late), "%s/download-gzip/truncated-empty", base);
+    OpalAsyncVoidResult truncated = download_action(opal_async_get_stream(late), NORMAL);
+    assert(!truncated.error && truncated.value);
+    OpalDownload *truncated_body = opal_std_download_begin(truncated.value);
+    download_action(opal_std_download_pull(truncated_body), STOP_FAILED_PULL);
+    assert(queue.http->count == 1 && !queue.http->lanes[0].packet);
+    assert(!download_action(opal_std_download_end(truncated_body), NORMAL).error);
+    assert(!download_action(opal_std_download_close(truncated_body), NORMAL).error);
+    fputs("stream cancellation retained published redirect and gzip failures once\n", stderr);
     queue.finish_http(queue.http);
     opal_running_queue = NULL;
     fputs("six downloads released a single lane\n", stderr);

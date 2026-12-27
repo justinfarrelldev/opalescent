@@ -40,8 +40,9 @@ static int32_t opal_download_poll(OpalAsyncTimer *poll) {
 }
 
 /* One retirement point, shared by failed opens, stopped pulls, iteration
- * cleanup and the enclosing using. Worker reset precedes done publication. */
-static int opal_download_retire(OpalHttpExchange *exchange) {
+ * cleanup and the enclosing using. Read the optional worker failure only
+ * after publication, before releasing the packet. */
+static int opal_download_retire(OpalHttpExchange *exchange, const char **worker_error) {
     OpalHttpLane *lane = exchange->lane;
     if (!lane) return 1;
     OpalHttpPacket *packet = exchange->packet;
@@ -53,12 +54,20 @@ static int opal_download_retire(OpalHttpExchange *exchange) {
         return 0;
     }
     if (lane->packet != packet) abort();
+    if (worker_error) *worker_error = packet->error;
     lane->packet = NULL;
     opal_worker_unlock(&lane->worker);
     exchange->lane = NULL;
     free(packet->stream);
     opal_http_drop(exchange);
     return 1;
+}
+
+/* A normally observed worker failure retires in the same step. Any owner
+ * error still pending at cancellation arose locally while draining. */
+static void opal_download_note_failures(const char *owner_error, const char *worker_error) {
+    if (owner_error) opal_async_stage_note(opal_current_task, owner_error, OPAL_CHILD_NOTE);
+    if (worker_error) opal_async_stage_note(opal_current_task, worker_error, OPAL_CHILD_NOTE);
 }
 
 static int32_t opal_download_open(void *data) {
@@ -106,11 +115,12 @@ static int32_t opal_download_open(void *data) {
         }
     }
     if (exchange->lane) {
-        if (!opal_download_retire(exchange)) return opal_download_poll(&exchange->poll);
+        const char *worker_error = NULL;
+        if (!opal_download_retire(exchange, stop ? &worker_error : NULL))
+            return opal_download_poll(&exchange->poll);
         /* Only a dispatched acquisition can have observed a failure before
          * stop. Do not report speculative validation of a cold request. */
-        if (stop && exchange->error)
-            opal_async_stage_note(opal_current_task, exchange->error, OPAL_CHILD_NOTE);
+        if (stop) opal_download_note_failures(exchange->error, worker_error);
     } else opal_http_drop(exchange);
     free(open->pending);
     if (stop) return OPAL_ASYNC_CANCELLED;
@@ -165,11 +175,13 @@ static int32_t opal_download_pull_step(void *data) {
             if (!result->value) result->error = "AllocationFailureError";
         } else if (!done && !result->error) return opal_download_poll(&action->poll);
     }
-    if (owner && (stop || result->error) && !opal_download_retire(&owner->transfer))
-        return opal_download_poll(&action->poll);
+    const char *worker_error = NULL;
+    if (owner && (stop || result->error)) {
+        if (!opal_download_retire(&owner->transfer, stop ? &worker_error : NULL))
+            return opal_download_poll(&action->poll);
+    }
     if (stop) {
-        if (owner && result->error)
-            opal_async_stage_note(opal_current_task, result->error, OPAL_CHILD_NOTE);
+        if (owner) opal_download_note_failures(result->error, worker_error);
         return OPAL_ASYNC_CANCELLED;
     }
     opal_async_publish(data, result);
@@ -196,7 +208,7 @@ static int32_t opal_download_cleanup(void *data) {
     OpalDownloadAction *action = data;
     OpalDownload *owner = action->owner;
     if (owner) {
-        if (!opal_download_retire(&owner->transfer)) return opal_download_poll(&action->poll);
+        if (!opal_download_retire(&owner->transfer, NULL)) return opal_download_poll(&action->poll);
         if (action->close) {
             if (owner->active) abort();
             opal_rc_dec(owner->response.headers);

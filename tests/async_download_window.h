@@ -69,3 +69,29 @@ static void download_window(int abandon) {
     assert(packet.header_length == strlen("HTTP/1.1 404 Not Found\r\n\r\n"));
     free(packet.headers);
 }
+
+static OPAL_WORKER_ENTRY download_body_after_stop(void *data) {
+    OpalHttpLane *lane = data;
+    OpalHttpPacket *packet = lane->packet;
+    OpalWorker *worker = &lane->worker;
+    opal_worker_lock(worker);
+    while (!packet->stopped) opal_worker_wait(worker, -1);
+    opal_worker_unlock(worker);
+    assert(!opal_download_body(packet, "x", 1));
+    assert(packet->cancel_seen && !packet->error && !packet->stream->length);
+    return 0;
+}
+
+static void download_stop_before_body(void) {
+    OpalHttpPacket packet = {0};
+    OpalHttpLane lane = {.packet = &packet};
+    OpalHttpWindow window = {.lane = &lane, .demand = 1};
+    packet.stream = &window;
+    OpalWorker *worker = &lane.worker;
+    opal_worker_start(worker, download_body_after_stop, &lane);
+    opal_worker_lock(worker);
+    packet.stopped = 1;
+    opal_worker_signal(worker);
+    opal_worker_unlock(worker);
+    opal_worker_join(worker);
+}

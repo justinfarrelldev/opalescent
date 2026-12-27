@@ -60,6 +60,7 @@ static size_t opal_download_body(OpalHttpPacket *packet, const char *bytes, size
         if (!opal_download_wait(packet)) break;
     }
     int stopped = packet->stopped;
+    if (stopped) packet->cancel_seen = 1;
     opal_worker_unlock(worker);
     return stopped ? 0 : length;
 }
