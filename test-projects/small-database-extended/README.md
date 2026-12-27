@@ -37,7 +37,11 @@ TCP frames start with an unsigned four-byte big-endian length counting only the 
 
 Each transport reserves eight handlers before pulling. A handler has at most one outstanding response. An eight-item, 64 KiB queue feeds a single owner. The owner serializes snapshot I/O with mutations and transfers replies through individual one-shot channels. It never waits for a client to read a socket. Admission times out after 250 ms, the owner reply after ten seconds, and each socket frame read or write after five seconds. A deadline initiates cancellation; it does not bound cleanup time.
 
-A commit is in memory until `SAVE;` succeeds. A lost acknowledgement, mismatched ID or timeout after admission means **outcome unknown**. The client never retries automatically: a second insert could create a duplicate. Request IDs correlate replies, not deduplicate writes.
+Both transports allow 65,500 bytes of result text, leaving space for the TCP envelope. The engine charges UTF-8 bytes, escapes, headings, separators, and the row count as it selects rows. Oversized results return `413` instead of partial rows. Use `LIMIT` or select fewer columns. A rejected statement remains `400` even when its diagnostic needs shortening. The REPL does not apply the network response limit.
+
+A commit is in memory until `SAVE;` succeeds. A lost acknowledgement, mismatched ID or timeout after admission means **outcome unknown**. The client never retries automatically: a second insert could create a duplicate. Request IDs correlate replies, not deduplicate writes. A complete request already queued behind a `SAVE;` still executes if the client disconnects before the save finishes. It does not appear in that earlier snapshot.
+
+On Ctrl+C, the service seals admission and drains accepted work. New submissions receive `503` if the connection can still carry a reply. After one second the service requests cancellation of remaining handlers, reporting stalled cleanup every 500 ms. The database owner stays alive to finish queued work; the grace period is not a hard process exit deadline.
 
 ## Verification
 

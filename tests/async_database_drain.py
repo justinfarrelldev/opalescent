@@ -53,9 +53,40 @@ def drain(child, barrier, snapshot):
         with late.makefile('rb') as reply:
             assert reply.readline(512).startswith(b'HTTP/1.1 503 ')
             assert reply.read(1024).endswith(b'Busy: request not admitted.')
+        assert read_exact(barrier, 1) == b'E', 'a rejected request entered the queue'
         barrier.sendall(b'G')
         assert receive(saved) == '3\n200\nDatabase saved.'
         assert not saved.recv(1) and snapshot.is_file()
+    stdout, stderr = child.communicate(timeout=3)
+    assert child.returncode == 0 and stdout == b'' and stderr == b'async RC audit passed\n', (stdout, stderr)
+
+
+def disconnect(child, barrier, snapshot):
+    endpoints = dict(child.stdout.readline().decode().strip().split() for _ in range(2))
+    host, port = endpoints['TCP'].split(':')
+    assert host == '127.0.0.1'
+    address = (host, int(port))
+    with socket.create_connection(address, timeout=3) as active:
+        send(active, '1\nCREATE TABLE users (id INT);')
+        assert receive(active).startswith('1\n200\n')
+        send(active, '2\nSAVE;')
+        assert read_exact(barrier, 1) == b'R'
+        with socket.create_connection(address, timeout=3) as lost:
+            send(lost, '3\nINSERT INTO users VALUES (42);')
+            # Only a complete request buffered behind the parked owner counts.
+            assert read_exact(barrier, 1) == b'Q'
+            lost.shutdown(socket.SHUT_RDWR)
+        assert not snapshot.exists()
+        barrier.sendall(b'G')
+        assert receive(active) == '2\n200\nDatabase saved.'
+        send(active, '4\nSELECT * FROM users;')
+        assert receive(active) == '4\n200\nid\n42\n1 rows returned.'
+        # The snapshot predates the insert: LOAD must remove that exact row.
+        send(active, '5\nLOAD;')
+        assert receive(active) == '5\n200\nDatabase loaded.'
+        send(active, '6\nSELECT * FROM users;')
+        assert receive(active) == '6\n200\nid\n0 rows returned.'
+    child.send_signal(signal.SIGINT)
     stdout, stderr = child.communicate(timeout=3)
     assert child.returncode == 0 and stdout == b'' and stderr == b'async RC audit passed\n', (stdout, stderr)
 
@@ -104,6 +135,8 @@ def scenario(directory, check):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    scenario(directory, disconnect)
+    print('Database: admitted INSERT disconnected before commit, published once after SAVE, absent after LOAD')
     scenario(directory, drain)
     print('Database: blocked SAVE drained and post-seal HTTP request rejected before publication')
     scenario(directory, fail_listener)
