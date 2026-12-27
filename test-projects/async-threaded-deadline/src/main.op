@@ -1,0 +1,10 @@
+import timeout, print_async from standard.async
+import compute from ./work
+
+## Description: Join an imported worker before publishing its timeout. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await timeout(threaded compute('input {42}'), 20) into result else failure =>
+        propagate await print_async('{failure}')
+        return void
+    propagate await print_async(result)
+    return void

@@ -1,0 +1,29 @@
+import string_to_int64 from standard
+
+let narrow = f(value: int8): int8 => value
+let signed = f(value: int32): int32 => value
+let real = f(value: float32): float32 => value
+let wide = f(value: float64): float64 => value
+
+scenario isolated scalar packets:
+    it should preserve signed narrow values and float bits:
+        async f(): void =>
+            let small = -7 as int8
+            let number = -1073741824 as int32
+            let single = 0.125 as float32
+            let double: float64 = -0.25
+            expect await threaded narrow(small) to be small
+            expect await threaded signed(number) to be number
+            expect await threaded real(single) to be single
+            expect await threaded wide(double) to be double
+            return void
+
+    it should observe a direct standard parser failure exactly once:
+        async f(): void errors ParseError =>
+            let n = propagate await threaded string_to_int64('1{7}')
+            expect n to be 17
+            guard await threaded string_to_int64('bad {n}') into _value else failure =>
+                expect '{failure}' to contain 'invalid digit'
+                return void
+            expect false to be true
+            return void

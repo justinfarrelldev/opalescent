@@ -1,0 +1,51 @@
+import yield_now, cancel_operation, discard_promise from standard.async
+import string_to_int64 from standard
+
+let identity = f(value: string): string => value
+
+let label = f(text: string, number: int64): string => '{text}:{number}'
+
+let later = async f(input: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(input)
+
+let build = async f(input: string): string errors ParseError =>
+    let pending = threaded label(identity('before {input}'), propagate await later(input))
+    return await pending
+
+let ignore = f(): void =>
+    return void
+
+let flag = f(value: boolean): boolean => not value
+
+scenario provisional worker operands:
+    it should unwind the first share when a later argument fails after suspension:
+        async f(): void =>
+            let handled = guard await build('invalid {5}') into result else 'caught'
+            expect handled to be 'caught'
+            return void
+
+    it should transfer a provisional managed result only after all arguments succeed:
+        async f(): void errors ParseError =>
+            let result = propagate await build('1{7}')
+            expect result to be 'before 17:17'
+            return void
+
+    it should retain a borrowed input before its source binding changes:
+        async f(): void =>
+            let mutable text = 'original {1}'
+            let pending = threaded identity(text)
+            text = 'changed {2}'
+            discard_promise(threaded identity('discard {3}'))
+            expect await pending to be 'original 1'
+            expect text to be 'changed 2'
+            return void
+
+    it should distinguish packetless completion from a false bit:
+        async f(): void =>
+            await threaded ignore()
+            let job = start threaded ignore()
+            await cancel_operation(job)
+            expect await threaded flag(true) to be false
+            expect await threaded flag(false) to be true
+            return void

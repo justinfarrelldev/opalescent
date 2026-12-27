@@ -19,6 +19,10 @@ printf '%s\n' '#!/usr/bin/env bash' \
     'for arg in "$@"; do' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
     '    printf "#include \"%s\"\n#include \"%s\"\n" "$arg" "$OPAL_RC_AUDIT" > audit.c' \
+    '    if [[ -n ${WORKER_AUDIT:-} ]]; then' \
+    '      printf "#include \"%s\"\n" "$WORKER_AUDIT" >>audit.c' \
+    '      args+=(-Wl,--wrap=opal_async_helper_poll -Wl,--wrap=opal_async_take_helper_stop)' \
+    '    fi' \
     '    if [[ -n ${STREAM_AUDIT:-} ]]; then' \
     '      printf "#include \"%s\"\n" "$STREAM_AUDIT" >>audit.c' \
     '      args+=(-Wl,--wrap=main)' \
@@ -43,14 +47,14 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$tmp/cc"
 export PATH="$tmp:$PATH"
 if [[ $# == 0 ]]; then
-    set -- channel-text-stop entry-fallible-pair entry-product expression-result array-edit array-copy array-prefix lazy-deadline uri-deadline range-deadline decode-deadline byte-scans path-deadline repeat-deadline replace-deadline strip-deadline take-deadline integer-deadline float-deadline trim-deadline split-deadline search-deadline scan-callback scan-fallible map-concurrent error-inspect settled choice dynamic-choice conditional-owner channel-owner channel-send channel reply stream each task-group all batch-cold using manual-close using-late using-registration import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners frame-lexeme partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-once break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
+    set -- threaded-deadline channel-text-stop entry-fallible-pair entry-product expression-result array-edit array-copy array-prefix lazy-deadline uri-deadline range-deadline decode-deadline byte-scans path-deadline repeat-deadline replace-deadline strip-deadline take-deadline integer-deadline float-deadline trim-deadline split-deadline search-deadline scan-callback scan-fallible map-concurrent error-inspect settled choice dynamic-choice conditional-owner channel-owner channel-send channel reply stream each task-group all batch-cold using manual-close using-late using-registration import-bounds defer defer-stop defer-await defer-generic defer-callee defer-cold defer-results defer-failure label-export branch-labels start start-drain propagate-suppression cancel cancel-report timeout loop-deadline helper-deadline recursive-deadline map-deadline inline-deadline immediate-deadline immediate-ref sync-immediate-ref array-checkpoints generic-continuation unsigned-await yield timer child pair fallible frame-owners frame-lexeme partial cold-unwind factory argument-unwind console cold-argument diagnostic cancel-prefix break-once break-owners import callback callback-errors wait-owners guard-array guard-pair return-prefix variant forward-void late-stop closure sync-callback guarded-factory forward-fallible annotated-output recover shadow-yield builtin-values short-circuit await-receiver diagnostic-values short-guard weak-result repeat-guard closure-abi generic-result generic-import
 fi
 for project in "$@"; do
     echo "async-$project"
     mkdir -p "$tmp/$project"
     cd "$tmp/$project"
     cp -r "$root/test-projects/async-$project/"{opal.toml,src} .
-    unset STREAM_AUDIT CHECK_TEXT_CHARGE CHECK_TCP_ACQUISITION OPAL_TEST_PULL ACQUISITION_AUDIT CHECK_REGISTRATION CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
+    unset WORKER_AUDIT STREAM_AUDIT CHECK_TEXT_CHARGE CHECK_TCP_ACQUISITION OPAL_TEST_PULL ACQUISITION_AUDIT CHECK_REGISTRATION CANCEL_AUDIT OPAL_TEST_MAPPER CHECK_CAPTURE_TRANSFER OPAL_TEST_PARKED OPAL_TEST_AFTER_WAIT OPAL_TEST_ENTRY OPAL_TEST_CHECKPOINT
     if [[ $project == late-stop || $project == start-drain || $project == label-export ]]; then export OPAL_TEST_AFTER_WAIT=1; fi
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
@@ -103,6 +107,7 @@ for project in "$@"; do
         task-group) export OPAL_TEST_CHECKPOINT=1; edges=5 ;;
         # Explicit loopback selection: bind, yield, return address, print.
         tcp) export CHECK_TCP_ACQUISITION=1; edges=4 ;;
+        threaded-deadline) export WORKER_AUDIT="$root/tests/async_worker_deadline.c"; edges=0 ;;
         stream) export STREAM_AUDIT="$root/tests/async_stream.c"; edges=0 ;;
         channel) export OPAL_TEST_PULL=1; edges=3 ;;
         all) export OPAL_TEST_AFTER_WAIT=1; edges=3 ;;
@@ -138,6 +143,7 @@ for project in "$@"; do
     fi
     case "$project" in
         tcp) awk 'NR==1 && $0=="target/program" {built=1} NR==2 && /^127\.0\.0\.1:[1-9][0-9]*$/ {bound=1} END{exit !(built && bound && NR==2)}' output.log ;;
+        threaded-deadline) printf 'target/program\nTimeoutError\n' | cmp - output.log ;;
         entry-product) printf 'target/program\n' | cmp - output.log ;;
         entry-fallible-pair)
             printf 'target/program\n' | cmp - output.log

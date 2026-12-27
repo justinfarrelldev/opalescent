@@ -1,0 +1,11 @@
+let spin = f(input: string): string =>
+    let mutable i = 0
+    while i < 1000000000000:
+        i = i + 1
+    return input
+
+## Description: Keep two managed operands live across a cancellable worker loop. ##
+public let compute = f(input: string): string =>
+    let prefix = 'prefix {input}'
+    let result = spin('inner {input}')
+    return '{prefix}:{result}'
