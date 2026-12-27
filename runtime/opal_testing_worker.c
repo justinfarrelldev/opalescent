@@ -170,10 +170,12 @@ int main(int argc, char **argv) {
     int failed = opal_test_run_case(descriptor, &result);
     opal_async_set_turn_observer(NULL, NULL);
     opal_std_async_set_leak_observer(NULL, NULL);
-    const char *script_error = NULL;
+    extern const char *opal_testing_http_verify(void);
+    const char *script_error = opal_testing_http_verify();
 #if !OPAL_WINDOWS
     extern const char *opal_testing_tcp_verify(void);
-    script_error = opal_testing_tcp_verify();
+    const char *tcp_error = opal_testing_tcp_verify();
+    if (!script_error) script_error = tcp_error;
 #endif
     int status = script_error ? 2 : finish_result(&transport, failed, &result);
     opal_test_set_phase_observer(NULL, NULL);

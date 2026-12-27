@@ -1,0 +1,62 @@
+import script_http_get, http_attempts from standard.testing
+import get, head from standard.async
+
+let uri = 'https://weather.invalid/expected'
+
+let catch_failure = async f(address: string): void =>
+    guard await get(address) into _response else _ignored =>
+        return void
+    return void
+
+scenario scripted HTTP verification:
+    it should reject an out-of-order URI even after a caught failure:
+        async f(): void =>
+            let next = 'https://weather.invalid/next'
+            script_http_get(uri, 200, 'expected', 0)
+            script_http_get(next, 200, 'next', 0)
+            await catch_failure(next)
+            return void
+
+    it should reject a different method at the expected URI:
+        async f(): void =>
+            script_http_get(uri, 200, 'expected', 0)
+            guard await head(uri) into _response else _ignored =>
+                return void
+            return void
+
+    it should reject an extra call even after a caught failure:
+        async f(): void errors inferred =>
+            script_http_get(uri, 200, 'expected', 0)
+            let _first = propagate await get(uri)
+            await catch_failure(uri)
+            return void
+
+    it should reject configuration after request construction:
+        async f(): void =>
+            let request = get(uri)
+            script_http_get(uri, 200, 'expected', 0)
+            guard await request into _response else _ignored =>
+                return void
+            return void
+
+    it should reject invalid script bounds:
+        f(): void =>
+            script_http_get(uri, 99, 'invalid', 0)
+            return void
+
+world ExpectedGet:
+    setup: f(): int64 =>
+        script_http_get(uri, 200, 'expected', 0)
+        return 0
+
+    cleanup: f(ref initial_attempts: int64): void =>
+        expect http_attempts() to be initial_attempts
+        return void
+
+scenario scripted HTTP lifecycle:
+    worlds: ExpectedGet
+
+    it should reject an unmet expectation after World cleanup:
+        f(ref fixture: ExpectedGet): void =>
+            expect fixture.state to be 0
+            return void

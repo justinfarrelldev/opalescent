@@ -113,6 +113,9 @@ typedef struct {
     OpalHttpBody *payload;
     size_t scanned;
     const char *error;
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    struct OpalHttpScript *script;
+#endif
 } OpalHttpExchange;
 
 static void opal_http_drop(void *data) {
@@ -740,10 +743,19 @@ static void opal_http_finish(OpalHttpPool *pool) {
     free(pool);
 }
 
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+#include "opal_testing_http.h"
+#endif
+
 static const char *opal_http_reserve(OpalHttpExchange *exchange) {
     if (!opal_http_uri_scheme(exchange->packet->uri)) return "InvalidUriError";
     OpalAsyncQueue *queue = opal_running_queue;
-    if (queue->virtual_time) return "HttpConnectionError";
+    if (queue->virtual_time) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+        opal_testing_http_dispatch(exchange->packet, 0);
+#endif
+        return "HttpConnectionError";
+    }
     if (!queue->http) {
         queue->http = calloc(1, sizeof(OpalHttpPool));
         if (!queue->http) return "AllocationFailureError";
@@ -818,10 +830,24 @@ static void opal_http_dispatch(OpalHttpExchange *exchange) {
     opal_worker_unlock(&lane->worker);
 }
 
+static int32_t opal_http_finish_step(OpalHttpExchange *exchange, int stop) {
+    opal_http_drop(exchange);
+    if (stop) return OPAL_ASYNC_CANCELLED;
+    exchange->poll.result.error = exchange->error;
+    opal_async_publish(exchange, &exchange->poll.result);
+    return OPAL_ASYNC_DONE;
+}
+
 static int32_t opal_http_step(void *data) {
     OpalHttpExchange *exchange = data;
     OpalHttpPacket *packet = exchange->packet;
     int stop = opal_async_cancel_requested();
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    if (opal_running_queue->virtual_time) {
+        if (!opal_testing_http_ready(exchange, stop)) return OPAL_ASYNC_TIMER;
+        return opal_http_finish_step(exchange, stop);
+    }
+#endif
     if (!stop && !exchange->lane && !exchange->error) {
         if (!exchange->reservation) exchange->error = opal_http_reserve(exchange);
         if (!exchange->error && !opal_http_prepare(exchange)) return OPAL_ASYNC_YIELD;
@@ -851,15 +877,14 @@ static int32_t opal_http_step(void *data) {
             if (!exchange->poll.result.value) exchange->error = "AllocationFailureError";
         }
     }
-    opal_http_drop(data);
-    if (stop) return OPAL_ASYNC_CANCELLED;
-    exchange->poll.result.error = exchange->error;
-    opal_async_publish(data, &exchange->poll.result);
-    return OPAL_ASYNC_DONE;
+    return opal_http_finish_step(exchange, stop);
 }
 
 static void opal_http_capture(OpalAsyncTask *task, OpalHttpMethod method, const char *uri, int32_t limit) {
     OpalHttpExchange *exchange = opal_async_frame(task);
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    opal_http_script_locked = 1;
+#endif
     opal_async_set_cold_drop(task, opal_http_drop);
     size_t length = 0;
     while (length <= OPAL_HTTP_URI && uri[length]) ++length;
