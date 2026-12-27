@@ -9,13 +9,29 @@ typedef volatile LONG OpalWorkStop;
 #define OPAL_WORK_STOP_INIT(flag) (*(flag) = 0)
 #define OPAL_WORK_STOP_SET(flag) InterlockedExchange(flag, 1)
 #define OPAL_WORK_STOP_GET(flag) InterlockedCompareExchange(flag, 0, 0)
+typedef volatile LONG64 OpalWorkDeadline;
+#define OPAL_WORK_DEADLINE_INIT(deadline, value) (*(deadline) = (value))
+#define OPAL_WORK_DEADLINE_SET(deadline, value) InterlockedExchange64(deadline, value)
+#define OPAL_WORK_DEADLINE_GET(deadline) InterlockedCompareExchange64(deadline, 0, 0)
 #else
 #include <stdatomic.h>
 typedef atomic_int OpalWorkStop;
 #define OPAL_WORK_STOP_INIT(flag) atomic_init(flag, 0)
 #define OPAL_WORK_STOP_SET(flag) atomic_store_explicit(flag, 1, memory_order_release)
 #define OPAL_WORK_STOP_GET(flag) atomic_load_explicit(flag, memory_order_acquire)
+typedef _Atomic int64_t OpalWorkDeadline;
+#define OPAL_WORK_DEADLINE_INIT(deadline, value) atomic_init(deadline, value)
+#define OPAL_WORK_DEADLINE_SET(deadline, value) atomic_store_explicit(deadline, value, memory_order_release)
+#define OPAL_WORK_DEADLINE_GET(deadline) atomic_load_explicit(deadline, memory_order_acquire)
 #endif
+
+/* Detached from the group frames. The owner publishes an absolute grace
+ * deadline once; an unarmed grace is zero. The outer links never change
+ * after publication, and the groups join their workers before freeing them. */
+typedef struct OpalWorkGrace {
+    struct OpalWorkGrace *outer;
+    _Alignas(8) OpalWorkDeadline expires_at;
+} OpalWorkGrace;
 
 enum { OPAL_WORK_WIDTH = 2, OPAL_WORK_BACKLOG = 4 };
 typedef struct OpalWorkPool OpalWorkPool;
@@ -26,7 +42,8 @@ struct OpalWork {
     OpalWork *previous, *next;
     enum { OPAL_WORK_NEW, OPAL_WORK_QUEUED, OPAL_WORK_RUNNING, OPAL_WORK_DONE } state;
     OpalWorkStop stop;
-    int64_t expires_at; /* Immutable copy, never an owner alarm pointer. */
+    int64_t expires_at; /* Immutable enclosing timeout, if any. */
+    OpalWorkGrace *grace; /* Raw deadline chain, never a scheduler pointer. */
 };
 struct OpalWorkPool {
     /* The first worker's mutex and condition protect the whole queue.
@@ -42,10 +59,15 @@ static int opal_work_stopping(void) {
     OpalWork *work = opal_active_work;
     if (!work) return 0;
     if (OPAL_WORK_STOP_GET(&work->stop)) return 1;
-    if (!work->expires_at) return 0;
+    int64_t expires_at = work->expires_at;
+    for (OpalWorkGrace *grace = work->grace; grace; grace = grace->outer) {
+        int64_t deadline = OPAL_WORK_DEADLINE_GET(&grace->expires_at);
+        if (deadline && (!expires_at || deadline < expires_at)) expires_at = deadline;
+    }
+    if (!expires_at) return 0;
     int64_t now;
     if (opal_monotonic_time_ms(&now)) abort();
-    return now >= work->expires_at;
+    return now >= expires_at;
 }
 
 static void opal_pool_remove(OpalWorkPool *pool, OpalWork *work) {

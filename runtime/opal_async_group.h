@@ -18,6 +18,9 @@ typedef struct {
     size_t queued;
     int finishing, closing;
     OpalAsyncTask *alarm;
+#ifdef OPAL_WORK_DOMAINS
+    OpalWorkGrace *work_grace;
+#endif
     int32_t cleanup_ms;
     size_t reported;
     int expired, monitoring;
@@ -41,6 +44,9 @@ static void opal_group_release(OpalGroupLease *lease) {
 static void opal_group_retire(void *data) {
     OpalGroup *group = data;
     if (group->first || group->last || group->queued || group->jobs.reserved || group->alarm) abort();
+#ifdef OPAL_WORK_DOMAINS
+    free(group->work_grace);
+#endif
     group->lease->owner = NULL;
     opal_group_release(group->lease);
 }
@@ -114,6 +120,41 @@ static void opal_group_disarm(OpalGroup *group) {
     opal_async_release(alarm);
 }
 
+#ifdef OPAL_WORK_DOMAINS
+/* This is the same boundary as stop traversal: a fresh cleanup wait
+ * masks ancestor grace, but an existing group's lexical join does not. */
+static OpalAsyncTask *opal_group_work_ancestor(OpalAsyncTask *task) {
+    for (; task->owner; task = task->owner) {
+        OpalAsyncTask *parent = task->owner;
+        if (parent->shield_depth && parent->child == task && !opal_lexical_join(task)) break;
+        if (parent->resume == opal_group_step) return parent;
+    }
+    return NULL;
+}
+
+/* Allocate cells only for real-clock worker ancestry. A shielded wait
+ * cannot change its edge before joining, so each group's outer link is
+ * fixed. Its cell outlives even a borrowed link from a nested worker:
+ * group retirement requires every admitted job to have been drained. */
+static OpalWorkGrace *opal_group_work_grace(OpalAsyncTask *task) {
+    OpalWorkGrace *grace = NULL, **link = &grace;
+    for (OpalAsyncTask *owner = opal_group_work_ancestor(task); owner;
+         owner = opal_group_work_ancestor(owner)) {
+        OpalGroup *group = opal_async_frame(owner);
+        *link = group->work_grace;
+        if (*link) break;
+        OpalWorkGrace *cell = calloc(1, sizeof(*cell));
+        if (!cell) abort();
+        OpalAsyncTimer *timer = group->alarm && !group->expired && !group->monitoring ?
+            opal_async_frame(group->alarm) : NULL;
+        OPAL_WORK_DEADLINE_INIT(&cell->expires_at, timer ? timer->deadline : 0);
+        *link = group->work_grace = cell;
+        link = &cell->outer;
+    }
+    return grace;
+}
+#endif
+
 static void opal_group_arm(OpalGroup *group, int32_t duration) {
     if (group->alarm) abort();
     OpalAsyncTask *alarm = opal_async_sleep_ms(duration);
@@ -124,6 +165,12 @@ static void opal_group_arm(OpalGroup *group, int32_t duration) {
     timer->deadline_owner = opal_async_owner(group);
     alarm->state = OPAL_RUNNING;
     opal_timer_park(opal_running_queue, alarm);
+#ifdef OPAL_WORK_DOMAINS
+    /* Reporting alarms never stop workers. Keep the one-shot grace
+     * published through expiry and drain, including during stop delivery. */
+    if (group->work_grace && !group->expired && !group->monitoring && !opal_running_queue->virtual_time)
+        OPAL_WORK_DEADLINE_SET(&group->work_grace->expires_at, timer->deadline);
+#endif
 }
 
 /* Snapshot scalar metadata only. Never hand a task pointer, provider site
@@ -174,27 +221,41 @@ static void opal_group_alarm(OpalAsyncTask *owner) {
 /* A synchronous loop can monopolize the executor through the grace
  * boundary. Resolve the closest deadline once per turn, not once per
  * backedge. No owner in this chain can detach while the leaf is running. */
-static void opal_group_track(OpalAsyncQueue *queue, OpalAsyncTask *leaf) {
+static void opal_group_track(OpalAsyncQueue *queue, OpalAsyncTask *leaf, uint64_t before) {
     for (OpalAsyncTask *owner = leaf->owner; owner; owner = owner->owner) {
         if (owner->resume != opal_group_step) continue;
         OpalGroup *group = opal_async_frame(owner);
         if (!group->alarm) continue;
         OpalAsyncTimer *timer = opal_async_frame(group->alarm);
-        if (!queue->service_owner || timer->deadline < queue->service_deadline) {
+        if (timer->order < before && (!queue->service_owner || timer->deadline < queue->service_deadline)) {
             queue->service_owner = owner;
             queue->service_deadline = timer->deadline;
         }
     }
 }
 
-static void opal_group_poll_at(OpalAsyncQueue *queue, int64_t now) {
-    if (now < queue->service_deadline) return;
-    OpalAsyncTask *owner = queue->service_owner;
-    queue->service_owner = NULL;
-    /* Stop traversal protects active cleanup waits. Do not directly set
-     * the polling leaf's stop bit, even when it owns the current turn. */
-    opal_group_alarm(owner);
-    opal_group_track(queue, opal_current_task);
+static void opal_group_poll_at(OpalAsyncQueue *queue, OpalAsyncTask *task, int64_t now, int timed) {
+    /* An earlier reporting alarm cannot hide a due grace from the owner
+     * observing an interrupted worker packet. Consider only alarms present
+     * at the sample, so a reporting rearm at clock saturation cannot loop. */
+    uint64_t before = queue->next_order;
+    while (queue->service_owner && now >= queue->service_deadline) {
+        if (timed && task->expires_at <= queue->service_deadline) {
+            opal_deadline_poll_at(task, now);
+            timed = 0;
+        }
+        OpalAsyncTask *owner = queue->service_owner;
+        queue->service_owner = NULL;
+        /* Stop traversal protects active cleanup waits. Do not set the
+         * polling leaf's stop bit directly, even during its own turn. */
+        opal_group_alarm(owner);
+        opal_group_track(queue, task, before);
+    }
+    if (timed) opal_deadline_poll_at(task, now);
+    if (queue->next_order != before) {
+        queue->service_owner = NULL;
+        opal_group_track(queue, task, queue->next_order);
+    }
 }
 
 static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {

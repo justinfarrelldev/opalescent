@@ -149,7 +149,7 @@ run all 0 '7 passed'
 run map-concurrent 0 '9 passed'
 run each 0 '8 passed'
 run shutdown 0 '2 passed'
-run task-group 0 '25 passed'
+run task-group 0 '26 passed'
 run snapshot 0 '11 passed'
 run entry-fallible-pair 0 '2 passed'
 (
