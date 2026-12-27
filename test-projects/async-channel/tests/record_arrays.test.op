@@ -1,8 +1,30 @@
 import channel, reply_channel, send_reply, receive_reply, yield_now from standard.async
 import string_repeat from standard
-import type Catalog from ../src/message.types
+import type Catalog, Archive from ../src/message.types
 
 scenario arrays of managed records:
+    it should account for nested records and preserve shared fields on rejection:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Archive>(1, 1024)
+            let text = propagate string_repeat('n', 600)
+            let catalog = new Catalog:
+                title: 'current {4}'
+                names: [text]
+            let archive = new Archive:
+                current: catalog
+                previous: [catalog]
+            guard await sender.send(archive) else failure =>
+                expect '{failure}' to be 'ChannelMessageTooLargeError'
+                let sender: reply, receiver: pending = propagate reply_channel<Archive>()
+                propagate send_reply(reply, archive)
+                let result = propagate await receive_reply(pending)
+                expect result.current.names to be [text]
+                expect result.previous.length to be 1
+                receiver.close()
+                return void
+            expect false to be true
+            return void
+
     it should charge every catalog including shared strings and retain only the array root:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<Catalog[]>(1, 1024)

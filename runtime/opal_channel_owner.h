@@ -164,12 +164,44 @@ static size_t opal_channel_reply_charge(OpalChannelOwner *answer) {
     return sizeof(*answer) + sizeof(*answer->endpoint) + sizeof(OpalChannel);
 }
 
-/* Bit 31 identifies a relative target-word offset to a sequence descriptor:
- * rank, inline stride (zero for record pointers), alignment, member count,
- * then an ordinary nested layout. Only the compiler supplies descriptors. */
+/* Bit 31 identifies a relative target-word offset. Positive rank denotes
+ * array dimensions, stride, alignment and a counted layout. Rank zero is
+ * one record pointer. Only the compiler supplies these descriptions. */
 #define OPAL_FIELD_SEQUENCE ((size_t)1 << 31)
 static size_t opal_channel_member_charge(void *fields, size_t extent, const size_t *layout,
         size_t count, size_t remaining, int *stopped);
+
+/* Each element selects its own case. Never touch another variant's fields:
+ * even the extent of the allocation depends on the active case. */
+static size_t opal_channel_nominal_charge(void *record, const size_t *layout,
+        size_t remaining, int *stopped) {
+    size_t bytes = opal_std_rc_allocation_size(record);
+    if (bytes > remaining) return SIZE_MAX;
+    size_t extent = opal_std_rc_payload_size(record);
+    size_t cases = layout[1];
+    const size_t *body = layout + 2;
+    if (cases) {
+        uint64_t tag;
+        if (extent < sizeof(tag)) abort();
+        memcpy(&tag, record, sizeof(tag));
+        for (size_t i = 0; ; ++i) {
+            if (i == cases) abort();
+            if (i && !(i % 32) && opal_async_helper_poll()) {
+                *stopped = 1;
+                return 0;
+            }
+            uint64_t candidate = (uint64_t)body[0] | ((uint64_t)body[1] << 32);
+            size_t length = body[2];
+            body += 3;
+            if (candidate == tag) break;
+            body += length;
+        }
+    }
+    size_t fields = opal_channel_member_charge(record, extent, body + 1, body[0],
+        remaining - bytes, stopped);
+    if (*stopped) return 0;
+    return fields > remaining - bytes ? SIZE_MAX : bytes + fields;
+}
 
 static size_t opal_channel_sequence_charge(void *array, const size_t *sequence,
         size_t rank, size_t remaining, int *stopped) {
@@ -178,7 +210,8 @@ static size_t opal_channel_sequence_charge(void *array, const size_t *sequence,
     size_t length = opal_array_len(array);
     if (!length) return bytes;
     if (!rank) abort();
-    size_t stride = rank > 1 || !sequence[1] ? sizeof(void *) : sequence[1];
+    size_t stride = rank > 1 ? sizeof(void *) : sequence[1];
+    if (!stride) abort();
     size_t align = rank > 1 ? _Alignof(void *) : sequence[2];
     unsigned char *items = opal_array_data(array, align);
     size_t offset = (size_t)(items - (unsigned char *)array);
@@ -195,15 +228,7 @@ static size_t opal_channel_sequence_charge(void *array, const size_t *sequence,
             charge = opal_channel_sequence_charge(opal_channel_leaf_at(item, 0), sequence,
                 rank - 1, remaining - bytes, stopped);
         } else {
-            size_t size = stride;
-            if (!sequence[1]) {
-                item = opal_channel_leaf_at(item, 0);
-                size_t allocation = opal_std_rc_allocation_size(item);
-                if (allocation > remaining - bytes) return SIZE_MAX;
-                bytes += allocation;
-                size = opal_std_rc_payload_size(item);
-            }
-            charge = opal_channel_member_charge(item, size, sequence + 4, sequence[3],
+            charge = opal_channel_member_charge(item, stride, sequence + 4, sequence[3],
                 remaining - bytes, stopped);
         }
         if (*stopped) return 0;
@@ -224,7 +249,9 @@ static size_t opal_channel_member_charge(void *fields, size_t extent, const size
         size_t bytes;
         if (kind & OPAL_FIELD_SEQUENCE) {
             const size_t *sequence = layout + (kind ^ OPAL_FIELD_SEQUENCE);
-            bytes = opal_channel_sequence_charge(pointer, sequence, sequence[0], remaining - charge, stopped);
+            bytes = sequence[0] ?
+                opal_channel_sequence_charge(pointer, sequence, sequence[0], remaining - charge, stopped) :
+                opal_channel_nominal_charge(pointer, sequence, remaining - charge, stopped);
         } else if (kind == OPAL_FIELD_TEXT) bytes = opal_string_capacity(pointer);
         else if (kind == OPAL_FIELD_REPLY) bytes = opal_channel_reply_charge(pointer);
         else bytes = opal_channel_array_charge(pointer, kind, remaining - charge, stopped);

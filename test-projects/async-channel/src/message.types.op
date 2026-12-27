@@ -7,3 +7,8 @@ public type Message:
 public type Catalog:
     title: string
     names: string[]
+
+## Description: A record and an array can retain the same catalog. ##
+public type Archive:
+    current: Catalog
+    previous: Catalog[]

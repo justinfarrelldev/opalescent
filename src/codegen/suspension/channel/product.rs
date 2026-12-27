@@ -15,17 +15,8 @@ enum Leaf {
     Text,
     /// The only response capability for an outstanding request.
     Reply,
-    /// A sequence of retained records or inline products.
-    Sequence {
-        /// Array dimensions preceding the product.
-        rank: u64,
-        /// Target spacing of inline products, zero for record pointers.
-        stride: u64,
-        /// Target alignment of the innermost array data.
-        align: u64,
-        /// Charging only; the root's drop visitor owns the fields.
-        members: Vec<(u64, Leaf)>,
-    },
+    /// Relative subtable for an array of products or an indirect record.
+    Layout(Vec<u64>),
     /// A single array root owns every initialized layer below it. The low
     /// bit distinguishes text and scalar leaves; higher bits encode rank.
     Array {
@@ -48,30 +39,87 @@ impl Leaf {
                 Self::Text => 0,
                 Self::Reply => 1,
                 Self::Array { rank, text } => (rank << 1_u32) | u64::from(text),
-                Self::Sequence {
-                    rank,
-                    stride,
-                    align,
-                    members,
-                } => {
-                    tails.push((table.len(), rank, stride, align, members));
+                Self::Layout(words) => {
+                    tails.push((table.len(), words));
                     0
                 }
             });
         }
-        for (index, rank, stride, align, members) in tails {
+        for (index, words) in tails {
             let position = u32::try_from(table.len())
                 .ok()
                 .filter(|&n| n < 0x8000_0000)
                 .ok_or_else(|| CodegenError::new("channel descriptor too large"))?;
             table[index] = u64::from(position | 0x8000_0000);
-            let count = u64::try_from(members.len())
-                .map_err(|_overflow| CodegenError::new("too many channel members"))?;
-            table.extend([rank, stride, align, count]);
-            table.extend(Self::encode(members)?);
+            table.extend(words);
         }
         Ok(table)
     }
+}
+
+/// Append a counted table. All member offsets are relative to the first
+/// pair after the count, even inside a variable-length variant description.
+fn append_members(words: &mut Vec<u64>, members: Vec<(u64, Leaf)>) -> Result<(), CodegenError> {
+    words.push(
+        u64::try_from(members.len())
+            .map_err(|_overflow| CodegenError::new("too many channel members"))?,
+    );
+    words.extend(Leaf::encode(members)?);
+    Ok(())
+}
+
+/// Rank zero describes one nominal allocation. Tagged layouts carry the
+/// discriminant in two halves so 32-bit targets also compare all 64 bits.
+fn nominal_layout(
+    cg: &CodegenContext<'_>,
+    env: &CodegenEnv<'_>,
+    target: &TargetData,
+    name: &str,
+    tagged: bool,
+    parents: &mut Vec<String>,
+) -> Result<Leaf, CodegenError> {
+    if parents.iter().any(|parent| parent == name) {
+        return Err(CodegenError::new("recursive channel record layout"));
+    }
+    parents.push(name.to_owned());
+    let mut words = vec![0, 0];
+    if tagged {
+        let prefix = format!("{}.", env.adt_layout_key(name));
+        let mut cases = 0_u64;
+        for (variant, &index) in env.adt_variant_discriminants.range(prefix.clone()..) {
+            if !variant.starts_with(&prefix) {
+                break;
+            }
+            let mut members = Vec::new();
+            record_fields(cg, env, target, variant, true, &mut members, parents)?;
+            let bits = crate::codegen::types::integer_literal_bits(index)?;
+            let mut body = Vec::new();
+            append_members(&mut body, members)?;
+            let length = u64::try_from(body.len())
+                .map_err(|_overflow| CodegenError::new("channel variant too large"))?;
+            words.extend([bits & 0xFFFF_FFFF, bits >> 32_u32, length]);
+            words.extend(body);
+            cases = cases.saturating_add(1);
+        }
+        if cases == 0 {
+            return Err(CodegenError::new("missing channel variant layouts"));
+        }
+        words[1] = cases;
+    } else {
+        let mut members = Vec::new();
+        record_fields(
+            cg,
+            env,
+            target,
+            name,
+            env.adt_variant_discriminant(name).is_some(),
+            &mut members,
+            parents,
+        )?;
+        append_members(&mut words, members)?;
+    }
+    parents.pop();
+    Ok(Leaf::Layout(words))
 }
 
 /// Walk semantic and physical fields together. The runtime copies these
@@ -102,59 +150,20 @@ fn fields(
             offsets.push((base, Leaf::Array { rank, text }));
             return Ok(());
         }
-        if let CoreType::Generic {
-            ref name,
-            ref type_args,
-        } = *item
-        {
-            let mut members = Vec::new();
-            let stride = if name == "Pair" {
-                fields(cg, env, target, item, 0, &mut members, parents)?;
-                // A scalar product needs no element traversal, including
-                // zero-sized layouts where stride cannot distinguish a root.
-                if members.is_empty() {
-                    offsets.push((base, Leaf::Array { rank, text: false }));
-                    return Ok(());
-                }
-                target.get_abi_size(&element)
-            } else if type_args.is_empty()
-                && cg.is_managed_nominal(name)
-                && !env.is_tagged_sum(item)
-            {
-                if parents.contains(name) {
-                    return Err(CodegenError::new(
-                        "recursive record array in channel message",
-                    ));
-                }
-                parents.push(name.clone());
-                record_fields(
-                    cg,
-                    env,
-                    target,
-                    name,
-                    env.adt_variant_discriminant(name).is_some(),
-                    &mut members,
-                    parents,
-                )?;
-                parents.pop();
-                0
-            } else {
-                return Err(CodegenError::new(format!(
-                    "unsupported channel array element {item:?}"
-                )));
-            };
-            let align = u64::from(target.get_abi_alignment(&element));
-            offsets.push((
-                base,
-                Leaf::Sequence {
-                    rank,
-                    stride,
-                    align,
-                    members,
-                },
-            ));
-            return Ok(());
+        let mut members = Vec::new();
+        fields(cg, env, target, item, 0, &mut members, parents)?;
+        if members.is_empty() {
+            offsets.push((base, Leaf::Array { rank, text: false }));
+        } else {
+            let mut words = vec![
+                rank,
+                target.get_abi_size(&element),
+                u64::from(target.get_abi_alignment(&element)),
+            ];
+            append_members(&mut words, members)?;
+            offsets.push((base, Leaf::Layout(words)));
         }
+        return Ok(());
     }
     let layout = core_type_to_llvm(cg.context, ty);
     if layout.is_int_type() || layout.is_float_type() || *ty == CoreType::Unit {
@@ -167,6 +176,11 @@ fn fields(
     {
         if name == "ReplySender" && type_args.len() == 1 {
             offsets.push((base, Leaf::Reply));
+            return Ok(());
+        }
+        if type_args.is_empty() && cg.is_managed_nominal(name) {
+            let indirect = nominal_layout(cg, env, target, name, env.is_tagged_sum(ty), parents)?;
+            offsets.push((base, indirect));
             return Ok(());
         }
         if name == "Pair" && type_args.len() == 2 {
