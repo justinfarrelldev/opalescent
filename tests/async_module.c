@@ -37,6 +37,7 @@ char *opal_string_capture(char *text);
 char *opal_string_move_to_heap(char *text);
 void *opal_rc_capture_provider(void *code);
 void opal_string_release(char *value);
+void opal_string_drop_child(char *, void ***, size_t *, size_t *);
 
 typedef struct { int pc; OpalWeakRef *weak; char *text; } Promotion;
 static int32_t promote(void *data) {
@@ -164,9 +165,9 @@ static void own_word(void *slot) {
 static void discard_literal(void *packet) { opal_string_release(*(char **)packet); }
 
 static void drop_words(void *array, void ***stack, size_t *count, size_t *capacity) {
-    (void)stack; (void)count; (void)capacity;
     char **words = opal_array_data(array, _Alignof(char *));
-    for (size_t i = 0; i < opal_array_len(array); ++i) opal_string_release(words[i]);
+    for (size_t i = 0; i < opal_array_len(array); ++i)
+        opal_string_drop_child(words[i], stack, count, capacity);
 }
 
 /* All's observing task is not a lifetime owner for a queued array. Unload
@@ -201,6 +202,12 @@ static void collected_literal(const char *path) {
     void *received = *(void **)opal_std_channel_payload(packet);
     char **words = opal_array_data(received, _Alignof(char *));
     assert(opal_array_len(received) == 1 && opal_string_capacity(words[0]) > 0);
+    /* A surviving share prevents early retirement. Probing the array must
+     * enumerate the child without consuming either reference. */
+    opal_rc_inc(words[0]);
+    assert(!opal_rc_can_end_lifetime(received));
+    opal_string_release(words[0]);
+    assert(opal_string_capacity(words[0]) > 0);
     assert(!strcmp(words[0], "static child text"));
     opal_std_channel_dispose(packet);
     opal_rc_dec(pair.receiver);

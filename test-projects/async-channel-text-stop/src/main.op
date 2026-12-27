@@ -1,5 +1,9 @@
 import channel, reply_channel, send_reply, discard_promise, receive_reply from standard.async
 
+let publish = f(reply: ReplySender<string[]>, values: string[]): void errors ReceiverClosedError, AllocationFailureError =>
+    propagate send_reply(reply, values)
+    return void
+
 ## Description: Interrupt both borrowed send construction and consuming reply publication. ##
 entry main = async f(): void errors ChannelErrors, ReceiverClosedError =>
     let sender, receiver = propagate channel<string[]>(1)
@@ -10,4 +14,7 @@ entry main = async f(): void errors ChannelErrors, ReceiverClosedError =>
     let sender: reply, receiver: pending = propagate reply_channel<string[]>()
     propagate send_reply(reply, values)
     discard_promise(receive_reply(pending))
+    let sender: delegated, receiver: waiting = propagate reply_channel<string[]>()
+    propagate publish(delegated, values)
+    discard_promise(receive_reply(waiting))
     return void

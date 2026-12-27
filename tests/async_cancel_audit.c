@@ -87,7 +87,7 @@ int32_t __wrap_opal_async_cancel_requested(void) {
 void *__wrap_opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size,
                                       const size_t *offsets, size_t count) {
     assert(count == 1 && offsets[1] == OPAL_FIELD_TEXT_ARRAY);
-    assert(owner->endpoint->channel->reply == visited_edges);
+    assert(owner->endpoint->channel->reply == (visited_edges != 0));
     int stopped = ++visited_edges == selected_edge;
     if (stopped) opal_async_request_stop(selected_root);
     void *outcome = opal_std_channel_product(owner, value, size, offsets, count);
@@ -156,7 +156,7 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
         assert(visited_edges == 4);
 #endif
 #ifdef CHECK_TEXT_CHARGE
-        assert(visited_edges == 2);
+        assert(visited_edges == 3);
 #endif
         if (getenv("OPAL_TEST_CHECKPOINT") || getenv("OPAL_TEST_PULL")) {
             const char *expected = getenv("OPAL_TEST_EXPECT_EDGES");
