@@ -67,8 +67,12 @@ let paint = f(width: int64, height: int64, tick: int64, reveal: int64, scene: st
             x = x + 7
         else:
             if width >= 15 and dx >= 0 - radius and dx <= 6 + radius:
-                let mark = sky(scene, dx, dy, tick, reveal)
-                line = '{line}{mark}'
+                # On a three-row canvas the showers must flank the cloud.
+                if height is 3 and reveal >= 6 and dy is 2 and (dx is -7 or dx is 13) and (scene is 'rain' or scene is 'thunder'):
+                    line = '{line}/'
+                else:
+                    let mark = sky(scene, dx, dy, tick, reveal)
+                    line = '{line}{mark}'
             else if width < 15 and dy >= 3:
                 let drop = sky(scene, dx, dy, tick, reveal)
                 line = '{line}{drop}'
@@ -117,9 +121,13 @@ public let compose = f(width: int64, height: int64, tick: int64, reveal: int64, 
             let mutable combined = '{label}  |  {status}'
             if greeting.length + terminal_text_cell_width(combined) >= width and place is not '':
                 combined = '{place}  |  {status}'
+            # A fourth row is the entire label budget; leave three for the cloud.
+            if greeting.length + terminal_text_cell_width(combined) >= width and place is not '':
+                let brief = compact(status, '  /  sent ', ' ')
+                combined = '{place} {brief}'
             if greeting.length + terminal_text_cell_width(combined) < width:
                 label = combined
-                status = ''
+            status = ''
     let mutable header: int64 = 1
     if status is not '':
         header = 2

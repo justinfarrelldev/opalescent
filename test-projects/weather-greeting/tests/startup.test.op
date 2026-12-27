@@ -1,5 +1,8 @@
 import frame, compose, title, summary from ../src/scene
 import animate from ../src/animation
+import channel from standard.async
+import mock_get from ./transport
+import double Requests from ./transport
 import sleep_ms, cancel_operation, timeout, terminal_draw_grid_async, discard_promise from standard.async
 import string_repeat, string_contains, string_count from standard
 import fetch_forecast from ../src/lookup
@@ -70,6 +73,15 @@ let failed_request = async f(uri: string, limit: int32): WeatherReply =>
 let fixed_time = f(): int64 =>
     return 18307
 
+let slow_get = async f(uri: string, limit: int32): WeatherReply =>
+    guard await sleep_ms(700) else _err =>
+        return await failed_request(uri, limit)
+    return await mock_get(uri, limit)
+
+let slow_startup = async f(): Forecast =>
+    let device = async f(): string => 'Orlando,FL'
+    return await timed_startup('', '', device, slow_get, fixed_time)
+
 scenario startup from loading to weather:
     it should label the live dispatch with the local clock and never invent a preview time:
         async f(): void =>
@@ -88,6 +100,11 @@ scenario startup from loading to weather:
             expect string_contains(compact, 'Orlando,FL  |  LIVE  /  sent 05:05:07') to be true
             expect string_contains(short, '05:05:07') to be true
             expect string_contains(short, 'Orlando,FL') to be true
+            let tiny = compose(32, 4, 8, 8, live.scene, 'Hello', live.locality, live.detail, false)
+            expect string_contains(tiny, '(___._)') to be true
+            expect string_contains(tiny, 'LIVE 05:05:07') to be true
+            expect string_count(tiny, '/') to be 2
+            expect string_contains(tiny, 'Orlando,FL') to be true
             let failed = await timed_startup('--live', '', approved, failed_request, fixed_time)
             expect failed.detail to be 'UNAVAILABLE  /  tried 05:05:07'
             let missing = await timed_startup('--live', '', denied, scripted, fixed_time)
@@ -203,6 +220,40 @@ scenario startup from loading to weather:
 
     it should keep painting while a slower forecast resolves:
         async f(): void errors inferred =>
-            let frames = propagate await animate(delayed, width, height, capture, 'Hello', false)
-            expect frames.count > 25 to be true
+            let calls = new Requests
+            stub calls('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', '', 256) returns 1
+            let sender, receiver = propagate channel<string>(32)
+            let record = async f(grid: string): void errors StdoutWriteErrors, StdoutFlushErrors =>
+                while true:
+                    guard sender.clone_sender() into out else err =>
+                        expect '{err}' to be 'open frame sink'
+                        break
+                    guard await out.send(grid) else err =>
+                        expect '{err}' to be 'recorded frame'
+                        break
+                    break
+                return void
+            let columns = f(): int64 => 32
+            let rows = f(): int64 => 4
+            let frames = propagate await timeout(animate(slow_startup, columns, rows, record, 'Hello', false), 3000)
+            sender.seal_admission()
+            expect calls to have been called once
+            verify calls
+            # Dispatch completes at 703 ms, between the eighth and ninth 80 ms beats.
+            let mutable beat: int64 = 0
+            for await grid in receiver:
+                if beat <= 8:
+                    expect grid to be frame(32, 4, beat, 0, '', 'Hello', '', false)
+                else:
+                    expect grid to be compose(32, 4, beat, beat - 8, 'rain', 'Hello', 'Orlando,FL', 'LIVE  /  sent 05:05:07', false)
+                if beat is 0 or beat is 12 or beat is 16:
+                    expect string_contains(grid, '(___._)') to be true
+                if beat is 12:
+                    expect string_count(grid, '.-.') to be 3
+                    expect string_count(grid, '/') to be 0
+                if beat is 16:
+                    expect string_count(grid, '/') to be 2
+                beat = beat + 1
+            expect beat to be 28
+            expect frames.count to be beat
             return void
