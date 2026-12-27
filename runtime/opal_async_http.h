@@ -67,6 +67,7 @@ typedef enum {
 
 typedef struct {
     OpalHttpMethod method;
+    struct OpalHttpWindow *stream;
     unsigned char *upload;
     size_t upload_length;
     int binary;
@@ -298,14 +299,19 @@ static size_t opal_http_append(OpalHttpPacket *packet, unsigned char **buffer, s
     return length;
 }
 
+#endif
+#include "opal_http_window.h"
+#ifdef OPAL_HAS_CURL
 static size_t opal_http_header(char *bytes, size_t size, size_t count, void *data) {
     OpalHttpPacket *packet = data;
+    if (packet->stream) return opal_download_header(packet, bytes, size, count);
     return opal_http_append(packet, &packet->headers, &packet->header_length,
                             OPAL_HTTP_HEADERS, bytes, size, count);
 }
 
 static size_t opal_http_body(char *bytes, size_t size, size_t count, void *data) {
     OpalHttpPacket *packet = data;
+    if (packet->stream) return opal_download_body(packet, bytes, size, count);
     return opal_http_append(packet, &packet->body, &packet->body_length,
                             packet->body_limit, bytes, size, count);
 }
@@ -548,6 +554,8 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
     OPAL_SET(SSL_VERIFYHOST, 2L);
     OPAL_SET(FOLLOWLOCATION, 0L);
     OPAL_SET(DISALLOW_USERNAME_IN_URL, 1L);
+    /* Proxy CONNECT headers are not an origin response. */
+    OPAL_SET(SUPPRESS_CONNECT_HEADERS, 1L);
     OPAL_SET(HEADERFUNCTION, opal_http_header);
     OPAL_SET(HEADERDATA, packet);
     OPAL_SET(WRITEFUNCTION, opal_http_body);

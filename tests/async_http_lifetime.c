@@ -3,6 +3,16 @@
 #include <stdatomic.h>
 static _Atomic unsigned opened, closed, resolved;
 static pid_t resolver;
+#include "async_download_window.h"
+
+__attribute__((constructor)) static void check_download(void) {
+    if (getenv("CHECK_DOWNLOAD_WINDOW")) {
+        download_window(0);
+        download_window(1);
+        download_window(2);
+        fputs("HTTP pull window and abandoned callback balanced\n", stderr);
+    }
+}
 
 /* Observe the still-live packet immediately before its private allocation
  * is retired. No elapsed-time guess about which turn received the stop. */

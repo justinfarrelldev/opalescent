@@ -93,7 +93,10 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert uploads == [('POST', b'exactly once')], uploads
         assert recovered.stderr.count(b'cancelled private upload prefix') == 1, recovered.stderr
         print(recovered.stderr.decode(), end='')
-        inspected = subprocess.check_output([*args[:2], 'inspect'], timeout=10)
+        probe = subprocess.run([*args[:2], 'inspect'], timeout=10, check=True, capture_output=True,
+                               env=dict(os.environ, CHECK_DOWNLOAD_WINDOW='1'))
+        assert b'HTTP pull window and abandoned callback balanced' in probe.stderr, probe.stderr
+        inspected = probe.stdout
         assert inspected == ('Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n').encode(), inspected
         failures = []
         for fault in ('FIXTURE_BACKEND_OOM', 'FIXTURE_URL_OOM', 'FIXTURE_OPTION_OOM'):
