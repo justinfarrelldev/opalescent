@@ -64,8 +64,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
+        if self.path == '/download-redirect':
+            gate.settimeout(4)
+            assert gate.recv(1) == b'R'
+            self.send_response(302)
+            self.send_header('Location', 'file:///not-http')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         if self.path.startswith('/download-gzip/'):
-            body = gzip_wire[:-4] if self.path.endswith('/truncated') else gzip_wire
+            body = gzip.compress(b'') if self.path.endswith('/truncated-empty') else gzip_wire
+            if self.path.endswith(('/truncated', '/truncated-empty')):
+                body = body[:-4]
             self.send_response(200)
             self.send_header('Content-Encoding', 'gzip')
             self.send_header('Content-Length', str(len(body)))
@@ -197,6 +207,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             tasks = subprocess.run(args, timeout=24, capture_output=True, pass_fds=(sender.fileno(),),
                                    env=dict(os.environ, CHECK_DOWNLOAD_TASKS=args[1], DOWNLOAD_GATE=str(sender.fileno())))
         assert not tasks.returncode and b'six downloads released a single lane' in tasks.stderr, tasks
+        assert b'stream cancellation retained published redirect and gzip failures once' in tasks.stderr, tasks
         assert b'consumer delay excluded from network timeout' in tasks.stderr, tasks
         assert sorted(disconnected.get(timeout=2) for _ in expected_eof) == expected_eof
         print(tasks.stderr.decode(), end='')
@@ -218,9 +229,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         status = subprocess.run([*args[:2], 'stream-status'], timeout=10, capture_output=True)
         assert status.returncode == 0 and status.stdout == b'ok\nHttpStatusError\nok\nHttpStatusError\nok\n', status
         assert b'async RC audit passed' in status.stderr, status
-        probe = subprocess.run([*args[:2], 'inspect'], timeout=10, check=True, capture_output=True,
+        probe = subprocess.run([*args[:2], 'inspect'], timeout=10, capture_output=True,
                                env=dict(os.environ, CHECK_DOWNLOAD_WINDOW='1'))
-        assert b'HTTP pull window and abandoned callback balanced' in probe.stderr, probe.stderr
+        assert not probe.returncode and b'HTTP pull window and abandoned callback balanced' in probe.stderr, probe
         inspected = probe.stdout
         assert inspected == ('Rain\nHttpStatusError\n' + 'a' * 31 + '☀️\nEmbeddedNulError\nInvalidUtf8Error\n').encode(), inspected
         failures = []

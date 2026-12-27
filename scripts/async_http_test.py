@@ -77,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == 'loop':
             return self.redirect(301, '/redirect/loop')
         if name == 'bad-target':
-            return self.redirect(308, 'file:///dev/null')
+            return self.redirect(308, 'file:///not-http')
         if name == 'userinfo':
             return self.redirect(307, f'http://user@127.0.0.1:{self.server.server_port}/redirect/final')
         if name == 'ambiguous':
@@ -192,7 +192,7 @@ with (ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server,
         compressed = subprocess.check_output([project / 'target/program', base, 'gzip'], timeout=12)
         redirected = subprocess.check_output([project / 'target/program', base, 'redirects'], timeout=10)
         expected_redirects = (b'200:4\n200:4\n' + b'HttpRedirectError\n' * 4 +
-                              b'HttpProtocolError\n302:0\nHEAD 200:0\nPOST 307:0\nstream 4\n')
+                              b'HttpProtocolError\n302:0\nHEAD 200:0\nPOST 307:0\nstream 4\nHttpRedirectError\n')
         expected_gzip = (b'256\n256\nHttpResponseSizeError\n' + b'HttpProtocolError\n' * 5 +
                          b'stream 256\nHttpProtocolError\nHttpResponseSizeError\nHttpProtocolError\n')
         assert redirected == expected_redirects, redirected
@@ -201,7 +201,7 @@ with (ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server,
         assert paths == (['/redirect/relative', '/redirect/final', '/redirect/cross-origin', '/redirect/final'] +
                          ['/redirect/loop'] * 6 + ['/redirect/bad-target', '/redirect/userinfo',
                          '/redirect/ambiguous', '/redirect/folded-location', '/redirect/no-location'] +
-                         ['/redirect/relative', '/redirect/final'] * 2), paths
+                         ['/redirect/relative', '/redirect/final'] * 2 + ['/redirect/bad-target']), paths
         assert uploads == [('POST', text, b'write once')], uploads
         requests.clear()
         saturated = subprocess.check_output([project / 'target/program', base, 'pool'], timeout=10)

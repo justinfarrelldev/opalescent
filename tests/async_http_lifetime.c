@@ -16,6 +16,7 @@ __attribute__((constructor)) static void check_download(void) {
         download_window(0);
         download_window(1);
         download_window(2);
+        download_stop_before_body();
         fputs("HTTP pull window and abandoned callback balanced\n", stderr);
     }
 }

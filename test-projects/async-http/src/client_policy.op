@@ -27,10 +27,11 @@ public let redirect_cases = async f(base: string): void errors StdoutWriteErrors
         propagate await print_text_async('{failure}\n')
         return void
     propagate await print_text_async('POST {written.status}:{written.body.length}\n')
-    guard await check_stream('{base}/redirect/relative') into count else failure =>
-        propagate await print_text_async('{failure}\n')
-        return void
-    propagate await print_text_async('stream {count}\n')
+    for path in ['relative', 'bad-target']:
+        guard await check_stream('{base}/redirect/{path}') into count else failure =>
+            propagate await print_text_async('{failure}\n')
+            continue
+        propagate await print_text_async('stream {count}\n')
     return void
 
 let with_full_pool = async f(base: string): string errors HttpRequestErrors, HttpStatusError =>
