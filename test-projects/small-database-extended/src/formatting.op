@@ -1,4 +1,4 @@
-import string_join, int64_to_string from standard
+import string_join, int64_to_string, string_replace_all from standard
 import type IndexAccessErrors, AllocationErrors from standard.errors
 import type Column, ColumnType from ./schema.types
 import type Value from ./value.types
@@ -17,9 +17,16 @@ let escape_scalar = f(scalar: string): string =>
         return '\\t'
     return scalar
 
-let escape_text = f(text: string): string errors IndexAccessErrors, AllocationErrors =>
-    if escape_count(text) is 0:
-        return text
+# Escape original backslashes before inserting any new ones. Each pass
+# scans UTF-8 once rather than rescanning the prefix at each scalar index.
+let escape_runs = f(text: string): string errors StringEmptyInputError, StringEmptySearchTextError, AllocationFailureError =>
+    let slashes = propagate string_replace_all(text, '\\', '\\\\')
+    let pipes = propagate string_replace_all(slashes, '|', '\\|')
+    let newlines = propagate string_replace_all(pipes, '\n', '\\n')
+    let returns = propagate string_replace_all(newlines, '\r', '\\r')
+    return propagate string_replace_all(returns, '\t', '\\t')
+
+let escape_scalars = f(text: string): string errors IndexAccessErrors, AllocationErrors =>
     let mutable pieces: string[] = []
     let mutable index: int64 = 0
     let length: int64 = text.length
@@ -28,6 +35,15 @@ let escape_text = f(text: string): string errors IndexAccessErrors, AllocationEr
         pieces.push(escape_scalar(scalar))
         index = index + 1
     return propagate string_join(pieces, '')
+
+let escape_text = f(text: string): string errors IndexAccessErrors, AllocationErrors =>
+    if escape_count(text) is 0:
+        return text
+    let escaped = loop =>
+        guard escape_runs(text) into result else _unavailable =>
+            break result: propagate escape_scalars(text)
+        break result: result
+    return escaped
 
 let render_value = f(value: Value): string errors IndexAccessErrors, AllocationErrors =>
     if value is Value.Integer into number:

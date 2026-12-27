@@ -45,14 +45,40 @@ def request(connection, statement, status=200, path='/query', method='POST'):
     return text
 
 
-def tcp(peer, serial, statement):
+def tcp(peer, serial, statement, expected=200):
     data = f'{serial}\n{statement}'.encode()
     peer.sendall(len(data).to_bytes(4, 'big') + data)
-    size = int.from_bytes(peer.recv(4, socket.MSG_WAITALL), 'big')
+    prefix = peer.recv(4, socket.MSG_WAITALL)
+    assert len(prefix) == 4
+    size = int.from_bytes(prefix, 'big')
     assert 0 < size <= 65536
-    label, status, value = peer.recv(size, socket.MSG_WAITALL).decode().split('\n', 2)
-    assert (label, status) == (str(serial), '200'), value
+    body = peer.recv(size, socket.MSG_WAITALL)
+    assert len(body) == size
+    label, status, value = body.decode().split('\n', 2)
+    assert (label, status) == (str(serial), str(expected)), value
     return value
+
+
+def result_boundary(peer, http):
+    # Fill the presentation budget exactly, counting non-ASCII bytes, the
+    # escaped pipe, separators, and the extra digit in the row count.
+    tcp(peer, 100, 'CREATE TABLE limits (s TEXT);')
+    prefix = '雪|' + 'x' * 3268
+    for serial in range(101, 120):
+        assert tcp(peer, serial, f"INSERT INTO limits VALUES ('{prefix}');") == '1 row inserted.'
+    request(http, f"INSERT INTO limits VALUES ('{prefix}y');")
+    query = 'SELECT * FROM limits;'
+    line = prefix.replace('|', '\\|')
+    exact = 's' + ('\n' + line) * 20 + 'y\n20 rows returned.'
+    assert len(exact.encode()) == 65500
+    assert tcp(peer, 2147483647, query) == request(http, query) == exact
+    assert request(http, f"UPDATE limits SET s = '{prefix}yz' WHERE s = '{prefix}y';", 413)
+    # Replace just the final row without requiring an oversized SQL request.
+    request(http, f"DELETE FROM limits WHERE s = '{prefix}y';")
+    request(http, f"INSERT INTO limits VALUES ('{prefix}yz');")
+    assert tcp(peer, 120, query, 413) == request(http, query, 413) == 'Result too large. Use LIMIT.'
+    limited = 'SELECT * FROM limits LIMIT 1;'
+    assert tcp(peer, 121, limited) == request(http, limited) == f's\n{line}\n1 rows returned.'
 
 
 with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
@@ -86,6 +112,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack
         request(http, b'x' * 4097, 413)
         tcp(peer, 3, "INSERT INTO users VALUES (43, 'Unsaved');")
         assert 'Unsaved' in request(http, 'SELECT * FROM users;')
+        result_boundary(peer, http)
         idle_web = http.sock
         # A 100 response is the barrier: this body has already been admitted
         # by the transport. It must not hold the service open indefinitely.
