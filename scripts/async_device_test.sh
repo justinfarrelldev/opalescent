@@ -6,9 +6,16 @@ compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ulimit -c 0
+# The showcase is pure Opalescent. Keep host instrumentation and the
+# separate account-management utility outside its installable sources.
+if compgen -G "$root/test-projects/weather-greeting/*.py" >/dev/null ||
+   compgen -G "$root/test-projects/weather-greeting/host/*.py" >/dev/null; then
+    echo 'unexpected host script inside weather-greeting' >&2
+    exit 1
+fi
 /usr/bin/python3 -I -S -B "$root/tests/async_device.py"
 cp -r "$root/test-projects/weather-greeting/"{opal.toml,src} "$tmp/"
-cp "$root/test-projects/weather-greeting/host/permission.py" "$tmp/"
+cp "$root/tests/async_weather_permission.py" "$tmp/permission.py"
 export REAL_CC=$(command -v cc) FIXTURE="$root/tests/async_device_host.c" AUDIT="$root/tests/async_rc_audit.c"
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     'for arg in "$@"; do' \
@@ -54,7 +61,7 @@ awk '/Have a lovely/ {ok=1} END {exit !ok || NR!=1}' result
 awk '/async RC audit passed/ {ok=1} END {exit !ok}' audit
 cp target/program target/other
 launch 'Deny' 'Have a lovely' target/other
-HOME="$tmp/elsewhere" /usr/bin/python3 -I -S -B - "$root/test-projects/weather-greeting/forget_location.py" <<'PY'
+HOME="$tmp/elsewhere" /usr/bin/python3 -I -S -B - "$root/scripts/weather_forget_location.py" <<'PY'
 from pathlib import Path
 from types import SimpleNamespace
 import os, pwd, runpy, sys

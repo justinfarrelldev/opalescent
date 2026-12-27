@@ -27,7 +27,7 @@ Run the built executable **without flags** from your terminal startup command. O
 A saved permission is specific to the executable's path, contents and recipient. Moving the program or changing its binary can prompt again. The private permission file contains no city, coordinates or forecast. If permission cannot be saved, the dialog warns you that approval applies only to this launch. To revoke saved wttr.in permissions for subsequent launches, run this command from the project directory:
 
 ```sh
-/usr/bin/python3 -I -S forget_location.py
+/usr/bin/python3 -I -S ../../scripts/weather_forget_location.py
 ```
 
 ### Automatic location
@@ -57,4 +57,4 @@ The upper right shows the condition and locality. **LIVE** gives the local time 
 
 `src/animation.op` starts the clock and forecast **after** the first write. Both send to one capacity-one mailbox. Only the renderer writes frames, and it joins the producers on exit. `src/live.op` selects the preview or passes a request adapter to `src/lookup.op`. Tests exercise the same request boundary and the consent pipeline with scripted transports.
 
-The regular test suite uses virtual time, injected frame sinks and offline responses. After building, `python3 preview_check.py` additionally checks real output on a private POSIX pseudo-terminal, including a resize, screen restoration and plain output. It needs no network or physical terminal.
+The regular test suite uses virtual time, injected frame sinks and offline responses. After building, `python3 ../../tests/async_weather_preview.py` additionally checks real output on a private POSIX pseudo-terminal, including a resize, screen restoration and plain output. It needs no network or physical terminal.

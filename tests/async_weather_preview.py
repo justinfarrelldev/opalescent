@@ -9,7 +9,7 @@ import subprocess
 import termios
 import time
 
-PROGRAM = Path(__file__).resolve().parent / 'target/program'
+PROGRAM = Path(__file__).resolve().parents[1] / 'test-projects/weather-greeting/target/program'
 HOME = b'\x1b[H'
 ENTER = b'\x1b[?1049h'
 LEAVE = b'\x1b[?1049l'
@@ -19,7 +19,7 @@ def resize(fd, width, height):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
 
 
-def play(*args, interrupt=False, fallback=None):
+def play(*args, interrupt=False, fallback=None, resized=(42, 11)):
     master, slave = os.openpty()
     initial = termios.tcgetattr(slave)
     if args:
@@ -48,7 +48,7 @@ def play(*args, interrupt=False, fallback=None):
                 resize(slave, *fallback)
                 changed = True
             if not changed and output.count(HOME) >= (2 if args else 10):
-                resize(slave, 42, 11)
+                resize(slave, *resized)
                 changed = True
         assert child.wait(timeout=2) == 0
         while select.select([master], [], [], 0)[0]:
@@ -102,6 +102,10 @@ for rows in frames:
     assert all(len(row) == width for row in rows)
     left = (width - 7) // 2
     assert any(row[left:left + 7] in ('(___._)', '(_.___)') for row in rows)
+short = play('--reduced-motion', resized=(72, 4))[-1]
+assert len(short) == 4 and all(len(row) == 72 for row in short)
+assert 'PREVIEW' in short[0] and 'Orlando' in short[0]
+assert any('(___._)' in row or '(_.___)' in row for row in short[1:])
 stills = play('--reduced-motion')
 assert [len(rows) for rows in stills] == [15, 15, 11]
 assert '/' in ''.join(stills[-1])
