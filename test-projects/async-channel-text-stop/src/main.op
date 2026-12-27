@@ -1,0 +1,13 @@
+import channel, reply_channel, send_reply, discard_promise, receive_reply from standard.async
+
+## Description: Interrupt both borrowed send construction and consuming reply publication. ##
+entry main = async f(): void errors ChannelErrors, ReceiverClosedError =>
+    let sender, receiver = propagate channel<string[]>(1)
+    let text = 'kept {42}'
+    let values = [text, 'other {7}']
+    discard_promise(sender.send(values))
+    receiver.close()
+    let sender: reply, receiver: pending = propagate reply_channel<string[]>()
+    propagate send_reply(reply, values)
+    discard_promise(receive_reply(pending))
+    return void

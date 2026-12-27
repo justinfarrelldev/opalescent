@@ -1,0 +1,77 @@
+import channel, yield_now, reply_channel, send_reply, receive_reply, discard_promise, cancel_operation from standard.async
+import string_repeat from standard
+import type Catalog from ../src/message.types
+
+scenario managed array messages:
+    it should charge through a record without retiring the array separately from its parent:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Catalog>(1, 1024)
+            let text = propagate string_repeat('x', 1200)
+            let catalog = new Catalog:
+                title: 'title {1}'
+                names: [text]
+            guard await sender.send(catalog) else failure =>
+                expect '{failure}' to be 'ChannelMessageTooLargeError'
+                await yield_now()
+                expect catalog.names to be [text]
+                receiver.close()
+                return void
+            expect false to be true
+            return void
+
+    it should preserve the queued array and both aliased elements when the producer writes again:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string[]>(1)
+            let text = 'shared {42}'
+            let mutable values: string[] = [text, text, 'literal']
+            let delivery = sender.send(values)
+            values[0] = 'changed {7}'
+            propagate await delivery
+            sender.close()
+            for await message in receiver:
+                await yield_now()
+                expect message to be ['shared 42', 'shared 42', 'literal']
+                expect values to be ['changed 7', 'shared 42', 'literal']
+                return void
+            expect false to be true
+            return void
+
+    it should charge both retained shares before accepting a message and recover after rejection:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string[]>(1, 1024)
+            let text = propagate string_repeat('x', 600)
+            guard await sender.send([text, text]) else failure =>
+                expect '{failure}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send([text])
+                sender.close()
+                for await item in receiver:
+                    expect item to be [text]
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should retire a cold discard and a cancelled writer without losing the buffered owner:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string[]>(1)
+            discard_promise(sender.send(['discard {1}']))
+            propagate await sender.send(['queued {2}'])
+            let pending = start independent sender.send(['cancel {3}'])
+            await yield_now()
+            propagate await cancel_operation(pending)
+            receiver.close()
+            return void
+
+    it should transfer a reply across suspension and dispose a second unread reply:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate reply_channel<string[]>()
+            let pending = start independent receive_reply(receiver)
+            await yield_now()
+            propagate send_reply(sender, ['one {1}', 'two {2}'])
+            let items = propagate await pending
+            expect items to be ['one 1', 'two 2']
+            let sender: other, receiver: unread = propagate reply_channel<string[]>()
+            propagate send_reply(other, ['three {3}'])
+            discard_promise(receive_reply(unread))
+            return void

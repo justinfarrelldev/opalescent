@@ -81,6 +81,21 @@ int32_t __wrap_opal_async_cancel_requested(void) {
     return opal_async_cancel_requested();
 }
 
+#ifdef CHECK_TEXT_CHARGE
+/* Transfer has already retained the array. Stop at the last instant before
+ * charging, while the reply wrapper still lives in the operand scope. */
+void *__wrap_opal_std_channel_product(OpalChannelOwner *owner, void *value, size_t size,
+                                      const size_t *offsets, size_t count) {
+    assert(count == 1 && offsets[1] == OPAL_FIELD_TEXT_ARRAY);
+    assert(owner->endpoint->channel->reply == visited_edges);
+    int stopped = ++visited_edges == selected_edge;
+    if (stopped) opal_async_request_stop(selected_root);
+    void *outcome = opal_std_channel_product(owner, value, size, offsets, count);
+    if (stopped) assert(!outcome && opal_async_helper_stopped());
+    return outcome;
+}
+#endif
+
 /* Run immediately after the target parks, before the next delivery poll.
  * Inspect only the owner-side handle; the provider may already be done. */
 static int32_t stop_parked(void *data) {
@@ -139,6 +154,9 @@ void __wrap_opal_async_run(OpalAsyncTask *root) {
     if (!selected_edge) {
 #ifdef CHECK_TCP_ACQUISITION
         assert(visited_edges == 4);
+#endif
+#ifdef CHECK_TEXT_CHARGE
+        assert(visited_edges == 2);
 #endif
         if (getenv("OPAL_TEST_CHECKPOINT") || getenv("OPAL_TEST_PULL")) {
             const char *expected = getenv("OPAL_TEST_EXPECT_EDGES");

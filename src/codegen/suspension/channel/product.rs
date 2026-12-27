@@ -17,6 +17,8 @@ enum Leaf {
     Reply,
     /// One RC allocation with no indirectly retained element storage.
     FlatRc,
+    /// One array root whose drop visitor owns the initialized text prefix.
+    TextArray,
 }
 
 impl Leaf {
@@ -26,6 +28,7 @@ impl Leaf {
             Self::Text => 0,
             Self::Reply => 1,
             Self::FlatRc => 2,
+            Self::TextArray => 3,
         }
     }
 }
@@ -44,6 +47,10 @@ fn fields(
         return Ok(());
     }
     if let CoreType::Array(ref item) = *ty {
+        if **item == CoreType::String {
+            offsets.push((base, Leaf::TextArray));
+            return Ok(());
+        }
         let element = core_type_to_llvm(cg.context, item);
         if element.is_int_type() || element.is_float_type() || **item == CoreType::Unit {
             offsets.push((base, Leaf::FlatRc));

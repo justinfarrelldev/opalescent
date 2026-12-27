@@ -82,7 +82,11 @@ fn deliver<'ctx>(
     if matches!(*payload, CoreType::Array(_))
         || matches!(*payload, CoreType::Generic { ref name, .. } if name == "Pair" || cg.is_managed_nominal(name))
     {
-        return product::emit(cg, env, owner, value, payload);
+        let outcome = product::emit(cg, env, owner, value, payload)?;
+        // A stopped charge walk retired the transferred share and returned
+        // no cold task. Unwind before the caller can publish that placeholder.
+        super::after_helper(cg, env)?;
+        return Ok(outcome);
     }
     if !request && *payload != CoreType::String {
         return offer_scalar(cg, owner, value, payload, reply);

@@ -2,3 +2,8 @@
 public type Message:
     answer: ReplySender<string>
     query: string
+
+## Description: Only the outer record owns the initialized array fields. ##
+public type Catalog:
+    title: string
+    names: string[]
