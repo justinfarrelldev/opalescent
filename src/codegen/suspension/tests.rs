@@ -40,8 +40,63 @@ fn guard_payloads_are_read_only_on_success() {
     }
 }
 
+/// Runtime balance alone cannot prove that the suspended writer slot is
+/// cleared before its consuming close. Inspect the pre-demotion stores too.
+fn writer_slot() {
+    let fixture = include_str!("../../../test-projects/async-http-server/tests/writer.test.op");
+    let (functions, _) = fixture
+        .split_once("scenario scoped")
+        .expect("writer scenario");
+    let (_, helpers) = functions.split_once('\n').expect("skip testing import");
+    let source = format!(
+        "{helpers}## Description: Exercise writer cleanup. ##\nentry main = async f(): void errors HttpServerErrors, TcpBusyError =>\n    propagate await dispatch('127.0.0.1:0')\n    return void\n"
+    );
+    let context = Context::create();
+    let module = compile_to_module(&context, Path::new("main.op"), &source)
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile scoped writer");
+    let ir = module.print_to_string().to_string();
+    let stores: Vec<_> = ir
+        .lines()
+        .filter(|line| line.contains("store ") && line.contains("%writer"))
+        .collect();
+    assert!(
+        stores.iter().any(|s| s.contains("!opal.owner.publish")),
+        "writer publication: {stores:?}"
+    );
+    assert!(
+        stores
+            .iter()
+            .any(|s| s.contains("null") && s.contains("!opal.owner.retire")),
+        "writer retirement: {stores:?}"
+    );
+    let mut checked = 0_usize;
+    let mut retired = false;
+    for line in ir.lines() {
+        if line.contains("using.cleanup.load") && line.contains(" = load ") {
+            retired = false;
+        } else if line.contains("%writer,") && line.contains("!opal.owner.retire") {
+            retired = true;
+        } else if line.contains("call void @__opal_using_cleanup_http_abort(")
+            && line.contains("using.cleanup.load")
+        {
+            // Late success is disposed directly from the child packet instead.
+            assert!(retired, "live writer at consuming close: {line}");
+            checked = checked.saturating_add(1);
+        }
+    }
+    assert!(
+        checked >= 2,
+        "expected both ordinary and exceptional writer exits"
+    );
+    place_fixed_slots(&module);
+    lower(&module, None).expect("verify writer ownership through all exits");
+    module.verify().expect("valid writer resumption");
+}
+
 #[test]
 fn late_acquisition_closes_only_on_initialized_success() {
+    writer_slot();
     let context = Context::create();
     let source = include_str!("../../../test-projects/async-using-late/src/main.op");
     let module = compile_to_module(&context, Path::new("main.op"), source)

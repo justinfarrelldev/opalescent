@@ -21,13 +21,20 @@ const DROP: &str = "opal.owner.retire";
 /// Null store after transferring a share to another owner.
 const MOVE: &str = "opal.owner.transfer";
 
+/// This private capability owns a retained exchange share, but the using
+/// scaffold, not ordinary RC retirement, consumes it. The exchange borrowed
+/// by the handler has a distinct type and must not be counted here.
+pub(in crate::codegen) fn scoped_owner(ty: &CoreType) -> bool {
+    async_types::transport_identity(ty) == Some(async_types::HTTP_WRITER)
+}
+
 /// Ordinary synchronous functions have neither markers nor additional stores.
 fn tracked(cg: &CodegenContext<'_>, ty: &CoreType) -> bool {
     cg.builder
         .get_insert_block()
         .and_then(inkwell::basic_block::BasicBlock::get_parent)
         .is_some_and(needs_frame)
-        && (binding_requires_rc_cleanup(cg, ty) || async_types::linear(ty))
+        && (binding_requires_rc_cleanup(cg, ty) || async_types::linear(ty) || scoped_owner(ty))
 }
 
 /// Keep the proof event attached to the store it describes.

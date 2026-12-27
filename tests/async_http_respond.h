@@ -36,13 +36,15 @@ static void streamed_response(int mode) {
         OpalAsyncTask *job = mode == 4 ? opal_std_http_finish(writer) : chunk;
         OpalAsyncQueue queue = {0};
         opal_running_queue = &queue;
-        int steps = mode == 4 ? 1 : mode == 3 ? 4 : mode == 2 ? 3 : 1;
+        int steps = mode == 4 ? 1 : mode == 3 ? 5 : mode == 2 ? 3 : 1;
         for (int i = 0; i < steps; ++i) {
+            if (mode == 3 && i == 4) split_suffix = 1;
             opal_async_schedule(&queue, job);
             opal_current_task = opal_async_take_ready(&queue);
             assert(opal_async_dispatch(job) == OPAL_ASYNC_YIELD);
             opal_current_task = NULL;
         }
+        if (mode == 3) assert(((OpalServerWrite *)opal_async_frame(job))->suffix_used == 1);
         opal_async_schedule(&queue, job);
         opal_async_request_stop(job);
         opal_async_drain(&queue);
@@ -57,7 +59,7 @@ static void streamed_response(int mode) {
     assert(!__opal_using_cleanup_tcp_close(peer));
     assert(!__opal_using_cleanup_tcp_close(listener));
     const char expected[] = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nA\0\xffZ\r\n0\r\n\r\n";
-    const size_t progress[] = {14, 2, 5, 7, 11, 9};
+    const size_t progress[] = {14, 2, 5, 8, 11, 9};
     char actual[512];
     size_t n = sizeof(expected) - 1 - 14 + progress[mode];
     assert(recv(client, actual, sizeof(actual), MSG_WAITALL) == (ssize_t)n);
