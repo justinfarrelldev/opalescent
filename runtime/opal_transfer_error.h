@@ -4,6 +4,13 @@
 #ifndef OPAL_TRANSFER_ERROR_H
 #define OPAL_TRANSFER_ERROR_H
 
+/* Every attached subtree was charged including its local metadata, which
+ * is larger than a packet header. Only the root can gain observation and
+ * supervision labels after that check. Reserve room for both annotations
+ * and both primary identity fields, even for an unattached large error. */
+#define OPAL_ERROR_WIRE_BYTES (2u * OPAL_ERROR_IDENTITY_BYTES + OPAL_ERROR_MAX_BYTES + \
+                               OPAL_ERROR_ORIGIN_BYTES + 1u + OPAL_ERROR_SUPERVISION_BYTES)
+
 typedef struct {
     unsigned char *bytes;
     size_t length, capacity;
@@ -15,11 +22,12 @@ static void opal_transfer_error_drop(OpalTransferError *packet) {
 }
 
 static int opal_transfer_append(OpalTransferError *packet, const void *data, size_t size) {
-    if (size > OPAL_ERROR_MAX_BYTES - packet->length) return 0;
+    if (size > OPAL_ERROR_WIRE_BYTES - packet->length) return 0;
     size_t end = packet->length + size;
     if (end > packet->capacity) {
         size_t capacity = packet->capacity ? packet->capacity : 128;
         while (capacity < end) capacity *= 2;
+        if (capacity > OPAL_ERROR_WIRE_BYTES) capacity = OPAL_ERROR_WIRE_BYTES;
         unsigned char *grown = realloc(packet->bytes, capacity);
         if (!grown) return 0;
         packet->bytes = grown;
@@ -58,7 +66,8 @@ static int opal_transfer_encode(OpalTransferError *packet, const char *name,
     if (!opal_transfer_append(packet, header, sizeof(header))) return 0;
     for (unsigned i = 0; i < 4; ++i) {
         if (!fields[i]) continue;
-        size_t n = strnlen(fields[i], OPAL_ERROR_MAX_BYTES - packet->length);
+        size_t n = strnlen(fields[i], OPAL_ERROR_IDENTITY_BYTES);
+        if (n == OPAL_ERROR_IDENTITY_BYTES) return 0;
         if (!opal_transfer_append(packet, fields[i], n + 1)) return 0;
     }
     if (meta && meta->cause && !opal_transfer_encode(packet, meta->cause, depth + 1, causes + 1)) return 0;
@@ -83,7 +92,7 @@ typedef struct {
  * goes into the receiving domain's managed-string registry. */
 static char *opal_transfer_text(OpalErrorReader *reader, int identity) {
     const unsigned char *end = memchr(reader->next, 0, reader->left);
-    if (!end) return NULL;
+    if (!end || (size_t)(end - reader->next) >= OPAL_ERROR_IDENTITY_BYTES) return NULL;
     size_t size = (size_t)(end - reader->next) + 1;
     char *copy = identity ? opal_string_alloc(size) : malloc(size);
     if (!copy) return NULL;
@@ -134,7 +143,7 @@ rollback:
 
 static char *opal_transfer_error_import(const OpalTransferError *packet) {
     if (!packet->bytes || packet->length > packet->capacity ||
-        packet->length > OPAL_ERROR_MAX_BYTES) return NULL;
+        packet->length > OPAL_ERROR_WIRE_BYTES) return NULL;
     OpalErrorReader reader = {packet->bytes, packet->length};
     char *name = opal_transfer_decode(&reader, 0, 0);
     if (!reader.left) return name;

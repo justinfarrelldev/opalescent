@@ -21,6 +21,12 @@ void opal_runtime_error(const char*);
 #define OPAL_ERROR_MAX_CAUSE_DEPTH 8
 #define OPAL_ERROR_MAX_SUPPRESSED 8
 #define OPAL_ERROR_MAX_BYTES 65536u
+/* A typed primary is indivisible. Its name and lexical family have
+ * independent allocation bounds, not the optional attachment budget.
+ * Never truncate either field: a prefix may identify another variant. */
+#define OPAL_ERROR_IDENTITY_BYTES 131072u
+#define OPAL_ERROR_ORIGIN_BYTES 448
+#define OPAL_ERROR_SUPERVISION_BYTES 1536
 #define OPAL_ERROR_GRAPH_RECURSION_LIMIT 64
 
 #ifndef OPAL_FS_STRING_RESULT_DEFINED
@@ -66,7 +72,9 @@ static OpalErrorTruncation opal_error_empty_truncation = {0, 0, 0};
 
 static char* opal_error_duplicate_text(const char* text) {
     const char* source = text != NULL ? text : "UnknownError";
-    size_t length = strlen(source);
+    size_t length = strnlen(source, OPAL_ERROR_IDENTITY_BYTES);
+    if (length == OPAL_ERROR_IDENTITY_BYTES)
+        opal_runtime_error("error identity exceeds allocation limit (128 KiB)");
     char* copy = opal_string_alloc(length + 1u);
     if (!copy) return NULL;
     memcpy(copy, source, length + 1u);
@@ -103,7 +111,9 @@ static OpalErrorMeta* opal_error_alloc_meta(const char* identity) {
 }
 
 static char *opal_error_copy_family(const char *family) {
-    size_t bytes = strlen(family) + 1;
+    size_t bytes = strnlen(family, OPAL_ERROR_IDENTITY_BYTES) + 1;
+    if (bytes > OPAL_ERROR_IDENTITY_BYTES)
+        opal_runtime_error("error family exceeds allocation limit (128 KiB)");
     char *copy = malloc(bytes);
     if (!copy) opal_runtime_error("out of memory copying error family");
     memcpy(copy, family, bytes);
@@ -475,7 +485,7 @@ size_t opal_error_report_cleanup(const char *error, void (*report)(const char *)
  * Defend the native-provider boundary too: never retain a partial scalar. */
 static int opal_site_bytes(const char *site) {
     int bytes = 0;
-    while (bytes < 448 && site[bytes]) ++bytes;
+    while (bytes < OPAL_ERROR_ORIGIN_BYTES && site[bytes]) ++bytes;
     while (bytes && ((unsigned char)site[bytes] & 0xc0) == 0x80) --bytes;
     return bytes;
 }
@@ -514,7 +524,7 @@ char *opal_error_supervised(char *error, const char *origin, const char *site, c
     /* Origin follows the error. The interrupted wait and its supervisor
      * belong to this delivery only, never to an earlier owner. */
     opal_error_snapshot_origin(meta, origin);
-    char report[1536];
+    char report[OPAL_ERROR_SUPERVISION_BYTES];
     int length = snprintf(report, sizeof(report), "  Origin: %s\n  Supervised by: %.*s%s%.*s\n",
         meta->observed_origin, opal_site_bytes(site), site,
         wait ? "\n  Interrupted wait: " : "", wait ? opal_site_bytes(wait) : 0, wait ? wait : "");

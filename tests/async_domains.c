@@ -115,6 +115,45 @@ static void deep_suppression(void) {
     assert(!registered_string_count && !opal_runtime_live_heap_bytes());
 }
 
+/* The attachment budget is not an identity or wire-size limit. A primary
+ * may be larger, and a later observation adds context after attachment. */
+static void large_identity(void) {
+    char *text = malloc(OPAL_ERROR_IDENTITY_BYTES);
+    assert(text);
+    memset(text, 'x', OPAL_ERROR_IDENTITY_BYTES - 1);
+    text[OPAL_ERROR_IDENTITY_BYTES - 1] = 0;
+    char *source = opal_error_source(text, text);
+    opal_error_suppress_owned(source, with_meta("excess"));
+    OpalTransferError packet = {0};
+    assert(opal_transfer_error_export(&packet, source));
+    opal_string_release(source);
+    char *copy = opal_transfer_error_import(&packet);
+    opal_transfer_error_drop(&packet);
+    assert(copy && opal_error_is_source(copy, text, text));
+    assert(strlen(copy) == OPAL_ERROR_IDENTITY_BYTES - 1);
+    assert(opal_error_find_meta(copy)->truncation.bytes && !error_suppressed_length(copy));
+    opal_string_release(copy);
+
+    text[OPAL_ERROR_MAX_BYTES - 2 * sizeof(OpalErrorMeta) - 6] = 0;
+    source = opal_error_attach_cause("root", text);
+    assert(opal_error_find_meta(source)->cause);
+    char site[449];
+    memset(site, 's', sizeof(site) - 1);
+    site[448] = 0;
+    source = opal_error_supervised(source, site, site, site);
+    assert(opal_transfer_error_export(&packet, source));
+    assert(packet.length > OPAL_ERROR_MAX_BYTES);
+    opal_string_release(source);
+    copy = opal_transfer_error_import(&packet);
+    opal_transfer_error_drop(&packet);
+    assert(copy && !strcmp(opal_error_find_meta(copy)->cause, text));
+    assert(!strcmp(opal_error_find_meta(copy)->observed_origin, site));
+    assert(strstr(opal_error_find_meta(copy)->supervision, site));
+    opal_string_release(copy);
+    free(text);
+    assert(!registered_string_count && !opal_runtime_live_heap_bytes());
+}
+
 static char *local_error(void) {
     char *error = opal_error_duplicate_text("LocalError");
     assert(error && opal_error_alloc_meta(error));
@@ -146,6 +185,7 @@ int main(void) {
     import_failure();
     reject_incomplete_graphs();
     deep_suppression();
+    large_identity();
     char *original = local_error();
     OpalWeakRef *observer = opal_weak_alloc(original);
     size_t live = opal_runtime_live_heap_bytes();
