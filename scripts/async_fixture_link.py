@@ -8,7 +8,6 @@ registries, executables, or results. Unknown driver shapes pass through.
 import hashlib
 import os
 from pathlib import Path
-import subprocess
 import sys
 
 
@@ -23,7 +22,7 @@ def profile(args):
     for arg in inputs:
         if arg in ('-I', '-o'):
             next(inputs)
-        elif arg.endswith(('.c', '.o')) or arg.startswith(('-Wl,', '-l')):
+        elif (not arg.startswith('-') and arg.endswith(('.c', '.o'))) or arg.startswith(('-Wl,', '-l')):
             continue
         elif arg in ('-no-pie', '-pthread', '-fno-omit-frame-pointer') or arg.startswith(('-D', '-fsanitize=')):
             flags.append(arg)
@@ -57,7 +56,7 @@ def prepare(driver, args, include, flags):
         common.update(os.fsencode(header.name) + b'\0')
         common.update(hashlib.sha256(header.read_bytes()).digest())
     for index, arg in enumerate(args):
-        if not arg.endswith('.c'):
+        if arg.startswith('-') or not arg.endswith('.c'):
             continue
         source = Path(arg)
         contents = runtime_input(source, include)
@@ -68,9 +67,14 @@ def prepare(driver, args, include, flags):
         obj = cache / (key.hexdigest() + '.o')
         if not obj.exists():
             pending = obj.with_suffix('.pending')
-            result = subprocess.run([driver, *flags, '-I', include, '-c', source, '-o', pending])
-            if result.returncode:
-                sys.exit(result.returncode)
+            if incremental:
+                import async_fixture_objects as objects
+                objects.build(driver, [*flags, '-I', include], source, pending, [include, source.parent])
+            else:
+                import subprocess
+                result = subprocess.run([driver, *flags, '-I', include, '-c', source, '-o', pending])
+                if result.returncode:
+                    sys.exit(result.returncode)
             pending.replace(obj)
         args[index] = str(obj)
 
@@ -80,7 +84,15 @@ if __name__ == '__main__':
     args = sys.argv[1:]
     if args == ['--version']:
         os.execv(driver, [driver, *args])
+    incremental = all('OPAL_FIXTURE_' + key in os.environ for key in ('BUILD', 'TOOLCHAIN', 'STAGE'))
+    sys.dont_write_bytecode = True
     selected = profile(args)
     if selected is not None:
         prepare(driver, args, *selected)
+        if incremental and os.environ.get('OPAL_FIXTURE_GOLD') == '1':
+            args.insert(0, '-fuse-ld=gold')
+    elif incremental and '-fsanitize=address,undefined' in args:
+        import async_fixture_objects as objects
+        if objects.standalone(driver, args):
+            sys.exit(0)
     os.execv(driver, [driver, *args])

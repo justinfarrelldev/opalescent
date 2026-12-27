@@ -1,5 +1,6 @@
 """Two bounded Linux fixture lanes. Never build the compiler or share audit objects."""
 import ctypes
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import shutil
@@ -127,14 +128,34 @@ def report(name, log, status):
     return supervised([sys.executable, '-I', '-S', '-c', copy, log], os.environ)
 
 
-def run(suites, scratch, env):
+def run(suites, scratch, env, resources):
     driver = scratch / 'driver'
     driver.mkdir()
-    (driver / 'cc').symlink_to(Path(__file__).resolve().with_name('async_fixture_link.py'))
+    # Native builds ask for the compiler version before each fresh link.
+    # Preserve the probe verbatim without starting a Python VM for it.
+    shim = driver / 'cc'
+    shim.write_text('''#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = --version ]; then exec "$OPAL_FIXTURE_CC" "$@"; fi
+exec python3 -BS "$OPAL_FIXTURE_LINK" "$@"
+''')
+    shim.chmod(0o700)
     stores = [scratch / 'native', scratch / 'ordinary']
     for store in stores:
         store.mkdir()
-    instrumented = dict(env, OPAL_FIXTURE_CC=shutil.which('cc'), PATH=f"{driver}:{env['PATH']}")
+    instrumented = dict(env, OPAL_FIXTURE_CC=shutil.which('cc'), PATH=f"{driver}:{env['PATH']}",
+                        OPAL_FIXTURE_LINK=str(Path(__file__).resolve().with_name('async_fixture_link.py')))
+    if Path(__file__).with_name('async_fixture_objects.py').is_file():
+        sys.dont_write_bytecode = True
+        import async_fixture_objects as objects
+        identity = objects.toolchain(instrumented['OPAL_FIXTURE_CC'])
+        stage = identity and objects.setup(Path('target/async-fixtures'), [s.name for s in stores])
+        if stage:
+            instrumented['OPAL_FIXTURE_STAGE'] = str(Path(resources.enter_context(stage)).resolve())
+            instrumented['OPAL_FIXTURE_TOOLCHAIN'] = identity
+            # Keep custom toolchains untouched. On system GCC use GNU gold
+            # only for this gate's fresh links, never for production builds.
+            if shutil.which('ld.gold') == '/usr/bin/ld.gold' and shutil.which('ld') == '/usr/bin/ld':
+                instrumented['OPAL_FIXTURE_GOLD'] = '1'
     lanes = [[name for name in suites if name not in ORDINARY],
              [name for name in suites if name in ORDINARY]] if can_overlap() else [suites.copy()]
     active = {}
@@ -147,6 +168,8 @@ def run(suites, scratch, env):
                 continue
             name = pending.pop(0)
             store = stores[int(name in ORDINARY)]
+            if 'OPAL_FIXTURE_TOOLCHAIN' in instrumented:
+                instrumented['OPAL_FIXTURE_BUILD'] = str(Path('target/async-fixtures', store.name).resolve())
             with (scratch / name).open('wb') as log:
                 child = subprocess.Popen([f'scripts/async_{name}.sh'], start_new_session=True,
                                          env=dict(instrumented, OPAL_FIXTURE_OBJECTS=str(store)),
@@ -176,12 +199,16 @@ def run(suites, scratch, env):
 
 def main(suites):
     supervise()
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         env = dict(os.environ, TMPDIR=tmp)
         env.pop('OPAL_FIXTURE_CC', None)
         env.pop('OPAL_FIXTURE_OBJECTS', None)
+        env.pop('OPAL_FIXTURE_BUILD', None)
+        env.pop('OPAL_FIXTURE_TOOLCHAIN', None)
+        env.pop('OPAL_FIXTURE_GOLD', None)
+        env.pop('OPAL_FIXTURE_STAGE', None)
         try:
-            status = run(suites, Path(tmp), env)
+            status = run(suites, Path(tmp), env, resources)
             # Use the original toolchain, not the instrumented cc, for the
             # real input and weather gates. Keep supervising their children.
             for command in [['python3', 'scripts/async_input_test.py'],
