@@ -1,0 +1,37 @@
+import parked_timers from ../src/timers
+import cancel_tree from ../src/cancellation
+import mixed_fairness from ../src/fairness
+
+scenario parked timers:
+    it should count the entire parked cohort and leave no timers after joining:
+        async f(): void errors inferred =>
+            expect propagate await parked_timers(256) to be 256
+            return void
+
+scenario cancel tree:
+    it should join all descendants and collect their cleanup after one cancellation:
+        async f(): void errors inferred =>
+            expect propagate await cancel_tree(7) to be 120
+            expect propagate await cancel_tree(128) to be 33153
+            return void
+
+scenario mixed fairness:
+    it should still deliver every probe when there is no hot work:
+        async f(): void errors inferred =>
+            let checksum, probe_positions = propagate await mixed_fairness(0)
+            expect checksum to be 36
+            expect probe_positions.length to be 8
+            for position in probe_positions:
+                expect position to be 0
+            return void
+
+    it should consume every channel message and record all eight timer deliveries in order:
+        async f(): void errors inferred =>
+            let checksum, probe_positions = propagate await mixed_fairness(7)
+            expect checksum to be 176
+            expect probe_positions.length to be 8
+            let mutable previous: int64 = 0
+            for position in probe_positions:
+                expect position >= previous and position <= 7 to be true
+                previous = position
+            return void

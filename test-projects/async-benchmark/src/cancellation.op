@@ -1,0 +1,58 @@
+import array_filled from standard
+import cancel_operation, channel, sleep_ms, yield_now from standard.async
+import has_timer_count from ./timers
+
+let record_cleanup = async f(sender: Sender<int64>, id: int64): void errors SendErrors =>
+    defer sender.close()
+    propagate await sender.send(id)
+    return void
+
+let cancel_branch = async f(depth: int32, id: int64, ready: Sender<int64>, cleaned: Sender<int64>): void errors
+    InvalidDurationError, SendErrors, SenderClosedError
+=>
+    defer ready.close()
+    defer cleaned.close()
+    defer propagate await record_cleanup(propagate cleaned.clone_sender(), id)
+    propagate await ready.send(id)
+    if depth > 0:
+        let sibling_id = (2 * depth) as int64
+        let sibling = start propagate cancel_branch(0, sibling_id, propagate ready.clone_sender(), propagate cleaned.clone_sender())
+        propagate await cancel_branch(depth - 1, sibling_id - 1, propagate ready.clone_sender(), propagate cleaned.clone_sender())
+        await sibling
+    else:
+        propagate await sleep_ms(60000)
+    return void
+
+##
+ Description: Cancel a started spine with one parked sibling per level and verify every cleanup.
+##
+public let cancel_tree = async f(depth: int32): int64 errors
+    ChannelErrors, InvalidDurationError, SendErrors, SenderClosedError, IndexOutOfBoundsError
+=>
+    let capacity = 2 * depth + 1
+    let nodes = capacity as int64
+    let sender: ready, receiver: admitted = propagate channel<int64>(capacity)
+    let sender: cleaned, receiver: finished = propagate channel<int64>(capacity)
+    let root = start independent cancel_branch(depth, nodes, propagate ready.clone_sender(), propagate cleaned.clone_sender())
+    let mutable admitted_count: int64 = 0
+    for await _ in admitted:
+        admitted_count = admitted_count + 1
+        if admitted_count is nodes:
+            break
+    await yield_now()
+    let all_parked = has_timer_count((depth as int64) + 1)
+    propagate await cancel_operation(root)
+    ready.close()
+    cleaned.close()
+    if not all_parked or not has_timer_count(0):
+        return -1
+    let mutable seen = array_filled(nodes + 1, false)
+    let mutable total: int64 = 0
+    for await id in finished:
+        if id < 1 or id > nodes:
+            return -1
+        if propagate seen.at(id):
+            return -1
+        seen[id] = true
+        total = total + id
+    return total

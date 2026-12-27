@@ -1,0 +1,29 @@
+import string_contains from standard
+import sleep_ms, task_group, yield_now from standard.async
+import async_snapshot, format_async_snapshot from standard.async.debug
+
+##
+ Description: Check the total timer inventory in the bounded snapshot header.
+##
+public let has_timer_count = f(count: int64): boolean =>
+    return string_contains(format_async_snapshot(async_snapshot()), ' timers={count} ')
+
+##
+ Description: Park a timer cohort, fire a short probe and check the cohort is drained after cancellation.
+##
+public let parked_timers = async f(timers: int32): int64 errors
+    InvalidDurationError, InvalidConcurrencyLimitError, TaskGroupClosedError, TaskGroupReentryError
+=>
+    using group = propagate await task_group(timers)
+    let mutable submitted: int32 = 0
+    while submitted < timers:
+        propagate await group.submit(sleep_ms(60000))
+        submitted = submitted + 1
+    await yield_now()
+    if not has_timer_count(timers as int64):
+        return -1
+    propagate await sleep_ms(1)
+    propagate await group.shutdown_gracefully(0, 5000)
+    if not has_timer_count(0):
+        return -1
+    return timers as int64

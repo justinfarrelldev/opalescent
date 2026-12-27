@@ -31,7 +31,10 @@ public let start_join = async f(iterations: int64): int64 =>
         round = round + 1
     return total
 
-let send_values = async f(sender: Sender<int64>, messages: int64): void errors SendErrors =>
+##
+ Description: Send the indexed hot stream and close this producer's sender.
+##
+public let send_values = async f(sender: Sender<int64>, messages: int64): void errors SendErrors =>
     defer sender.close()
     let mutable value: int64 = 1
     while value <= messages:
