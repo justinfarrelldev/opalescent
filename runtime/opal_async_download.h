@@ -24,9 +24,12 @@ typedef struct {
 
 /* Each header or body demand starts its own network budget. Never count
  * time parked in a callback waiting for the consumer's next request. */
-static int opal_download_expired(int64_t began) {
-    int64_t now;
-    return opal_monotonic_time_ms(&now) || now < began || now - began >= 10000;
+static int opal_download_expired(int64_t began, OpalHttpPacket *packet, int ready) {
+    /* Under the publication lock, compare an available event at its own
+     * timestamp, or sample the clock while the result is still absent. */
+    int64_t at = packet->stream->published;
+    if (!ready && !packet->done && opal_monotonic_time_ms(&at)) return 1;
+    return at < 0 || at < began || (uint64_t)at - (uint64_t)began >= 10000;
 }
 
 static int32_t opal_download_poll(OpalAsyncTimer *poll) {
@@ -83,12 +86,10 @@ static int32_t opal_download_open(void *data) {
         OpalWorker *worker = &exchange->lane->worker;
         opal_worker_lock(worker);
         int ready = packet->stream->headers_ready;
-        if (packet->done) exchange->error = packet->error ? packet->error : "HttpProtocolError";
+        if (opal_download_expired(open->began, packet, ready)) exchange->error = "HttpDeadlineError";
+        else if (packet->done) exchange->error = packet->error ? packet->error : "HttpProtocolError";
         opal_worker_unlock(worker);
-        if (!ready && !exchange->error) {
-            if (!opal_download_expired(open->began)) return opal_download_poll(&exchange->poll);
-            exchange->error = "HttpDeadlineError";
-        }
+        if (!ready && !exchange->error) return opal_download_poll(&exchange->poll);
         /* Published headers park the callback until demand or cancellation. */
         if (ready && !exchange->error) {
             OpalDownload *owner = open->pending;
@@ -149,18 +150,16 @@ static int32_t opal_download_pull_step(void *data) {
         }
         size_t length = window->length;
         int done = packet->done;
-        if (done) result->error = packet->error;
+        if (opal_download_expired(action->began, packet, length != 0)) result->error = "HttpDeadlineError";
+        else if (done) result->error = packet->error;
         window->length = 0;
         opal_worker_unlock(worker);
         /* No new demand until the loop body completes. The callback still
          * owns its stack, but cannot overwrite these bytes during adoption. */
-        if (length) {
+        if (length && !result->error) {
             result->value = opal_http_bytes(window->bytes, length);
             if (!result->value) result->error = "AllocationFailureError";
-        } else if (!done && !result->error) {
-            if (!opal_download_expired(action->began)) return opal_download_poll(&action->poll);
-            result->error = "HttpDeadlineError";
-        }
+        } else if (!done && !result->error) return opal_download_poll(&action->poll);
     }
     if (owner && (stop || result->error) && !opal_download_retire(&owner->transfer))
         return opal_download_poll(&action->poll);

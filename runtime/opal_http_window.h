@@ -11,7 +11,14 @@ typedef struct OpalHttpWindow {
     int headers_ready, demand;
     int32_t status;
     size_t header_bytes;
+    int64_t published;
 } OpalHttpWindow;
+
+/* Call only with the lane locked. An event cannot be replaced until the
+ * scheduler requests more data or starts retirement. */
+static void opal_download_stamp(OpalHttpWindow *window) {
+    if (opal_monotonic_time_ms(&window->published)) window->published = -1;
+}
 
 #ifdef OPAL_HAS_CURL
 /* Called with the lane locked. Only the raw worker sleeps; the scheduler
@@ -59,6 +66,7 @@ static size_t opal_download_header(OpalHttpPacket *packet, char *bytes, size_t s
     }
     OpalWorker *worker = &window->lane->worker;
     opal_worker_lock(worker);
+    opal_download_stamp(window);
     window->headers_ready = 1;
     int proceed = opal_download_wait(packet);
     opal_worker_unlock(worker);
@@ -79,6 +87,7 @@ static size_t opal_download_body(OpalHttpPacket *packet, char *bytes, size_t siz
         size_t part = length - offset;
         if (part > sizeof(window->bytes)) part = sizeof(window->bytes);
         memcpy(window->bytes, bytes + offset, part);
+        opal_download_stamp(window);
         window->length = part;
         window->demand = 0;
         offset += part;

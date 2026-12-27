@@ -619,6 +619,7 @@ static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
         if (!stop) packet->error = "HttpConnectionError";
 #endif
         opal_worker_lock(&lane->worker);
+        if (packet->stream) opal_download_stamp(packet->stream);
         packet->done = 1;
     }
     opal_worker_unlock(&lane->worker);

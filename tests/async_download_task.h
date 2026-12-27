@@ -6,7 +6,18 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
     int action;
     do {
         action = task->resume(opal_async_frame(task));
-        if (stop == 3) {
+        if (stop == 4 || stop == 5) {
+            assert(action == OPAL_ASYNC_TIMER && !task->result);
+            OpalDownloadAction *pull = opal_async_frame(task);
+            OpalHttpWindow *window = pull->owner->transfer.packet->stream;
+            OpalWorker *worker = &window->lane->worker;
+            opal_worker_lock(worker);
+            while (!window->length && !window->lane->packet->done) opal_worker_wait(worker, 10);
+            pull->began = 1;
+            window->published = pull->began + (stop == 4 ? 9999 : 10000);
+            opal_worker_unlock(worker);
+            stop = 0;
+        } else if (stop == 3) {
             assert(action == OPAL_ASYNC_TIMER && !task->result);
             OpalDownloadAction *pull = opal_async_frame(task);
             assert(pull->requested);
@@ -14,16 +25,21 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
             stop = 0;
         } else if (stop && !task->stop_requested) {
             assert(action == OPAL_ASYNC_TIMER && !task->result);
-            if (stop == 2) {
+            if (stop == 2 || stop == 6 || stop == 7) {
                 int gate = atoi(getenv("DOWNLOAD_GATE"));
                 assert(write(gate, "H", 1) == 1);
                 OpalDownloadOpen *open = opal_async_frame(task);
                 OpalWorker *worker = &open->exchange.lane->worker;
                 opal_worker_lock(worker);
                 while (!open->exchange.packet->stream->headers_ready) opal_worker_wait(worker, -1);
+                if (stop != 2) {
+                    open->began = 1;
+                    open->exchange.packet->stream->published = stop == 6 ? 10000 : 10001;
+                    stop = 0;
+                }
                 opal_worker_unlock(worker);
             }
-            opal_async_request_stop(task);
+            if (stop) opal_async_request_stop(task);
         }
         sched_yield();
     } while (action == OPAL_ASYNC_TIMER);
@@ -132,6 +148,11 @@ static void download_tasks(const char *base) {
     snprintf(late, sizeof(late), "%s/download/6", base);
     download_action(opal_async_get_stream(late), 2);
     assert(queue.http->count == 1 && !queue.http->lanes[0].packet);
+    OpalAsyncVoidResult timely = download_action(opal_async_get_stream(late), 6);
+    assert(!timely.error && timely.value);
+    assert(!download_action(opal_std_download_close(timely.value), 0).error);
+    OpalAsyncVoidResult tardy = download_action(opal_async_get_stream(late), 7);
+    assert(!tardy.value && tardy.error && !strcmp(tardy.error, "HttpDeadlineError"));
     snprintf(late, sizeof(late), "%s/download/7", base);
     OpalAsyncVoidResult opened_stream = download_action(opal_async_get_stream(late), 0);
     assert(!opened_stream.error);
@@ -141,6 +162,21 @@ static void download_tasks(const char *base) {
     assert(!queue.http->lanes[0].packet);
     assert(!download_action(opal_std_download_end(owner), 0).error);
     assert(!download_action(opal_std_download_close(owner), 0).error);
+    for (int edge = 4; edge <= 5; ++edge) {
+        for (int empty = 0; empty <= 1; ++empty) {
+            snprintf(late, sizeof(late), "%s/download/%d", base, empty ? 4 : 8);
+            OpalAsyncVoidResult response = download_action(opal_async_get_stream(late), 0);
+            assert(!response.error);
+            OpalDownload *stream = opal_std_download_begin(response.value);
+            OpalAsyncVoidResult delivered = download_action(opal_std_download_pull(stream), edge);
+            if (edge == 4) {
+                assert(!delivered.error && !!delivered.value == !empty);
+                if (delivered.value) opal_rc_dec(delivered.value);
+            } else assert(!delivered.value && delivered.error && !strcmp(delivered.error, "HttpDeadlineError"));
+            assert(!download_action(opal_std_download_end(stream), 0).error);
+            assert(!download_action(opal_std_download_close(stream), 0).error);
+        }
+    }
     queue.finish_http(queue.http);
     opal_running_queue = NULL;
     fputs("six downloads released a single lane\n", stderr);
