@@ -105,6 +105,7 @@ struct OpalAsyncTask {
     int activated;
     int cancelled;
     enum { OPAL_NO_STREAM, OPAL_STREAM_ACTIVE, OPAL_STREAM_EOF, OPAL_STREAM_JOINING } stream_producer;
+    struct OpalChannel *stream_source; /* Borrowed from the enclosing receiver until join. */
     /* Borrow the earliest enclosing alarm. The wrapper joins this entire
      * subtree before retiring its alarm, never the other way around. */
     OpalAsyncTask *deadline_owner;

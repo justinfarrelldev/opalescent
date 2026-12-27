@@ -197,12 +197,16 @@ static inline OpalChannelStatus opal_channel_pop(OpalChannelEndpoint *receiver, 
 
 /* Linearize at the same executor-local boundary as push. Preserve queued
  * packets for the owner; each rejected writer wakes the next on its turn. */
-void opal_std_channel_seal(OpalChannelEndpoint *sender) {
-    OpalChannel *channel = sender->channel;
-    if (!sender->sender || channel->reply) abort();
+static void opal_channel_seal_admission(OpalChannel *channel) {
+    if (channel->reply) abort();
     if (channel->sealed) return;
     channel->sealed = 1;
     opal_channel_progress(channel);
+}
+
+void opal_std_channel_seal(OpalChannelEndpoint *sender) {
+    if (!sender->sender) abort();
+    opal_channel_seal_admission(sender->channel);
 }
 
 void opal_std_channel_close(OpalChannelEndpoint *endpoint) {

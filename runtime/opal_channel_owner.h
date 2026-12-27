@@ -425,6 +425,7 @@ OpalAsyncTask *opal_std_stream_begin(OpalChannelOwner *receiver) {
     OpalAsyncTask *producer = opal_channel_take_producer(receiver->endpoint);
     if (producer) {
         producer->stream_producer = OPAL_STREAM_ACTIVE;
+        producer->stream_source = receiver->endpoint->channel;
         opal_async_start(producer);
     }
     return producer;
@@ -446,7 +447,14 @@ OpalAsyncTask *opal_std_stream_end(OpalAsyncTask *producer) {
     if ((!exhausted && producer->stream_producer != OPAL_STREAM_ACTIVE) ||
         producer->owner != opal_current_task || !opal_current_task->shield_depth) abort();
     producer->stream_producer = OPAL_STREAM_JOINING;
-    if (!exhausted || opal_current_task->stop_requested) opal_async_request_stop(producer);
+    if (!exhausted || opal_current_task->stop_requested) {
+        /* Disarm ordinary sends first. Shielded sends cannot be cancelled,
+         * but must not wait for space after the last pull. Keep all queued
+         * values and the receiver alive until the producer has joined. */
+        opal_async_request_stop(producer);
+        opal_channel_seal_admission(producer->stream_source);
+    }
+    producer->stream_source = NULL;
     return producer;
 }
 

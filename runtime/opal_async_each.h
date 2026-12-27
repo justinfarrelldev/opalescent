@@ -61,7 +61,8 @@ static void opal_each_seal(OpalEach *each) {
     } else if (each->receiver) {
         /* A stream's stopped producer can still be using its source in
          * shielded cleanup. Close only after observing that child. */
-        if (!each->producer) opal_std_channel_close(each->receiver);
+        if (each->producer) opal_channel_seal_admission(each->receiver->channel);
+        else opal_std_channel_close(each->receiver);
     } else opal_group_wake_all(each);
 }
 

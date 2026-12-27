@@ -13,7 +13,7 @@ typedef struct {
     OpalAsyncTask *blocked;
     OpalChannel *notification;
 } Producer;
-static int cleaning, barrier, retired;
+static int cleaning, barrier, retired, shield_send;
 
 static void retire_producer(void *data) {
     Producer *producer = data;
@@ -38,16 +38,35 @@ static int32_t publish_until_stopped(void *data) {
         char *third = opal_string_alloc(8);
         strcpy(third, "third");
         producer->blocked = opal_std_channel_offer_string(producer->sender, third);
+        if (shield_send == 1) opal_async_shield_enter();
         opal_async_wait(data, producer->blocked);
         return OPAL_ASYNC_WAIT;
     }
     if (producer->blocked) {
-        assert(opal_current_task->stop_requested && producer->blocked->cancelled);
+        assert(opal_current_task->stop_requested);
+        if (shield_send && opal_current_task->shield_depth) {
+            assert(!producer->blocked->cancelled);
+            OpalAsyncVoidResult *reply = opal_async_take(producer->blocked);
+            assert(reply->error && !strcmp(reply->error, "ReceiverClosedError"));
+            opal_async_shield_leave();
+        } else {
+            assert(producer->blocked->cancelled);
+            if (shield_send == 2) {
+                opal_async_release(producer->blocked);
+                opal_async_shield_enter();
+                char *final = opal_string_alloc(8);
+                strcpy(final, "final");
+                producer->blocked = opal_std_channel_offer_string(producer->sender, final);
+                opal_async_wait(data, producer->blocked);
+                return OPAL_ASYNC_WAIT;
+            }
+        }
         opal_async_release(producer->blocked);
         producer->blocked = NULL;
         cleaning = 1;
     }
     assert(!producer->sender->endpoint->channel->receiver_closed);
+    assert(producer->sender->endpoint->channel->count == 1);
     if (!barrier) return OPAL_ASYNC_YIELD;
     retire_producer(data);
     return OPAL_ASYNC_CANCELLED;
@@ -232,7 +251,10 @@ int __wrap_main(void) {
     exhaust_source(1);
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
         producer_backed(1, concurrent);
-        producer_backed(0, concurrent);
+        /* Ordinary blocked send, already-shielded send and a fresh send
+         * issued by cleanup after the original send was cancelled. */
+        for (shield_send = 0; shield_send <= 2; ++shield_send)
+            producer_backed(0, concurrent);
     }
     discard_consumer();
     failed_pull(0);
