@@ -85,20 +85,25 @@ fn pull<'ctx>(
         }
     });
     let take = declare(&cg.module, symbol, word.fn_type(&parameters, false));
+    // The adapter releases the child. Save its reporting context first,
+    // but never carry it into the next item, EOF cleanup or propagation.
+    let reporting = failure
+        .map(|error| suspension::completed::reporting_enter(cg, task).map(|prior| (error, prior)))
+        .transpose()?;
     let present = b
         .build_call(take, &arguments, "pull.present")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing pull status"))?
         .into_int_value();
-    if let Some(error) = failure {
+    if let Some((error, prior)) = reporting {
         let function = expressions::current_function(cg)?;
         let propagate = ctx.append_basic_block(function, "pull.propagate");
         let success = ctx.append_basic_block(function, "pull.success");
         let value = b.build_load(error, "pull.error")?.into_pointer_value();
         b.build_conditional_branch(b.build_is_null(value, "pull.ok")?, success, propagate)?;
         b.position_at_end(propagate);
-        suspension::unwind::failed_pull(cg, env, value)?;
+        suspension::unwind::failed_pull(cg, env, value, prior)?;
         crate::codegen::functions_call::emit_cleanup_aware_error_return(
             cg,
             env,
@@ -107,6 +112,7 @@ fn pull<'ctx>(
             &[],
         )?;
         b.position_at_end(success);
+        suspension::completed::reporting_leave(cg, prior)?;
     }
     Ok(b.build_int_compare(IntPredicate::NE, present, word.const_zero(), "has.item")?)
 }

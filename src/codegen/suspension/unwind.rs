@@ -29,12 +29,14 @@ pub(super) fn failed_pull<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     error: inkwell::values::PointerValue<'ctx>,
+    prior: BasicValueEnum<'ctx>,
 ) -> Result<(), CodegenError> {
     let resume = branch_on_stop(cg, None, "opal_async_stop_after_wait", None)?;
     super::completed::suppress_failure(cg, error, "opal_async_unread")?;
+    super::completed::reporting_leave(cg, prior)?;
     cancel(cg, env, None, None)?;
     cg.builder.position_at_end(resume);
-    Ok(())
+    super::completed::reporting_leave(cg, prior)
 }
 
 /// The helper retains its ordinary ABI. Only synchronous stack frames need

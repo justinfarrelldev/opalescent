@@ -108,6 +108,42 @@ fn abort_native_root<'ctx>(
     Ok(())
 }
 
+/// Save the enclosing admission before a consuming take can free the child.
+/// Restore on every branch before joining any other sibling.
+pub(super) fn reporting_enter<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    child: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let enter = declare(
+        &cg.module,
+        "opal_reporting_enter",
+        cg.context
+            .i64_type()
+            .fn_type(&[child.get_type().into()], false),
+    );
+    cg.builder
+        .build_call(enter, &[child.into()], "reporting.prior")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing admission context"))
+}
+
+/// End the reporting interval without dereferencing the consumed child.
+pub(super) fn reporting_leave<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    prior: BasicValueEnum<'ctx>,
+) -> Result<(), CodegenError> {
+    let leave = declare(
+        &cg.module,
+        "opal_reporting_leave",
+        cg.context
+            .void_type()
+            .fn_type(&[cg.context.i64_type().into()], false),
+    );
+    cg.builder.build_call(leave, &[prior.into()], "")?;
+    Ok(())
+}
+
 /// Arbitrate cancellation arriving between child completion and parent
 /// observation. `None` means the child still owns its full original packet;
 /// `Some` describes the already transferred payload and its physical layout.
@@ -156,21 +192,7 @@ pub(super) fn observe_stop<'ctx>(
     };
     // The packet has left the frame, but still reports under that child's
     // admission. Restore the enclosing key before unwinding other siblings.
-    let enter = declare(
-        &cg.module,
-        "opal_reporting_enter",
-        ctx.i64_type().fn_type(&[child.get_type().into()], false),
-    );
-    let leave = declare(
-        &cg.module,
-        "opal_reporting_leave",
-        ctx.void_type().fn_type(&[ctx.i64_type().into()], false),
-    );
-    let prior = b
-        .build_call(enter, &[child.into()], "reporting.prior")?
-        .try_as_basic_value()
-        .basic()
-        .ok_or_else(|| CodegenError::new("missing admission context"))?;
+    let prior = reporting_enter(cg, child)?;
     // Only a direct acquisition can contribute a declared close failure
     // here. The temporary is consumed before any generated suspension.
     let late = if success
@@ -185,7 +207,7 @@ pub(super) fn observe_stop<'ctx>(
         None
     };
     dispose_packet(cg, packet, success, fallible, late)?;
-    b.build_call(leave, &[prior.into()], "")?;
+    reporting_leave(cg, prior)?;
     let failure = late
         .map(|slot| {
             b.build_load(slot, "late.failure")
