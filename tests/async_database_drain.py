@@ -7,22 +7,12 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
-
-def read_exact(peer, size):
-    data = peer.recv(size, socket.MSG_WAITALL)
-    assert len(data) == size, data
-    return data
+from async_database_wire import read_exact, receive_frame as receive
 
 
 def send(peer, query):
     payload = query.encode()
     peer.sendall(len(payload).to_bytes(4, 'big') + payload)
-
-
-def receive(peer):
-    size = int.from_bytes(read_exact(peer, 4), 'big')
-    assert 0 < size <= 65536
-    return read_exact(peer, size).decode()
 
 
 def drain(child, barrier, snapshot):

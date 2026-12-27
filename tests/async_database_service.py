@@ -9,6 +9,8 @@ import sys
 import tempfile
 import urllib.parse
 
+from async_database_wire import read_exact, receive_frame
+
 
 @contextlib.contextmanager
 def service(snapshot):
@@ -48,15 +50,19 @@ def request(connection, statement, status=200, path='/query', method='POST'):
 def tcp(peer, serial, statement, expected=200):
     data = f'{serial}\n{statement}'.encode()
     peer.sendall(len(data).to_bytes(4, 'big') + data)
-    prefix = peer.recv(4, socket.MSG_WAITALL)
-    assert len(prefix) == 4
-    size = int.from_bytes(prefix, 'big')
-    assert 0 < size <= 65536
-    body = peer.recv(size, socket.MSG_WAITALL)
-    assert len(body) == size
-    label, status, value = body.decode().split('\n', 2)
+    label, status, value = receive_frame(peer).split('\n', 2)
     assert (label, status) == (str(serial), str(expected)), value
     return value
+
+
+class FragmentedReply:
+    """Force legal short reads from the actual loopback socket, even for the prefix."""
+    def __init__(self, peer):
+        self.peer = peer
+        self.sendall = peer.sendall
+
+    def recv(self, size, flags=0):
+        return self.peer.recv(min(size, 2 if size <= 4 else 997), flags)
 
 
 def result_boundary(peer, http):
@@ -71,7 +77,7 @@ def result_boundary(peer, http):
     line = prefix.replace('|', '\\|')
     exact = 's' + ('\n' + line) * 20 + 'y\n20 rows returned.'
     assert len(exact.encode()) == 65500
-    assert tcp(peer, 2147483647, query) == request(http, query) == exact
+    assert tcp(FragmentedReply(peer), 2147483647, query) == request(http, query) == exact
     assert request(http, f"UPDATE limits SET s = '{prefix}yz' WHERE s = '{prefix}y';", 413)
     # Replace just the final row without requiring an oversized SQL request.
     request(http, f"DELETE FROM limits WHERE s = '{prefix}y';")
@@ -120,7 +126,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack
         upload.sendall(b'POST /query HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\n'
                        b'Content-Length: 100\r\n\r\n')
         interim = b'HTTP/1.1 100 Continue\r\n\r\n'
-        assert upload.recv(len(interim), socket.MSG_WAITALL) == interim
+        assert read_exact(upload, len(interim)) == interim
     assert not upload.recv(1)
     assert not peer.recv(1) and not idle.recv(1) and not idle_web.recv(1)
     with service(snapshot) as (_, web):

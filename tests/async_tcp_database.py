@@ -7,6 +7,8 @@ import socket
 import subprocess
 import sys
 
+from async_database_wire import receive_frame
+
 
 PROGRAM = 'target/program'
 AUDIT = '--audit' in sys.argv
@@ -17,21 +19,8 @@ def wire(identifier, statement):
     return len(data).to_bytes(4, 'big') + data
 
 
-def read_exact(peer, size):
-    data = bytearray()
-    while len(data) < size:
-        piece = peer.recv(size - len(data))
-        assert piece, (size, len(data))
-        data.extend(piece)
-    return data.decode()
-
-
 def receive(peer, identifier, status=200):
-    header = peer.recv(4, socket.MSG_WAITALL)
-    assert len(header) == 4, header
-    size = int.from_bytes(header, 'big')
-    assert 0 < size <= 65536, size
-    message = read_exact(peer, size)
+    message = receive_frame(peer)
     serial, code, body = message.split('\n', 2)
     assert (serial, code) == (str(identifier), str(status)), message
     return body
