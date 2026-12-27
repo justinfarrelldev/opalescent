@@ -111,6 +111,29 @@ pub fn get_hover(source: &str, position: Position) -> Option<HoverResult> {
         return None;
     }
 
+    // This prefix has no import. Match the parser's identifier lookahead
+    // rather than stealing hover from an ordinary function named threaded.
+    if hovered_word == "threaded"
+        && tokens.windows(2).any(|pair| {
+            let [ref prefix, ref target] = *pair else {
+                return false;
+            };
+            let start = prefix.span.start;
+            matches!(prefix.token_type, TokenType::Identifier(ref name) if name == "threaded")
+                && matches!(target.token_type, TokenType::Identifier(_))
+                && start.line == position.line.saturating_add(1)
+                && position
+                    .character
+                    .saturating_add(1)
+                    .checked_sub(start.column)
+                    .is_some_and(|offset| offset < hovered_word.len())
+        })
+    {
+        return Some(HoverResult {
+            contents: "**`threaded`** prepares an isolated call on the runtime’s worker pool. `start` schedules it; `await` starts it if needed and waits for the result. The compiler rejects unsafe sharing of mutable state. No dedicated thread, fixed thread identity or separate CPU core is guaranteed. Use it on a synchronous call, not a function declaration.".to_owned(),
+            range: None,
+        });
+    }
     let parser = Parser::new(tokens.clone());
     let (program, _parse_errors) = parser.parse();
 

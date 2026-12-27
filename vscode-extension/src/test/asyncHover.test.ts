@@ -49,6 +49,26 @@ public let timeout = f(): void =>
 
 const proposal = readFileSync('../docs/design/language-proposals/structured-async/proposal.md', 'utf8');
 
+test('threaded shows the worker contract only as a contextual prefix', () => {
+  const required = proposal.split('\n').find(line => line.startsWith('> **`threaded`**'));
+  expect(required).toBeDefined();
+  const filePath = 'src/main.op';
+  const source = `entry main = async f(): void =>
+    let a = start threaded checksum(data)
+    let b = await threaded(1)
+    # start threaded checksum(data)
+    let c = 'threaded checksum(data)'
+    return void`;
+  const symbols = collectSymbolsFromSource(source, filePath);
+  const hover = (line: number) => documentHoverInfoForWord('threaded', symbols, {
+    character: source.split('\n')[line].indexOf('threaded') + 2, filePath, line, source
+  })?.documentation;
+  expect(hover(1)).toBe(required?.slice(2));
+  for (const line of [2, 3, 4]) {
+    expect(hover(line)).not.toBe(required?.slice(2));
+  }
+});
+
 for (const [word, prefix] of [
   ['timeout', 'timeout(operation, milliseconds)'],
   ['cancel_operation', 'await cancel_operation(operation)']

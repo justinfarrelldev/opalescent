@@ -608,6 +608,23 @@ export function completionItemsForSymbols(request: OpalescentCompletionRequest):
 const schedulerContracts = new Set(['timeout', 'cancel_operation']);
 
 /**
+ * Distinguish the prefix from ordinary calls named threaded, text and comments.
+ * @param position Source and cursor of the hover request.
+ * @returns Whether the cursor is over an isolated call prefix.
+ */
+function workerPrefix(position: OpalescentLookupPosition): boolean {
+  const { character, line, source = '' } = position;
+  const text = source.split('\n')[line] ?? '';
+  const tokens = /'(?:\\.|[^'\\])*'|#.*|\bthreaded\b(?=\s+[\p{L}_])/gu;
+  for (const match of text.matchAll(tokens)) {
+    if (match[0] === 'threaded' && match.index <= character && character < match.index + match[0].length) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Choose the documentation rendered by the editor at one use site.
  * @param word Identifier at the cursor.
  * @param symbols Declarations from every project module.
@@ -617,6 +634,12 @@ const schedulerContracts = new Set(['timeout', 'cancel_operation']);
 export function documentHoverInfoForWord(
   word: string, symbols: OpalescentSymbol[], position: OpalescentLookupPosition
 ): OpalescentStaticHoverInfo | undefined {
+  if (word === 'threaded' && workerPrefix(position)) {
+    return {
+      documentation: '**`threaded`** prepares an isolated call on the runtime’s worker pool. `start` schedules it; `await` starts it if needed and waits for the result. The compiler rejects unsafe sharing of mutable state. No dedicated thread, fixed thread identity or separate CPU core is guaranteed. Use it on a synchronous call, not a function declaration.',
+      name: word
+    };
+  }
   // Import-aware lookup excludes lexical shadows. Resolve that contract
   // before project lookup can fall back to an unrelated module's symbol.
   const builtin = sourceHoverInfoForWord(word, symbols, position);

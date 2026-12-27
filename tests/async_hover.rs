@@ -22,6 +22,34 @@ mod tests {
     }
 
     #[test]
+    fn threaded_is_a_contextual_keyword_not_an_import() {
+        let proposal =
+            include_str!("../docs/design/language-proposals/structured-async/proposal.md");
+        let summary = proposal
+            .lines()
+            .find(|line| line.starts_with("> **`threaded`**"))
+            .expect("keyword contract");
+        let source = "entry main = async f(): void =>\n    let a = start threaded checksum(data)\n    let b = await threaded(1)\n    # start threaded checksum(data)\n    return void\n";
+        let contract = |line| {
+            get_hover(
+                source,
+                Position {
+                    line,
+                    character: 21,
+                },
+            )
+            .is_some_and(|hover| hover.contents.contains(summary.trim_start_matches("> ")))
+        };
+        assert!(contract(1));
+        assert!(!contract(2));
+        assert!(!contract(3));
+        let reference = include_str!("../STDLIB.md");
+        assert!(reference.contains(summary));
+        assert!(reference.contains("let left_job = start threaded checksum(left_bytes)"));
+        assert!(reference.contains("let job = start threaded fill_builder(builder)"));
+    }
+
+    #[test]
     fn cancellation_limits_are_visible_at_the_call() {
         let reference =
             include_str!("../docs/design/language-proposals/structured-async/proposal.md");

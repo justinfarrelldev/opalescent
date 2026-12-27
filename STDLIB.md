@@ -848,6 +848,27 @@ An embedding host may install a current, permission-checked `OpalLocalitySnapsho
 
 These operations run on the local scheduler. Constructing a cold promise evaluates its arguments but does not start the operation. Use `timeout` **before** starting work. To stop work you already started, pass its handle to `cancel_operation` instead. Neither operation takes ownership of a native thread or an external process.
 
+### `threaded` (worker-call syntax; execution backend in development)
+
+> **`threaded`** prepares an isolated call on the runtime’s worker pool. `start` schedules it; `await` starts it if needed and waits for the result. The compiler rejects unsafe sharing of mutable state. No dedicated thread, fixed thread identity or separate CPU core is guaranteed. Use it on a synchronous call, not a function declaration.
+
+```opal
+# Parallel: two independent synchronous computations may run on different cores.
+let left_job = start threaded checksum(left_bytes)
+let right_job = start threaded checksum(right_bytes)
+let left = await left_job
+let right = await right_job
+```
+
+The caller chooses where to run the computation. `threaded checksum(data)` evaluates `data` locally and prepares a cold promise. `await threaded checksum(data)` starts it and waits. `threaded f(...)` is not a declaration form.
+
+A `StringBuilder` is a mutable handle local to its owner. Pass immutable input and build the text inside the worker instead of sharing the builder:
+
+```opal
+let builder = string_builder_new()
+let job = start threaded fill_builder(builder)  # rejected: mutable local handle
+```
+
 ### `timeout(operation, milliseconds)`
 
 > **`timeout(operation, milliseconds)` sets a deadline, not a maximum wait.** The clock starts when the wrapper starts. If the deadline wins, the runtime requests cancellation and waits for the operation, its children and cleanup to finish before returning `TimeoutError`. A 5,000 ms timeout can therefore take longer than five seconds. Cancellation cannot undo an accepted write.
