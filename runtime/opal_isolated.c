@@ -18,7 +18,7 @@ struct OpalIsolated {
     OpalIsolatedOutcome outcome;
 #if OPAL_ISOLATED_POSIX
     OpalIsolatedProcess process;
-    bool stopping, kill_sent;
+    bool stopping, kill_sent, reply_framed;
     uint64_t stop_started;
     int stream_error;
     size_t sent, header_received, received, output_size;
@@ -113,21 +113,27 @@ static void opal_isolated_note(OpalIsolated *job, OpalIsolatedStatus status, int
     }
 }
 
-static void opal_isolated_reap(OpalIsolated *job) {
+/* Only a fresh, successful live-child check authorizes escalation. */
+static bool opal_isolated_reap(OpalIsolated *job) {
+    if (job->process.pid <= 0) abort();
     int status;
     pid_t pid = waitpid(job->process.pid, &status, WNOHANG);
+    if (pid == 0) return true;
     if (pid > 0 && (WIFEXITED(status) || WIFSIGNALED(status))) {
         job->process.pid = 0;
         if (WIFEXITED(status)) job->outcome.exit_code = WEXITSTATUS(status);
         if (WIFSIGNALED(status)) job->outcome.signal = WTERMSIG(status);
         job->outcome.terminated = job->kill_sent && job->outcome.signal == SIGKILL;
     } else if (pid < 0 && errno != EINTR) {
-        /* Only ECHILD is possible with these arguments. A foreign reaper
-         * broke the host contract; never signal this numeric PID again. */
+        /* A foreign reaper or automatic reap broke the host contract.
+         * Retire this PID and discard even a fully received reply. */
         if (errno != ECHILD) abort();
         job->process.pid = 0;
-        opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, errno);
+        opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, ECHILD);
+        job->reply_framed = false;
+        opal_isolated_close(&job->process.data);
     }
+    return false;
 }
 
 static void opal_isolated_send_input(OpalIsolated *job) {
@@ -161,6 +167,16 @@ static void opal_isolated_parse_reply(OpalIsolated *job) {
     opal_isolated_close(&job->process.data);
 }
 
+static void opal_isolated_end_reply(OpalIsolated *job) {
+    /* A parsed header and payload are provisional until EOF proves framing. */
+    job->reply_framed = job->reply_tag && job->received == job->output_size;
+    opal_isolated_close(&job->process.data);
+    if (job->reply_framed || !job->process.pid || job->kill_sent) return;
+    /* Preserve the exit status if the child exited between wait and read. */
+    opal_isolated_reap(job);
+    if (job->process.pid) opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, EPROTO);
+}
+
 static void opal_isolated_receive(OpalIsolated *job) {
     int fd = job->process.data;
     if (fd < 0) return;
@@ -182,7 +198,7 @@ static void opal_isolated_receive(OpalIsolated *job) {
             opal_isolated_close(&job->process.data);
         }
     } else if (!n) {
-        opal_isolated_close(&job->process.data);
+        opal_isolated_end_reply(job);
     } else if (errno != EINTR && (errno != EAGAIN || !job->process.pid)) {
         if (!job->stream_error) job->stream_error = errno;
         opal_isolated_close(&job->process.data);
@@ -204,16 +220,24 @@ static void opal_isolated_drain_diagnostics(OpalIsolated *job, OpalIsolatedDiagn
 }
 
 static void opal_isolated_escalate(OpalIsolated *job, uint64_t now_ms) {
-    if (!job->stopping || !job->process.pid) return;
-    if (!job->kill_sent && now_ms - job->stop_started >= job->pool->grace_ms) {
-        if (!kill(job->process.pid, SIGKILL)) job->kill_sent = true;
-        else if (errno != ESRCH && errno != EINTR) opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, errno);
+    if (!job->stopping || !job->process.pid || job->kill_sent || now_ms - job->stop_started < job->pool->grace_ms)
+        return;
+    int status = opal_isolated_child_wait_policy();
+    if (status) {
+        opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, status);
+        return;
     }
+    /* In particular, do not rely on the wait before a diagnostic callback.
+     * With the host wait policy and sole reaper, the PID cannot be recycled
+     * even if the child exits immediately after this check. */
+    if (!opal_isolated_reap(job)) return;
+    if (!kill(job->process.pid, SIGKILL)) job->kill_sent = true;
+    else if (errno != ESRCH && errno != EINTR) opal_isolated_note(job, OPAL_ISOLATED_COMMUNICATION_FAILURE, errno);
 }
 
 static void opal_isolated_complete(OpalIsolated *job) {
     OpalIsolatedOutcome *result = &job->outcome;
-    bool packet = job->reply_tag && job->received == job->output_size;
+    bool packet = job->reply_framed;
     if (!result->terminated) {
         if (result->signal || result->exit_code) {
             opal_isolated_note(job, OPAL_ISOLATED_UNEXPECTED_EXIT, 0);

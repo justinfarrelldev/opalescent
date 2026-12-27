@@ -8,6 +8,7 @@ flags=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-fra
 cc "${flags[@]}" tests/async_isolated_launch.c -o "$tmp/launch"
 timeout 15 "$tmp/launch"
 printf '%s\n' 'async-isolated: allowlisted launch passed'
-cc "${flags[@]}" tests/async_isolated_supervisor.c runtime/opal_isolated.c runtime/opal_isolated_child.c -o "$tmp/supervisor"
+cc "${flags[@]}" tests/async_isolated_supervisor.c runtime/opal_isolated.c runtime/opal_isolated_child.c \
+    -Wl,--wrap=kill,--wrap=waitpid -o "$tmp/supervisor"
 timeout 15 "$tmp/supervisor"
 printf '%s\n' 'async-isolated: bounded IPC, cancellation, failures and reap passed'

@@ -1,5 +1,5 @@
 import describe from ../src/main
-import cancel_operation, discard_promise from standard.async
+import cancel_operation, discard_promise, timeout from standard.async
 import string_to_int64 from standard
 
 let number = f(text: string): int64 errors ParseError =>
@@ -19,6 +19,14 @@ scenario supervised isolated calls:
         async f(): void errors inferred =>
             guard await isolated number('bad') into _unexpected else failure =>
                 expect '{failure}' to contain 'invalid digit'
+                return void
+            expect false to be true
+            return void
+
+    it should report an already-expired deadline instead of an application error:
+        async f(): void errors inferred =>
+            guard await timeout(isolated number('bad'), 0) into _unexpected else failure =>
+                expect '{failure}' to be 'TimeoutError'
                 return void
             expect false to be true
             return void

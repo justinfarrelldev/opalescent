@@ -67,22 +67,35 @@ static inline int opal_isolated_exec(OpalIsolatedProcess *process, const char *i
     return status;
 }
 
+static inline int opal_isolated_child_wait_policy(void) {
+    struct sigaction child;
+    if (sigaction(SIGCHLD, NULL, &child)) return errno;
+    return child.sa_handler == SIG_DFL && !(child.sa_flags & SA_NOCLDWAIT) ? 0 : ENOTSUP;
+}
+
+static inline int opal_isolated_open_channel(int type, int fds[2]) {
+    if (socketpair(AF_UNIX, type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, fds)) return errno;
+    /* A host that raced the stdio check must not get a published channel. */
+    return fds[0] > STDERR_FILENO && fds[1] > STDERR_FILENO ? 0 : EBADF;
+}
+
 static inline int opal_isolated_spawn(OpalIsolatedProcess *process, const char *image) {
     *process = (OpalIsolatedProcess){.data = -1, .diagnostics = -1};
     if (!image || image[0] != '/') return EINVAL;
-    struct sigaction child;
-    if (sigaction(SIGCHLD, NULL, &child)) return errno;
-    if (child.sa_handler != SIG_DFL || (child.sa_flags & SA_NOCLDWAIT)) return ENOTSUP;
+    int status = opal_isolated_child_wait_policy();
+    if (status) return status;
+    /* The host must keep these occupied, not merely open them on demand. */
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd)
+        if (fcntl(fd, F_GETFD) < 0) return errno;
 
     int data[2] = {-1, -1}, diagnostics[2] = {-1, -1};
     int child_data = -1, child_diagnostics = -1, diagnostic_capacity = 8192;
-    int status;
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, data) ||
-        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, diagnostics) ||
+    if ((status = opal_isolated_open_channel(SOCK_STREAM, data)) ||
+        (status = opal_isolated_open_channel(SOCK_SEQPACKET, diagnostics)) ||
         setsockopt(diagnostics[1], SOL_SOCKET, SO_SNDBUF, &diagnostic_capacity, sizeof(diagnostic_capacity)) ||
         (child_data = fcntl(data[1], F_DUPFD_CLOEXEC, OPAL_ISOLATED_CLOSE_FROM)) < 0 ||
         (child_diagnostics = fcntl(diagnostics[1], F_DUPFD_CLOEXEC, OPAL_ISOLATED_CLOSE_FROM)) < 0) {
-        status = errno;
+        if (!status) status = errno;
     } else {
         status = opal_isolated_exec(process, image, child_data, child_diagnostics);
     }
