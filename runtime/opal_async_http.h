@@ -10,7 +10,10 @@
 #endif
 
 enum { OPAL_HTTP_URI = 8192, OPAL_HTTP_HEADERS = 32768,
-       OPAL_HTTP_BODY = 1024 * 1024, OPAL_HTTP_WORKERS = 4 };
+       OPAL_HTTP_BODY = 1024 * 1024, OPAL_HTTP_WORKERS = 4,
+       OPAL_HTTP_IDLE_CONNECTIONS = 4, OPAL_HTTP_REDIRECTS = 5,
+       OPAL_HTTP_GZIP_LIMIT = 16 * 1024 * 1024,
+       OPAL_HTTP_DEADLINE_MS = 10000, OPAL_HTTP_CONNECT_MS = 4000 };
 
 typedef struct {
     int32_t status;
@@ -73,10 +76,13 @@ typedef struct {
     int binary;
     char *uri;
     unsigned char *headers, *body;
-    size_t header_length, body_length, body_limit;
+    size_t header_length, header_capacity, header_bytes;
+    size_t body_length, body_capacity, body_limit, decoded;
+    size_t location_offset, location_length;
     long status;
     const char *error;
-    int stopped, done;
+    int headers_complete, content_encoding, chunked;
+    int stopped, cancel_seen, done;
 } OpalHttpPacket;
 
 typedef struct {
@@ -155,6 +161,7 @@ static OpalHttpResponse *opal_http_adopt(OpalHttpPacket *packet) {
     return NULL;
 }
 
+#include "opal_http_gzip.h"
 #ifdef OPAL_HAS_CURL
 /* Only workers take the loader lock. A pool owns one backend reference and
  * one matching global init. Each lane gets a private easy handle. */
@@ -190,6 +197,7 @@ typedef struct OpalCurl {
     char entry[1024];
     char mapping[160];
     int cares;
+    OpalHttpZlib zlib;
     CURL *(*init)(void);
     void (*cleanup)(CURL *);
     void (*reset)(CURL *);
@@ -199,8 +207,14 @@ typedef struct OpalCurl {
     CURL *easy;
 } OpalCurl;
 
+typedef struct {
+    OpalHttpPacket *packet;
+    OpalHttpGzip gzip;
+} OpalHttpWire;
+
 static void opal_http_close(OpalCurl *api) {
     if (!api) return;
+    opal_http_zlib_close(&api->zlib);
     if (api->release) api->release();
     if (api->library) {
 #if OPAL_WINDOWS
@@ -260,6 +274,7 @@ static OpalCurl *opal_http_open(const char **error) {
     if (initialized != CURLE_OK) goto failed;
     *error = NULL;
     api->release = release;
+    opal_http_zlib_open(&api->zlib);
     return api;
 failed:
     opal_http_close(api);
@@ -281,49 +296,74 @@ static void opal_http_release_backend(void *data) {
 }
 
 static size_t opal_http_append(OpalHttpPacket *packet, unsigned char **buffer, size_t *used,
-                               size_t limit, const char *bytes, size_t size, size_t count) {
-    if (!size || count > (limit - *used) / size) {
+                               size_t *capacity, size_t limit, const char *bytes, size_t length) {
+    if (length > limit - *used) {
         packet->error = "HttpResponseSizeError";
         return 0;
     }
-    size_t length = size * count;
-    if (!length) return 0;
-    unsigned char *next = realloc(*buffer, *used + length);
-    if (!next) {
-        packet->error = "AllocationFailureError";
-        return 0;
+    if (*used + length > *capacity) {
+        size_t grown = *capacity ? *capacity * 2 : 256;
+        if (grown < *used + length) grown = *used + length;
+        if (grown > limit) grown = limit;
+        unsigned char *next = realloc(*buffer, grown);
+        if (!next) {
+            packet->error = "AllocationFailureError";
+            return 0;
+        }
+        *buffer = next;
+        *capacity = grown;
     }
-    memcpy(next + *used, bytes, length);
+    memcpy(*buffer + *used, bytes, length);
     *used += length;
-    *buffer = next;
     return length;
 }
 
 #endif
 #include "opal_http_window.h"
+#include "opal_http_client_headers.h"
 #ifdef OPAL_HAS_CURL
-static size_t opal_http_header(char *bytes, size_t size, size_t count, void *data) {
-    OpalHttpPacket *packet = data;
-    if (packet->stream) return opal_download_header(packet, bytes, size, count);
-    return opal_http_append(packet, &packet->headers, &packet->header_length,
-                            OPAL_HTTP_HEADERS, bytes, size, count);
-}
-
 static size_t opal_http_body(char *bytes, size_t size, size_t count, void *data) {
     OpalHttpPacket *packet = data;
-    if (packet->stream) return opal_download_body(packet, bytes, size, count);
-    return opal_http_append(packet, &packet->body, &packet->body_length,
-                            packet->body_limit, bytes, size, count);
+    if (!size || !count || !packet->headers_complete) return 0;
+    size_t limit = packet->stream ? SIZE_MAX : packet->body_limit - packet->body_length;
+    if (packet->content_encoding == OPAL_HTTP_GZIP && limit > OPAL_HTTP_GZIP_LIMIT - packet->decoded)
+        limit = OPAL_HTTP_GZIP_LIMIT - packet->decoded;
+    if (count > limit / size) {
+        packet->error = "HttpResponseSizeError";
+        return 0;
+    }
+    size_t length = size * count;
+    if (packet->content_encoding == OPAL_HTTP_GZIP) packet->decoded += length;
+    if (packet->stream) return opal_download_body(packet, bytes, length);
+    return opal_http_append(packet, &packet->body, &packet->body_length, &packet->body_capacity,
+                            packet->body_limit, bytes, length);
+}
+
+static size_t opal_http_wire_body(char *bytes, size_t size, size_t count, void *data) {
+    OpalHttpWire *wire = data;
+    if (wire->packet->content_encoding != OPAL_HTTP_GZIP)
+        return opal_http_body(bytes, size, count, wire->packet);
+    if (!size || !count || count > SIZE_MAX / size) return 0;
+    return opal_http_gzip_push(&wire->gzip, wire->packet, bytes, size * count, opal_http_body);
 }
 
 static int opal_http_progress(void *data, curl_off_t total, curl_off_t received,
                               curl_off_t upload, curl_off_t sent) {
     (void)total; (void)received; (void)upload; (void)sent;
     OpalHttpLane *lane = data;
+    OpalHttpPacket *packet = lane->packet;
     opal_worker_lock(&lane->worker);
-    int stop = lane->packet->stopped;
+    int stop = packet->stopped;
     opal_worker_unlock(&lane->worker);
+    if (stop) packet->cancel_seen = 1;
     return stop;
+}
+
+static long opal_http_remaining(int64_t began, long budget) {
+    int64_t now;
+    if (opal_monotonic_time_ms(&now) || now < began) return 0;
+    uint64_t elapsed = (uint64_t)now - (uint64_t)began;
+    return elapsed < (uint64_t)budget ? budget - (long)elapsed : 0;
 }
 
 #if !OPAL_WINDOWS
@@ -374,7 +414,8 @@ static int opal_http_addresses(int fd, char *addresses, size_t capacity) {
 /* libc name service plugins have no portable stop operation. Run the system
  * lookup in a directly owned helper, never in a detached resolver thread.
  * Only a numeric address may enter the curl cache. */
-static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *address, size_t capacity) {
+static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *address,
+                                    size_t capacity, long budget) {
     const char *failure = "HttpResolutionError";
     if (!opal_worker_can_reap()) return failure;
     int pipes[2];
@@ -400,7 +441,7 @@ static const char *opal_http_lookup(OpalHttpLane *lane, char *host, char *addres
             break;
         }
         if (result < 0 && errno != EINTR) break;
-        if (opal_http_progress(lane, 0, 0, 0, 0) || !timed || opal_monotonic_time_ms(&now) || now - began >= 4000) {
+        if (opal_http_progress(lane, 0, 0, 0, 0) || !timed || opal_monotonic_time_ms(&now) || now - began >= budget) {
             kill(pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
             failure = "HttpDeadlineError";
@@ -430,12 +471,12 @@ static int opal_http_ipv4(const char *text) {
     return *text == 0;
 }
 
-static const char *opal_http_resolve(OpalCurl *api, OpalHttpLane *lane, OpalHttpPacket *packet) {
+static const char *opal_http_resolve(OpalCurl *api, OpalHttpLane *lane, const char *uri, long budget) {
     CURLU *url = api->url();
     if (!url) return "AllocationFailureError";
     char *host = NULL, *port = NULL;
     const char *error = "InvalidUriError";
-    CURLUcode code = api->url_set(url, CURLUPART_URL, packet->uri, 0);
+    CURLUcode code = api->url_set(url, CURLUPART_URL, uri, CURLU_DISALLOW_USER);
     if (!code) code = api->url_get(url, CURLUPART_HOST, &host, 0);
     if (!code) code = api->url_get(url, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT);
     if (code) {
@@ -468,11 +509,11 @@ static const char *opal_http_resolve(OpalCurl *api, OpalHttpLane *lane, OpalHttp
         api->target.data = api->mapping;
     } else if (!opal_http_ipv4(host)) {
 #ifdef OPAL_HTTP_SYSTEM_RESOLVER
-        error = opal_http_lookup(lane, host, resolved, sizeof(resolved));
+        error = opal_http_lookup(lane, host, resolved, sizeof(resolved), budget);
         if (error) goto done;
         address = resolved;
 #else
-        (void)lane;
+        (void)lane; (void)budget;
         error = "HttpResolutionError";
         goto done;
 #endif
@@ -499,7 +540,11 @@ static int opal_http_no_resolver(void *resolver, void *reserved, void *data) {
     return 1;
 }
 
-static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHttpPacket *packet) {
+static const char *opal_http_perform(OpalCurl *api, OpalHttpLane *lane, OpalHttpWire *wire,
+                                     const char *uri, int64_t began) {
+    OpalHttpPacket *packet = wire->packet;
+    if (opal_http_progress(lane, 0, 0, 0, 0)) return NULL;
+    if (!api->easy && api->init) api->easy = api->init();
     CURL *easy = api->easy;
     if (!easy) return lane->pool->startup_error ? lane->pool->startup_error : "AllocationFailureError";
     api->reset(easy);
@@ -508,7 +553,7 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
     if (status == CURLE_OUT_OF_MEMORY) return "AllocationFailureError"; \
     if (status != CURLE_OK) return "HttpProtocolError"; \
 } while (0)
-    OPAL_SET(URL, packet->uri);
+    OPAL_SET(URL, uri);
     /* Set every transfer up after reset. HEAD must change the protocol
      * state machine, not only the spelling of the request line. */
     switch (packet->method) {
@@ -532,9 +577,14 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
     }
     /* c-ares is driven and cancelled by curl itself. Other builds must
      * consume a pre-resolved cache entry or fail before starting DNS. */
+    long remaining = opal_http_remaining(began, OPAL_HTTP_DEADLINE_MS);
+    if (!remaining) return "HttpDeadlineError";
     if (!api->cares) {
-        const char *error = opal_http_resolve(api, lane, packet);
-        if (error) return error;
+        long budget = remaining < OPAL_HTTP_CONNECT_MS ? remaining : OPAL_HTTP_CONNECT_MS;
+        const char *error = opal_http_resolve(api, lane, uri, budget);
+        if (packet->cancel_seen || error) return packet->cancel_seen ? NULL : error;
+        remaining = opal_http_remaining(began, OPAL_HTTP_DEADLINE_MS);
+        if (!remaining) return "HttpDeadlineError";
         OPAL_SET(DNS_CACHE_TIMEOUT, 1L);
         OPAL_SET(RESOLVE, &api->resolution);
         if (api->target.data) OPAL_SET(CONNECT_TO, &api->target);
@@ -546,42 +596,84 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
         OPAL_SET(NOPROXY, "127.0.0.1,localhost,::1");
     }
     OPAL_SET(NOSIGNAL, 1L);
-    OPAL_SET(CONNECTTIMEOUT_MS, 4000L);
-    /* Streaming deadlines cover pending network demand, not consumer work. */
-    OPAL_SET(TIMEOUT_MS, packet->stream ? 0L : 10000L);
-    OPAL_SET(MAXCONNECTS, 4L);
+    OPAL_SET(CONNECTTIMEOUT_MS, remaining < OPAL_HTTP_CONNECT_MS ? remaining : (long)OPAL_HTTP_CONNECT_MS);
+    /* The stream owner times each outstanding demand, never consumer work. */
+    OPAL_SET(TIMEOUT_MS, packet->stream ? 0L : remaining);
+    OPAL_SET(MAXCONNECTS, (long)OPAL_HTTP_IDLE_CONNECTIONS);
     OPAL_SET(USERAGENT, "Opalescent/1");
     OPAL_SET(SSL_VERIFYPEER, 1L);
     OPAL_SET(SSL_VERIFYHOST, 2L);
+    OPAL_SET(SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
     OPAL_SET(FOLLOWLOCATION, 0L);
     OPAL_SET(DISALLOW_USERNAME_IN_URL, 1L);
+    OPAL_SET(NETRC, (long)CURL_NETRC_IGNORED);
+    OPAL_SET(ACCEPT_ENCODING, api->zlib.available ? "gzip" : "identity");
+    OPAL_SET(HTTP_CONTENT_DECODING, 0L);
     /* Proxy CONNECT headers are not an origin response. */
     OPAL_SET(SUPPRESS_CONNECT_HEADERS, 1L);
     OPAL_SET(HEADERFUNCTION, opal_http_header);
     OPAL_SET(HEADERDATA, packet);
-    OPAL_SET(WRITEFUNCTION, opal_http_body);
-    OPAL_SET(WRITEDATA, packet);
+    OPAL_SET(WRITEFUNCTION, opal_http_wire_body);
+    OPAL_SET(WRITEDATA, (void *)wire);
     OPAL_SET(NOPROGRESS, 0L);
     OPAL_SET(XFERINFOFUNCTION, opal_http_progress);
     OPAL_SET(XFERINFODATA, lane);
 #undef OPAL_SET
+    if (opal_http_progress(lane, 0, 0, 0, 0)) return NULL;
     CURLcode code = api->perform(easy);
+    opal_http_gzip_drop(&wire->gzip);
     if (packet->error) return packet->error;
+    if (packet->cancel_seen && (code == CURLE_ABORTED_BY_CALLBACK || code == CURLE_WRITE_ERROR)) return NULL;
+    if (code == CURLE_WRITE_ERROR && packet->headers_complete && packet->location_offset) return NULL;
     switch (code) {
-        case CURLE_OK:
-            if (api->info(easy, CURLINFO_RESPONSE_CODE, &packet->status) || packet->status < 100 || packet->status > 599)
+        case CURLE_OK: {
+            long status;
+            if (!packet->headers_complete || api->info(easy, CURLINFO_RESPONSE_CODE, &status) ||
+                status != packet->status || (packet->content_encoding == OPAL_HTTP_GZIP && !wire->gzip.ended))
                 return "HttpProtocolError";
             return NULL;
+        }
         case CURLE_URL_MALFORMAT: case CURLE_UNSUPPORTED_PROTOCOL: return "InvalidUriError";
         case CURLE_COULDNT_RESOLVE_HOST: case CURLE_COULDNT_RESOLVE_PROXY: return "HttpResolutionError";
         case CURLE_SSL_CONNECT_ERROR: case CURLE_PEER_FAILED_VERIFICATION:
-        case CURLE_SSL_CACERT_BADFILE: case CURLE_SSL_CERTPROBLEM: return "HttpTlsError";
+        case CURLE_SSL_CACERT_BADFILE: case CURLE_SSL_CERTPROBLEM: case CURLE_SSL_CIPHER:
+        case CURLE_SSL_ISSUER_ERROR: case CURLE_SSL_CRL_BADFILE: case CURLE_SSL_CLIENTCERT:
+            return "HttpTlsError";
         case CURLE_OPERATION_TIMEDOUT: return "HttpDeadlineError";
         case CURLE_TOO_MANY_REDIRECTS: return "HttpRedirectError";
         case CURLE_OUT_OF_MEMORY: return "AllocationFailureError";
         case CURLE_GOT_NOTHING: case CURLE_COULDNT_CONNECT:
         case CURLE_RECV_ERROR: case CURLE_SEND_ERROR: return "HttpConnectionError";
         default: return "HttpProtocolError";
+    }
+}
+
+static void opal_http_retire_easy(OpalCurl *api) {
+    if (api->easy) api->cleanup(api->easy);
+    api->easy = NULL;
+}
+
+static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHttpWire *wire) {
+    OpalHttpPacket *packet = wire->packet;
+    int64_t began;
+    if (opal_monotonic_time_ms(&began)) return "HttpDeadlineError";
+    char redirected[OPAL_HTTP_URI + 1];
+    const char *uri = packet->uri;
+    for (unsigned hops = 0;; ++hops) {
+        const char *error = opal_http_perform(api, lane, wire, uri, began);
+        if (error || packet->cancel_seen) return error;
+        if ((!packet->stream || packet->location_offset) && !opal_http_remaining(began, OPAL_HTTP_DEADLINE_MS))
+            return "HttpDeadlineError";
+        if (!packet->location_offset) return NULL;
+        if (hops == OPAL_HTTP_REDIRECTS) return "HttpRedirectError";
+        error = opal_http_redirect_target(api, packet, uri, redirected);
+        if (error) return error;
+        /* No redirect inherits request-specific options, and no unread
+         * intermediate response travels back into the connection cache. */
+        opal_http_retire_easy(api);
+        uri = redirected;
+        packet->headers_complete = packet->content_encoding = packet->chunked = 0;
+        packet->header_length = packet->location_offset = packet->location_length = 0;
     }
 }
 #endif
@@ -600,7 +692,6 @@ static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
     OpalHttpPool *pool = lane->pool;
     OPAL_HTTP_SERIALIZE(pool, opal_http_acquire_backend);
     if (pool->backend) api = *pool->backend;
-    if (api.init) api.easy = api.init();
 #endif
     opal_worker_lock(&lane->worker);
     while (!lane->closing) {
@@ -612,9 +703,12 @@ static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
         int stop = packet->stopped;
         opal_worker_unlock(&lane->worker);
 #ifdef OPAL_HAS_CURL
-        if (!stop) packet->error = opal_http_transfer(&api, lane, packet);
-        /* Clear callback data before the owner can reclaim the packet. */
-        if (api.easy) api.reset(api.easy);
+        OpalHttpWire wire = {.packet = packet, .gzip = {.api = &api.zlib}};
+        if (!stop) packet->error = opal_http_transfer(&api, lane, &wire);
+        /* Only a completed, successful transfer can contribute to reuse.
+         * Retire on observed stop or failure before releasing raw storage. */
+        if (packet->error || packet->cancel_seen) opal_http_retire_easy(&api);
+        else if (api.easy) api.reset(api.easy);
 #else
         if (!stop) packet->error = "HttpConnectionError";
 #endif
@@ -624,7 +718,7 @@ static OPAL_WORKER_ENTRY opal_http_worker(void *data) {
     }
     opal_worker_unlock(&lane->worker);
 #ifdef OPAL_HAS_CURL
-    if (api.easy) api.cleanup(api.easy);
+    opal_http_retire_easy(&api);
     /* Reverse-order shutdown makes lane zero the last backend user. */
     if (lane == pool->lanes) {
         OPAL_HTTP_SERIALIZE(pool, opal_http_release_backend);
@@ -647,11 +741,7 @@ static void opal_http_finish(OpalHttpPool *pool) {
 }
 
 static const char *opal_http_reserve(OpalHttpExchange *exchange) {
-    const char *uri = exchange->packet->uri;
-    size_t prefix = !strncmp(uri, "https://", 8) ? 8 : !strncmp(uri, "http://", 7) ? 7 : 0;
-    if (!prefix || !uri[prefix] || strchr("/?#", uri[prefix])) return "InvalidUriError";
-    for (const unsigned char *p = (const unsigned char *)uri; *p; ++p)
-        if (*p <= 32 || *p == 127 || *p == '\\') return "InvalidUriError";
+    if (!opal_http_uri_scheme(exchange->packet->uri)) return "InvalidUriError";
     OpalAsyncQueue *queue = opal_running_queue;
     if (queue->virtual_time) return "HttpConnectionError";
     if (!queue->http) {
@@ -740,7 +830,10 @@ static int32_t opal_http_step(void *data) {
     if (exchange->lane) {
         OpalHttpLane *lane = exchange->lane;
         opal_worker_lock(&lane->worker);
-        if (stop) packet->stopped = 1;
+        if (stop && !packet->done) {
+            packet->stopped = 1;
+            opal_worker_signal(&lane->worker);
+        }
         int done = packet->done;
         if (done) lane->packet = NULL;
         opal_worker_unlock(&lane->worker);
@@ -752,6 +845,7 @@ static int32_t opal_http_step(void *data) {
         }
         exchange->lane = NULL;
         exchange->error = packet->error;
+        if (stop && exchange->error) opal_async_stage_note(opal_current_task, exchange->error, OPAL_CHILD_NOTE);
         if (!stop && !exchange->error) {
             exchange->poll.result.value = opal_http_adopt(packet);
             if (!exchange->poll.result.value) exchange->error = "AllocationFailureError";

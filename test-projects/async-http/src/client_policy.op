@@ -1,0 +1,66 @@
+import get, head, post, get_stream, print_text_async from standard.async
+import text_body from standard.async.http
+import type HttpBodyRequest, HttpRequestErrors from standard.async.http
+import type StdoutWriteErrors from standard.errors
+
+let check_stream = async f(uri: string): int64 errors HttpRequestErrors, HttpStatusError, HttpBodyConsumedError =>
+    using response = propagate await get_stream(uri)
+    propagate response.ensure_success()
+    let mutable count: int64 = 0
+    for await chunk in propagate response.body:
+        count = count + (chunk.length as int64)
+    return count
+
+public let redirect_cases = async f(base: string): void errors StdoutWriteErrors =>
+    for path in ['relative', 'cross-origin', 'loop', 'bad-target', 'userinfo', 'ambiguous', 'no-location']:
+        guard await get('{base}/redirect/{path}', 4) into reply else failure =>
+            propagate await print_text_async('{failure}\n')
+            continue
+        propagate await print_text_async('{reply.status}:{reply.body.length}\n')
+    guard await head('{base}/redirect/relative') into metadata else failure =>
+        propagate await print_text_async('{failure}\n')
+        return void
+    propagate await print_text_async('HEAD {metadata.status}:{metadata.body.length}\n')
+    let request = new HttpBodyRequest:
+        body: text_body('write once')
+    guard await post('{base}/redirect/write', request) into written else failure =>
+        propagate await print_text_async('{failure}\n')
+        return void
+    propagate await print_text_async('POST {written.status}:{written.body.length}\n')
+    guard await check_stream('{base}/redirect/relative') into count else failure =>
+        propagate await print_text_async('{failure}\n')
+        return void
+    propagate await print_text_async('stream {count}\n')
+    return void
+
+let with_full_pool = async f(base: string): string errors HttpRequestErrors, HttpStatusError =>
+    using one = propagate await get_stream('{base}/held/1')
+    using two = propagate await get_stream('{base}/held/2')
+    using three = propagate await get_stream('{base}/held/3')
+    using four = propagate await get_stream('{base}/held/4')
+    propagate one.ensure_success()
+    propagate two.ensure_success()
+    propagate three.ensure_success()
+    propagate four.ensure_success()
+    guard await get('{base}/not-admitted') into unexpected else failure =>
+        return '{failure}'
+    return 'unexpected status {unexpected.status}'
+
+public let pool_case = async f(base: string): void errors HttpRequestErrors, HttpStatusError, StdoutWriteErrors =>
+    let outcome = propagate await with_full_pool(base)
+    let next = propagate await get('{base}/after-pool')
+    propagate await print_text_async('{outcome}\n{next.status}\n')
+    return void
+
+public let gzip_cases = async f(base: string): void errors StdoutWriteErrors =>
+    for path in ['exact', 'members', 'large', 'bad', 'truncated', 'checksum', 'stacked']:
+        guard await get('{base}/gzip/{path}', 256) into reply else failure =>
+            propagate await print_text_async('{failure}\n')
+            continue
+        propagate await print_text_async('{reply.body.length}\n')
+    for path in ['exact', 'truncated', 'stream-large']:
+        guard await check_stream('{base}/gzip/{path}') into count else failure =>
+            propagate await print_text_async('{failure}\n')
+            continue
+        propagate await print_text_async('stream {count}\n')
+    return void

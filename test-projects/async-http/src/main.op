@@ -1,5 +1,6 @@
 import get, get_stream, timeout, print_text_async, all, yield_now from standard.async
 import methods from ./methods
+import redirect_cases, gzip_cases, pool_case from ./client_policy
 import publish, upload_limit, interrupt from ./uploads
 import type StdoutWriteErrors from standard.errors
 import type HttpResponse, HttpHeaders, HttpRequestErrors from standard.async.http
@@ -27,6 +28,17 @@ let check_status = async f(url: string): void errors HttpRequestErrors, HttpStat
 entry main = async f(args: string[]): void errors StdoutWriteErrors =>
     let base = guard args.at(1) into uri: string else ''
     let mode = guard args.at(2) into option: string else ''
+    if mode is 'redirects':
+        propagate await redirect_cases(base)
+        return void
+    if mode is 'pool':
+        guard await pool_case(base) else failure =>
+            propagate await print_text_async('{failure}\n')
+            return void
+        return void
+    if mode is 'gzip':
+        propagate await gzip_cases(base)
+        return void
     if mode is 'upload-limit':
         guard await upload_limit(base) into code else failure =>
             propagate await print_text_async('{failure}\n')

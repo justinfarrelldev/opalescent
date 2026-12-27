@@ -29,7 +29,7 @@ static int opal_download_expired(int64_t began, OpalHttpPacket *packet, int read
      * timestamp, or sample the clock while the result is still absent. */
     int64_t at = packet->stream->published;
     if (!ready && !packet->done && opal_monotonic_time_ms(&at)) return 1;
-    return at < 0 || at < began || (uint64_t)at - (uint64_t)began >= 10000;
+    return at < 0 || at < began || (uint64_t)at - (uint64_t)began >= OPAL_HTTP_DEADLINE_MS;
 }
 
 static int32_t opal_download_poll(OpalAsyncTimer *poll) {
