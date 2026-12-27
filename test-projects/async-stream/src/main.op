@@ -1,4 +1,4 @@
-import print_async, yield_now, send_reply, for_each_concurrent from standard.async
+import print_async, yield_now, send_reply, for_each_concurrent, sleep_ms from standard.async
 import string_to_int64 from standard
 
 ## Description: Forward errors from individual pulls, not stream construction. ##
@@ -29,6 +29,22 @@ public let joined_first = async f(messages: AsyncStream<string>, notify: ReplySe
 public let exhaust = async f(messages: AsyncStream<string>): void =>
     for await _message in messages:
         await yield_now()
+    return void
+
+## Description: The source is admitted before the independent sibling in the body. ##
+public let body_failure = async f(messages: AsyncStream<string>, forward: boolean): void errors ParseError, InvalidDurationError =>
+    defer propagate await sleep_ms(0)
+    for await message in messages:
+        let later = start independent sleep_ms(-1)
+        await yield_now()
+        await yield_now()
+        if forward:
+            guard string_to_int64(message) into _value else failure =>
+                await yield_now()
+                propagate failure
+        else:
+            let _value = propagate string_to_int64(message)
+        propagate await later
     return void
 
 let refuse = async f(message: string): void errors ParseError =>

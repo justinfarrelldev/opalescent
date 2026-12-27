@@ -104,9 +104,15 @@ impl<'ctx> CodegenEnv<'ctx> {
         })
     }
 
-    /// Even infallible jobs must be cancelled rather than drained on error.
+    /// Lexical joins deliver child notes after ordinary starts have drained.
+    /// Defer attachment until both sources can be sorted by admission.
     pub(in crate::codegen) fn joins_managers(&self) -> bool {
-        self.any_close(0, |close| close.cleanup_operation == "task_group_close")
+        self.any_close(0, |close| {
+            matches!(
+                close.cleanup_operation.as_str(),
+                "task_group_close" | "stream_end"
+            )
+        })
     }
 
     /// Both direct propagation and guard forwarding must preserve the primary

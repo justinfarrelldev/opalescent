@@ -4,6 +4,7 @@
 extern OpalAsyncTask *consume(OpalChannelOwner *);
 extern OpalAsyncTask *first_only(OpalChannelOwner *);
 extern OpalAsyncTask *exhaust(OpalChannelOwner *);
+extern OpalAsyncTask *body_failure(OpalChannelOwner *, _Bool);
 extern OpalAsyncTask *joined_first(OpalChannelOwner *, OpalChannelOwner *);
 extern OpalAsyncTask *joined_handlers(OpalChannelOwner *, OpalChannelOwner *);
 
@@ -191,7 +192,42 @@ static void exhaust_source(int cancel) {
     opal_async_release(consumer);
 }
 
+static int32_t report_stop(void *data) {
+    if (!opal_current_task->stop_requested) return OPAL_ASYNC_YIELD;
+    opal_async_suppress("SourceCleanup");
+    retire_producer(data);
+    return OPAL_ASYNC_CANCELLED;
+}
+
+static void failure_order(_Bool forward) {
+    OpalChannelPair stream;
+    opal_std_channel_create(&stream, 1, 0);
+    supply(stream.sender, "bad");
+    retired = 0;
+    OpalAsyncTask *task = opal_async_new(sizeof(Producer), report_stop);
+    ((Producer *)opal_async_frame(task))->sender = stream.sender;
+    opal_async_set_cold_drop(task, retire_producer);
+    opal_std_stream_bind(stream.receiver, task);
+    OpalAsyncTask *consumer = body_failure(stream.receiver, forward);
+    opal_rc_dec(stream.receiver);
+    opal_async_run(consumer);
+    OpalAsyncVoidResult *result = opal_async_take(consumer);
+    assert(result->error && strstr(result->error, "invalid digit"));
+    assert(error_suppressed_length(result->error) == 2);
+    FsStringResult first = error_suppressed_at(result->error, 0);
+    FsStringResult second = error_suppressed_at(result->error, 1);
+    assert(!strcmp(first.value, "SourceCleanup"));
+    assert(!strcmp(second.value, "InvalidDurationError"));
+    opal_string_release(first.value);
+    opal_string_release(second.value);
+    opal_string_release((char *)result->error);
+    opal_async_release(consumer);
+    assert(retired == 1 && !opal_live_channels);
+}
+
 int __wrap_main(void) {
+    failure_order(0);
+    failure_order(1);
     exhaust_source(0);
     exhaust_source(1);
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
