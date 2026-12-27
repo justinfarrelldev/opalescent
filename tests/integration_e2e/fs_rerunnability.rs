@@ -51,20 +51,12 @@ fn fs_rerunnability() {
     let pre_manifest = snapshot_manifest(&repo_root, &project_dirs)
         .expect("fs rerunnability should snapshot pre-suite manifest");
 
-    let run = Command::new("cargo")
-        .arg("test")
-        .arg("-j")
-        .arg("1")
-        .arg("--features")
-        .arg("integration")
-        .arg("--test")
-        .arg("integration_e2e")
-        .arg("fs_")
-        .arg("--")
-        .arg("--skip")
-        .arg("fs_rerunnability")
+    // Rerun the exact test artifact that owns the snapshot. A new process
+    // still starts with empty runtime object caches and rebuilds every fixture.
+    let exe = std::env::current_exe().expect("filesystem suite test executable");
+    let run = Command::new(exe)
+        .args(["fs_", "--skip", "fs_rerunnability", "--test-threads=1"])
         .current_dir(&repo_root)
-        .env("RUST_TEST_THREADS", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

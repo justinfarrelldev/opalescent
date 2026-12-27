@@ -101,7 +101,7 @@ script = [
     "set -e",
     ". ./scripts/test_host_path.sh",
     "use_test_host_path",
-    "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} cargo test -j ${CARGO_BUILD_JOBS:-1} -- --test-threads=1",
+    "bash scripts/async_fixture_test_all.sh",
     "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} cargo test -j ${CARGO_BUILD_JOBS:-1} --features integration --test integration_e2e -- --test-threads=1",
     "if [ \"$(uname -s)\" = Linux ]; then bash scripts/runtime_reuse_gate.sh --quick; fi",
 ]

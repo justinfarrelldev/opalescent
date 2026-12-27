@@ -45,3 +45,30 @@ link flag 1 4 5
 link header 2 4 5
 awk '{n[$1]++} END { print n["runtime"], "runtimes,", n["worker"], "worker compiles,", n["registry"], "fresh registries";
     exit !(n["runtime"]==4 && n["worker"]==3 && n["registry"]==5) }' "$RECORD"
+
+# Checked reload has no explicit -I but needs PIC, a fresh generation
+# object, and its private export map on every link.
+: > "$RECORD"
+for revision in 1 2 3; do
+    dir=$tmp/opal_runtime_reload_$revision
+    mkdir "$dir"
+    value=40
+    if (( revision == 3 )); then value=50; fi
+    printf '#define VALUE %s\n' "$value" > "$dir/reload.h"
+    printf '#define OPAL_CHECKED_IMAGE\n#include "reload.h"\nint private_value(void) { return VALUE; }\n' > "$dir/opal_runtime.c"
+    printf 'int private_value(void); int opal_std_reload_main_v3(void) { return private_value() + %s; }\n' \
+        "$revision" > "$dir/generation.c"
+    printf '{ global: opal_std_reload_main_v3; local: *; };\n' > "$dir/exports.map"
+    "$REAL_DRIVER" -fPIC -c "$dir/generation.c" -o "$dir/generation.o"
+    python3 scripts/async_fixture_link.py -shared -Wl,-Bsymbolic,-z,defs \
+        -Xlinker --version-script -Xlinker "$dir/exports.map" -fPIC "$dir/generation.o" \
+        "$dir/opal_runtime.c" -pthread -lm -ldl -o "$dir/program.so"
+    python3 - "$dir/program.so" "$((value + revision))" <<'PY'
+import ctypes
+import sys
+image = ctypes.CDLL(sys.argv[1])
+assert image.opal_std_reload_main_v3() == int(sys.argv[2])
+assert not hasattr(image, 'private_value')
+PY
+done
+awk '$1=="runtime" {r++} END { print r+0, "PIC runtime compiles for three fresh images"; exit !(r==2) }' "$RECORD"
