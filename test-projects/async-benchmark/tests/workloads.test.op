@@ -1,0 +1,28 @@
+import direct_await, start_join, bounded_channel from ../src/workloads
+
+scenario direct await:
+    it should sum the result of every directly awaited child:
+        async f(): void =>
+            let total = await direct_await(7)
+            expect total to be 28
+            return void
+
+scenario start and join:
+    it should collect both results in submission order in each round:
+        async f(): void =>
+            let total = await start_join(7)
+            expect total to be 161
+            return void
+
+scenario bounded channel:
+    it should drain an empty closed stream:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let total = propagate await bounded_channel(0)
+            expect total to be 0
+            return void
+
+    it should drain a capacity one stream in FIFO order and join the producer:
+        async f(): void errors ChannelErrors, SendErrors =>
+            let total = propagate await bounded_channel(7)
+            expect total to be 140
+            return void
