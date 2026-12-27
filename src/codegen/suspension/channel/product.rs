@@ -15,10 +15,14 @@ enum Leaf {
     Text,
     /// The only response capability for an outstanding request.
     Reply,
-    /// One RC allocation with no indirectly retained element storage.
-    FlatRc,
-    /// One array root whose drop visitor owns the initialized text prefix.
-    TextArray,
+    /// A single array root owns every initialized layer below it. The low
+    /// bit distinguishes text and scalar leaves; higher bits encode rank.
+    Array {
+        /// Number of array layers, starting at one.
+        rank: u64,
+        /// Whether to charge string allocations at the innermost layer.
+        text: bool,
+    },
 }
 
 impl Leaf {
@@ -27,8 +31,7 @@ impl Leaf {
         match self {
             Self::Text => 0,
             Self::Reply => 1,
-            Self::FlatRc => 2,
-            Self::TextArray => 3,
+            Self::Array { rank, text } => (rank << 1) | if text { 1 } else { 0 },
         }
     }
 }
@@ -46,14 +49,17 @@ fn fields(
         offsets.push((base, Leaf::Text));
         return Ok(());
     }
-    if let CoreType::Array(ref item) = *ty {
-        if **item == CoreType::String {
-            offsets.push((base, Leaf::TextArray));
-            return Ok(());
+    if matches!(*ty, CoreType::Array(_)) {
+        let mut rank = 0_u64;
+        let mut item = ty;
+        while let CoreType::Array(ref inner) = *item {
+            rank = rank.saturating_add(1);
+            item = inner;
         }
+        let text = *item == CoreType::String;
         let element = core_type_to_llvm(cg.context, item);
-        if element.is_int_type() || element.is_float_type() || **item == CoreType::Unit {
-            offsets.push((base, Leaf::FlatRc));
+        if text || element.is_int_type() || element.is_float_type() || *item == CoreType::Unit {
+            offsets.push((base, Leaf::Array { rank, text }));
             return Ok(());
         }
     }

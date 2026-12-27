@@ -17,4 +17,11 @@ entry main = async f(): void errors ChannelErrors, ReceiverClosedError =>
     let sender: delegated, receiver: waiting = propagate reply_channel<string[]>()
     propagate publish(delegated, values)
     discard_promise(receive_reply(waiting))
+    let matrix: string[][] = [values, values]
+    let sender: rows, receiver: inbox = propagate channel<string[][]>(1)
+    discard_promise(rows.send(matrix))
+    inbox.close()
+    let sender: answer, receiver: response = propagate reply_channel<string[][]>()
+    propagate send_reply(answer, matrix)
+    discard_promise(receive_reply(response))
     return void

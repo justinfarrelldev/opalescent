@@ -119,17 +119,24 @@ enum { OPAL_FIELD_TEXT, OPAL_FIELD_REPLY, OPAL_FIELD_FLAT_RC, OPAL_FIELD_TEXT_AR
 /* Charge capacity once and only inspect initialized elements. Aggregate
  * stores materialize literal text; the array visitor owns all these shares.
  * Stop before transferring anything to a packet or publishing a reply. */
-static size_t opal_channel_text_array(const void *array, size_t remaining, int *stopped) {
+static size_t opal_channel_array_charge(const void *array, size_t kind, size_t remaining, int *stopped) {
     size_t bytes = opal_std_rc_allocation_size(array);
+    if (kind == OPAL_FIELD_FLAT_RC || bytes > remaining) return bytes;
     size_t length = opal_array_len(array);
-    if (!length || bytes > remaining) return bytes;
-    const char *const *items = opal_array_data_const(array, _Alignof(char *));
+    if (!length) return bytes;
+    const unsigned char *items = opal_array_data_const(array, _Alignof(void *));
     for (size_t i = 0; i < length; ++i) {
         if (!(i % 32) && opal_async_helper_poll()) {
             *stopped = 1;
             return 0;
         }
-        size_t capacity = opal_string_capacity(items[i]);
+        void *item;
+        memcpy(&item, items + i * sizeof(item), sizeof(item));
+        /* One level per static array dimension, never per element. Rank one
+         * has tags 2 (scalar) and 3 (text); higher ranks add two per layer. */
+        size_t capacity = kind == OPAL_FIELD_TEXT_ARRAY ? opal_string_capacity(item) :
+            opal_channel_array_charge(item, kind - 2, remaining - bytes, stopped);
+        if (*stopped) return 0;
         if (capacity > remaining - bytes) return SIZE_MAX;
         bytes += capacity;
     }
@@ -150,9 +157,7 @@ static size_t opal_channel_reply_charge(OpalChannelOwner *answer) {
 static void opal_channel_drop_leaf(void *value, size_t offset, size_t kind) {
     void *pointer = opal_channel_leaf_at(value, offset);
     if (kind == OPAL_FIELD_TEXT) opal_string_release(pointer);
-    else if (kind == OPAL_FIELD_REPLY || kind == OPAL_FIELD_FLAT_RC || kind == OPAL_FIELD_TEXT_ARRAY)
-        opal_rc_dec(pointer);
-    else abort();
+    else opal_rc_dec(pointer); /* Reply wrapper or one array/record root. */
 }
 
 static void opal_channel_drop_product(void *value) {
@@ -193,9 +198,7 @@ static void *opal_channel_product(OpalChannelOwner *owner, void *value, size_t s
         switch (kind) {
             case OPAL_FIELD_TEXT: bytes = opal_string_capacity(pointer); break;
             case OPAL_FIELD_REPLY: bytes = opal_channel_reply_charge(pointer); break;
-            case OPAL_FIELD_FLAT_RC: bytes = opal_std_rc_allocation_size(pointer); break;
-            case OPAL_FIELD_TEXT_ARRAY: bytes = opal_channel_text_array(pointer, limit - charge, &stopped); break;
-            default: abort();
+            default: bytes = opal_channel_array_charge(pointer, kind, limit - charge, &stopped); break;
         }
         if (bytes > limit - charge) oversized = 1;
         else charge += bytes;

@@ -1,0 +1,50 @@
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+import string_repeat from standard
+
+scenario nested arrays in transit:
+    it should deliver an integer matrix including an empty row across suspension:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<int64[][]>(1)
+            let row: int64[] = [12, 34]
+            let empty: int64[] = []
+            let matrix: int64[][] = [row, empty, row]
+            propagate await sender.send(matrix)
+            sender.close()
+            for await item in receiver:
+                await yield_now()
+                expect item to be [row, empty, row]
+                return void
+            expect true to be false
+            return void
+
+    it should charge each retained text row and keep the input alive on rejection and close:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string[][]>(1, 1024)
+            let text = propagate string_repeat('x', 600)
+            let row: string[] = [text]
+            let matrix: string[][] = [row, row]
+            guard await sender.send(matrix) else failure =>
+                expect '{failure}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send([row])
+                receiver.close()
+                await yield_now()
+                expect matrix to be [row, row]
+                return void
+            expect true to be false
+            return void
+
+    it should consume or discard a reply without dropping aliased layers twice:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate reply_channel<string[][][]>()
+            let row: string[] = ['item {7}', 'literal']
+            let matrix: string[][] = [row, row]
+            let layers: string[][][] = [matrix, matrix]
+            propagate send_reply(sender, layers)
+            await yield_now()
+            let result = propagate await receive_reply(receiver)
+            let sender: other, receiver: unread = propagate reply_channel<string[][][]>()
+            propagate send_reply(other, layers)
+            discard_promise(receive_reply(unread))
+            expect result to be [matrix, matrix]
+            expect layers to be result
+            return void

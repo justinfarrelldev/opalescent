@@ -96,7 +96,7 @@ for project in "$@"; do
         dynamic-choice) edges=3 ;;
         conditional-owner) edges=5 ;;
         channel-owner) edges=2 ;;
-        channel-text-stop) export CHECK_TEXT_CHARGE=1; edges=3 ;;
+        channel-text-stop) export CHECK_TEXT_CHARGE=1; edges=5 ;;
         channel-send) edges=3 ;;
         reply) edges=1 ;;
         each) edges=2 ;;
