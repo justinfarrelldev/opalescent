@@ -27,7 +27,12 @@ pub(in crate::codegen) fn operation<'ctx>(
     };
     let (symbol, payload, maximum) = match (member, args) {
         ("begin_response", &[_, _]) => ("opal_std_http_begin_response", None, None),
+        ("write_bytes", &[ref data]) if env.batch_layouts.file_method(callee) => {
+            ("opal_std_file_write_bytes", Some(data), None)
+        }
         ("write_bytes", &[ref data]) => ("opal_std_http_write_bytes", Some(data), None),
+        ("read_text", &[]) => ("opal_std_file_read_text", None, None),
+        ("write_text", &[ref data]) => ("opal_std_file_write_text", Some(data), None),
         ("finish", &[]) => ("opal_std_http_finish", None, None),
         ("read_all", &[ref size]) => ("opal_std_http_read_all", None, Some(size)),
         ("respond", &[_, _, ref data]) => ("opal_std_http_respond", Some(data), None),
@@ -67,7 +72,12 @@ pub(in crate::codegen) fn operation<'ctx>(
             name: "Bytes".to_owned(),
             type_args: Vec::new(),
         };
-        let value = binding_store::lower_initializer(cg, env, data, &bytes)?;
+        let ty = if member == "write_text" {
+            &CoreType::String
+        } else {
+            &bytes
+        };
+        let value = binding_store::lower_initializer(cg, env, data, ty)?;
         signature.push(value.get_type().into());
         values.push(value.into());
     }

@@ -336,6 +336,72 @@ impl TypeChecker {
         }
     }
 
+    /// Only a direct awaited operation can hold the descriptor's cursor.
+    fn file_call(
+        &mut self,
+        callee: &Expr,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<CoreType>, TypeError> {
+        let Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *callee.direct_callee()
+        else {
+            return Ok(None);
+        };
+        let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
+            return Ok(None);
+        };
+        let Some(binding) = self.symbol_table.lookup(name) else {
+            return Ok(None);
+        };
+        let Some(owner) = async_types::files::identity(&binding.core_type) else {
+            return Ok(None);
+        };
+        if generics.is_some()
+            || !self
+                .context
+                .operations
+                .sockets
+                .awaited
+                .contains(&callee.node_id().0)
+            || !self
+                .context
+                .operations
+                .sockets
+                .owners
+                .contains(&binding.source_location.start.offset)
+        {
+            return Err(invalid(
+                span,
+                "await file operations directly inside the owning using scope",
+            ));
+        }
+        let (expected, ty) = async_types::files::method(owner, member).ok_or_else(|| {
+            invalid(
+                span,
+                "expected reader.read_text(), writer.write_text(text) or writer.write_bytes(bytes)",
+            )
+        })?;
+        let receiver = binding.core_type.clone();
+        if let Some(local) = self.symbol_table_mut().lookup_mut(name) {
+            local.read_count = local.read_count.saturating_add(1);
+        }
+        match (expected, args) {
+            (None, &[]) => {}
+            (Some(input), &[ref arg]) if self.type_check_expr(arg)? == input => {}
+            _ => return Err(invalid(span, "invalid arguments for scoped file operation")),
+        }
+        self.context.batch_layouts.record(object, receiver);
+        self.context
+            .batch_layouts
+            .record(callee.direct_callee(), ty.clone());
+        Ok(Some(ty))
+    }
+
     /// Borrow a request only until the enclosing await resumes.
     fn exchange_call(
         &mut self,
@@ -596,6 +662,9 @@ impl TypeChecker {
         let Some((name, kind)) = self.consumer(callee) else {
             if self.check_admission_seal(callee, generics, args)? {
                 return Ok(Some(CoreType::Unit));
+            }
+            if let Some(ty) = self.file_call(callee, generics, args, span)? {
+                return Ok(Some(ty));
             }
             if let Some(ty) = self.exchange_call(callee, generics, args, span)? {
                 return Ok(Some(ty));

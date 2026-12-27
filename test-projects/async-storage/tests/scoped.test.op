@@ -1,0 +1,50 @@
+import attempt_file from standard.testing
+import path_from, bytes_from_hex, bytes_equals from standard
+import open_reader, open_writer, read_text, read_contents, write_text_atomic, yield_now from standard.async
+
+scenario scoped asynchronous files:
+    it should write binary chunks in order and close before the next open:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('chunks.bin'))
+            let first = propagate bytes_from_hex('00ff')
+            let last = propagate bytes_from_hex('8041')
+            using writer = propagate await open_writer(path):
+                propagate await writer.write_bytes(first)
+                await yield_now()
+                propagate await writer.write_bytes(new Bytes)
+                propagate await writer.write_bytes(last)
+            let actual = propagate await read_contents(path)
+            let expected = propagate bytes_from_hex('00ff8041')
+            expect bytes_equals(actual, expected) to be true
+            return void
+
+    it should hold the opened reader across replacement and copy the original report:
+        async f(): void errors inferred =>
+            let source = path_from(propagate attempt_file('report.txt'))
+            let destination = path_from(propagate attempt_file('copy.txt'))
+            propagate await write_text_atomic(source, 'Málaga {42}')
+            propagate await write_text_atomic(destination, 'old contents to truncate')
+            using reader = propagate await open_reader(source):
+                using writer = propagate await open_writer(destination)
+                propagate await write_text_atomic(source, 'replacement')
+                let text = propagate await reader.read_text()
+                propagate await writer.write_text(text)
+                let end = propagate await reader.read_text()
+                expect end to be ''
+                propagate await writer.write_text('!')
+            let copy = propagate await read_text(destination)
+            expect copy to be 'Málaga 42!'
+            return void
+
+    it should reject non-text file contents without returning a valid prefix:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('invalid.bin'))
+            using writer = propagate await open_writer(path):
+                propagate await writer.write_text('prefix')
+                propagate await writer.write_bytes(propagate bytes_from_hex('ff'))
+            using reader = propagate await open_reader(path)
+            guard await reader.read_text() into _unexpected else err =>
+                expect '{err}' to be 'InvalidUtf8Error'
+                return void
+            expect true to be false
+            return void

@@ -37,8 +37,12 @@ impl TypeChecker {
         );
         self.register_affine_resource_type(crate::type_system::async_types::HTTP_SERVER.to_owned());
         self.register_affine_resource_type(crate::type_system::async_types::HTTP_WRITER.to_owned());
-        self.register_affine_resource_type("$FileReader".to_owned());
-        self.register_affine_resource_type("$FileWriter".to_owned());
+        self.register_affine_resource_type(
+            crate::type_system::async_types::files::READER.to_owned(),
+        );
+        self.register_affine_resource_type(
+            crate::type_system::async_types::files::WRITER.to_owned(),
+        );
         self.register_affine_resource_type(
             crate::type_system::async_types::TCP_LISTENER.to_owned(),
         );

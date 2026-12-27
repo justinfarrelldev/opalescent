@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 const ASYNC_RESULT: &str = "$async_result";
 
 pub mod channels;
+pub mod files;
 /// Owned handle produced by an async call.
 const COLD: &str = "$promise";
 /// A single-use observation right owned by the admitting scope.
@@ -622,8 +623,8 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
         "path_exists" => (CoreType::Boolean, "FilesystemPathErrors"),
         "read_text" => (CoreType::String, "FilesystemTextReadErrors"),
         "read_contents" => (nominal("Bytes"), "FilesystemRawReadErrors"),
-        "open_reader" => (nominal("$FileReader"), "FilesystemRawReadErrors"),
-        "open_writer" => (nominal("$FileWriter"), "FilesystemOverwriteErrors"),
+        "open_reader" => (nominal(files::READER), "FilesystemRawReadErrors"),
+        "open_writer" => (nominal(files::WRITER), "FilesystemOverwriteErrors"),
         "write_text_atomic" | "write_contents_atomic" => {
             parameters.push(if name == "write_text_atomic" {
                 CoreType::String
@@ -641,8 +642,7 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
         error_types.push(nominal("FileScopeLimitError"));
     } else if name == "take_input_async" {
         error_types.push(nominal("InvalidInputLineError"));
-    }
-    if name == "path_exists" {
+    } else if name == "path_exists" {
         // Exhaustion or an I/O error must never look like a missing snapshot.
         error_types.push(nominal("ReadFailureError"));
     }

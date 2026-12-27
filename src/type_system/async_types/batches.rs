@@ -47,6 +47,16 @@ impl Layouts {
         self.member(object).and_then(super::transport_identity) == Some(super::HTTP_WRITER)
     }
 
+    /// Disambiguate `write_bytes` on file and HTTP writers by checked identity.
+    pub fn file_method(&self, callee: &Expr) -> bool {
+        let Expr::Member { ref object, .. } = *callee.direct_callee() else {
+            return false;
+        };
+        self.member(object)
+            .and_then(super::files::identity)
+            .is_some()
+    }
+
     /// A peer method has a checked cold packet, not a callable field layout.
     pub fn peer_operation(&self, callee: &Expr) -> Option<&CoreType> {
         let Expr::Member { ref member, .. } = *callee.direct_callee() else {
@@ -62,6 +72,7 @@ impl Layouts {
                 | "respond"
                 | "begin_response"
         ) && !self.writer_method(callee)
+            && !self.file_method(callee)
         {
             return None;
         }

@@ -52,7 +52,7 @@ run http-server 0 '10 passed'
 run tcp 0 '10 passed'
 run tcp-each 0 '2 passed'
 run input 0 '2 passed'
-run storage 0 '13 passed'
+run storage 0 '16 passed'
 run frame-lexeme 0 '7 passed'
 run mutations 0 '28 passed' "$root/test-projects/small-database-mutations"
 run database 0 '82 passed' "$root/test-projects/small-database-extended"
