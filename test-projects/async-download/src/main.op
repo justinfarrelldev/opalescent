@@ -1,0 +1,27 @@
+import get_stream, open_writer, print_async from standard.async
+import type HttpRequestErrors from standard.async.http
+import type FilesystemOverwriteErrors, StdoutWriteErrors from standard.errors
+import path_from from standard
+
+## Description: Write one chunk per pull and finish the producer before returning. ##
+public let download = async f(url: string, destination: FilesystemPath, first_only: boolean): int64 errors HttpRequestErrors, HttpStatusError, HttpBodyConsumedError, FilesystemOverwriteErrors, FileScopeLimitError =>
+    using response = propagate await get_stream(url)
+    propagate response.ensure_success()
+    using output = propagate await open_writer(destination)
+    let mutable count: int64 = 0
+    for await chunk in propagate response.body:
+        propagate await output.write_bytes(chunk)
+        count = count + (chunk.length as int64)
+        if first_only:
+            break
+    return count
+
+## Description: Download a URI to a local file, optionally stopping after the first chunk. ##
+entry main = async f(args: string[]): void errors StdoutWriteErrors, IndexOutOfBoundsError =>
+    let url = propagate args.at(1)
+    let destination = path_from(propagate args.at(2))
+    guard await download(url, destination, args.length > 3) into total else err =>
+        propagate await print_async('{err}')
+        return void
+    propagate await print_async('received {total}')
+    return void

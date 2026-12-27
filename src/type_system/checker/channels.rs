@@ -113,11 +113,14 @@ impl TypeChecker {
             ..
         } = *source.direct_callee()
         {
-            if iteration != crate::ast::Iteration::Sync
-                && member == "body"
-                && self.borrow_exchange(object)?
-            {
-                let ty = async_types::channels::request_body();
+            if iteration != crate::ast::Iteration::Sync && member == "body" {
+                let ty = if self.borrow_exchange(object)? {
+                    async_types::channels::request_body()
+                } else if self.borrow_download(object)? {
+                    async_types::channels::download_body()
+                } else {
+                    return self.check_iteration_source(source, iteration);
+                };
                 self.context.batch_layouts.record(source, ty.clone());
                 return Ok(ty);
             }

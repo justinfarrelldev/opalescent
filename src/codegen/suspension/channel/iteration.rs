@@ -12,6 +12,8 @@ use inkwell::{AddressSpace, IntPredicate, types::BasicType, values::BasicValueEn
 struct Source<'ctx> {
     /// Lexically live receiver, listener or scoped exchange.
     owner: BasicValueEnum<'ctx>,
+    /// Downloads transfer a separate single-use iterator lease to the loop.
+    download: bool,
     /// Initialized on loop entry and cleared before the first wait.
     first: Option<inkwell::values::PointerValue<'ctx>>,
 }
@@ -33,7 +35,9 @@ fn pull<'ctx>(
     let peer = is_peer(item);
     let mut operands = vec![input.owner.into()];
     let mut types = vec![raw.into()];
-    let factory = if let Some(first) = input.first {
+    let factory = if input.download {
+        "opal_std_download_pull"
+    } else if let Some(first) = input.first {
         types.push(ctx.i32_type().into());
         operands.push(b.build_load(first, "body.first")?.into());
         b.build_store(first, ctx.i32_type().const_zero())?;
@@ -70,7 +74,9 @@ fn pull<'ctx>(
     let symbol = failure.map_or("opal_std_channel_take_item", |error| {
         parameters.push(error.get_type().into());
         arguments.push(error.into());
-        if input.first.is_some() {
+        if input.download {
+            "opal_std_download_take"
+        } else if input.first.is_some() {
             "opal_std_http_take_chunk"
         } else if peer {
             "opal_std_tcp_take_peer"
@@ -104,6 +110,37 @@ fn pull<'ctx>(
     Ok(b.build_int_compare(IntPredicate::NE, present, word.const_zero(), "has.item")?)
 }
 
+/// Register the lease in the outer loop scope, not the item scope. It must
+/// survive continue, but drain before break, return, propagation or stop.
+fn begin_download<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    response: BasicValueEnum<'ctx>,
+    ty: &CoreType,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
+    let begin = declare(
+        &cg.module,
+        "opal_std_download_begin",
+        raw.fn_type(&[raw.into()], false),
+    );
+    let lease = cg
+        .builder
+        .build_call(begin, &[response.into()], "body.lease")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing download lease"))?;
+    let local = env.next_name("download.iterator");
+    bind(cg, env, &local, ty, lease, false)?;
+    let binding = env
+        .variables
+        .get(&local)
+        .ok_or_else(|| CodegenError::new("missing download slot"))?;
+    suspension::ownership::register(cg, binding, "download_end")?;
+    env.register_using_cleanup_obligation(&local, "download_end", &[], None);
+    Ok(lease)
+}
+
 /// The receiver close is registered before parking. Break, return, stopped
 /// pulls, and native assertions all use ordinary lexical cleanup ordering.
 pub(in crate::codegen) fn iterate<'ctx>(
@@ -117,11 +154,17 @@ pub(in crate::codegen) fn iterate<'ctx>(
 ) -> Result<(), CodegenError> {
     let _scope = env.enter_scope();
     let streaming = crate::type_system::async_types::channels::is_request_body(receiver);
-    let owner = if is_peer(item) || streaming {
+    let download = crate::type_system::async_types::channels::is_download(receiver);
+    let owner = if is_peer(item) || streaming || download {
         let Expr::Member { ref object, .. } = *source.direct_callee() else {
             return Err(CodegenError::new("missing scoped stream owner"));
         };
-        super::borrow(cg, env, object)?
+        let resource = super::borrow(cg, env, object)?;
+        if download {
+            begin_download(cg, env, resource, receiver)?
+        } else {
+            resource
+        }
     } else {
         let value = expressions::codegen_expression(cg, env, source, Some(receiver))?;
         let retain = binding_store::result_ownership(cg, env, source, receiver)
@@ -144,7 +187,11 @@ pub(in crate::codegen) fn iterate<'ctx>(
     } else {
         None
     };
-    let input = Source { owner, first };
+    let input = Source {
+        owner,
+        download,
+        first,
+    };
     let function = expressions::current_function(cg)?;
     let header = ctx.append_basic_block(function, "channel.header");
     let iteration = ctx.append_basic_block(function, "channel.item");

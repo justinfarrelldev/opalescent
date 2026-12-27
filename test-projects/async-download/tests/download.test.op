@@ -1,0 +1,16 @@
+import download from ../src/main
+import attempt_file from standard.testing
+import path_from from standard
+import path_exists from standard.async
+
+scenario stream acquisition:
+    it should reject the URI before opening the destination:
+        async f(): void errors inferred =>
+            let destination = path_from(propagate attempt_file('never.bin'))
+            guard await download('not an absolute URI', destination, false) into _count else err =>
+                expect '{err}' to be 'InvalidUriError'
+                let created = propagate await path_exists(destination)
+                expect created to be false
+                return void
+            expect true to be false
+            return void

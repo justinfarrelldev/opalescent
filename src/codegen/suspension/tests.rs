@@ -45,6 +45,10 @@ fn guard_payloads_are_read_only_on_success() {
 fn scoped_slots() {
     for (fixture, names) in [
         (
+            include_str!("../../../test-projects/async-download/src/main.op"),
+            &["response", "output"][..],
+        ),
+        (
             include_str!("../../../test-projects/async-tcp-echo/src/main.op"),
             &["listener", "peer"][..],
         ),
@@ -64,6 +68,20 @@ fn scoped_slots() {
         let ir = module.print_to_string().to_string();
         for name in names {
             assert_scoped_slot(&ir, name);
+            if *name == "response" {
+                let lease = ir
+                    .lines()
+                    .find(|line| line.contains("store i8* %body.lease"))
+                    .and_then(|line| line.split_once("i8** %"))
+                    .and_then(|(_, slot)| slot.split_once(','))
+                    .expect("the iterator must have its own registration slot")
+                    .0;
+                assert_scoped_slot(&ir, lease);
+                for close in ["download_end", "download_close", "file_close"] {
+                    let call = format!("call i8* @opal_std_{close}(");
+                    assert!(ir.contains(&call), "missing consuming close: {close}");
+                }
+            }
             if *name == "service" {
                 let mut joins = 0_usize;
                 for (offset, _) in ir.match_indices("call i8* @opal_std_group_end_close(") {

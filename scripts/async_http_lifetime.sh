@@ -21,11 +21,15 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
 chmod +x "$tmp/cc"
 cd "$tmp"
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
+mkdir download
+cp -r "$root/test-projects/async-download/"{opal.toml,src} download/
+(cd download && PATH="$tmp:$PATH" timeout 30 "$compiler" build)
 export NO_PROXY='127.0.0.1,localhost,::1' no_proxy='127.0.0.1,localhost,::1'
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 python3 - <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os, queue, socket, subprocess, threading
+from pathlib import Path
 
 disconnected = queue.Queue()
 expected_eof = [0, 1, 2, 6, 6, 6, 7]
@@ -97,6 +101,23 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
+        destination = Path('result.bin')
+        for mode, expected, content in [
+            (0, b'HttpStatusError', b'untouched'),
+            (2, b'received 3', bytes(range(3))),
+            (3, b'HttpProtocolError', bytes(range(3))),
+            (4, b'received 0', b''),
+            (5, b'received 2097152', bytes(range(256)) * 8192),
+        ]:
+            destination.write_bytes(b'untouched')
+            command = ['download/target/program', f'{args[1]}/download/{mode}', str(destination)]
+            if mode == 2:
+                command.append('first-only')
+            transfer = subprocess.run(command, capture_output=True, timeout=12)
+            assert transfer.returncode == 0 and transfer.stdout == expected + b'\n', transfer
+            assert b'async RC audit passed' in transfer.stderr and destination.read_bytes() == content, transfer
+            if mode in (0, 2):
+                assert disconnected.get(timeout=2) == mode
         gate, sender = socket.socketpair()
         with gate, sender:
             tasks = subprocess.run(args, timeout=24, capture_output=True, pass_fds=(sender.fileno(),),

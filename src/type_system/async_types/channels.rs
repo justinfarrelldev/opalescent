@@ -78,6 +78,32 @@ pub fn request_body() -> CoreType {
     }
 }
 
+/// After the final headers, only body delivery and lease errors remain.
+pub fn download_body() -> CoreType {
+    let errors = [
+        "HttpBodyConsumedError",
+        "HttpProtocolError",
+        "HttpConnectionError",
+        "HttpDeadlineError",
+        "HttpResponseSizeError",
+        "HttpTlsError",
+        "AllocationFailureError",
+    ];
+    CoreType::Generic {
+        name: "$DownloadStream".to_owned(),
+        type_args: core::iter::once(nominal("Bytes"))
+            .chain(super::canonical_errors(
+                errors.into_iter().map(nominal).collect(),
+            ))
+            .collect(),
+    }
+}
+
+/// Only a sequential loop owns a download iterator cleanup lease.
+pub fn is_download(ty: &CoreType) -> bool {
+    matches!(*ty, CoreType::Generic { ref name, .. } if name == "$DownloadStream")
+}
+
 /// Only the checker can introduce a borrowed request-body source.
 pub fn is_request_body(ty: &CoreType) -> bool {
     matches!(*ty, CoreType::Generic { ref name, .. } if name == "$RequestBodyStream")
@@ -100,7 +126,7 @@ pub fn pull(ty: &CoreType) -> Option<(&CoreType, &[CoreType])> {
     };
     match name.as_str() {
         "Receiver" if type_args.len() == 1 => type_args.split_first(),
-        "AsyncStream" | "$RequestBodyStream" => type_args.split_first(),
+        "AsyncStream" | "$RequestBodyStream" | "$DownloadStream" => type_args.split_first(),
         _ => None,
     }
 }

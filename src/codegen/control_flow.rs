@@ -361,7 +361,9 @@ pub fn codegen_loop_statement<'context>(
                 .member(iterable)
                 .filter(|ty| {
                     use crate::type_system::async_types;
-                    **ty == async_types::connections() || async_types::channels::is_request_body(ty)
+                    **ty == async_types::connections()
+                        || async_types::channels::is_request_body(ty)
+                        || async_types::channels::is_download(ty)
                 })
                 .cloned()
                 .unwrap_or_else(|| {
