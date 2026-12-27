@@ -318,6 +318,7 @@ int main(void) {
     server_response(0);
     server_response(1);
     server_response(2);
+    for (int mode = 0; mode < 6; ++mode) streamed_response(mode);
     exchange_reads();
     failed_accept_before_stop();
     stop_admission();

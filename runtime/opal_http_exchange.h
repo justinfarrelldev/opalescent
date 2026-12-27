@@ -10,6 +10,8 @@ typedef struct {
     OpalBytes *headers;
     OpalTcpHandle *peer;
     int status, claimed, consumed, retire, committed, finished;
+    int writer_open;
+    size_t response_bytes;
     OpalRequestHead head;
     OpalRequestBody decoder; /* Cumulative framing and payload limits across pulls. */
     size_t offset, length;
@@ -50,6 +52,8 @@ static void opal_server_reset(OpalServerExchange *exchange) {
     exchange->method = exchange->uri = NULL;
     exchange->headers = NULL;
     exchange->status = exchange->claimed = exchange->consumed = 0;
+    if (exchange->writer_open) abort();
+    exchange->response_bytes = 0;
     exchange->committed = exchange->finished = 0;
     memset(&exchange->head, 0, offsetof(OpalRequestHead, data));
 }
