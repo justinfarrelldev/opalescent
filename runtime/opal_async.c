@@ -406,8 +406,8 @@ static int opal_group_closing(OpalAsyncTask *);
 static int64_t opal_queue_now(OpalAsyncQueue *queue);
 static void opal_deadline_poll_at(OpalAsyncTask *task, int64_t now);
 static void opal_deadline_poll(OpalAsyncTask *task);
-static void opal_group_track(OpalAsyncQueue *, OpalAsyncTask *);
-static void opal_group_poll_at(OpalAsyncQueue *, int64_t);
+static void opal_group_track(OpalAsyncQueue *, OpalAsyncTask *, uint64_t);
+static void opal_group_poll_at(OpalAsyncQueue *, OpalAsyncTask *, int64_t, int);
 
 /* Distinguish non-suspending polls from resumption checks in traces. */
 int32_t opal_async_loop_stop(void) {
@@ -424,11 +424,7 @@ int32_t opal_async_loop_stop(void) {
     if (queue && queue->service_owner) {
         /* A clock tick between independent reads could otherwise make
          * only the later deadline appear due at this checkpoint. */
-        int64_t now = opal_queue_now(queue);
-        int first = timed && task->expires_at <= queue->service_deadline;
-        if (first) opal_deadline_poll_at(task, now);
-        opal_group_poll_at(queue, now);
-        if (timed && !first) opal_deadline_poll_at(task, now);
+        opal_group_poll_at(queue, task, opal_queue_now(queue), timed);
     } else if (timed) opal_deadline_poll(task);
     return !task->shield_depth && task->stop_requested;
 }
@@ -1020,7 +1016,7 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
          * implicit scope join must not inherit that completed await's site. */
         task->wait_site = NULL;
         task->last_turn = ++queue->turns;
-        if (queue->service_alarms) opal_group_track(queue, task);
+        if (queue->service_alarms) opal_group_track(queue, task, queue->next_order);
         if (opal_watchdog) opal_watchdog_publish(queue, task);
         int32_t action = opal_async_dispatch(task);
         queue->service_owner = NULL;
@@ -1140,6 +1136,7 @@ static void opal_async_report_notes(const char *heading, const OpalAsyncSuppress
 }
 
 #ifdef OPAL_WORK_DOMAINS
+static OpalWorkGrace *opal_group_work_grace(OpalAsyncTask *);
 #include "opal_worker_call.h"
 #endif
 

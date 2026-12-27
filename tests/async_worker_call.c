@@ -232,6 +232,193 @@ static void worker_deadline(void) {
     atomic_store(&clock_ms, 0);
 }
 
+enum GraceCase { GRACE_DIRECT, GRACE_ARMED, GRACE_NESTED, GRACE_INNER, GRACE_SHIELDED, GRACE_VIRTUAL };
+static atomic_int grace_checkpoint, grace_observed;
+
+static void grace_barrier(int checkpoint) {
+    atomic_store(&grace_observed, checkpoint);
+    while (atomic_load(&grace_checkpoint) <= checkpoint) {}
+}
+
+static void check_grace(void *packet) {
+    uint64_t which = opal_std_work_word(packet, 0);
+    assert(!opal_current_task->owner && !opal_running_queue);
+    assert(!opal_async_helper_poll());
+    grace_barrier(1);
+    assert(!opal_async_helper_poll());
+    grace_barrier(2);
+    if (which == GRACE_SHIELDED || which == GRACE_VIRTUAL) {
+        assert(!opal_async_helper_poll());
+        grace_barrier(3);
+    }
+    /* A worker's own synchronous cleanup also masks an expired grace. */
+    opal_async_shield_enter();
+    assert(!opal_async_helper_poll());
+    opal_async_shield_leave();
+    assert(opal_async_helper_poll() && opal_async_helper_stopped());
+}
+
+typedef struct {
+    OpalAsyncTask *group, *job, *wait, *inner;
+    enum GraceCase which;
+    int phase;
+} GraceRoot;
+typedef struct { GraceRoot *root; OpalAsyncTask *wait; int phase; } GraceInner;
+typedef struct { GraceRoot *root; int waiting; } GraceAdmission;
+
+static void take_group_ok(OpalAsyncTask *wait) {
+    assert(!((OpalAsyncVoidResult *)opal_async_take(wait))->error);
+    opal_async_release(wait);
+}
+
+static int32_t grace_inner(void *data) {
+    GraceInner *state = data;
+    GraceRoot *root = state->root;
+    if (!state->phase) {
+        root->inner = opal_std_group_open(1);
+        state->wait = opal_std_group_submit(root->inner, root->job, unexpected_disposal);
+    } else if (state->phase == 1) {
+        take_group_ok(state->wait);
+        state->wait = root->which == GRACE_NESTED ? opal_std_group_monitor(root->inner, 1) :
+            opal_std_group_shutdown_gracefully(root->inner, root->which == GRACE_INNER ? 10 : 20, 20);
+    } else if (state->phase == 2) {
+        if (state->wait->cancelled) opal_async_dispose(state->wait);
+        else take_group_ok(state->wait);
+        opal_async_shield_enter();
+        opal_std_group_begin_close(root->inner, 0);
+        state->wait = root->inner;
+    } else {
+        assert(!opal_std_group_end_close(root->inner));
+        opal_async_shield_leave();
+        return opal_async_loop_stop() ? OPAL_ASYNC_CANCELLED : OPAL_ASYNC_DONE;
+    }
+    ++state->phase;
+    opal_async_wait(data, state->wait);
+    return OPAL_ASYNC_WAIT;
+}
+
+static int32_t grace_shield(void *data) {
+    OpalAsyncTask *child = *(OpalAsyncTask **)data;
+    if (!opal_current_task->shield_depth) {
+        opal_async_shield_enter();
+        opal_async_wait(data, child);
+        return OPAL_ASYNC_WAIT;
+    }
+    assert(!child->cancelled && !child->result);
+    opal_async_release(child);
+    opal_async_shield_leave();
+    assert(opal_async_loop_stop());
+    return OPAL_ASYNC_CANCELLED;
+}
+
+static int32_t grace_admission(void *data) {
+    GraceAdmission *state = data;
+    GraceRoot *root = state->root;
+    if (state->waiting) {
+        assert(root->job->cancelled && !root->job->result);
+        opal_async_release(root->job);
+        return OPAL_ASYNC_CANCELLED;
+    }
+    if (!((OpalGroup *)opal_async_frame(root->group))->alarm) return OPAL_ASYNC_YIELD;
+    state->waiting = 1;
+    opal_async_wait(data, root->job);
+    return OPAL_ASYNC_WAIT;
+}
+
+static int32_t grace_work_step(void *data) {
+    int32_t action = opal_work_step(data);
+    assert(action != OPAL_ASYNC_DONE); /* Only the owner's stop may retire this packet. */
+    return action;
+}
+
+static OpalAsyncTask *grace_member(GraceRoot *root) {
+    root->job = opal_std_work_new(check_grace, 1, 0, OPAL_WORK_VOID);
+    root->job->resume = grace_work_step;
+    opal_std_work_capture_word(root->job, 0, root->which);
+    if (root->which == GRACE_DIRECT || root->which == GRACE_VIRTUAL) return root->job;
+    if (root->which == GRACE_ARMED) {
+        OpalAsyncTask *member = opal_async_new(sizeof(GraceAdmission), grace_admission);
+        ((GraceAdmission *)opal_async_frame(member))->root = root;
+        return member;
+    }
+    OpalAsyncTask *inner = opal_async_new(sizeof(GraceInner), grace_inner);
+    ((GraceInner *)opal_async_frame(inner))->root = root;
+    if (root->which != GRACE_SHIELDED) return inner;
+    OpalAsyncTask *shield = opal_async_new(sizeof(OpalAsyncTask *), grace_shield);
+    *(OpalAsyncTask **)opal_async_frame(shield) = inner;
+    return shield;
+}
+
+static void grace_release_at(int checkpoint, int time) {
+    while (atomic_load(&grace_observed) < checkpoint - 1) {}
+    atomic_store(&clock_ms, time);
+    atomic_store(&grace_checkpoint, checkpoint);
+}
+
+static void grace_hold_owner(GraceRoot *root) {
+    OpalGroup *outer = opal_async_frame(root->group);
+    assert(outer->alarm && !outer->expired);
+    /* Advance to the deadline while this turn owns every scheduler callback. */
+    grace_release_at(2, 1009);
+    grace_release_at(3, 1010);
+    if (root->which == GRACE_VIRTUAL || root->which == GRACE_SHIELDED) {
+        while (atomic_load(&grace_observed) < 3) {}
+        if (root->which == GRACE_VIRTUAL) opal_running_queue->virtual_ms = 10;
+        while (!outer->expired) {
+            assert(outer->alarm);
+            opal_timer_poll(opal_running_queue);
+        }
+        assert(root->job->stop_requested == (root->which == GRACE_VIRTUAL));
+        grace_release_at(4, 1020);
+    }
+    OpalWorkRequest *request = opal_async_frame(root->job);
+    while (!opal_pool_poll(&request->packet->work, 0)) {}
+    if (root->which != GRACE_SHIELDED && root->which != GRACE_VIRTUAL)
+        assert(!outer->expired && !outer->jobs.sealed && !root->job->stop_requested);
+    if (root->which == GRACE_INNER || root->which == GRACE_SHIELDED)
+        assert(!((OpalGroup *)opal_async_frame(root->inner))->expired && !root->job->stop_requested);
+}
+
+static int32_t grace_root(void *data) {
+    GraceRoot *root = data;
+    if (!root->phase) {
+        root->group = opal_std_group_open(1);
+        root->wait = opal_std_group_submit(root->group, grace_member(root), unexpected_disposal);
+    } else if (root->phase == 1) {
+        if ((root->which != GRACE_ARMED && atomic_load(&grace_observed) < 1) ||
+            (root->inner && !((OpalGroup *)opal_async_frame(root->inner))->alarm)) return OPAL_ASYNC_YIELD;
+        take_group_ok(root->wait);
+        root->wait = opal_std_group_shutdown_gracefully(root->group, root->which == GRACE_INNER ? 20 : 10, 20);
+        opal_async_start(root->wait);
+        ++root->phase;
+        return OPAL_ASYNC_YIELD;
+    } else if (root->phase == 2) {
+        if (root->wait->state != OPAL_WAITING || atomic_load(&grace_observed) < 1) return OPAL_ASYNC_YIELD;
+        grace_hold_owner(root);
+    } else {
+        take_group_ok(root->wait);
+        if (root->phase == 4) return OPAL_ASYNC_DONE;
+        assert(((OpalGroup *)opal_async_frame(root->group))->expired == (root->which != GRACE_INNER));
+        root->wait = opal_std_group_close(root->group, 0);
+    }
+    ++root->phase;
+    opal_async_wait(data, root->wait);
+    return OPAL_ASYNC_WAIT;
+}
+
+static void later_group_grace(enum GraceCase which) {
+    atomic_store(&clock_ms, 1000);
+    atomic_store(&grace_checkpoint, 0);
+    atomic_store(&grace_observed, 0);
+    OpalAsyncTask *root = opal_async_new(sizeof(GraceRoot), grace_root);
+    ((GraceRoot *)opal_async_frame(root))->which = which;
+    if (which == GRACE_VIRTUAL) opal_async_run_virtual(root);
+    else opal_async_run(root);
+    opal_async_release(root);
+    atomic_store(&clock_ms, 0);
+    assert(!opal_runtime_live_heap_bytes());
+}
+
 static void byte_pressure(void) {
     /* Reserve almost the entire input budget without allocating a large
      * buffer. Admission must not acquire the first half of a two-input call
@@ -275,6 +462,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "oversize")) impossible_input();
     byte_pressure();
     worker_deadline();
+    for (enum GraceCase which = GRACE_DIRECT; which <= GRACE_VIRTUAL; ++which) later_group_grace(which);
     cancel_queued();
     OpalAsyncTask *unit = opal_std_work_new(count_call, 0, 0, 1);
     opal_async_run(unit);

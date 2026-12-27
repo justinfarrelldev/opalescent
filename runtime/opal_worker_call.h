@@ -276,8 +276,10 @@ static int32_t opal_work_step(void *frame) {
         OpalWorkPool *pool = request->blocking ? &opal_blocking_pool : &opal_cpu_pool;
         /* Real clocks are comparable across domains. Replay clocks stay
          * on the owner, which publishes stop through the synchronized bit. */
-        if (opal_current_task->deadline_owner && !opal_running_queue->virtual_time)
-            packet->work.expires_at = opal_current_task->expires_at;
+        if (opal_running_queue && !opal_running_queue->virtual_time) {
+            if (opal_current_task->deadline_owner) packet->work.expires_at = opal_current_task->expires_at;
+            if (!packet->work.grace) packet->work.grace = opal_group_work_grace(opal_current_task);
+        }
         int admitted = opal_pool_submit(pool, &packet->work);
         if (admitted < 0) abort();
         request->submitted = admitted;

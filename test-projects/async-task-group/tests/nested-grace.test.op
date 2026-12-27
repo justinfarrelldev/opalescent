@@ -1,0 +1,31 @@
+import task_group, sleep_ms, timeout, reply_channel, send_reply, receive_reply from standard.async
+
+let finish_cleanup = async f(sender: ReplySender<string>): void errors InvalidDurationError, AllocationFailureError, ReceiverClosedError =>
+    propagate await sleep_ms(5)
+    propagate send_reply(sender, 'nested cleanup joined')
+    return void
+
+let nested_job = async f(ready: ReplySender<string>, cleaned: ReplySender<string>): void errors InvalidDurationError, AllocationFailureError, ReceiverClosedError =>
+    defer propagate await finish_cleanup(cleaned)
+    propagate send_reply(ready, 'started')
+    propagate await sleep_ms(10000)
+    expect false to be true
+    return void
+
+let nested_group = async f(ready: ReplySender<string>, cleaned: ReplySender<string>): void errors InvalidConcurrencyLimitError, InvalidDurationError, TaskGroupClosedError, TaskGroupReentryError, AllocationFailureError, ReceiverClosedError =>
+    using inner = propagate await task_group(1)
+    propagate await inner.submit(nested_job(ready, cleaned))
+    propagate await inner.shutdown_gracefully(6000, 20)
+    return void
+
+scenario nested graceful shutdown:
+    it should stop nested work at the outer grace deadline and join its protected cleanup:
+        async f(): void errors inferred =>
+            using outer = propagate await task_group(1)
+            let sender: started, receiver: ready = propagate reply_channel<string>()
+            let sender: cleaned, receiver: report = propagate reply_channel<string>()
+            propagate await outer.submit(nested_group(started, cleaned))
+            expect propagate await receive_reply(ready) to be 'started'
+            propagate await timeout(outer.shutdown_gracefully(2, 20), 8)
+            expect propagate await receive_reply(report) to be 'nested cleanup joined'
+            return void
