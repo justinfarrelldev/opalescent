@@ -51,7 +51,7 @@ static void streamed_response(int mode) {
         opal_running_queue = NULL;
     }
     opal_rc_dec(bytes);
-    assert(!__opal_using_cleanup_http_abort(writer));
+    __opal_using_cleanup_http_abort(writer);
     if (mode) assert(exchange->retire && !exchange->finished && peer->fd < 0);
     opal_rc_dec(exchange);
     assert(!__opal_using_cleanup_tcp_close(peer));
@@ -65,7 +65,37 @@ static void streamed_response(int mode) {
     close(client);
 }
 
+/* The acquired writer owns a single lexical share, including for HEAD.
+ * Finishing HEAD must not send even an empty chunk terminator. */
+static void streamed_head(void) {
+    OpalTcpHandle *listener = complete(opal_async_listen_http("127.0.0.1:0"), NULL);
+    int client = dial(listener->address);
+    OpalTcpHandle *peer = complete(opal_std_tcp_accept(listener), NULL);
+    OpalServerExchange *exchange = opal_server_exchange(peer);
+    const char request[] = "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n";
+    assert(write(client, request, sizeof(request)-1) == sizeof(request)-1);
+    complete(opal_server_next(exchange), NULL);
+    void *writer = complete(opal_std_http_begin_response(exchange, 200, "text/plain"), NULL);
+    OpalBytes *body = opal_bytes_try_storage(3, 1);
+    assert(body);
+    memcpy(body->data, "abc", 3);
+    complete(opal_std_http_write_bytes(writer, body), NULL);
+    opal_rc_dec(body);
+    complete(opal_std_http_finish(writer), NULL);
+    __opal_using_cleanup_http_abort(writer);
+    assert(exchange->finished && !exchange->writer_open && !exchange->retire);
+    opal_rc_dec(exchange);
+    assert(!__opal_using_cleanup_tcp_close(peer));
+    assert(!__opal_using_cleanup_tcp_close(listener));
+    const char expected[] = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n";
+    char actual[512];
+    assert(recv(client, actual, sizeof(actual), MSG_WAITALL) == sizeof(expected)-1);
+    assert(!memcmp(actual, expected, sizeof(expected)-1));
+    assert(!close(client));
+}
+
 static void server_response(int interrupt) {
+    if (!interrupt) streamed_head();
     OpalTcpHandle *listener = complete(opal_async_listen_http("127.0.0.1:0"), NULL);
     int client = dial(listener->address);
     OpalTcpHandle *peer = complete(opal_std_tcp_accept(listener), NULL);

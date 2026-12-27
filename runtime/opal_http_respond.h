@@ -235,7 +235,7 @@ OpalAsyncTask *opal_std_http_finish(OpalServerExchange *exchange) {
 
 /* A writer is a lexical share, never another socket close authority.
  * The dispatcher observes any deferred close failure on peer retirement. */
-const char *__opal_using_cleanup_http_abort(OpalServerExchange *exchange) {
+void __opal_using_cleanup_http_abort(OpalServerExchange *exchange) {
     if (exchange->writer_open) {
         if (exchange->peer->active) abort();
         exchange->writer_open = 0;
@@ -243,7 +243,6 @@ const char *__opal_using_cleanup_http_abort(OpalServerExchange *exchange) {
         opal_tcp_retire_partial(exchange->peer);
     }
     opal_rc_dec(exchange);
-    return NULL;
 }
 #endif
 #endif
