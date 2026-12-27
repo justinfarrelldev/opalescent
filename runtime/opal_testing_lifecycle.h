@@ -58,6 +58,10 @@ typedef void (*OpalTestCallbackObserver)(int finished, const OpalTestCallback *c
     uint64_t duration_ms, void *context);
 void opal_test_set_callback_observer(OpalTestCallbackObserver observer, void *context);
 
+/* Worker-only verification, after cleanup callbacks and before typed values drop. */
+typedef void (*OpalTestFixtureVerifier)(void *context);
+void opal_test_set_fixture_verifier(OpalTestFixtureVerifier verifier, void *context);
+
 /* Run one descriptor in the already-started fresh-process attempt. */
 int opal_test_run_case(const OpalTestCaseDescriptor *descriptor,
     OpalTestLifecycleResult *result);

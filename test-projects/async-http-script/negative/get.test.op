@@ -60,3 +60,19 @@ scenario scripted HTTP lifecycle:
         f(ref fixture: ExpectedGet): void =>
             expect fixture.state to be 0
             return void
+
+world BrokenSetup:
+    worlds: ExpectedGet
+
+    setup: f(ref script: ExpectedGet): int64 =>
+        expect script.state to be 0
+        expect 'original setup diagnostic' to be 'successful setup'
+        return 0
+
+scenario scripted HTTP after a setup failure:
+    activate worlds: BrokenSetup
+
+    it should keep a failed World setup primary when its dependency scripted a request:
+        f(): void =>
+            expect true to be false
+            return void

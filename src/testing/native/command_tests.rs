@@ -936,7 +936,8 @@ fn scripted_http_gets_run_on_the_virtual_scheduler() {
 fn scripted_http_verification_survives_caught_errors_and_resets_on_retry() {
     let (status, report) = scripted_http_fixture("negative/get.test.op", "1");
     assert_eq!(status, 2_i32, "{report}");
-    let cases = report["cases"].as_array().expect("verification cases");
+    let all_cases = report["cases"].as_array().expect("verification cases");
+    let (setup_case, cases) = all_cases.split_last().expect("failed setup case");
     let messages = [
         "unexpected scripted HTTP request; expected the next exact buffered GET URI",
         "unexpected scripted HTTP request; expected the next exact buffered GET URI",
@@ -959,6 +960,22 @@ fn scripted_http_verification_survives_caught_errors_and_resets_on_retry() {
                 assert_eq!(cleanup["outcome"], "passed", "{case}");
             }
         }
+    }
+    let setup = &setup_case["execution"];
+    let attempts = setup["attempts"].as_array().expect("setup attempts");
+    assert_eq!(attempts.len(), 2, "{setup}");
+    assert_ne!(attempts[0]["process_id"], attempts[1]["process_id"]);
+    for attempt in attempts {
+        assert_eq!(attempt["outcome"], "world_setup_failed", "{attempt}");
+        let result = &attempt["result"];
+        assert_eq!(result["body_started"], false);
+        let failures = result["failures"].as_array().expect("both diagnostics");
+        assert_eq!(failures.len(), 2, "{attempt}");
+        let original = failures[0]["message"].as_str().expect("setup message");
+        assert!(original.contains("original setup diagnostic"), "{attempt}");
+        assert_eq!(result["primary_failure_id"], failures[0]["id"]);
+        assert_eq!(failures[1]["primary_failure_id"], failures[0]["id"]);
+        assert_eq!(failures[1]["message"], "unmet scripted HTTP expectation");
     }
 }
 
