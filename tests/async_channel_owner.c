@@ -179,8 +179,7 @@ static void array_capacity(void) {
 
 /* Cancel inside a row after traversing the outer array. The caller keeps
  * a separate share; the transferred root must be retired exactly once. */
-static void stop_in_row(void) {
-    const size_t layout[] = {0, OPAL_FIELD_TEXT_ARRAY + 2};
+static void stop_in_row(const size_t *layout, size_t checkpoint) {
     for (int reply = 0; reply <= 1; ++reply) {
         size_t baseline = opal_runtime_live_heap_bytes();
         OpalChannelPair pair;
@@ -194,7 +193,7 @@ static void stop_in_row(void) {
         rows[0] = rows[1] = row;
         opal_rc_inc(matrix);
         poll_count = 0;
-        stop_at = 2;
+        stop_at = checkpoint;
         void *result = opal_std_channel_product(pair.sender, &matrix, sizeof(matrix), layout, 1);
         assert(!result && poll_count == stop_at && opal_rc_is_unique(matrix));
         assert(!pair.receiver->endpoint->channel->count);
@@ -209,7 +208,13 @@ static void stop_in_row(void) {
 }
 
 int main(void) {
-    stop_in_row();
+    const size_t matrix[] = {0, OPAL_FIELD_TEXT_ARRAY + 2};
+    stop_in_row(matrix, 2);
+    /* Same pointer representation, now interpreted as two dimensions
+     * of inline products with one text field. Stop at element 32. */
+    const size_t products[] = {0, OPAL_FIELD_SEQUENCE | 2, 2, sizeof(char *),
+        _Alignof(char *), 1, 0, OPAL_FIELD_TEXT};
+    stop_in_row(products, 3);
     array_capacity();
     product_rollback();
     construct_send();

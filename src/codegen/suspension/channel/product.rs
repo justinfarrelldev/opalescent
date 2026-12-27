@@ -15,6 +15,17 @@ enum Leaf {
     Text,
     /// The only response capability for an outstanding request.
     Reply,
+    /// A sequence of retained records or inline products.
+    Sequence {
+        /// Array dimensions preceding the product.
+        rank: u64,
+        /// Target spacing of inline products, zero for record pointers.
+        stride: u64,
+        /// Target alignment of the innermost array data.
+        align: u64,
+        /// Charging only; the root's drop visitor owns the fields.
+        members: Vec<(u64, Leaf)>,
+    },
     /// A single array root owns every initialized layer below it. The low
     /// bit distinguishes text and scalar leaves; higher bits encode rank.
     Array {
@@ -26,13 +37,40 @@ enum Leaf {
 }
 
 impl Leaf {
-    /// Encode the runtime tag independently of Rust's enum layout.
-    const fn tag(self) -> u64 {
-        match self {
-            Self::Text => 0,
-            Self::Reply => 1,
-            Self::Array { rank, text } => (rank << 1) | if text { 1 } else { 0 },
+    /// Bit 31 distinguishes a subtable index from a simple leaf kind.
+    /// Indices are relative to the enclosing table, never host pointers.
+    fn encode(fields: Vec<(u64, Self)>) -> Result<Vec<u64>, CodegenError> {
+        let mut table = Vec::new();
+        let mut tails = Vec::new();
+        for (offset, field) in fields {
+            table.push(offset);
+            table.push(match field {
+                Self::Text => 0,
+                Self::Reply => 1,
+                Self::Array { rank, text } => (rank << 1_u32) | u64::from(text),
+                Self::Sequence {
+                    rank,
+                    stride,
+                    align,
+                    members,
+                } => {
+                    tails.push((table.len(), rank, stride, align, members));
+                    0
+                }
+            });
         }
+        for (index, rank, stride, align, members) in tails {
+            let position = u32::try_from(table.len())
+                .ok()
+                .filter(|&n| n < 0x8000_0000)
+                .ok_or_else(|| CodegenError::new("channel descriptor too large"))?;
+            table[index] = u64::from(position | 0x8000_0000);
+            let count = u64::try_from(members.len())
+                .map_err(|_overflow| CodegenError::new("too many channel members"))?;
+            table.extend([rank, stride, align, count]);
+            table.extend(Self::encode(members)?);
+        }
+        Ok(table)
     }
 }
 
@@ -40,10 +78,12 @@ impl Leaf {
 /// offsets before publishing the packet; it never borrows a frame address.
 fn fields(
     cg: &CodegenContext<'_>,
+    env: &CodegenEnv<'_>,
     target: &TargetData,
     ty: &CoreType,
     base: u64,
     offsets: &mut Vec<(u64, Leaf)>,
+    parents: &mut Vec<String>,
 ) -> Result<(), CodegenError> {
     if *ty == CoreType::String {
         offsets.push((base, Leaf::Text));
@@ -60,6 +100,59 @@ fn fields(
         let element = core_type_to_llvm(cg.context, item);
         if text || element.is_int_type() || element.is_float_type() || *item == CoreType::Unit {
             offsets.push((base, Leaf::Array { rank, text }));
+            return Ok(());
+        }
+        if let CoreType::Generic {
+            ref name,
+            ref type_args,
+        } = *item
+        {
+            let mut members = Vec::new();
+            let stride = if name == "Pair" {
+                fields(cg, env, target, item, 0, &mut members, parents)?;
+                // A scalar product needs no element traversal, including
+                // zero-sized layouts where stride cannot distinguish a root.
+                if members.is_empty() {
+                    offsets.push((base, Leaf::Array { rank, text: false }));
+                    return Ok(());
+                }
+                target.get_abi_size(&element)
+            } else if type_args.is_empty()
+                && cg.is_managed_nominal(name)
+                && !env.is_tagged_sum(item)
+            {
+                if parents.contains(name) {
+                    return Err(CodegenError::new(
+                        "recursive record array in channel message",
+                    ));
+                }
+                parents.push(name.clone());
+                record_fields(
+                    cg,
+                    env,
+                    target,
+                    name,
+                    env.adt_variant_discriminant(name).is_some(),
+                    &mut members,
+                    parents,
+                )?;
+                parents.pop();
+                0
+            } else {
+                return Err(CodegenError::new(format!(
+                    "unsupported channel array element {item:?}"
+                )));
+            };
+            let align = u64::from(target.get_abi_alignment(&element));
+            offsets.push((
+                base,
+                Leaf::Sequence {
+                    rank,
+                    stride,
+                    align,
+                    members,
+                },
+            ));
             return Ok(());
         }
     }
@@ -82,7 +175,7 @@ fn fields(
                     .offset_of_element(&layout.into_struct_type(), index)
                     .and_then(|offset| base.checked_add(offset))
                     .ok_or_else(|| CodegenError::new("invalid message field layout"))?;
-                fields(cg, target, field, offset, offsets)?;
+                fields(cg, env, target, field, offset, offsets, parents)?;
             }
             return Ok(());
         }
@@ -101,6 +194,7 @@ fn record_fields(
     name: &str,
     tagged: bool,
     offsets: &mut Vec<(u64, Leaf)>,
+    parents: &mut Vec<String>,
 ) -> Result<(), CodegenError> {
     let members = env
         .adt_field_layout(name)
@@ -125,7 +219,7 @@ fn record_fields(
             .offset_of_element(&layout, index)
             .and_then(|field_offset| base.checked_add(field_offset))
             .ok_or_else(|| CodegenError::new("invalid channel record offset"))?;
-        fields(cg, target, field, offset, offsets)?;
+        fields(cg, env, target, field, offset, offsets, parents)?;
     }
     Ok(())
 }
@@ -143,14 +237,9 @@ fn descriptor<'ctx>(
     if count == 0 {
         return Ok((raw.const_null(), word.const_zero()));
     }
-    let entries = offsets
+    let entries = Leaf::encode(offsets)?
         .into_iter()
-        .flat_map(|(offset, kind)| {
-            [
-                word.const_int(offset, false),
-                word.const_int(kind.tag(), false),
-            ]
-        })
+        .map(|entry| word.const_int(entry, false))
         .collect::<Vec<_>>();
     let table = word.const_array(&entries);
     let storage = cg
@@ -189,7 +278,15 @@ fn variant_descriptor<'ctx>(
             break;
         }
         let mut offsets = Vec::new();
-        record_fields(cg, env, target, variant, true, &mut offsets)?;
+        record_fields(
+            cg,
+            env,
+            target,
+            variant,
+            true,
+            &mut offsets,
+            &mut Vec::new(),
+        )?;
         let (table, length) = descriptor(cg, word, offsets)?;
         let bits = crate::codegen::types::integer_literal_bits(index)?;
         let selected = cg.builder.build_int_compare(
@@ -248,13 +345,14 @@ pub(super) fn emit<'ctx>(
                     name,
                     env.adt_variant_discriminant(name).is_some(),
                     &mut offsets,
+                    &mut Vec::new(),
                 )?;
                 descriptor(cg, word, offsets)?
             };
             ("opal_std_channel_record", selected)
         }
         _ => {
-            fields(cg, &target, payload, 0, &mut offsets)?;
+            fields(cg, env, &target, payload, 0, &mut offsets, &mut Vec::new())?;
             ("opal_std_channel_product", descriptor(cg, word, offsets)?)
         }
     };

@@ -1,0 +1,64 @@
+import channel, reply_channel, send_reply, receive_reply, yield_now from standard.async
+import string_repeat from standard
+import type Catalog from ../src/message.types
+
+scenario arrays of managed records:
+    it should charge every catalog including shared strings and retain only the array root:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Catalog[]>(1, 1024)
+            let text = propagate string_repeat('x', 600)
+            let catalog = new Catalog:
+                title: 'catalog {1}'
+                names: [text]
+            guard await sender.send([catalog, catalog]) else failure =>
+                expect '{failure}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send([catalog])
+                sender.close()
+                for await entries in receiver:
+                    await yield_now()
+                    let entry_value = propagate entries.at(0)
+                    expect entry_value.names to be [text]
+                    expect catalog.title to be 'catalog 1'
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should charge the padded inline fields at each target stride:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<Pair<int8, string>[]>(1, 1024)
+            let text = propagate string_repeat('z', 600)
+            let pair: Pair<int8, string> = new Pair:
+                first: 7 as int8
+                second: text
+            guard await sender.send([pair, pair]) else failure =>
+                expect '{failure}' to be 'ChannelMessageTooLargeError'
+                propagate await sender.send([pair])
+                sender.close()
+                for await entries in receiver:
+                    let result = propagate entries.at(0)
+                    expect result.first to be 7 as int8
+                    expect result.second to be text
+                    return void
+                expect false to be true
+                return void
+            expect false to be true
+            return void
+
+    it should retire an unread record array and transfer a nested array reply:
+        async f(): void errors inferred =>
+            let catalog = new Catalog:
+                title: 'catalog {2}'
+                names: ['entry {3}']
+            let sender, receiver = propagate channel<Catalog[]>(1)
+            propagate await sender.send([catalog])
+            receiver.close()
+            let sender: reply, receiver: answer = propagate reply_channel<Catalog[][]>()
+            propagate send_reply(reply, [[catalog]])
+            await yield_now()
+            let rows = propagate await receive_reply(answer)
+            let row = propagate rows.at(0)
+            let result = propagate row.at(0)
+            expect result.names to be ['entry 3']
+            return void
