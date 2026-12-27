@@ -1,0 +1,33 @@
+import string_to_uint16 from standard
+import get, get_stream from standard.async
+import type HttpRequestErrors from standard.async.http
+import type ProcessEnvErrors from standard.errors
+import get_environment_variable from process
+
+let listener_uri = f(): string errors ProcessEnvErrors, ParseError =>
+    let port = propagate string_to_uint16(propagate get_environment_variable('OPAL_TEST_HTTP_OFFLINE_PORT'))
+    return 'http://127.0.0.1:{port}/unused'
+
+let attempt_stream = async f(uri: string): void errors HttpRequestErrors, HttpStatusError =>
+    using response = propagate await get_stream(uri)
+    propagate response.ensure_success()
+    return void
+
+scenario offline HTTP:
+    it should deny an unmocked buffered request to an open loopback listener:
+        async f(): void errors inferred =>
+            let uri = propagate listener_uri()
+            guard await get(uri) into _unexpected else failure =>
+                expect '{failure}' to be 'HttpConnectionError'
+                return void
+            expect true to be false
+            return void
+
+    it should deny an unmocked stream acquisition to an open loopback listener:
+        async f(): void errors inferred =>
+            let uri = propagate listener_uri()
+            guard await attempt_stream(uri) else failure =>
+                expect '{failure}' to be 'HttpConnectionError'
+                return void
+            expect true to be false
+            return void
