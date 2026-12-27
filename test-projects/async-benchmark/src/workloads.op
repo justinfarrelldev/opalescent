@@ -1,0 +1,59 @@
+import channel, yield_now from standard.async
+
+let suspend_once = async f(value: int64): int64 =>
+    await yield_now()
+    return value
+
+##
+ Description: Directly await one yielding child per iteration.
+##
+public let direct_await = async f(iterations: int64): int64 =>
+    let mutable total: int64 = 0
+    let mutable index: int64 = 1
+    while index <= iterations:
+        let value = await suspend_once(index)
+        total = total + value
+        index = index + 1
+    return total
+
+##
+ Description: Start two yielding children per round and join in submission order.
+##
+public let start_join = async f(iterations: int64): int64 =>
+    let mutable total: int64 = 0
+    let mutable round: int64 = 0
+    while round < iterations:
+        let first = start suspend_once(2 * round + 1)
+        let second = start suspend_once(2 * round + 2)
+        let left = await first
+        let right = await second
+        total = total + left + 2 * right
+        round = round + 1
+    return total
+
+let send_values = async f(sender: Sender<int64>, messages: int64): void errors SendErrors =>
+    defer sender.close()
+    let mutable value: int64 = 1
+    while value <= messages:
+        propagate await sender.send(value)
+        value = value + 1
+    return void
+
+##
+ Description: Send sequential integers through a capacity one channel and join the producer.
+##
+public let bounded_channel = async f(messages: int64): int64 errors ChannelErrors, SendErrors =>
+    let sender, receiver = propagate channel<int64>(1)
+    let producer = start propagate send_values(sender, messages)
+    let mutable total: int64 = 0
+    let mutable index: int64 = 1
+    let mutable ordered = true
+    for await value in receiver:
+        if value is not index:
+            ordered = false
+        total = total + value * index
+        index = index + 1
+    await producer
+    if not ordered or index is not messages + 1:
+        return -1
+    return total

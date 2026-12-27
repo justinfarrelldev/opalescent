@@ -1,0 +1,38 @@
+import exit_process from process
+import string_to_int64 from standard
+import print_async from standard.async
+import type StdoutWriteErrors from standard.errors
+import direct_await, start_join, bounded_channel from ./workloads
+
+##
+ Description: Run one bounded local scheduler workload and print its checksum.
+##
+entry main = async f(args: string[]): void errors
+    IndexOutOfBoundsError,
+    ParseError,
+    ChannelErrors,
+    SendErrors,
+    StdoutWriteErrors
+=>
+    if args.length is not 3:
+        exit_process(2)
+        return void
+    let workload = propagate args.at(1)
+    let iterations = propagate string_to_int64(propagate args.at(2))
+    if iterations < 1 or iterations > 1000000:
+        exit_process(2)
+        return void
+    let mutable checksum: int64 = 0
+    if workload is 'direct-await':
+        checksum = await direct_await(iterations)
+    else:
+        if workload is 'start-join':
+            checksum = await start_join(iterations)
+        else:
+            if workload is 'bounded-channel':
+                checksum = propagate await bounded_channel(iterations)
+            else:
+                exit_process(2)
+                return void
+    propagate await print_async('{iterations} {checksum}')
+    return void
