@@ -1,0 +1,8 @@
+import cached as run from ./cached
+
+let wrapper = f(): int64 => run()
+
+## Description: A computed export is not a worker-safe function declaration. ##
+entry main = async f(): void =>
+    let _value = await threaded run()
+    return void

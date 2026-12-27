@@ -1,7 +1,52 @@
 //! Starting a child and observing it are separate error-checking boundaries.
 use super::{accepted, check};
 
+fn worker_accessors() {
+    use super::{TypeChecker, parse_pipeline};
+    let cached = include_str!("../../../../test-projects/async-threaded/negative/cached.op");
+    let caller = include_str!("../../../../test-projects/async-threaded/negative/imported.op");
+    let library = cached.replace("await threaded wrapper()", "wrapper()");
+    for direct in [false, true] {
+        let source = if direct {
+            library.replace("cached: f(): int64 = safe", "cached = f(): int64 => safe()")
+        } else {
+            library.clone()
+        };
+        let mut provider = TypeChecker::new();
+        provider.set_current_module_path("pkg/cached.op".to_owned());
+        provider
+            .type_check_program(&parse_pipeline(&source))
+            .expect("checked provider");
+        let mut view = provider
+            .module_interface("pkg/cached.op")
+            .expect("interface");
+        for submission in [
+            caller.to_owned(),
+            caller.replace("threaded run()", "threaded wrapper()"),
+        ] {
+            let mut checker = TypeChecker::new();
+            view.module_path = "pkg/cached.op".to_owned();
+            checker.register_module_interface(view.clone());
+            view.module_path = "./cached".to_owned();
+            checker.register_module_interface(view.clone());
+            let result = checker.type_check_program(&parse_pipeline(&submission));
+            if direct {
+                result.expect("renamed direct function");
+            } else {
+                let errors = result.expect_err("worker must not read imported callable caches");
+                assert!(
+                    format!("{errors:?}").contains("cannot verify worker isolation"),
+                    "{errors:?}"
+                );
+            }
+        }
+    }
+    let error = check(cached).expect_err("worker must not read local callable caches");
+    assert!(error.contains("cannot verify worker isolation"), "{error}");
+}
+
 fn worker_boundaries() {
+    worker_accessors();
     let cause = include_str!("../../../../test-projects/async-threaded/negative/cause.op").replace(
         "import PriorError from ./prior.types",
         include_str!("../../../../test-projects/async-threaded/negative/prior.types.op"),

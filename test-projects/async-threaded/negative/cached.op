@@ -1,0 +1,8 @@
+let safe = f(): int64 => 42
+public let cached: f(): int64 = safe
+let wrapper = f(): int64 => cached()
+
+## Description: Even a safe target must not load a module callable cache. ##
+entry main = async f(): void =>
+    let _value = await threaded wrapper()
+    return void

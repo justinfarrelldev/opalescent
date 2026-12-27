@@ -886,14 +886,13 @@ impl TypeChecker {
         let id = owner.start.offset;
         let key = Self::output_name(callee)
             .filter(|key| self.symbol_table.lookup(key.as_ref()).is_some());
-        let indirect = key.is_none().then(|| self.output_argument(callee)).flatten();
-        let graph = &mut self.context.output;
         if self.context.is_async {
-            graph.roots.insert(id);
+            self.context.output.roots.insert(id);
         }
         let Some(key) = key else {
-            if let Some(edge) = indirect {
-                graph
+            if let Some(edge) = self.output_argument(callee) {
+                self.context
+                    .output
                     .calls
                     .entry(id)
                     .or_default()
@@ -905,6 +904,10 @@ impl TypeChecker {
         let Some(symbol) = self.symbol_table.lookup(name) else {
             return Ok(());
         };
+        let graph = &mut self.context.output;
+        if graph.worker_target(symbol) {
+            graph.workers.direct.insert(site);
+        }
         // A cold body does not run now, but it will invoke its synchronous
         // arguments on a scheduler. Preserve the substitution even when a
         // named promise separates construction from observation.

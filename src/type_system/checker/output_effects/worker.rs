@@ -10,6 +10,8 @@ use crate::ast::{BorrowKind, LambdaBody, Parameter, Stmt, StringPart, UnaryOp};
 pub(super) struct Workers {
     /// Structurally closed bodies and all calls that still require proof.
     pub(super) bodies: BTreeMap<usize, BTreeSet<usize>>,
+    /// Direct declarations only, before any accessor alias is expanded.
+    pub(super) direct: BTreeSet<usize>,
     /// Resolved standard calls with domain-local implementations.
     pub(super) leaves: BTreeSet<usize>,
     /// Caller body, invocation site and diagnostic location.
@@ -175,6 +177,9 @@ impl Graph {
         let mut reached = BTreeSet::new();
         let mut pending = vec![(caller, root)];
         while let Some((owner, site)) = pending.pop() {
+            if !self.workers.direct.contains(&site) {
+                return Err(self.witness_name(owner));
+            }
             let call = self.calls.get(&owner).and_then(|calls| calls.get(&site));
             if call.is_none() && self.workers.leaves.contains(&site) {
                 continue;

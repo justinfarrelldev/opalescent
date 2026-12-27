@@ -153,6 +153,9 @@ impl Linker {
             let calls = sites.iter().map(|&site| self.id(module, site)).collect();
             target.workers.bodies.insert(self.id(module, body), calls);
         }
+        for &site in &source.workers.direct {
+            target.workers.direct.insert(self.id(module, site));
+        }
         for &site in &source.workers.leaves {
             target.workers.leaves.insert(self.id(module, site));
         }
@@ -208,6 +211,18 @@ impl Linker {
             let outgoing = calls
                 .iter()
                 .map(|(&site, (edge, span))| {
+                    // The scheduler may expand a provider's lazy callable
+                    // alias. A worker cannot perform the cache read required
+                    // to reach that same function in the generated image.
+                    if let Edge::Foreign(import) = edge {
+                        let direct = resolver.effects(&import.provider).is_some_and(|graph| {
+                            graph.revision == import.revision
+                                && graph.bindings.contains_key(&import.slot)
+                        });
+                        if !direct {
+                            target.workers.direct.remove(&self.id(module, site));
+                        }
+                    }
                     if module.is_empty() {
                         target
                             .captures
