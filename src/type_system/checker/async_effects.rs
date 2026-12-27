@@ -424,6 +424,20 @@ impl TypeChecker {
                 "threaded requires a synchronous call; start or await async work directly",
             ));
         }
+        let direct = callee.direct_callee();
+        let isolated = if let Expr::Identifier { ref name, .. } = *direct {
+            self.symbol_table
+                .lookup(name)
+                .is_some_and(|symbol| self.context.output.worker_target(symbol))
+        } else {
+            false
+        };
+        if !isolated {
+            return Err(invalid(
+                span,
+                "cannot verify worker isolation through a callable slot; name the synchronous module function directly",
+            ));
+        }
         self.context.batch_layouts.record(callee, signature.clone());
         let CoreType::Function {
             parameters,

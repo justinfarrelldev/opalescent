@@ -1,0 +1,9 @@
+let shared = 'host {1}'
+let compute = f(): string => shared
+let safe = f(): string => 'worker'
+
+## Description: A lexical alias must not redirect dispatch to the module function. ##
+entry main = async f(): void =>
+    let compute = safe
+    let _answer = await threaded compute()
+    return void

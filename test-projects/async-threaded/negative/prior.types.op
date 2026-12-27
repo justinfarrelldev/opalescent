@@ -1,0 +1,4 @@
+## Description: A module-owned error value, not a worker-local binding. ##
+public type PriorError:
+    Refused
+    Other

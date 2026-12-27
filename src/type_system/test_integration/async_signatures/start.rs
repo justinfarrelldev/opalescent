@@ -2,7 +2,13 @@
 use super::{accepted, check};
 
 fn worker_boundaries() {
+    let cause = include_str!("../../../../test-projects/async-threaded/negative/cause.op").replace(
+        "import PriorError from ./prior.types",
+        include_str!("../../../../test-projects/async-threaded/negative/prior.types.op"),
+    );
     for source in [
+        cause.as_str(),
+        include_str!("../../../../test-projects/async-threaded/negative/alias.op"),
         include_str!("../../../../test-projects/async-threaded/negative/global.op"),
         include_str!("../../../../test-projects/async-threaded/negative/closure.op"),
         include_str!("../../../../test-projects/async-threaded/negative/native.op"),

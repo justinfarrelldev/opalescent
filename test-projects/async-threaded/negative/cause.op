@@ -1,0 +1,11 @@
+import string_to_int64 from standard
+import PriorError from ./prior.types
+
+let shared = new PriorError.Refused
+let checked = f(input: string): int64 errors ParseError =>
+    return propagate string_to_int64(input) cause shared
+
+## Description: Cause evaluation is a read even though it is not a call argument. ##
+entry main = async f(): void errors ParseError =>
+    let _answer = propagate await threaded checked('42')
+    return void

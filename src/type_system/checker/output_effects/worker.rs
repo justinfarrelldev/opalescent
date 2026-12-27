@@ -43,12 +43,21 @@ impl Closed {
             Expr::Identifier { name, .. } => self.locals.contains(name),
             Expr::Binary { left, right, .. } => self.expression(left) && self.expression(right),
             Expr::Parenthesized { expr, .. }
-            | Expr::Propagate { call: expr, .. }
+            | Expr::Propagate {
+                call: expr,
+                cause: None,
+                ..
+            }
             | Expr::Unary {
                 operator: UnaryOp::Negate | UnaryOp::Not,
                 operand: expr,
                 ..
             } => self.expression(expr),
+            Expr::Propagate {
+                call,
+                cause: Some(cause),
+                ..
+            } => self.expression(cause) && self.expression(call),
             Expr::StringInterpolation { parts, .. } => parts.iter().all(|part| match part {
                 StringPart::Literal(_) => true,
                 StringPart::Expression(value) => self.expression(value),
@@ -101,6 +110,26 @@ impl Closed {
 }
 
 impl Graph {
+    /// The thunk resolves a declaration, not a lexical function slot. A
+    /// module lambda also has an alias equation, but only its declaration
+    /// binding points directly to the corresponding module body.
+    pub(in crate::type_system::checker) fn worker_target(
+        &self,
+        symbol: &crate::type_system::symbol_table::SymbolInfo,
+    ) -> bool {
+        let slot = symbol.source_location.start.offset;
+        if symbol.is_mutable {
+            return false;
+        }
+        if let Some(node) = self.bindings.get(&slot) {
+            return self.captures.module_bodies.contains(node)
+                && self.names.get(node) == Some(&symbol.name);
+        }
+        // Imported declarations can themselves be public `let` functions.
+        // Their provider identity is checked by worker_closure after linking.
+        !self.aliases.contains_key(&slot) && !self.lazy.slots.contains(&slot)
+    }
+
     /// Record the caller separately from the target: arguments execute on
     /// the caller, so their effects are not worker dependencies.
     pub(in crate::type_system::checker) fn worker_call(
