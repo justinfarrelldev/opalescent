@@ -1,8 +1,11 @@
 import exit_process from process
-import string_to_int64 from standard
+import string_to_int32 from standard
 import print_async from standard.async
 import type StdoutWriteErrors from standard.errors
 import direct_await, start_join, bounded_channel from ./workloads
+import parked_timers from ./timers
+import cancel_tree from ./cancellation
+import mixed_fairness from ./fairness
 
 ##
  Description: Run one bounded local scheduler workload and print its checksum.
@@ -12,15 +15,42 @@ entry main = async f(args: string[]): void errors
     ParseError,
     ChannelErrors,
     SendErrors,
+    SenderClosedError,
+    InvalidDurationError,
+    InvalidConcurrencyLimitError,
+    TaskGroupClosedError,
+    TaskGroupReentryError,
     StdoutWriteErrors
 =>
     if args.length is not 3:
         exit_process(2)
         return void
     let workload = propagate args.at(1)
-    let iterations = propagate string_to_int64(propagate args.at(2))
-    if iterations < 1 or iterations > 1000000:
+    let count = propagate string_to_int32(propagate args.at(2))
+    if count < 1 or count > 1000000:
         exit_process(2)
+        return void
+    if workload is 'parked-timers':
+        if count > 100000:
+            exit_process(2)
+            return void
+        let checksum = propagate await parked_timers(count)
+        propagate await print_async('{count} {checksum}')
+        return void
+    if workload is 'cancel-tree':
+        if count > 128:
+            exit_process(2)
+            return void
+        let checksum = propagate await cancel_tree(count)
+        propagate await print_async('{count} {checksum}')
+        return void
+    let iterations = count as int64
+    if workload is 'mixed-fairness':
+        let checksum, probe_positions = propagate await mixed_fairness(iterations)
+        let mutable positions = 'probes'
+        for position in probe_positions:
+            positions = '{positions} {position}'
+        propagate await print_async('{count} {checksum}\n{positions}')
         return void
     let mutable checksum: int64 = 0
     if workload is 'direct-await':

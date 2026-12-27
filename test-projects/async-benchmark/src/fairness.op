@@ -1,0 +1,44 @@
+import channel, sleep_ms from standard.async
+import send_values from ./workloads
+
+let probe_count: int64 = 8
+
+let send_probes = async f(sender: Sender<int64>): void errors InvalidDurationError, SendErrors =>
+    defer sender.close()
+    let mutable index: int64 = 1
+    while index <= probe_count:
+        propagate await sleep_ms(1)
+        propagate await sender.send(-index)
+        index = index + 1
+    return void
+
+##
+ Description: Drain hot messages and timer probes through one capacity-one channel; measure their interleaving.
+##
+public let mixed_fairness = async f(messages: int64): checksum: int64, probe_positions: int64[] errors
+    ChannelErrors, SendErrors, SenderClosedError, InvalidDurationError
+=>
+    let sender, receiver = propagate channel<int64>(1)
+    let probe_sender = propagate sender.clone_sender()
+    let hot = start propagate send_values(sender, messages)
+    let probes = start propagate send_probes(probe_sender)
+    let mutable total: int64 = 0
+    let mutable received: int64 = 0
+    let mutable positions: int64[] = []
+    let mutable ordered = true
+    for await value in receiver:
+        if value > 0:
+            received = received + 1
+            if value is not received:
+                ordered = false
+            total = total + value * received
+        else:
+            if value is not -(positions.length + 1):
+                ordered = false
+            total = total - value
+            positions.push(received)
+    await hot
+    await probes
+    if not ordered or received is not messages or positions.length is not probe_count:
+        return checksum: -1, probe_positions: []
+    return checksum: total, probe_positions: positions
