@@ -150,6 +150,11 @@ pub fn codegen_expression<'context>(
             ..
         } => crate::codegen::suspension::emit_await(codegen_context, env, operand),
         Expr::Unary {
+            operator: crate::ast::UnaryOp::Threaded,
+            ref operand,
+            ..
+        } => crate::codegen::functions_call::worker::emit(codegen_context, env, operand),
+        Expr::Unary {
             operator: crate::ast::UnaryOp::Start(policy),
             ref operand,
             ..

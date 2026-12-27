@@ -38,6 +38,7 @@ mod error_propagation;
 mod functions_call_helpers;
 #[path = "functions_call/native.rs"]
 pub(super) mod native;
+pub(super) mod worker;
 #[path = "functions_call/string_array_calls.rs"]
 mod string_array_calls;
 #[path = "functions_call/tail.rs"]

@@ -424,6 +424,7 @@ impl TypeChecker {
                 "threaded requires a synchronous call; start or await async work directly",
             ));
         }
+        self.context.batch_layouts.record(callee, signature.clone());
         let CoreType::Function {
             parameters,
             error_types,
