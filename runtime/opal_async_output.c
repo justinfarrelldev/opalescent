@@ -3,6 +3,7 @@
  * Only the owner touches managed handles, frames and coordinator metadata.
  * The worker receives a raw byte buffer and publishes a scalar completion. */
 #include "opal_async_worker.h"
+#include "opal_async_diagnostic_sink.h"
 #if !OPAL_WINDOWS
 #include <signal.h>
 #include <poll.h>
@@ -238,26 +239,7 @@ static OpalOutputStatus opal_output_write(const char *bytes, size_t length) {
  * diagnostic packet is smaller than PIPE_BUF and has no retry path. */
 static OpalOutputStatus opal_output_trace(const char *bytes, size_t length) {
 #if defined(__linux__) || defined(__APPLE__)
-    /* A readiness probe does not reserve capacity. Reopen the same pipe
-     * with an independent nonblocking file description; dup would change
-     * the flags of the application's stdout. Never reopen regular files. */
-    struct stat sink, actual;
-    if (fstat(STDOUT_FILENO, &sink) || (!S_ISFIFO(sink.st_mode) && !isatty(STDOUT_FILENO)))
-        return OUTPUT_FAILED;
-#if defined(__APPLE__)
-    /* /dev/fd on Darwin duplicates the open description. Reopen the
-     * terminal by name instead; never change the application's flags. */
-    char path[1024];
-    if (!isatty(STDOUT_FILENO) || ttyname_r(STDOUT_FILENO, path, sizeof(path))) return OUTPUT_FAILED;
-#else
-    const char *path = "/proc/self/fd/1";
-#endif
-    int fd = open(path, O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
-    if (fd < 0) return OUTPUT_FAILED;
-    int same = !fstat(fd, &actual) && actual.st_dev == sink.st_dev && actual.st_ino == sink.st_ino;
-    int sent = same && write(fd, bytes, length) == (ssize_t)length;
-    close(fd);
-    return sent ? OUTPUT_OK : OUTPUT_FAILED;
+    return opal_diagnostic_try_write(STDOUT_FILENO, bytes, length) ? OUTPUT_OK : OUTPUT_FAILED;
 #elif OPAL_WINDOWS
     /* Never issue a synchronous console write for a diagnostic. This raw
      * packet is NUL-terminated by the coordinator; use the debugger channel

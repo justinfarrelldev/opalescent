@@ -23,7 +23,7 @@ if [[ $(uname -s) == Linux ]]; then
     cp -r "$root/test-projects/async-stall/"{opal.toml,src} .
     timeout 20 "$compiler" build
     python3 - <<'PY'
-import resource, signal, subprocess
+import os, resource, signal, subprocess
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 result = subprocess.run(['target/program'], capture_output=True, text=True, timeout=4)
 assert result.returncode == -signal.SIGABRT and not result.stdout, result
@@ -34,6 +34,21 @@ for evidence in ('async stall', 'ready=0 timers=0', 'main.op:13 — await produc
                  'wait cycle:', 'drain the channel before awaiting the producer'):
     assert evidence in report, report
 print('supervision: closed cycle reported both sites and drain advice without an observer')
+read_fd, write_fd = os.pipe()
+try:
+    os.set_blocking(write_fd, False)
+    try:
+        while True:
+            os.write(write_fd, b'x' * 4096)
+    except BlockingIOError:
+        pass
+    os.set_blocking(write_fd, True)
+    result = subprocess.run(['target/program'], stderr=write_fd, timeout=4)
+    assert result.returncode == -signal.SIGABRT and os.get_blocking(write_fd)
+finally:
+    os.close(read_fd)
+    os.close(write_fd)
+print('supervision: full stderr pipe did not block the terminal invariant or change descriptor flags')
 PY
     mkdir "$tmp/service"
     cd "$tmp/service"

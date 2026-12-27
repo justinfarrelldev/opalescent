@@ -2,6 +2,7 @@
  * call formatting callbacks, retain frames or publish borrowed site addresses. */
 #ifndef OPAL_ASYNC_SNAPSHOT_H
 #define OPAL_ASYNC_SNAPSHOT_H
+#include "opal_async_diagnostic_sink.h"
 #include <stdarg.h>
 #include <inttypes.h>
 
@@ -187,10 +188,21 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
 /* This is the terminal invariant failure path, not a no-progress timeout.
  * Only the dependency walk can label a specific pair of tasks a cycle. */
 static void opal_snapshot_stall(const OpalAsyncQueue *queue) {
+#if defined(__linux__) || defined(__APPLE__)
+    /* No return to user code: the invariant will abort even when the pipe is
+     * full or disconnected. Leave SIGPIPE blocked through that abort. */
+    sigset_t blocked;
+    if (sigemptyset(&blocked) || sigaddset(&blocked, SIGPIPE) ||
+        pthread_sigmask(SIG_BLOCK, &blocked, NULL)) return;
+    static const char prefix[] = "Opalescent: async stall (no runnable tasks or pending event sources)\n";
     char text[OPAL_SNAPSHOT_BYTES];
-    opal_snapshot_format(text, sizeof(text), queue, queue->diagnostic_root);
-    fprintf(stderr, "Opalescent: async stall (no runnable tasks or pending event sources)\n%s", text);
-    fflush(stderr);
+    size_t start = sizeof(prefix) - 1;
+    memcpy(text, prefix, start);
+    opal_snapshot_format(text + start, sizeof(text) - start, queue, queue->diagnostic_root);
+    (void)opal_diagnostic_try_write(STDERR_FILENO, text, strlen(text));
+#else
+    (void)queue;
+#endif
 }
 
 /* A paused writer must never strand the reader behind a lock or an odd

@@ -88,6 +88,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_async_each.h"),
         header!("opal_async_group.h"),
         header!("opal_async_snapshot.h"),
+        header!("opal_async_diagnostic_sink.h"),
         header!("opal_module_pin.h"),
         header!("opal_unicode_letters.h"),
         header!("opal_locality.h"),
