@@ -1,0 +1,24 @@
+import get, get_stream from standard.async
+import type HttpRequestErrors from standard.async.http
+
+scenario offline HTTP:
+    it should deny an unmocked buffered request even to a loopback URI:
+        async f(): void =>
+            guard await get('http://127.0.0.1:1/unused') into unexpected else failure =>
+                expect '{failure}' to be 'HttpConnectionError'
+                return void
+            expect unexpected.status to be 0
+            return void
+
+    it should deny an unmocked stream acquisition on the offline executor:
+        async f(): void =>
+            guard await attempt_stream() else failure =>
+                expect '{failure}' to be 'HttpConnectionError'
+                return void
+            expect true to be false
+            return void
+
+let attempt_stream = async f(): void errors HttpRequestErrors, HttpStatusError =>
+    using response = propagate await get_stream('http://127.0.0.1:1/unused')
+    propagate response.ensure_success()
+    return void
