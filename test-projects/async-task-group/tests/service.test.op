@@ -16,6 +16,24 @@ let budget = async f(): int32 =>
     return 20
 
 scenario graceful service shutdown:
+    it should report overdue dependencies without cancelling them or displacing an explicit grace deadline:
+        async f(): void errors inferred =>
+            using group = propagate await task_group(2)
+            let sender: first, receiver: reply = propagate reply_channel<string>()
+            let sender: second, receiver: cleaned = propagate reply_channel<string>()
+            guard await group.finish(0) else invalid =>
+                expect '{invalid}' to be 'InvalidDurationError'
+                propagate await group.submit(finish_reply(first, 'delivered'))
+                propagate await group.submit(busy(second, 'joined'))
+                let watching = start independent group.finish(2)
+                expect propagate await receive_reply(reply) to be 'delivered'
+                propagate await group.shutdown_gracefully(0, 10)
+                propagate await watching
+                expect propagate await receive_reply(cleaned) to be 'joined'
+                return void
+            expect false to be true
+            return void
+
     it should keep the first checked duration across suspension of the second:
         async f(): void errors inferred =>
             using service = propagate await task_group(1)

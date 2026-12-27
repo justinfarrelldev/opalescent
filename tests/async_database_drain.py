@@ -1,6 +1,8 @@
 """Pause the real storage worker at publication, never the scheduler."""
 import os
 from pathlib import Path
+import re
+import select
 import signal
 import socket
 import subprocess
@@ -81,6 +83,38 @@ def disconnect(child, barrier, snapshot):
     assert child.returncode == 0 and stdout == b'' and stderr == b'async RC audit passed\n', (stdout, stderr)
 
 
+def stalled_save(child, barrier, snapshot):
+    endpoints = dict(child.stdout.readline().decode().strip().split() for _ in range(2))
+    host, port = endpoints['TCP'].split(':')
+    assert host == '127.0.0.1'
+    with socket.create_connection((host, int(port)), timeout=4) as active:
+        send(active, '1\nCREATE TABLE users (id INT);')
+        assert receive(active).startswith('1\n200\n')
+        send(active, '2\nSAVE;')
+        assert read_exact(barrier, 1) == b'R'
+        child.send_signal(signal.SIGINT)
+        # Listener grace expired. The owner must continue reporting until
+        # publication, without killing the worker or releasing the snapshot.
+        assert not active.recv(1)
+        reports = b''
+        pattern = rb'shutdown cleanup pending: task #(\d+) resource=storage last progress=turn (\d+)'
+        for _ in range(32):
+            assert select.select([child.stdout], [], [], 3)[0], reports
+            part = os.read(child.stdout.fileno(), 4096)
+            assert part and not snapshot.exists() and child.poll() is None
+            reports += part
+            matches = re.findall(pattern, reports)
+            if len(matches) >= 2:
+                assert matches[0][0] == matches[1][0] and int(matches[0][0]) > 0
+                assert int(matches[1][1]) >= int(matches[0][1]) > 0
+                break
+        else:
+            raise AssertionError(reports)
+        barrier.sendall(b'G')
+    _, stderr = child.communicate(timeout=3)
+    assert child.returncode == 0 and snapshot.is_file() and stderr == b'async RC audit passed\n', stderr
+
+
 def fail_listener(child, barrier, snapshot):
     endpoints = dict(child.stdout.readline().decode().strip().split() for _ in range(2))
     host, port = endpoints['TCP'].split(':')
@@ -129,5 +163,7 @@ with tempfile.TemporaryDirectory() as directory:
     print('Database: admitted INSERT disconnected before commit, published once after SAVE, absent after LOAD')
     scenario(directory, drain)
     print('Database: blocked SAVE drained and post-seal HTTP request rejected before publication')
+    scenario(directory, stalled_save)
+    print('Database: stalled SAVE reported twice after listener grace and joined before exit')
     scenario(directory, fail_listener)
     print('Database: listener failure preserved both admitted saves and the original error')

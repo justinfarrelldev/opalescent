@@ -294,6 +294,7 @@ static int32_t opal_file_step(void *data) {
 
 static OpalAsyncTask *opal_file_request(const char *path, OpalFileOperation operation, int text, void *input) {
     OpalAsyncTask *task = opal_async_new(sizeof(OpalFileRequest), opal_file_step);
+    task->storage_job = 1;
     OpalFileRequest *read = opal_async_frame(task);
     read->operation = operation;
     read->poll.result.error = operation == OPAL_FILE_REPLACE ? "WriteFailureError" : "ReadFailureError";

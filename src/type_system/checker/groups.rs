@@ -170,7 +170,7 @@ impl TypeChecker {
                 self.freeze_operand(job);
             }
             ("finish", &[]) => {}
-            ("shutdown_gracefully", &[_, _]) => {
+            ("finish", &[_]) | ("shutdown_gracefully", &[_, _]) => {
                 for duration in args {
                     self.check_milliseconds(
                         duration,
@@ -181,7 +181,7 @@ impl TypeChecker {
             _ => {
                 return Err(invalid(
                     span,
-                    "expected group.submit(work()), group.finish() or group.shutdown_gracefully(grace_ms, cleanup_ms)",
+                    "expected group.submit(work()), group.finish(), group.finish(report_ms) or group.shutdown_gracefully(grace_ms, cleanup_ms)",
                 ));
             }
         }
@@ -192,7 +192,7 @@ impl TypeChecker {
             .get(&key)
             .cloned()
             .unwrap_or_default();
-        if member == "shutdown_gracefully" {
+        if member != "submit" && !args.is_empty() {
             errors.push(CoreType::Generic {
                 name: "InvalidDurationError".to_owned(),
                 type_args: Vec::new(),

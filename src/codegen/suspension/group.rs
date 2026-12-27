@@ -17,12 +17,28 @@ pub(in crate::codegen) fn request<'ctx>(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    let Expr::Member { ref object, .. } = *callee.direct_callee() else {
+    let Expr::Member {
+        ref object,
+        ref member,
+        ..
+    } = *callee.direct_callee()
+    else {
         return Err(CodegenError::new("expected a scoped group method"));
     };
     let owner = super::channel::borrow(cg, env, object)?;
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
     let call = match *args {
+        [ref interval] if member == "finish" => {
+            let word = cg.context.i32_type();
+            let watch = declare(
+                &cg.module,
+                "opal_std_group_monitor",
+                raw.fn_type(&[raw.into(), word.into()], false),
+            );
+            let budget = super::start::milliseconds(cg, env, interval)?;
+            cg.builder
+                .build_call(watch, &[owner.into(), budget.into()], "group.monitor")?
+        }
         [ref job] => {
             let ty = crate::codegen::statements::inference::batch_operand(env, job)
                 .ok_or_else(|| CodegenError::new("missing submitted operation signature"))?;

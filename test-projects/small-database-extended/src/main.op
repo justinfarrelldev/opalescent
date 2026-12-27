@@ -24,14 +24,20 @@ let listeners = async f(sender: Sender<Request>): void errors HttpServerErrors, 
 let serve = async f(state: Database, filename: string): void errors ChannelErrors, HttpServerErrors, StdoutWriterErrors, SenderClosedError, IndexOutOfBoundsError, TaskGroupClosedError, TaskGroupReentryError, InvalidDurationError =>
     let sender, receiver = propagate channel<Request>(8, 65536)
     # Listener unwind can cancel its sessions, but not the separate state owner.
-    let database = start propagate own(receiver, state, filename)
+    using database = propagate await task_group(1)
+    propagate await database.submit(own(receiver, state, filename))
+    # Supervise failure, not success: replies can still be in flight after
+    # the sealed inbox drains. Start diagnostics only once listeners join.
+    let observed = start propagate database.finish()
     guard await listeners(propagate sender.clone_sender()) else failure =>
         sender.seal_admission()
         sender.close()
-        await database
+        propagate await database.finish(500)
+        await observed
         propagate failure
     sender.close()
-    await database
+    propagate await database.finish(500)
+    await observed
     return void
 
 ## Description: Default to a REPL; --serve and --client use ephemeral loopback endpoints. ##

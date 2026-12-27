@@ -20,7 +20,7 @@ typedef struct {
     OpalAsyncTask *alarm;
     int32_t cleanup_ms;
     size_t reported;
-    int expired;
+    int expired, monitoring;
 } OpalGroup;
 struct OpalGroupRequest {
     OpalAsyncVoidResult result;
@@ -29,7 +29,7 @@ struct OpalGroupRequest {
     OpalAsyncTask *work;
     void (*dispose)(void *);
     int submitted, waiting, rejected;
-    int graceful;
+    int graceful, monitor;
     int32_t grace_ms, cleanup_ms;
 };
 
@@ -142,7 +142,8 @@ static void opal_group_report(OpalAsyncTask *owner) {
     }
     unsigned remaining = OPAL_DIAGNOSTIC_CAPACITY;
     for (; job && remaining; job = opal_scope_next(owner, job, 1)) {
-        const char *resource = job->resume == opal_timer_step ? "timer" :
+        const char *resource = job->storage_job ? "storage" :
+            job->resume == opal_timer_step ? "timer" :
             job->scoped_item ? "scoped peer" : job->child ? "child join" :
             job->registration.generation ? "registration" : "continuation";
         char message[192];
@@ -162,7 +163,7 @@ static void opal_group_report(OpalAsyncTask *owner) {
 static void opal_group_alarm(OpalAsyncTask *owner) {
     OpalGroup *group = opal_async_frame(owner);
     opal_group_disarm(group);
-    if (!group->expired) {
+    if (!group->expired && !group->monitoring) {
         group->expired = 1;
         opal_each_seal(&group->jobs);
         opal_group_notify(owner);
@@ -205,6 +206,17 @@ static void opal_group_park(OpalAsyncQueue *queue, OpalAsyncTask *task) {
     if (!request->work && !group->finishing && !group->jobs.sealed) {
         group->finishing = 1;
         opal_group_wake_all(group);
+    }
+    /* A reporting join never stops a dependency. Explicit shutdown can
+     * replace a monitor, but no observer may postpone a grace deadline. */
+    if (request->graceful && group->monitoring) {
+        opal_group_disarm(group);
+        group->monitoring = 0;
+    }
+    if (request->monitor && !group->expired && !group->alarm) {
+        group->monitoring = 1;
+        group->cleanup_ms = request->cleanup_ms;
+        opal_group_arm(group, group->cleanup_ms);
     }
     if (request->graceful && !group->expired && !group->alarm) {
         group->cleanup_ms = request->cleanup_ms;
@@ -284,7 +296,8 @@ static int32_t opal_group_request(void *data) {
         request->result.error = "TaskGroupClosedError";
     } else if (!request->submitted && opal_group_reentrant(owner, request)) {
         request->result.error = "TaskGroupReentryError";
-    } else if (request->graceful && (request->grace_ms < 0 || request->cleanup_ms <= 0)) {
+    } else if ((request->graceful || request->monitor) &&
+               (request->grace_ms < 0 || request->cleanup_ms <= 0)) {
         request->result.error = "InvalidDurationError";
     } else if (!request->submitted) {
         if (owner->state != OPAL_COMPLETE) {
@@ -378,6 +391,13 @@ OpalAsyncTask *opal_std_group_submit(OpalAsyncTask *owner, OpalAsyncTask *work, 
 }
 OpalAsyncTask *opal_std_group_finish(OpalAsyncTask *owner) {
     return opal_std_group_submit(owner, NULL, NULL);
+}
+OpalAsyncTask *opal_std_group_monitor(OpalAsyncTask *owner, int32_t interval) {
+    OpalAsyncTask *task = opal_std_group_finish(owner);
+    OpalGroupRequest *request = opal_async_frame(task);
+    request->monitor = 1;
+    request->cleanup_ms = interval;
+    return task;
 }
 OpalAsyncTask *opal_std_group_shutdown_gracefully(OpalAsyncTask *owner, int32_t grace, int32_t cleanup) {
     OpalAsyncTask *task = opal_std_group_finish(owner);
