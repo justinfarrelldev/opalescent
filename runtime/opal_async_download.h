@@ -107,6 +107,10 @@ static int32_t opal_download_open(void *data) {
     }
     if (exchange->lane) {
         if (!opal_download_retire(exchange)) return opal_download_poll(&exchange->poll);
+        /* Only a dispatched acquisition can have observed a failure before
+         * stop. Do not report speculative validation of a cold request. */
+        if (stop && exchange->error)
+            opal_async_stage_note(opal_current_task, exchange->error, OPAL_CHILD_NOTE);
     } else opal_http_drop(exchange);
     free(open->pending);
     if (stop) return OPAL_ASYNC_CANCELLED;
@@ -163,7 +167,11 @@ static int32_t opal_download_pull_step(void *data) {
     }
     if (owner && (stop || result->error) && !opal_download_retire(&owner->transfer))
         return opal_download_poll(&action->poll);
-    if (stop) return OPAL_ASYNC_CANCELLED;
+    if (stop) {
+        if (owner && result->error)
+            opal_async_stage_note(opal_current_task, result->error, OPAL_CHILD_NOTE);
+        return OPAL_ASYNC_CANCELLED;
+    }
     opal_async_publish(data, result);
     return OPAL_ASYNC_DONE;
 }

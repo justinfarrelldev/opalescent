@@ -32,7 +32,7 @@ import os, queue, socket, subprocess, threading
 from pathlib import Path
 
 disconnected = queue.Queue()
-expected_eof = [0, 1, 2, 6, 6, 6, 7]
+expected_eof = [0, 1, 2, 6, 6, 6, 6, 7]
 uploads = []
 interrupted = threading.Event()
 class Handler(BaseHTTPRequestHandler):

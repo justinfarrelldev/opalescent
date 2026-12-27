@@ -331,7 +331,7 @@ pub(in crate::codegen) fn discard_outcome<'ctx>(
 
 /// The cancellation report copies the identity; retire the original share
 /// before an enclosing cleanup can suspend or abort.
-fn suppress_failure<'ctx>(
+pub(super) fn suppress_failure<'ctx>(
     cg: &CodegenContext<'ctx>,
     error: PointerValue<'ctx>,
     reporter: &str,

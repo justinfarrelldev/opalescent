@@ -1,0 +1,41 @@
+import scripted_peer, pending_connections from standard.testing
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors, HttpBodyReadErrors from standard.async.http
+import for_each_concurrent from standard.async
+import bytes_encode_utf8, string_to_int64, error_suppressed_length, error_suppressed_at from standard
+
+let turn = async f(): void =>
+    return void
+
+let reject = async f(): void errors ParseError =>
+    await turn()
+    let _value = propagate string_to_int64('bad')
+    return void
+
+let interrupted = async f(exchange: HttpExchange): void errors ParseError, HttpBodyReadErrors =>
+    let sibling = start propagate reject()
+    for await _chunk in propagate exchange.body:
+        expect false to be true
+    await sibling
+    return void
+
+let dispatch = async f(address: string): void errors ParseError, HttpServerErrors, HttpBodyReadErrors =>
+    using server = propagate await listen_http(address)
+    propagate await for_each_concurrent(server.requests, 1, interrupted)
+    return void
+
+scenario resumed pull failure:
+    it should preserve supervision when a failed pull is ready but not observed:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9016'
+            let request = 'POST / HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n3'
+            scripted_peer(address, propagate bytes_encode_utf8(request), 4096, false)
+            guard await dispatch(address) else err =>
+                expect '{err}' to contain 'invalid digit'
+                expect error_suppressed_length(err) to be 1
+                let other = propagate error_suppressed_at(err, 0)
+                expect '{other}' to be 'HttpIncompleteBodyError'
+                expect pending_connections() to be 0
+                return void
+            expect false to be true
+            return void

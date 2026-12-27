@@ -22,6 +22,21 @@ pub(super) fn checkpoint<'ctx>(
     emit_checkpoint(cg, env, child, "opal_async_cancel_requested", None)
 }
 
+/// A failed pull has transferred its sole error share and released the
+/// child. A stop already decided before this turn wins; report the error
+/// as an unread child outcome, not as a cleanup failure or a new primary.
+pub(super) fn failed_pull<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    error: inkwell::values::PointerValue<'ctx>,
+) -> Result<(), CodegenError> {
+    let resume = branch_on_stop(cg, None, "opal_async_stop_after_wait", None)?;
+    super::completed::suppress_failure(cg, error, "opal_async_unread")?;
+    cancel(cg, env, None, None)?;
+    cg.builder.position_at_end(resume);
+    Ok(())
+}
+
 /// The helper retains its ordinary ABI. Only synchronous stack frames need
 /// to forward the task-local stop bit; async bodies own the terminal edge.
 const HELPER: &str = "opal.async.helper";

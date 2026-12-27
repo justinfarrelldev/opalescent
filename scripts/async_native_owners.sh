@@ -49,7 +49,7 @@ run() {
 }
 run download 0 '1 passed'
 run http 0 '17 passed'
-run http-server 0 '10 passed'
+run http-server 0 '11 passed'
 run tcp 0 '10 passed'
 run tcp-each 0 '2 passed'
 run input 0 '2 passed'

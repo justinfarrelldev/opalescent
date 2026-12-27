@@ -98,6 +98,7 @@ fn pull<'ctx>(
         let value = b.build_load(error, "pull.error")?.into_pointer_value();
         b.build_conditional_branch(b.build_is_null(value, "pull.ok")?, success, propagate)?;
         b.position_at_end(propagate);
+        suspension::unwind::failed_pull(cg, env, value)?;
         crate::codegen::functions_call::emit_cleanup_aware_error_return(
             cg,
             env,

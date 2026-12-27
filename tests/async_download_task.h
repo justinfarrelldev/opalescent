@@ -1,12 +1,25 @@
 /* Drive the production tasks against private loopback. Stop only after
  * observing a dispatched pull, without guessing the worker's timing. */
-static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
+enum DownloadEdge {
+    NORMAL, STOP_PULL, STOP_OPEN, EXPIRE_PENDING, TIMELY_PULL, LATE_PULL,
+    TIMELY_OPEN, LATE_OPEN, STOP_DRAINING_OPEN, STOP_DRAINING_PULL
+};
+
+static OpalAsyncVoidResult download_action(OpalAsyncTask *task, enum DownloadEdge edge) {
+    int interrupted = edge == STOP_DRAINING_OPEN || edge == STOP_DRAINING_PULL;
+    enum DownloadEdge stop = edge == STOP_DRAINING_OPEN ? LATE_OPEN :
+        edge == STOP_DRAINING_PULL ? LATE_PULL : edge;
+    int draining = 0;
     opal_current_task = task;
     task->state = OPAL_RUNNING;
     int action;
     do {
         action = task->resume(opal_async_frame(task));
-        if (stop == 4 || stop == 5) {
+        if (draining) {
+            assert(action == OPAL_ASYNC_TIMER && !task->result);
+            opal_async_request_stop(task);
+            draining = 0;
+        } else if (stop == TIMELY_PULL || stop == LATE_PULL) {
             assert(action == OPAL_ASYNC_TIMER && !task->result);
             OpalDownloadAction *pull = opal_async_frame(task);
             OpalHttpWindow *window = pull->owner->transfer.packet->stream;
@@ -14,10 +27,11 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
             opal_worker_lock(worker);
             while (!window->length && !window->lane->packet->done) opal_worker_wait(worker, 10);
             pull->began = 1;
-            window->published = pull->began + (stop == 4 ? 9999 : 10000);
+            window->published = pull->began + (stop == TIMELY_PULL ? 9999 : 10000);
             opal_worker_unlock(worker);
-            stop = 0;
-        } else if (stop == 3) {
+            draining = interrupted;
+            stop = NORMAL;
+        } else if (stop == EXPIRE_PENDING) {
             assert(action == OPAL_ASYNC_TIMER && !task->result);
             OpalDownloadAction *pull = opal_async_frame(task);
             assert(pull->requested);
@@ -25,17 +39,18 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
             stop = 0;
         } else if (stop && !task->stop_requested) {
             assert(action == OPAL_ASYNC_TIMER && !task->result);
-            if (stop == 2 || stop == 6 || stop == 7) {
+            if (stop == STOP_OPEN || stop == TIMELY_OPEN || stop == LATE_OPEN) {
                 int gate = atoi(getenv("DOWNLOAD_GATE"));
                 assert(write(gate, "H", 1) == 1);
                 OpalDownloadOpen *open = opal_async_frame(task);
                 OpalWorker *worker = &open->exchange.lane->worker;
                 opal_worker_lock(worker);
                 while (!open->exchange.packet->stream->headers_ready) opal_worker_wait(worker, -1);
-                if (stop != 2) {
+                if (stop != STOP_OPEN) {
                     open->began = 1;
-                    open->exchange.packet->stream->published = stop == 6 ? 10000 : 10001;
-                    stop = 0;
+                    open->exchange.packet->stream->published = stop == TIMELY_OPEN ? 10000 : 10001;
+                    draining = interrupted;
+                    stop = NORMAL;
                 }
                 opal_worker_unlock(worker);
             }
@@ -46,8 +61,12 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
     opal_current_task = NULL;
     task->state = OPAL_COMPLETE;
     OpalAsyncVoidResult result = {0};
-    if (stop) {
+    if (stop || interrupted) {
         assert(action == OPAL_ASYNC_CANCELLED && !task->result);
+        if (interrupted) {
+            assert(task->suppressed && task->suppressed->count == 1);
+            assert(!strcmp(task->suppressed->names[0], "HttpDeadlineError"));
+        }
         task->cancelled = 1;
     } else {
         assert(action == OPAL_ASYNC_DONE && task->result);
@@ -146,30 +165,38 @@ static void download_tasks(const char *base) {
     }
     char late[128];
     snprintf(late, sizeof(late), "%s/download/6", base);
-    download_action(opal_async_get_stream(late), 2);
+    download_action(opal_async_get_stream(late), STOP_OPEN);
+    download_action(opal_async_get_stream(late), STOP_DRAINING_OPEN);
     assert(queue.http->count == 1 && !queue.http->lanes[0].packet);
-    OpalAsyncVoidResult timely = download_action(opal_async_get_stream(late), 6);
+    OpalAsyncVoidResult timely = download_action(opal_async_get_stream(late), TIMELY_OPEN);
     assert(!timely.error && timely.value);
     assert(!download_action(opal_std_download_close(timely.value), 0).error);
-    OpalAsyncVoidResult tardy = download_action(opal_async_get_stream(late), 7);
+    OpalAsyncVoidResult tardy = download_action(opal_async_get_stream(late), LATE_OPEN);
     assert(!tardy.value && tardy.error && !strcmp(tardy.error, "HttpDeadlineError"));
     snprintf(late, sizeof(late), "%s/download/7", base);
     OpalAsyncVoidResult opened_stream = download_action(opal_async_get_stream(late), 0);
     assert(!opened_stream.error);
     OpalDownload *owner = opal_std_download_begin(opened_stream.value);
-    OpalAsyncVoidResult expired = download_action(opal_std_download_pull(owner), 3);
+    OpalAsyncVoidResult expired = download_action(opal_std_download_pull(owner), EXPIRE_PENDING);
     assert(!expired.value && expired.error && !strcmp(expired.error, "HttpDeadlineError"));
     assert(!queue.http->lanes[0].packet);
     assert(!download_action(opal_std_download_end(owner), 0).error);
     assert(!download_action(opal_std_download_close(owner), 0).error);
-    for (int edge = 4; edge <= 5; ++edge) {
+    snprintf(late, sizeof(late), "%s/download/8", base);
+    OpalAsyncVoidResult delivering = download_action(opal_async_get_stream(late), NORMAL);
+    assert(!delivering.error);
+    OpalDownload *cancelled = opal_std_download_begin(delivering.value);
+    download_action(opal_std_download_pull(cancelled), STOP_DRAINING_PULL);
+    assert(!download_action(opal_std_download_end(cancelled), NORMAL).error);
+    assert(!download_action(opal_std_download_close(cancelled), NORMAL).error);
+    for (int edge = TIMELY_PULL; edge <= LATE_PULL; ++edge) {
         for (int empty = 0; empty <= 1; ++empty) {
             snprintf(late, sizeof(late), "%s/download/%d", base, empty ? 4 : 8);
             OpalAsyncVoidResult response = download_action(opal_async_get_stream(late), 0);
             assert(!response.error);
             OpalDownload *stream = opal_std_download_begin(response.value);
             OpalAsyncVoidResult delivered = download_action(opal_std_download_pull(stream), edge);
-            if (edge == 4) {
+            if (edge == TIMELY_PULL) {
                 assert(!delivered.error && !!delivered.value == !empty);
                 if (delivered.value) opal_rc_dec(delivered.value);
             } else assert(!delivered.value && delivered.error && !strcmp(delivered.error, "HttpDeadlineError"));
