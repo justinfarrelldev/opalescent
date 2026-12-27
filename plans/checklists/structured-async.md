@@ -325,9 +325,9 @@
 
 ## 3. Continuous work
 
-- [ ] Streams, channels, replies, groups, concurrent limits, shutdown, watchdog snapshots, deadlock diagnostics and bounded never-ending sources.
-- [ ] Weather scripted transitions, tests and local terminal animation.
-- [ ] Phase 3 multi-reviewer wave and sign-off.
+- [x] Streams, channels, replies, groups, concurrent limits, shutdown, watchdog snapshots, deadlock diagnostics and bounded never-ending sources.
+- [x] Weather scripted transitions, tests and local terminal animation.
+- [x] Phase 3 multi-reviewer wave and sign-off.
 
 ## 4. Networking and storage
 
