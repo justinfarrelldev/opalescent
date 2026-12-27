@@ -26,6 +26,9 @@ pub(in crate::codegen) fn operation<'ctx>(
         _ => (object, member.as_str()),
     };
     let (symbol, payload, maximum) = match (member, args) {
+        ("begin_response", &[_, _]) => ("opal_std_http_begin_response", None, None),
+        ("write_bytes", &[ref data]) => ("opal_std_http_write_bytes", Some(data), None),
+        ("finish", &[]) => ("opal_std_http_finish", None, None),
         ("read_all", &[ref size]) => ("opal_std_http_read_all", None, Some(size)),
         ("respond", &[_, _, ref data]) => ("opal_std_http_respond", Some(data), None),
         ("respond", &[_, _, ref data, _, _]) => ("opal_std_http_respond_options", Some(data), None),
@@ -44,18 +47,20 @@ pub(in crate::codegen) fn operation<'ctx>(
     // Freeze the first operand before a later maximum can suspend, replace
     // a binding, or propagate. The factory retains its own share on success.
     env.enter_operand_scope();
-    if let [ref status, ref media, _, ..] = *args {
-        let code = codegen_expression(cg, env, status, Some(&CoreType::Int32))?;
-        let ty = cg.context.i32_type();
-        signature.push(ty.into());
-        signature.push(raw.into());
-        values.push(
-            cg.builder
-                .build_int_cast(code.into_int_value(), ty, "http.status")?
-                .into(),
-        );
-        let text = binding_store::lower_initializer(cg, env, media, &CoreType::String)?;
-        values.push(text.into());
+    if let [ref status, ref media, _, ..] | [ref status, ref media] = *args {
+        if member == "begin_response" || member == "respond" {
+            let code = codegen_expression(cg, env, status, Some(&CoreType::Int32))?;
+            let ty = cg.context.i32_type();
+            signature.push(ty.into());
+            signature.push(raw.into());
+            values.push(
+                cg.builder
+                    .build_int_cast(code.into_int_value(), ty, "http.status")?
+                    .into(),
+            );
+            let text = binding_store::lower_initializer(cg, env, media, &CoreType::String)?;
+            values.push(text.into());
+        }
     }
     if let Some(data) = payload {
         let bytes = CoreType::Generic {

@@ -269,13 +269,18 @@ impl TypeChecker {
 
     /// Resolve methods against the registered socket type, not a source spelling.
     pub(super) fn borrow_exchange(&mut self, object: &Expr) -> Result<bool, TypeError> {
+        self.borrow_http_owner(object, async_types::HTTP_EXCHANGE)
+    }
+
+    /// Resolve lexical transport loans without moving their cleanup authority.
+    fn borrow_http_owner(&mut self, object: &Expr, identity: &str) -> Result<bool, TypeError> {
         let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
             return Ok(false);
         };
         let Some(binding) = self.symbol_table.lookup(name) else {
             return Ok(false);
         };
-        if async_types::transport_identity(&binding.core_type) != Some(async_types::HTTP_EXCHANGE) {
+        if async_types::transport_identity(&binding.core_type) != Some(identity) {
             return Ok(false);
         }
         if !self
@@ -356,10 +361,16 @@ impl TypeChecker {
                     ..
                 },
             ) if member == "body" => (object, true),
-            ("respond", _) => (object, false),
+            ("respond" | "begin_response" | "write_bytes" | "finish", _) => (object, false),
             _ => return Ok(None),
         };
-        if !self.borrow_exchange(receiver)? {
+        let writer = matches!(member.as_str(), "write_bytes" | "finish");
+        let identity = if writer {
+            async_types::HTTP_WRITER
+        } else {
+            async_types::HTTP_EXCHANGE
+        };
+        if !self.borrow_http_owner(receiver, identity)? {
             return Ok(None);
         }
         if generics.is_some()
@@ -375,13 +386,57 @@ impl TypeChecker {
                 "await the HTTP operation directly inside its handler",
             ));
         }
-        let number = match (read, args) {
-            (true, &[ref maximum]) => maximum,
-            (false, &[ref status, _, _] | &[ref status, _, _, _, _]) => status,
+        if writer {
+            match (member.as_str(), args) {
+                ("finish", &[]) => {}
+                ("write_bytes", &[ref bytes])
+                    if self.type_check_expr(bytes)? == Self::nominal_type("Bytes") => {}
+                _ => {
+                    return Err(invalid(
+                        span,
+                        "expected writer.write_bytes(bytes) or writer.finish()",
+                    ));
+                }
+            }
+            let ty = async_types::response_operation(CoreType::Unit);
+            self.context
+                .batch_layouts
+                .record(receiver, Self::nominal_type(identity));
+            self.context
+                .batch_layouts
+                .record(callee.direct_callee(), ty.clone());
+            return Ok(Some(ty));
+        }
+        self.check_exchange_args(member, args, span)?;
+        let ty = if member == "begin_response" {
+            let result =
+                async_types::response_operation(Self::nominal_type(async_types::HTTP_WRITER));
+            self.check_acquisition_site(callee, core::slice::from_ref(&result), span)?;
+            result
+        } else {
+            async_types::exchange_operation(read)
+        };
+        self.context
+            .batch_layouts
+            .record(callee.direct_callee(), ty.clone());
+        Ok(Some(ty))
+    }
+
+    /// Validate the status before evaluating media and payload expressions.
+    fn check_exchange_args(
+        &mut self,
+        member: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<(), TypeError> {
+        let number = match (member, args) {
+            ("read_all", &[ref maximum]) => maximum,
+            ("respond", &[ref status, _, _] | &[ref status, _, _, _, _])
+            | ("begin_response", &[ref status, _]) => status,
             _ => {
                 return Err(invalid(
                     span,
-                    "expected body.read_all(maximum) or respond(status, media, bytes)",
+                    "expected body.read_all(maximum), respond(status, media, bytes) or begin_response(status, media)",
                 ));
             }
         };
@@ -414,9 +469,12 @@ impl TypeChecker {
                 ));
             }
         }
-        let ty = async_types::exchange_operation(read);
-        self.context.batch_layouts.record(callee, ty.clone());
-        Ok(Some(ty))
+        if let [_, ref media] = *args {
+            if self.type_check_expr(media)? != CoreType::String {
+                return Err(invalid(span, "begin_response requires a string media type"));
+            }
+        }
+        Ok(())
     }
 
     /// Resolve transport operations against a lexical socket owner.

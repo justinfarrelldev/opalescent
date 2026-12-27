@@ -1,0 +1,44 @@
+import scripted_peer, captured_frames from standard.testing
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import for_each_concurrent, yield_now from standard.async
+import bytes_encode_utf8, bytes_decode_utf8 from standard
+
+let stream = async f(exchange: HttpExchange): void errors HttpServerErrors, TcpBusyError =>
+    using writer = propagate await exchange.begin_response(200, 'text/plain')
+    propagate await writer.write_bytes(propagate bytes_encode_utf8('Zoë'))
+    await yield_now()
+    propagate await writer.write_bytes(propagate bytes_encode_utf8(''))
+    if exchange.uri is '/abort':
+        return void
+    propagate await writer.write_bytes(propagate bytes_encode_utf8('!'))
+    propagate await writer.finish()
+    return void
+
+let dispatch = async f(address: string): void errors HttpServerErrors, TcpBusyError =>
+    using server = propagate await listen_http(address)
+    propagate await for_each_concurrent(server.requests, 1, stream)
+    return void
+
+scenario scoped response streams:
+    it should finish exactly once and allow another request only after the terminator:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9016'
+            let request = 'GET / HTTP/1.1\r\nHost: local\r\n\r\n'
+            scripted_peer(address, propagate bytes_encode_utf8('{request}{request}'), 1, false)
+            propagate await dispatch(address)
+            let text = propagate bytes_decode_utf8(propagate captured_frames(address))
+            let head = 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n'
+            let reply = '{head}4\r\nZoë\r\n1\r\n!\r\n0\r\n\r\n'
+            expect text to be '{reply}{reply}'
+            return void
+
+    it should abort an unfinished response without a false terminator or a second status:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9017'
+            let request = 'GET /abort HTTP/1.1\r\nHost: local\r\n\r\n'
+            scripted_peer(address, propagate bytes_encode_utf8('{request}{request}'), 4096, false)
+            propagate await dispatch(address)
+            let text = propagate bytes_decode_utf8(propagate captured_frames(address))
+            expect text to be 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nZoë\r\n'
+            return void

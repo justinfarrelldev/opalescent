@@ -376,6 +376,7 @@ pub fn transport_identity(ty: &CoreType) -> Option<&str> {
                 | TCP_CONNECTION
                 | HTTP_SERVER
                 | HTTP_EXCHANGE
+                | HTTP_WRITER
         ) {
             return Some(name);
         }
@@ -413,6 +414,8 @@ pub const TCP_LISTENER: &str = "$TcpListener";
 pub const HTTP_SERVER: &str = "$HttpServer";
 /// A callback borrows the current request, never the underlying connection.
 pub const HTTP_EXCHANGE: &str = "$HttpExchange";
+/// Lexical authority over a committed response, never a standalone socket.
+pub const HTTP_WRITER: &str = "$HttpResponseWriter";
 
 /// Only these arguments may borrow a dispatcher-owned item.
 pub fn scoped_peer(ty: &CoreType) -> bool {
@@ -445,6 +448,11 @@ pub fn exchange_operation(read: bool) -> CoreType {
         let errors = body_read_errors().map(nominal).collect();
         return promise(nominal("Bytes"), canonical_errors(errors), false);
     }
+    response_operation(CoreType::Unit)
+}
+
+/// The first accepted header byte commits both response forms.
+pub fn response_operation(success: CoreType) -> CoreType {
     let extra = &[
         "TcpWriteError",
         "HttpResponseSizeError",
@@ -456,7 +464,7 @@ pub fn exchange_operation(read: bool) -> CoreType {
         .chain(extra)
         .map(|name| nominal(name))
         .collect();
-    promise(CoreType::Unit, canonical_errors(errors), false)
+    promise(success, canonical_errors(errors), false)
 }
 
 /// Checked stream of dispatcher-owned HTTP exchanges.

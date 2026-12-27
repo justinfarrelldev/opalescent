@@ -136,7 +136,49 @@ fn buffered_response() {
     }
 }
 
+fn writers() {
+    let source =
+        include_str!("../../../../../test-projects/async-http-server/tests/writer.test.op");
+    let (functions, _) = source
+        .split_once("scenario scoped")
+        .expect("writer scenario");
+    let (_, helpers) = functions
+        .split_once('\n')
+        .expect("strip native test import");
+    let server = format!("{helpers}entry main = f(): void =>\n    return void\n");
+    accepted(&server);
+    for (from, to) in [
+        ("using writer =", "let writer ="),
+        (
+            "using writer = propagate await",
+            "using writer = start propagate",
+        ),
+        (
+            "begin_response(200, 'text/plain')",
+            "begin_response(200, 7)",
+        ),
+        ("begin_response(200,", "begin_response(2147483648,"),
+        ("await yield_now()", "let _copy = writer"),
+        ("await yield_now()", "let _saved = writer.finish()"),
+        (
+            "await yield_now()",
+            "let _job = start propagate writer.finish()",
+        ),
+        ("await yield_now()", "defer propagate await writer.finish()"),
+        (
+            "await yield_now()",
+            "propagate await writer.write_bytes('bad')",
+        ),
+        ("await yield_now()", "propagate await writer.finish(1)"),
+    ] {
+        let invalid = server.replace(from, to);
+        assert_ne!(invalid, server, "replacement {from}");
+        assert!(check(&invalid).is_err(), "unexpectedly accepted {to}");
+    }
+}
+
 fn exchanges() {
+    writers();
     let grouped = include_str!("../../../../../test-projects/async-http-server/src/main.op");
     let direct = grouped
         .replace("(exchange.body.read_all)", "exchange.body.read_all")

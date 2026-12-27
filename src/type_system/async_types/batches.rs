@@ -32,7 +32,19 @@ impl Layouts {
         {
             return None;
         }
+        if self.writer_method(callee) {
+            return None;
+        }
         self.member(callee).filter(|ty| outcome(ty).is_some())
+    }
+
+    /// Both managers and response writers have a finish operation. Only
+    /// the latter has a private writer marker on the borrowed receiver.
+    fn writer_method(&self, callee: &Expr) -> bool {
+        let Expr::Member { ref object, .. } = *callee.direct_callee() else {
+            return false;
+        };
+        self.member(object).and_then(super::transport_identity) == Some(super::HTTP_WRITER)
     }
 
     /// A peer method has a checked cold packet, not a callable field layout.
@@ -42,8 +54,15 @@ impl Layouts {
         };
         if !matches!(
             member.as_str(),
-            "read_bytes" | "write_all" | "read_frame" | "write_frame" | "read_all" | "respond"
-        ) {
+            "read_bytes"
+                | "write_all"
+                | "read_frame"
+                | "write_frame"
+                | "read_all"
+                | "respond"
+                | "begin_response"
+        ) && !self.writer_method(callee)
+        {
             return None;
         }
         self.member(callee.direct_callee())
