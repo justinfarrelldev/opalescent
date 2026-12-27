@@ -28,7 +28,21 @@ def profile(args):
             flags.append(arg)
         else:
             return None
-    return include, flags
+    return include, flags, ['-I', include]
+
+
+def reload_profile(args):
+    """Only the Linux checked-image command; leave its export map on the link."""
+    if (args[:5] != ['-shared', '-Wl,-Bsymbolic,-z,defs', '-Xlinker', '--version-script', '-Xlinker']
+            or args[6:7] != ['-fPIC'] or args[-5:-1] != ['-pthread', '-lm', '-ldl', '-o']):
+        return None
+    objects = args[7:-6]
+    if not objects or any(arg.startswith('-') or not arg.endswith('.o') for arg in objects):
+        return None
+    source = Path(args[-6])
+    if source.name != 'opal_runtime.c' or not source.parent.name.startswith('opal_runtime_'):
+        return None
+    return source.parent, ['-shared', '-fPIC', '-pthread'], []
 
 
 def runtime_input(source, include):
@@ -49,7 +63,7 @@ def runtime_input(source, include):
     return b'\0'.join(inputs)
 
 
-def prepare(driver, args, include, flags):
+def prepare(driver, args, include, flags, include_flags):
     cache = Path(os.environ['OPAL_FIXTURE_OBJECTS'])
     common = hashlib.sha256(os.fsencode(repr(flags)))
     for header in sorted(include.glob('*.h')):
@@ -66,16 +80,18 @@ def prepare(driver, args, include, flags):
         key.update(os.fsencode(source.name) + b'\0' + contents)
         obj = cache / (key.hexdigest() + '.o')
         if not obj.exists():
-            pending = obj.with_suffix('.pending')
-            if incremental:
-                import async_fixture_objects as objects
-                objects.build(driver, [*flags, '-I', include], source, pending, [include, source.parent])
-            else:
-                import subprocess
-                result = subprocess.run([driver, *flags, '-I', include, '-c', source, '-o', pending])
-                if result.returncode:
-                    sys.exit(result.returncode)
-            pending.replace(obj)
+            import tempfile
+            with tempfile.TemporaryDirectory(dir=cache) as scratch:
+                pending = Path(scratch) / source.with_suffix('.o').name
+                if incremental:
+                    import async_fixture_objects as objects
+                    objects.build(driver, [*flags, *include_flags], source, pending, [include, source.parent])
+                else:
+                    import subprocess
+                    result = subprocess.run([driver, *flags, *include_flags, '-c', source, '-o', pending])
+                    if result.returncode:
+                        sys.exit(result.returncode)
+                pending.replace(obj)
         args[index] = str(obj)
 
 
@@ -86,8 +102,9 @@ if __name__ == '__main__':
         os.execv(driver, [driver, *args])
     incremental = all('OPAL_FIXTURE_' + key in os.environ for key in ('BUILD', 'TOOLCHAIN', 'STAGE'))
     sys.dont_write_bytecode = True
-    selected = profile(args)
-    if selected is not None:
+    if (selected := reload_profile(args)) is not None:
+        prepare(driver, args, *selected)
+    elif (selected := profile(args)) is not None:
         prepare(driver, args, *selected)
         if incremental and os.environ.get('OPAL_FIXTURE_GOLD') == '1':
             args.insert(0, '-fuse-ld=gold')

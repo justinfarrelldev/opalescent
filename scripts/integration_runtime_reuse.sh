@@ -92,3 +92,9 @@ if SLOW_PROBE=yes "$exe" --test-threads=1 read_file_to_lines_lf >"$tmp/slow" 2>&
     exit 1
 fi
 awk '/timed_out: true/ {timeout=1} END {exit !timeout}' "$tmp/slow" || { head -40 "$tmp/slow"; exit 1; }
+
+# The filesystem rerun needs a new libtest process and new fixture builds,
+# not another Cargo graph resolution or a test executable from another build.
+printf '#!/bin/sh\necho unexpected nested cargo >&2\nexit 17\n' > "$tmp/cargo"
+chmod +x "$tmp/cargo"
+"$exe" --test-threads=1 --exact tests::fs_rerunnability::fs_rerunnability
