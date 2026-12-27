@@ -12,7 +12,7 @@ let check_stream = async f(uri: string): int64 errors HttpRequestErrors, HttpSta
     return count
 
 public let redirect_cases = async f(base: string): void errors StdoutWriteErrors =>
-    for path in ['relative', 'cross-origin', 'loop', 'bad-target', 'userinfo', 'ambiguous', 'no-location']:
+    for path in ['relative', 'cross-origin', 'loop', 'bad-target', 'userinfo', 'ambiguous', 'folded-location', 'no-location']:
         guard await get('{base}/redirect/{path}', 4) into reply else failure =>
             propagate await print_text_async('{failure}\n')
             continue
@@ -53,12 +53,12 @@ public let pool_case = async f(base: string): void errors HttpRequestErrors, Htt
     return void
 
 public let gzip_cases = async f(base: string): void errors StdoutWriteErrors =>
-    for path in ['exact', 'members', 'large', 'bad', 'truncated', 'checksum', 'stacked']:
+    for path in ['exact', 'members', 'large', 'bad', 'truncated', 'checksum', 'stacked', 'folded-coding']:
         guard await get('{base}/gzip/{path}', 256) into reply else failure =>
             propagate await print_text_async('{failure}\n')
             continue
         propagate await print_text_async('{reply.body.length}\n')
-    for path in ['exact', 'truncated', 'stream-large']:
+    for path in ['exact', 'truncated', 'stream-large', 'folded-coding']:
         guard await check_stream('{base}/gzip/{path}') into count else failure =>
             propagate await print_text_async('{failure}\n')
             continue
