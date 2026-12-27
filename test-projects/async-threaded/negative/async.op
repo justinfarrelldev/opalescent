@@ -1,0 +1,6 @@
+import yield_now from standard.async
+
+## Description: A suspended frame cannot be dispatched as a worker call. ##
+entry main = async f(): void =>
+    await threaded yield_now()
+    return void

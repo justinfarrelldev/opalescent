@@ -397,6 +397,70 @@ impl TypeChecker {
         }
     }
 
+    /// Resolve arguments in the caller. Only the target's declared failures
+    /// travel with the cold result, not errors evaluating its arguments.
+    pub(super) fn check_threaded(
+        &mut self,
+        operand: &Expr,
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let Expr::Call {
+            ref callee,
+            ref generic_args,
+            ref args,
+            ..
+        } = *operand
+        else {
+            return Err(invalid(span, "threaded requires a synchronous call"));
+        };
+        self.validate_call_preconditions(callee)?;
+        let signature = self.check_direct_callee(callee)?;
+        if async_types::is_async_callable(&signature) {
+            return Err(invalid(
+                span,
+                "threaded requires a synchronous call; start or await async work directly",
+            ));
+        }
+        let CoreType::Function {
+            parameters,
+            error_types,
+            ..
+        } = signature
+        else {
+            return Err(invalid(span, "threaded requires a synchronous call"));
+        };
+        let resolved = self.resolve_call_with_handling(
+            callee,
+            generic_args.as_deref(),
+            args,
+            operand.span(),
+            true,
+        )?;
+        for ty in parameters.iter().chain(&resolved.return_types) {
+            if !super::helpers::is_numeric_type(ty)
+                && !matches!(*ty, CoreType::String | CoreType::Boolean | CoreType::Unit)
+            {
+                return Err(invalid(
+                    span,
+                    &format!(
+                        "threaded cannot transfer {ty}; pass a closed immutable value instead"
+                    ),
+                ));
+            }
+        }
+        let [ref value] = *resolved.return_types.as_slice() else {
+            return Err(invalid(
+                span,
+                "threaded requires a single transferable result",
+            ));
+        };
+        let operation = async_types::promise(value.clone(), error_types, false);
+        self.context
+            .batch_layouts
+            .record(operand, operation.clone());
+        Ok(operation)
+    }
+
     /// Admission consumes the cold handle without an implicit yield. Only
     /// supervision transfers the observation error set to the owner here.
     pub(super) fn check_start(

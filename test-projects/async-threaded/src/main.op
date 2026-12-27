@@ -1,0 +1,23 @@
+import print_async from standard.async
+
+## Description: Build managed text locally in a synchronous worker call. ##
+public let describe = f(number: int64): string =>
+    return 'value {number}'
+
+## Description: Count using a loop whose backedges must remain cancellable. ##
+public let total = f(limit: int64): int64 =>
+    let mutable i = 0
+    let mutable sum = 0
+    while i < limit:
+        sum = sum + i
+        i = i + 1
+    return sum
+
+## Description: Start two jobs and observe the second one first. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let left = start threaded total(101)
+    let right = start threaded total(11)
+    let second = await right
+    let first = await left
+    propagate await print_async('{first} {second}')
+    return void

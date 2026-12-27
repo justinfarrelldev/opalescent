@@ -1,0 +1,12 @@
+import string_builder_new from standard
+import type StringBuilder from standard
+
+let fill_builder = f(builder: StringBuilder): void =>
+    return void
+
+## Description: A mutable builder must stay on the owning domain. ##
+entry main = async f(): void =>
+    let builder = string_builder_new()
+    let job = start threaded fill_builder(builder)
+    await job
+    return void

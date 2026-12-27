@@ -1,0 +1,26 @@
+import total, describe from ../src/main
+import discard_promise, yield_now from standard.async
+
+scenario isolated synchronous calls:
+    it should freeze arguments locally before the cold operation starts:
+        async f(): void =>
+            let mutable n = 11
+            let pending = threaded total(n)
+            n = 101
+            let other = start threaded total(n)
+            expect await pending to be 55
+            expect await other to be 5050
+            return void
+
+    it should return independent managed text after both domains have released their roots:
+        async f(): void =>
+            discard_promise(threaded describe(0))
+            let first = start threaded describe(41)
+            let second = start threaded describe(42)
+            let right = await second
+            await yield_now()
+            let left = await first
+            expect left to be 'value 41'
+            expect right to be 'value 42'
+            expect await threaded describe(43) to be 'value 43'
+            return void

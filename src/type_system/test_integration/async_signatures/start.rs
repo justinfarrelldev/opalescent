@@ -1,6 +1,28 @@
 //! Starting a child and observing it are separate error-checking boundaries.
 use super::{accepted, check};
 
+fn worker_boundaries() {
+    let policy = include_str!("../../../../test-projects/async-threaded/negative/policy.op");
+    for (source, reason) in [
+        (
+            include_str!("../../../../test-projects/async-threaded/negative/async.op"),
+            "synchronous call",
+        ),
+        (
+            include_str!("../../../../test-projects/async-threaded/negative/builder.op"),
+            "StringBuilder",
+        ),
+        (policy, "requires a policy"),
+    ] {
+        let error = check(source).expect_err("invalid worker boundary");
+        assert!(error.contains(reason), "{error}");
+    }
+    accepted(&policy.replace("start threaded", "start independent threaded"));
+    accepted(include_str!(
+        "../../../../test-projects/async-threaded/src/main.op"
+    ));
+}
+
 fn branch_writebacks() {
     let branches = include_str!("../../../../test-projects/async-blocking-skipped-write/src/main.op").replace(
         "false and replace(mutable ref render)",
@@ -122,6 +144,7 @@ fn check_loop_transfers() {
 
 #[test]
 fn start_requires_both_fixes_at_admission_for_direct_and_named_work() {
+    worker_boundaries();
     check_loop_transfers();
     check_conditional_transfer();
     let named = include_str!("../../../../test-projects/async-start-policy/src/main.op");

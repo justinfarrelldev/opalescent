@@ -772,10 +772,7 @@ impl TypeChecker {
         span: Span,
     ) -> Result<CoreType, TypeError> {
         let validate = match *operator {
-            UnaryOp::Threaded => {
-                let reason = "threaded requires a verified synchronous worker call";
-                return Err(super::async_effects::invalid(span, reason));
-            }
+            UnaryOp::Threaded => return self.check_threaded(operand, span),
             UnaryOp::Await => return self.scalar_await(operand, span),
             UnaryOp::Start(policy) => return self.check_start(operand, policy, span),
             UnaryOp::Negate | UnaryOp::Plus => ensure_numeric_type,

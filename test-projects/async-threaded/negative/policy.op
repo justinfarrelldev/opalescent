@@ -1,0 +1,10 @@
+import string_to_int64 from standard
+
+let checked = f(value: string): int64 errors ParseError =>
+    return propagate string_to_int64(value)
+
+## Description: Fallible worker calls require a supervision policy. ##
+entry main = async f(): void errors ParseError =>
+    let job = start threaded checked('2')
+    let _value = propagate await job
+    return void
