@@ -246,7 +246,7 @@ impl TypeChecker {
     }
 
     /// A direct call cannot be deferred or specialized through a type argument.
-    fn consume_argument(
+    pub(super) fn consume_argument(
         &mut self,
         name: &str,
         generics: Option<&[Type]>,
@@ -700,6 +700,7 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Result<Option<CoreType>, TypeError> {
+        use Consumer::{Each, Map, MapThreaded};
         let Some((name, kind)) = self.consumer(callee) else {
             if self.check_admission_seal(callee, generics, args)? {
                 return Ok(Some(CoreType::Unit));
@@ -731,7 +732,7 @@ impl TypeChecker {
             self.check_acquisition_site(callee, core::slice::from_ref(&group), span)?;
             return Ok(Some(group));
         }
-        if matches!(kind, Consumer::Map | Consumer::Each) {
+        if matches!(kind, Map | MapThreaded | Each) {
             return self
                 .check_mapper(&name, kind, generics, args, callee, span)
                 .map(Some);
@@ -862,8 +863,7 @@ impl TypeChecker {
         }
     }
 
-    /// Inputs and callback are captured now. Only the positive-limit proof
-    /// changes the result ABI; a dynamic limit is checked after admission.
+    /// Capture inputs now; validate dynamic limits only on activation.
     fn check_mapper(
         &mut self,
         name: &str,
@@ -873,6 +873,11 @@ impl TypeChecker {
         callee: &Expr,
         span: Span,
     ) -> Result<CoreType, TypeError> {
+        if kind == Consumer::MapThreaded {
+            let job = self.check_parallel_map(name, generics, args, span)?;
+            self.context.batch_layouts.record(callee, job.clone());
+            return Ok(job);
+        }
         let [ref source, ref limit, ref mapper] = *args else {
             return Err(invalid(
                 span,
@@ -951,7 +956,7 @@ impl TypeChecker {
                 invalid(mapper.span(), "for_each_concurrent requires a void handler")
             });
         }
-        async_types::mapped(&callback, limit).ok_or_else(|| {
+        async_types::batches::mapped(&callback, limit).ok_or_else(|| {
             invalid(
                 mapper.span(),
                 "map_concurrent requires one success value or void",

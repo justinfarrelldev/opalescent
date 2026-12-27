@@ -1,0 +1,11 @@
+import map_threaded, print_async from standard.async
+
+## Description: Produce a managed result in the worker domain. ##
+public label = f(value: int64): string => 'item {value}'
+
+## Description: Parallel work returns ordinary values in input order. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let labels = await map_threaded([3, 1, 4], label)
+    for text in labels:
+        propagate await print_async(text)
+    return void

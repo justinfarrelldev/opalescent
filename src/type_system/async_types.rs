@@ -121,6 +121,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "race",
     "first_success",
     "map_concurrent",
+    "map_threaded",
     "for_each_concurrent",
     "task_group",
     "cancel_operation",
@@ -249,6 +250,8 @@ pub enum Consumer {
     Close(&'static str),
     /// A bounded cold mapper with an optional admission error.
     Map,
+    /// Ordered parallel dispatch of a synchronous function.
+    MapThreaded,
     /// Bounded stream handler admission without a settlement collection.
     Each,
     /// A lexical task manager, acquired only at a scoped registration.
@@ -298,6 +301,7 @@ impl Consumer {
             "$race" => Some(Self::Batch(BatchMode::Race)),
             "$first_success" => Some(Self::Batch(BatchMode::FirstSuccess)),
             "$map_concurrent" => Some(Self::Map),
+            "$map_threaded" => Some(Self::MapThreaded),
             "$for_each_concurrent" => Some(Self::Each),
             "$task_group" => Some(Self::Group),
             _ => {
@@ -720,6 +724,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
                 | "race"
                 | "first_success"
                 | "map_concurrent"
+                | "map_threaded"
                 | "for_each_concurrent"
                 | "task_group"
         )
@@ -774,29 +779,6 @@ pub fn group(limit: &crate::ast::Expr) -> CoreType {
         .is_none()
         .then(|| nominal("InvalidConcurrencyLimitError"));
     promise(nominal("TaskGroup"), errors.into_iter().collect(), false)
-}
-
-/// Project a unary async callback into the cold group signature. The
-/// mapper itself can only fail at admission; member failures stay inside.
-pub fn mapped(callback: &CoreType, limit: &crate::ast::Expr) -> Option<CoreType> {
-    let CoreType::Function { return_types, .. } = callback else {
-        return None;
-    };
-    if !is_async_callable(callback) {
-        return None;
-    }
-    let mut jobs = return_types.clone();
-    construct(&mut jobs);
-    let group = batch(&jobs, BatchMode::Settle)?;
-    if limits::constant_limit(limit).is_some() {
-        return Some(group);
-    }
-    let (fields, _) = outcome(&group)?;
-    Some(promise(
-        fields.first()?.clone(),
-        vec![nominal("InvalidConcurrencyLimitError")],
-        false,
-    ))
 }
 
 /// A homogeneous batch has one ordered success shape, but each member may

@@ -1,0 +1,41 @@
+import map_threaded, discard_promise, yield_now from standard.async
+import string_to_int64 from standard
+import label from ../src/main
+
+scenario parallel mapping:
+    it should preserve managed successes in order beyond the worker queue:
+        async f(): void =>
+            let mutable numbers: int64[] = [0]
+            let mutable next: int64 = 1
+            while next < 100:
+                numbers.push(next)
+                next = next + 1
+            let pending = map_threaded(numbers, label)
+            numbers.push(100)
+            let values = await pending
+            await yield_now()
+            let mutable index: int64 = 0
+            for value in values:
+                expect value to be 'item {index}'
+                index = index + 1
+            expect index to be 100
+            return void
+
+    it should keep checked failures in their original slots:
+        async f(): void =>
+            let results = await map_threaded(['1', 'bad {2}', '3'], string_to_int64)
+            let mutable index: int64 = 0
+            for result in results:
+                index = index + 1
+                guard result into value else failure =>
+                    expect index to be 2
+                    expect '{failure}' to contain 'invalid digit'
+                    continue
+                expect value to be index
+            expect index to be 3
+            return void
+
+    it should release a discarded snapshot without invoking the parser:
+        async f(): void =>
+            discard_promise(map_threaded(['bad {1}'], string_to_int64))
+            return void

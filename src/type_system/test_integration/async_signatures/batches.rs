@@ -38,6 +38,30 @@ fn batch_rejects_multiple_success_fields_before_observation() {
 
 #[test]
 fn mapper_checks_admission_and_deferred_validation() {
+    let parallel = include_str!("../../../../test-projects/async-map-threaded/src/main.op");
+    accepted(parallel);
+    for (source, diagnostic) in [
+        (
+            parallel.replace("label = f", "label = async f"),
+            "unary synchronous",
+        ),
+        (
+            parallel.replace("[3, 1, 4]", "['invalid']"),
+            "input elements",
+        ),
+        (
+            parallel
+                .replace("'item {value}'", "'{shared} {value}'")
+                .replace(
+                    "## Description: Produce",
+                    "let shared = 'cached'\n## Description: Produce",
+                ),
+            "worker isolation",
+        ),
+    ] {
+        let error = check(&source).expect_err("invalid parallel mapper");
+        assert!(error.contains(diagnostic), "{error}");
+    }
     let source = include_str!("../../../../test-projects/async-map-concurrent/src/main.op");
     accepted(source);
     for (replacement, diagnostic) in [

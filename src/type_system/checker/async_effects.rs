@@ -424,20 +424,7 @@ impl TypeChecker {
                 "threaded requires a synchronous call; start or await async work directly",
             ));
         }
-        let direct = callee.direct_callee();
-        let isolated = if let Expr::Identifier { ref name, .. } = *direct {
-            self.symbol_table
-                .lookup(name)
-                .is_some_and(|symbol| self.context.output.worker_target(symbol))
-        } else {
-            false
-        };
-        if !isolated {
-            return Err(invalid(
-                span,
-                "cannot verify worker isolation through a callable slot; name the synchronous module function directly",
-            ));
-        }
+        self.require_worker_target(callee, span)?;
         self.context.batch_layouts.record(callee, signature.clone());
         let CoreType::Function {
             parameters,
@@ -454,6 +441,103 @@ impl TypeChecker {
             operand.span(),
             true,
         )?;
+        let operation = self.worker_operation(
+            callee,
+            &parameters,
+            &resolved.return_types,
+            error_types,
+            span,
+        )?;
+        self.context
+            .batch_layouts
+            .record(operand, operation.clone());
+        Ok(operation)
+    }
+
+    /// Preserve the callback identity separately from the ordered result ABI.
+    pub(super) fn check_parallel_map(
+        &mut self,
+        name: &str,
+        generics: Option<&[crate::ast::Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let [ref input, ref mapper] = *args else {
+            return Err(invalid(span, "expected map_threaded(inputs, function)"));
+        };
+        let source = self.consume_argument(name, generics, core::slice::from_ref(input), span)?;
+        let CoreType::Array(ref element) = source else {
+            return Err(invalid(
+                input.span(),
+                "map_threaded requires an input array",
+            ));
+        };
+        self.check_async_capture_shape(&source, input.span())?;
+        self.record_mapper_capture(input);
+        let signature = self.type_check_expr(mapper)?;
+        self.require_worker_target(mapper, span)?;
+        self.validate_callback_value(mapper, &signature)?;
+        let CoreType::Function {
+            ref parameters,
+            ref return_types,
+            ref error_types,
+            ..
+        } = signature
+        else {
+            return Err(invalid(mapper.span(), "expected a synchronous mapper"));
+        };
+        if async_types::is_async_callable(&signature)
+            || parameters.as_slice() != core::slice::from_ref(element.as_ref())
+        {
+            return Err(invalid(
+                mapper.span(),
+                "map_threaded requires a unary synchronous function matching the input elements",
+            ));
+        }
+        let mut inputs = super::output_effects::CallInputs::default();
+        self.snapshot_input(&mut inputs, 0, input);
+        self.record_output_call(mapper, &[])?;
+        self.finish_output_call(mapper, &[], inputs);
+        let member =
+            self.worker_operation(mapper, parameters, return_types, error_types.clone(), span)?;
+        let mode = if error_types.is_empty() {
+            async_types::BatchMode::All
+        } else {
+            async_types::BatchMode::Settle
+        };
+        self.context.batch_layouts.record(mapper, signature);
+        async_types::batch(&[member], mode)
+            .ok_or_else(|| invalid(span, "unsupported worker result"))
+    }
+
+    /// Never load a lazy function slot on another execution domain.
+    fn require_worker_target(&self, callee: &Expr, span: Span) -> Result<(), TypeError> {
+        let direct = callee.direct_callee();
+        let isolated = if let Expr::Identifier { ref name, .. } = *direct {
+            self.symbol_table
+                .lookup(name)
+                .is_some_and(|symbol| self.context.output.worker_target(symbol))
+        } else {
+            false
+        };
+        if !isolated {
+            return Err(invalid(
+                span,
+                "cannot verify worker isolation through a callable slot; name the synchronous module function directly",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Share transfer checks and linked provider certification across submissions.
+    fn worker_operation(
+        &mut self,
+        callee: &Expr,
+        parameters: &[CoreType],
+        results: &[CoreType],
+        error_types: Vec<CoreType>,
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
         let owner = self
             .symbol_table
             .current_function_span()
@@ -463,7 +547,7 @@ impl TypeChecker {
             callee.direct_callee().node_id().0,
             span,
         );
-        for ty in parameters.iter().chain(&resolved.return_types) {
+        for ty in parameters.iter().chain(results) {
             if !super::helpers::is_numeric_type(ty)
                 && !matches!(*ty, CoreType::String | CoreType::Boolean | CoreType::Unit)
             {
@@ -475,17 +559,13 @@ impl TypeChecker {
                 ));
             }
         }
-        let [ref value] = *resolved.return_types.as_slice() else {
+        let [ref value] = *results else {
             return Err(invalid(
                 span,
                 "threaded requires a single transferable result",
             ));
         };
-        let operation = async_types::promise(value.clone(), error_types, false);
-        self.context
-            .batch_layouts
-            .record(operand, operation.clone());
-        Ok(operation)
+        Ok(async_types::promise(value.clone(), error_types, false))
     }
 
     /// Admission consumes the cold handle without an implicit yield. Only

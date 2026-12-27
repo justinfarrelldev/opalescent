@@ -491,12 +491,15 @@ pub(super) fn producer_types<'ctx>(
                     limit,
                 )?]);
             }
+            if consumer == Some(crate::type_system::async_types::Consumer::MapThreaded) {
+                return Some(vec![batch_operand(env, callee)?]);
+            }
             if consumer == Some(crate::type_system::async_types::Consumer::Map) {
                 let [_, limit, mapper] = args.as_slice() else {
                     return None;
                 };
                 let signature = batch_operand(env, mapper)?;
-                return Some(vec![crate::type_system::async_types::mapped(
+                return Some(vec![crate::type_system::async_types::batches::mapped(
                     &signature, limit,
                 )?]);
             }

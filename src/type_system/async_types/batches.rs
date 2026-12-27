@@ -5,6 +5,29 @@ use crate::ast::{AstNode, Expr, LiteralValue, Stmt};
 extern crate alloc;
 use alloc::{collections::BTreeMap, sync::Arc};
 
+/// Project a unary async callback into the cold group signature. The
+/// mapper itself can only fail at admission; member failures stay inside.
+pub fn mapped(callback: &CoreType, limit: &Expr) -> Option<CoreType> {
+    let CoreType::Function { return_types, .. } = callback else {
+        return None;
+    };
+    if !super::is_async_callable(callback) {
+        return None;
+    }
+    let mut jobs = return_types.clone();
+    super::construct(&mut jobs);
+    let group = batch(&jobs, BatchMode::Settle)?;
+    if super::limits::constant_limit(limit).is_some() {
+        return Some(group);
+    }
+    let (fields, _) = outcome(&group)?;
+    Some(promise(
+        fields.first()?.clone(),
+        vec![nominal("InvalidConcurrencyLimitError")],
+        false,
+    ))
+}
+
 /// Node identity and source offset within a single module.
 type MemberTypes = BTreeMap<(usize, usize), CoreType>;
 
