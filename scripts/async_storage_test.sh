@@ -29,7 +29,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     '  fi' \
     '  args+=("$arg")' \
     'done' \
-    'wrap=--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fdopen,--wrap=rename,--wrap=unlink' \
+    'wrap=--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fdopen,--wrap=rename,--wrap=unlink,--wrap=opal_async_child_cancelled' \
     'if [[ ${OPAL_STORAGE_AUDIT:-} == async_file_copy ]]; then wrap=--wrap=opal_async_child_cancelled,--wrap=opal_std_file_close; fi' \
     'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,"$wrap",--wrap=fwrite,--wrap=fclose "${args[@]}"' >cc
 chmod +x cc
@@ -40,6 +40,18 @@ printf '%065535dë%065535d\n' 1 2 >>expected
 timeout 15 target/program snapshot destination >actual 2>log || { head -50 log; exit 1; }
 cmp expected actual
 cmp expected destination
+status=0
+STOP_STORAGE_DELIVERY=1 timeout 15 target/program snapshot destination >receipt 2>late || status=$?
+[[ $status == 1 && ! -s receipt ]] || { head -40 late; exit 1; }
+cmp expected destination
+for report in log late; do
+    awk 'NR==1 && $0==(FILENAME=="log" ? "SupervisorFailure" : "Opalescent: async entry cancelled") {primary++}
+         /^  Suppressed: FilesystemFullError$/ && NR==2 {rename++}
+         /^    Suppressed: PermissionDeniedError$/ && NR==3 {cleanup++}
+         /Suppressed:/ {notes++}
+         /^async RC audit passed$/{rc++}
+         END{exit !(primary==1 && rename==1 && cleanup==1 && notes==2 && rc==1)}' "$report" || { head -40 log late; exit 1; }
+done
 for pattern in 'destination.tmp.*' '.opa.*' '_opa.*'; do
     if compgen -G "$pattern" >/dev/null; then exit 1; fi
 done

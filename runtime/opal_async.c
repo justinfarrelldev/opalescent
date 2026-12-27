@@ -1120,8 +1120,16 @@ static uint64_t opal_async_setting(const char *name, uint64_t fallback, uint64_t
 static void opal_async_report_notes(const char *heading, const OpalAsyncSuppressed *notes) {
     fputs(heading, stderr);
     if (!notes) return;
+#ifdef OPAL_ERROR_MAX_SUPPRESSED
+    for (size_t i = 0; i < notes->count; ++i) {
+        /* Each staged child owns a separate bounded error graph. */
+        size_t remaining = OPAL_ERROR_MAX_BYTES;
+        opal_report_suppressed(notes->names[i], 1, &remaining);
+    }
+#else
     for (size_t i = 0; i < notes->count; ++i)
         fprintf(stderr, "  Suppressed: %s\n", notes->names[i]);
+#endif
     if (notes->omitted) fprintf(stderr, "  %zu more suppressed\n", notes->omitted);
 }
 

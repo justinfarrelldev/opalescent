@@ -116,7 +116,10 @@ static void failed_cleanup(const char *destination) {
     FsStringResult note = error_suppressed_at(outcome->error, 0);
     assert(!strcmp(note.value, "PermissionDeniedError"));
     opal_string_release(note.value);
-    opal_string_release((char *)outcome->error);
+    OpalErrorMeta *meta = NULL;
+    char *primary = opal_error_clone_identity("SupervisorFailure", &meta);
+    opal_error_suppress_owned(primary, (char *)outcome->error);
+    assert(opal_std_entry_status(primary) == 1);
     opal_async_release(save);
     assert(stranded[0] && !__real_unlink(stranded));
     stranded[0] = 0;
@@ -125,9 +128,35 @@ static void failed_cleanup(const char *destination) {
 
 #include "async_file_scope.h"
 
+/* The storage worker has joined and published both failure identities,
+ * but generated code has not taken the outcome from the child yet. */
+static int stop_delivery;
+int32_t __wrap_opal_async_child_cancelled(OpalAsyncTask *task) {
+    if (stop_delivery && task->resume == opal_file_step && task->result) {
+        OpalAsyncVoidResult *result = task->result;
+        if (result->error) {
+            assert(task->state == OPAL_COMPLETE && !strcmp(result->error, "FilesystemFullError"));
+            assert(error_suppressed_length(result->error) == 1);
+            stop_delivery = 0;
+            opal_async_request_stop(opal_current_task);
+        }
+    }
+    return opal_async_child_cancelled(task);
+}
+
+/* A cancelled standalone entry exits directly after its report. */
+__attribute__((destructor)) static void remove_stranded(void) {
+    if (getenv("STOP_STORAGE_DELIVERY"))
+        assert(!stop_delivery && stranded[0] && !__real_unlink(stranded));
+}
+
 int __real_main(int, char **);
 int __wrap_main(int argc, char **argv) {
     assert(argc == 3);
+    if (getenv("STOP_STORAGE_DELIVERY")) {
+        fail_rename = fail_unlink = stop_delivery = 1;
+        return __real_main(argc, argv);
+    }
     check_input_lease();
     file_scope(argv[1], argv[2]);
     for (int text = 0; text <= 1; ++text) {

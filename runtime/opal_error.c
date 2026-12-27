@@ -522,13 +522,34 @@ const char *opal_std_error_supervision_context(const char *error) {
     return meta ? meta->supervision : NULL;
 }
 
+/* Render borrowed identities in suppression order while the root still
+ * owns the entire graph. A completed, unread child can itself have cleanup
+ * failures. Bound the traversal independently of provider metadata. */
+static void opal_report_suppressed(const char *name, int depth, size_t *remaining) {
+    if (!*remaining) return;
+    size_t bytes = strnlen(name, *remaining);
+    size_t overhead = (size_t)depth * 2 + sizeof("Suppressed: ");
+    if (depth > OPAL_ERROR_GRAPH_RECURSION_LIMIT || bytes + overhead > *remaining) {
+        fputs("  [suppressed diagnostics truncated]\n", stderr);
+        *remaining = 0;
+        return;
+    }
+    *remaining -= bytes + overhead;
+    fprintf(stderr, "%*sSuppressed: %s\n", depth * 2, "", name);
+    const OpalErrorMeta *meta = opal_error_find_meta(name);
+    if (!meta) return;
+    for (int64_t i = 0; i < meta->suppressed_count; ++i)
+        opal_report_suppressed(meta->suppressed[i], depth + 1, remaining);
+}
+
 static void opal_report_failure(const char* message) {
     fprintf(stderr, "%s\n", message != NULL ? message : "Runtime error");
     OpalErrorMeta *meta = message ? opal_error_find_meta(message) : NULL;
     if (meta && meta->supervision) fputs(meta->supervision, stderr);
     if (meta) {
+        size_t remaining = OPAL_ERROR_MAX_BYTES;
         for (int64_t i = 0; i < meta->suppressed_count; ++i)
-            fprintf(stderr, "  Suppressed: %s\n", meta->suppressed[i]);
+            opal_report_suppressed(meta->suppressed[i], 1, &remaining);
     }
 }
 
