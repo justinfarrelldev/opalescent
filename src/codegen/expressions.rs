@@ -544,9 +544,7 @@ fn codegen_binary<'context>(
         BinaryOp::Power => codegen_power(codegen_context, env, lhs, rhs, expected_type),
         BinaryOp::DivEuclid => codegen_div_euclid(codegen_context, env, lhs, rhs, expected_type),
         BinaryOp::ModEuclid => codegen_mod_euclid(codegen_context, env, lhs, rhs, expected_type),
-        BinaryOp::Assign => Err(CodegenError::new(String::from(
-            "assignment is not a binary expression",
-        ))),
+        BinaryOp::Assign => Err(CodegenError::new("assignment is not a binary expression")),
     }?;
     env.exit_scope_cleanup(codegen_context, &[])?;
     Ok(result)
@@ -590,7 +588,9 @@ fn codegen_unary<'context>(
             .builder
             .build_not(value.into_int_value(), "inot")?
             .as_basic_value_enum()),
-        UnaryOp::Await | UnaryOp::Start(_) => Err(CodegenError::new("missing async frame")),
+        UnaryOp::Threaded | UnaryOp::Await | UnaryOp::Start(_) => {
+            Err(CodegenError::new("missing async frame"))
+        }
         UnaryOp::Plus => Ok(value),
     }
 }

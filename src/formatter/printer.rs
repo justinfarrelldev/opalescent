@@ -620,7 +620,11 @@ impl Formatter {
                 let op = print_unary_op(operator);
                 let operand_str = self.print_expr(operand, depth);
                 match *operator {
-                    UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Await | UnaryOp::Start(_) => {
+                    UnaryOp::Not
+                    | UnaryOp::BitNot
+                    | UnaryOp::Threaded
+                    | UnaryOp::Await
+                    | UnaryOp::Start(_) => {
                         format!("{op} {operand_str}")
                     }
                     UnaryOp::Negate | UnaryOp::Plus => format!("{op}{operand_str}"),

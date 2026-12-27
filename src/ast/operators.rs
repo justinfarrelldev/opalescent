@@ -108,6 +108,8 @@ impl StartPolicy {
 /// Unary operators
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnaryOp {
+    /// Prepare a synchronous call for isolation without activating it.
+    Threaded,
     /// Consume an asynchronous operation and obtain its eventual outcome.
     Await,
     /// Admit one cold operation without running it inline or suspending.
@@ -160,6 +162,7 @@ impl fmt::Display for UnaryOp {
             Self::Negate => "-",
             Self::Not => "not",
             Self::BitNot => "bnot",
+            Self::Threaded => "threaded",
             Self::Await => "await",
             Self::Start(policy) => policy.prefix(),
             Self::Plus => "+",

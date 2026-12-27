@@ -42,6 +42,42 @@ fn start_policies_are_single_prefixes_not_early_propagation() {
         assert_eq!(operator.to_string(), prefix);
         assert!(matches!(*operand, Expr::Call { .. }));
     }
+    let formatter = crate::formatter::printer::Formatter::with_defaults();
+    for prefix in ["await", "start", "start independent", "start propagate"] {
+        let source = format!("{prefix} threaded checksum(data)");
+        let Expr::Unary {
+            operator, operand, ..
+        } = parser(&source)
+            .parse_expression()
+            .expect("scheduler prefix")
+        else {
+            unreachable!("expected outer operation: {source}");
+        };
+        assert_eq!(operator.to_string(), prefix);
+        let Expr::Unary {
+            operator: boundary,
+            operand: call,
+            ..
+        } = *operand
+        else {
+            unreachable!("expected worker boundary: {source}");
+        };
+        assert_eq!(boundary.to_string(), "threaded");
+        assert!(matches!(*call, Expr::Call { .. }));
+        let program =
+            format!("entry main = async f(): void =>\n    let job = {source}\n    return void\n");
+        assert_eq!(
+            formatter
+                .format_source(&program)
+                .expect("worker call")
+                .trim(),
+            program.trim()
+        );
+    }
+    assert!(matches!(
+        parser("threaded(1)").parse_expression(),
+        Ok(Expr::Call { .. })
+    ));
     let ty = "StartedPromise<string errors ParseError, InvalidDurationError>";
     assert_eq!(
         parser(ty)

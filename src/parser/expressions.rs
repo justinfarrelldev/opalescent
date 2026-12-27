@@ -132,6 +132,9 @@ impl Parser {
                 };
                 self.parse_prefix_operand(UnaryOp::Start(policy), span)
             }
+            TokenType::Identifier(name) if name == "threaded" && self.next_token_is_identifier(1) => {
+                self.parse_prefix_operand(UnaryOp::Threaded, span)
+            }
             TokenType::Identifier(name) if name == "await" => {
                 self.parse_prefix_operand(UnaryOp::Await, span)
             }

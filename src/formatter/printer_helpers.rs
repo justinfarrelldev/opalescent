@@ -441,6 +441,7 @@ pub(super) const fn print_unary_op(op: &UnaryOp) -> &'static str {
         UnaryOp::Plus => "+",
         UnaryOp::Not => "not",
         UnaryOp::BitNot => "bnot",
+        UnaryOp::Threaded => "threaded",
         UnaryOp::Await => "await",
         UnaryOp::Start(policy) => policy.prefix(),
     }

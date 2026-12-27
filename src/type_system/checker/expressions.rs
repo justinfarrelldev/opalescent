@@ -764,8 +764,7 @@ impl TypeChecker {
         })
     }
 
-    /// Type check a unary expression, returning the deduced result type while enforcing the
-    /// operator's domain constraints.
+    /// Check a unary operator's domain before deducing its result type.
     fn type_check_unary_expr(
         &mut self,
         operator: &UnaryOp,
@@ -773,6 +772,10 @@ impl TypeChecker {
         span: Span,
     ) -> Result<CoreType, TypeError> {
         let validate = match *operator {
+            UnaryOp::Threaded => {
+                let reason = "threaded requires a verified synchronous worker call";
+                return Err(super::async_effects::invalid(span, reason));
+            }
             UnaryOp::Await => return self.scalar_await(operand, span),
             UnaryOp::Start(policy) => return self.check_start(operand, policy, span),
             UnaryOp::Negate | UnaryOp::Plus => ensure_numeric_type,
@@ -780,11 +783,8 @@ impl TypeChecker {
             UnaryOp::BitNot => ensure_integer_type,
         };
         let operand_type = self.type_check_expr(operand)?;
-        validate(
-            &operand_type,
-            operand.span(),
-            unary_operation_name(operator),
-        )?;
+        let operation = unary_operation_name(operator);
+        validate(&operand_type, operand.span(), operation)?;
         Ok(operand_type)
     }
 
