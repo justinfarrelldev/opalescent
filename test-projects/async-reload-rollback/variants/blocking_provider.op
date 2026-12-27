@@ -1,0 +1,6 @@
+let replies = ['unadmitted']
+
+## Description: Keep the lookup signature but introduce blocking output. ##
+public lookup = f(): string =>
+    print('checked reload: blocking provider entered')
+    return guard replies.at(0) into reply else 'missing reply'

@@ -1,0 +1,10 @@
+import lookup from ./provider
+import print_async, yield_now from standard.async
+import type StdoutWriteErrors from standard.errors
+
+## Description: Report the active provider after a scheduler suspension. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    await yield_now()
+    let value = lookup()
+    propagate await print_async('checked reload: {value}')
+    return void
