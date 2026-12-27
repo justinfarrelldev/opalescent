@@ -118,6 +118,9 @@ static const char *opal_file_read_raw(OpalFilePacket *packet) {
     return failure;
 }
 
+static void opal_file_stop(void *data);
+#include "opal_scoped_file.h"
+
 static OPAL_WORKER_ENTRY opal_file_worker(void *data) {
     OpalFilePacket *packet = data;
     switch (packet->operation) {

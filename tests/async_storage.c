@@ -6,7 +6,7 @@
 /* Hold the first worker at the read until the owner requests stop. */
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t event = PTHREAD_COND_INITIALIZER;
-enum { READ_GATE = 1, WRITE_GATE, PUBLISHED_GATE };
+enum { READ_GATE = 1, WRITE_GATE, PUBLISHED_GATE, OPEN_GATE };
 static int blocked, arrived;
 static void at_gate(int point) {
     pthread_mutex_lock(&gate);
@@ -80,10 +80,13 @@ static void stop_copy(OpalAsyncTask *task, int point, size_t prefix) {
     opal_async_release(task);
 }
 
+#include "async_file_scope.h"
+
 int __real_main(int, char **);
 int __wrap_main(int argc, char **argv) {
     assert(argc == 3);
     check_input_lease();
+    file_scope(argv[1], argv[2]);
     for (int text = 0; text <= 1; ++text) {
         stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), READ_GATE, 0);
         stop_copy(opal_file_request(argv[1], OPAL_FILE_READ, text, NULL), 0, OPAL_FILE_CHUNK);
