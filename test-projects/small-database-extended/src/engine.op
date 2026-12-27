@@ -2,8 +2,9 @@ import string_join from standard
 import type IndexAccessErrors, AllocationErrors from standard.errors
 import tokenize from ./lexer
 import parse_tokens from ./parser
-import execute_create, execute_insert, execute_select_all, execute_select_where, execute_delete, execute_update from ./database
+import execute_create, execute_insert, execute_select_all, select_with_budget, execute_delete, execute_update from ./database
 import format_schema, type_label from ./formatting
+import charge_text from ./budget
 import type LexResult, LexErrorKind, Token, TokenKind from ./lexer.types
 import type ParseResult, Statement from ./query.types
 import type PredicateError from ./predicate.types
@@ -71,6 +72,8 @@ let mutation = f(outcome: Mutation): Decision =>
     return reject(outcome.state, new Problem.Syntax, 'Query error: invalid mutation.')
 
 let selection = f(state: Database, result: SelectResult): Decision =>
+    if result is SelectResult.TooLarge:
+        return decide(state, new Answer.TooLarge)
     if result is SelectResult.Selected into selected:
         let answer: Answer = new Answer.Rows:
             columns: selected.columns
@@ -84,7 +87,7 @@ let selection = f(state: Database, result: SelectResult): Decision =>
         return missing_table(state, absent.name)
     return reject(state, new Problem.Syntax, 'Query error: invalid selection.')
 
-let apply = f(state: Database, statement: Statement): Decision errors IndexAccessErrors, AllocationErrors =>
+let apply = f(state: Database, statement: Statement, budget: int64): Decision errors IndexAccessErrors, AllocationErrors =>
     if statement is Statement.CreateTable into create:
         let columns = create.columns
         let candidate = propagate execute_create(state, create.name, ref columns)
@@ -121,14 +124,14 @@ let apply = f(state: Database, statement: Statement): Decision errors IndexAcces
     if statement is Statement.SelectAll into select:
         let columns: string[] = []
         let predicate = select.predicate
-        return selection(state, propagate execute_select_where(ref state, select.name, ref columns, ref predicate, select.limit))
+        return selection(state, propagate select_with_budget(ref state, select.name, ref columns, ref predicate, select.limit, budget))
     if statement is Statement.SelectColumns into select:
         let columns = select.columns
         let predicate = select.predicate
-        return selection(state, propagate execute_select_where(ref state, select.name, ref columns, ref predicate, select.limit))
+        return selection(state, propagate select_with_budget(ref state, select.name, ref columns, ref predicate, select.limit, budget))
     return reject(state, new Problem.Syntax, 'Query error: unsupported statement.')
 
-let commands = f(state: Database, ref tokens: Token[]): Decision errors IndexAccessErrors, AllocationErrors =>
+let commands = f(state: Database, ref tokens: Token[], budget: int64): Decision errors IndexAccessErrors, AllocationErrors =>
     let first = propagate tokens.at(0)
     if tokens.length is 3:
         let end = propagate tokens.at(1)
@@ -151,7 +154,15 @@ let commands = f(state: Database, ref tokens: Token[]): Decision errors IndexAcc
                 if tables.length is 0:
                     return notice(state, 'No tables.')
                 let mutable names: string[] = []
+                let mutable room = budget
+                if budget >= 0:
+                    room = room - 8
                 for table in tables:
+                    if budget >= 0:
+                        room = propagate charge_text(room, table.name)
+                        if room < 0:
+                            return decide(state, new Answer.TooLarge)
+                        room = room - 2
                     names.push(table.name)
                 let summary = propagate string_join(names, ', ')
                 return notice(state, 'Tables: {summary}')
@@ -160,11 +171,20 @@ let commands = f(state: Database, ref tokens: Token[]): Decision errors IndexAcc
                     let result = propagate execute_select_all(ref state, identifier.name)
                     if result is SelectResult.Selected into selected:
                         let columns = selected.columns
+                        if budget >= 0:
+                            let mutable room = budget
+                            for column in columns:
+                                let label = type_label(column.column_type)
+                                room = propagate charge_text(room, column.name)
+                                room = room - 1 - label.length
+                                if room < 0:
+                                    return decide(state, new Answer.TooLarge)
+                                room = room - 2
                         return notice(state, propagate format_schema(ref columns))
                     return selection(state, result)
     let parsed = propagate parse_tokens(ref tokens)
     if parsed is ParseResult.Parsed into query:
-        return propagate apply(state, query.statement)
+        return propagate apply(state, query.statement, budget)
     if parsed is ParseResult.SyntaxFailure into failure:
         let position = failure.position
         return reject(state, new Problem.Syntax, 'Query error at {position.line}:{position.column}: {failure.detail}')
@@ -181,14 +201,18 @@ let lex_error_label = f(kind: LexErrorKind): string =>
         return 'UnterminatedString'
     return 'InvalidEscape'
 
-## Description: Interpret one statement without terminal, filesystem or network effects. ##
-public let evaluate = f(state: Database, source: string): Decision errors IndexAccessErrors, AllocationErrors =>
+## Description: Limit data-dependent projections and catalog listings before rendering them. ##
+public let evaluate_with_budget = f(state: Database, source: string, budget: int64): Decision errors IndexAccessErrors, AllocationErrors =>
     let lexical = propagate tokenize(source)
     if lexical is LexResult.Success into success:
         let tokens = success.tokens
-        return propagate commands(state, ref tokens)
+        return propagate commands(state, ref tokens, budget)
     if lexical is LexResult.Failure into failure:
         let position = failure.position
         let label = lex_error_label(failure.kind)
         return reject(state, new Problem.Syntax, '{label} at {position.line}:{position.column}: {failure.detail}')
     return reject(state, new Problem.Syntax, 'Query error: invalid input.')
+
+## Description: Interpret one statement without terminal, filesystem or network effects. ##
+public let evaluate = f(state: Database, source: string): Decision errors IndexAccessErrors, AllocationErrors =>
+    return propagate evaluate_with_budget(state, source, -1)

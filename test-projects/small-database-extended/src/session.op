@@ -2,7 +2,7 @@ import path_from from standard
 import path_exists from standard.async
 import type IndexAccessErrors, AllocationErrors, FilesystemPathErrors from standard.errors
 import empty_database from ./database
-import evaluate, notice, reject from ./engine
+import evaluate_with_budget, notice, reject from ./engine
 import persist_database, restore_database from ./persistence
 import type SnapshotResult, SaveResult from ./persistence.types
 import type Database from ./database.types
@@ -30,9 +30,9 @@ public let open_database = async f(filename: string): Decision errors Filesystem
         return notice(initial, '')
     return await load(initial, filename)
 
-## Description: Resolve snapshot actions before taking another request from the queue. ##
-public let execute = async f(state: Database, query: string, filename: string): Decision errors IndexAccessErrors, AllocationErrors =>
-    let decision = propagate evaluate(state, query)
+## Description: Bound service output without truncating interactive results or changing persistence ordering. ##
+public let execute_with_budget = async f(state: Database, query: string, filename: string, budget: int64): Decision errors IndexAccessErrors, AllocationErrors =>
+    let decision = propagate evaluate_with_budget(state, query, budget)
     let answer = decision.answer
     if answer is Answer.Save or answer is Answer.Load:
         if filename is '':
@@ -45,3 +45,7 @@ public let execute = async f(state: Database, query: string, filename: string): 
         if result is SaveResult.Failed into failure:
             return reject(state, new Problem.Storage, 'FilesystemFailure: {failure.detail}')
     return decision
+
+## Description: Resolve snapshot actions before taking another request from the queue. ##
+public let execute = async f(state: Database, query: string, filename: string): Decision errors IndexAccessErrors, AllocationErrors =>
+    return propagate await execute_with_budget(state, query, filename, -1)

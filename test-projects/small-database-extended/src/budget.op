@@ -1,0 +1,60 @@
+import bytes_encode_utf8, string_count, int64_to_string from standard
+import type Value from ./value.types
+import type Column from ./schema.types
+
+## Description: Reject by scalar count first, limiting temporary UTF-8 storage to four times the budget. ##
+public let charge_text = f(room: int64, text: string): int64 errors AllocationFailureError =>
+    if text.length > room:
+        return -1
+    let bytes = propagate bytes_encode_utf8(text)
+    return room - (bytes.length as int64)
+
+## Description: Each escaped scalar expands by exactly one ASCII byte in a rendered cell. ##
+public let escape_count = f(text: string): int64 =>
+    return string_count(text, '\\') + string_count(text, '|') + string_count(text, '\n') + string_count(text, '\r') + string_count(text, '\t')
+
+let charge_value = f(room: int64, value: Value): int64 errors AllocationFailureError =>
+    if value is Value.Text into text:
+        let left = propagate charge_text(room, text.content)
+        if left < 0:
+            return -1
+        return left - escape_count(text.content)
+    if value is Value.Integer into number:
+        let digits = int64_to_string(number.content)
+        return room - digits.length
+    if value is Value.Boolean into flag:
+        if flag.content:
+            return room - 4
+        return room - 5
+    return -1
+
+## Description: Debit the heading including its separators before retaining result rows. ##
+public let charge_heading = f(room: int64, ref columns: Column[]): int64 errors AllocationFailureError =>
+    let mutable left = room
+    let mutable first = true
+    for column in columns:
+        if not first:
+            left = left - 3
+        first = false
+        left = propagate charge_text(left, column.name)
+        if left < 0:
+            return -1
+    return left
+
+## Description: Charge the leading newline and the exact formatted width of one projected row. ##
+public let charge_row = f(room: int64, ref row: Value[]): int64 errors AllocationFailureError =>
+    let mutable left = room - 1
+    let mutable first = true
+    for cell in row:
+        if not first:
+            left = left - 3
+        first = false
+        left = propagate charge_value(left, cell)
+        if left < 0:
+            return -1
+    return left
+
+## Description: Include the newline and variable digit count of the final summary. ##
+public let footer_fits = f(room: int64, count: int64): boolean =>
+    let summary = '\n{count} rows returned.'
+    return room >= summary.length

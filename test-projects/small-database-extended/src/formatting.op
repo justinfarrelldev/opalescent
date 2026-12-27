@@ -2,6 +2,7 @@ import string_join, int64_to_string from standard
 import type IndexAccessErrors, AllocationErrors from standard.errors
 import type Column, ColumnType from ./schema.types
 import type Value from ./value.types
+import escape_count from ./budget
 
 let escape_scalar = f(scalar: string): string =>
     if scalar is '\\':
@@ -17,6 +18,8 @@ let escape_scalar = f(scalar: string): string =>
     return scalar
 
 let escape_text = f(text: string): string errors IndexAccessErrors, AllocationErrors =>
+    if escape_count(text) is 0:
+        return text
     let mutable pieces: string[] = []
     let mutable index: int64 = 0
     let length: int64 = text.length

@@ -18,6 +18,7 @@ public type Problem:
 
 ## Description: Keep typed results until the presenter selects a wire or console representation. ##
 public type Answer:
+    TooLarge
     Created:
         name: string
     Changed:

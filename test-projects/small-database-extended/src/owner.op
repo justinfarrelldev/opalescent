@@ -1,9 +1,9 @@
-import bytes_encode_utf8 from standard
+import charge_text from ./budget
 import reply_channel, receive_reply, send_reply, discard_promise, timeout from standard.async
 import type Database from ./database.types
 import type Answer, Decision from ./answer.types
 import type Request, Response from ./service.types
-import execute from ./session
+import execute_with_budget from ./session
 import render from ./render
 
 ## Description: One bounded reply, independent of any transport. ##
@@ -36,14 +36,18 @@ public let ask = async f(queue: Sender<Request>, source: string): Response error
         break result: reply
     return result
 
-let present = f(decision: Decision): Response errors IndexOutOfBoundsError, AllocationFailureError =>
+let present = f(decision: Decision, budget: int64): Response errors IndexOutOfBoundsError, AllocationFailureError =>
     let answer = decision.answer
-    let text = propagate render(answer)
-    let bytes = propagate bytes_encode_utf8(text)
-    if bytes.length > 65500:
-        # A committed mutation must not look like a rejected query.
-        if answer is Answer.Created:
+    if answer is Answer.TooLarge:
+        return response(413, 'Result too large. Use LIMIT.', false)
+    if answer is Answer.Created into created:
+        # Reserve the ASCII wrapper before interpolating a committed table name.
+        let left = propagate charge_text(budget - 17, created.name)
+        if left < 0:
             return response(200, 'Table created.', false)
+    let text = propagate render(answer)
+    let remaining = propagate charge_text(budget, text)
+    if remaining < 0:
         return response(413, 'Result too large. Use LIMIT.', false)
     if answer is Answer.Rejected:
         return response(400, text, false)
@@ -52,10 +56,11 @@ let present = f(decision: Decision): Response errors IndexOutOfBoundsError, Allo
 ## Description: Only this task publishes state. A missing reply receiver cannot undo a commit. ##
 public let own = async f(inbox: Receiver<Request>, initial: Database, filename: string): void errors IndexOutOfBoundsError, AllocationFailureError =>
     let mutable state = initial
+    let budget: int64 = 65500
     for await request in inbox:
-        let decision = propagate await execute(state, request.query, filename)
+        let decision = propagate await execute_with_budget(state, request.query, filename, budget)
         state = decision.state
-        let reply = propagate present(decision)
+        let reply = propagate present(decision, budget)
         guard send_reply(request.reply, reply) else _disconnected =>
             continue
     return void

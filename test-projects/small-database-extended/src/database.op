@@ -5,7 +5,8 @@ import validate_predicate, row_matches from ./predicate
 import type ResolvedNode, PredicateValidation from ./predicate.types
 import type Value from ./value.types
 import equal_values from ./value
-import type IndexAccessErrors from standard.errors
+import type IndexAccessErrors, AllocationErrors from standard.errors
+import charge_heading, charge_row, footer_fits from ./budget
 import type PredicateNode, RowLimit, Assignment from ./query.types
 
 ##
@@ -176,12 +177,10 @@ let project_row = f(ref row: Value[], ref indices: int64[]): Value[] errors Inde
         index = index + 1
     return cells
 
-##
-  Description: Resolves projections and predicates before scanning rows. Empty names mean wildcard.
-##
-public let execute_select_where = f(ref database: Database, name: string, ref names: string[], ref predicate: PredicateNode[], limit: RowLimit): SelectResult errors IndexAccessErrors =>
+## Description: Validate before applying a wire budget. Negative budgets preserve unrestricted console results. ##
+public let select_with_budget = f(ref database: Database, name: string, ref names: string[], ref predicate: PredicateNode[], limit: RowLimit, budget: int64): SelectResult errors IndexAccessErrors, AllocationErrors =>
     let all: SelectResult = propagate execute_select_all(ref database, name)
-    if names.length is 0 and predicate.length is 0 and limit is RowLimit.Unlimited:
+    if budget < 0 and names.length is 0 and predicate.length is 0 and limit is RowLimit.Unlimited:
         return all
     if all is SelectResult.Selected into table:
         let schema: Column[] = table.columns
@@ -211,6 +210,11 @@ public let execute_select_where = f(ref database: Database, name: string, ref na
             return result
         if validation is PredicateValidation.Valid into valid:
             let nodes: ResolvedNode[] = valid.nodes
+            let mutable room = budget
+            if budget >= 0:
+                room = propagate charge_heading(room, ref columns)
+                if not footer_fits(room, 0):
+                    return new SelectResult.TooLarge
             let mutable output: Value[][] = []
             let mutable row_index: int64 = 0
             # Only matching rows count toward the limit, after validation above.
@@ -221,11 +225,14 @@ public let execute_select_where = f(ref database: Database, name: string, ref na
                 let row: Value[] = propagate rows.at(row_index)
                 let matches: boolean = propagate row_matches(ref nodes, ref row)
                 if matches:
-                    if names.length is 0:
-                        output.push(row)
-                    else:
-                        let cells: Value[] = propagate project_row(ref row, ref indices)
-                        output.push(cells)
+                    let mutable cells = row
+                    if names.length > 0:
+                        cells = propagate project_row(ref row, ref indices)
+                    if budget >= 0:
+                        room = propagate charge_row(room, ref cells)
+                        if not footer_fits(room, output.length + 1):
+                            return new SelectResult.TooLarge
+                    output.push(cells)
                     remaining = remaining - 1
                 row_index = row_index + 1
             let result: SelectResult = new SelectResult.Selected:
@@ -235,9 +242,15 @@ public let execute_select_where = f(ref database: Database, name: string, ref na
     return all
 
 ##
+  Description: Resolves projections and predicates before scanning rows. Empty names mean wildcard.
+##
+public let execute_select_where = f(ref database: Database, name: string, ref names: string[], ref predicate: PredicateNode[], limit: RowLimit): SelectResult errors IndexAccessErrors, AllocationErrors =>
+    return propagate select_with_budget(ref database, name, ref names, ref predicate, limit, -1)
+
+##
   Description: Projects all rows onto the requested ordered columns.
 ##
-public let execute_select_columns = f(ref database: Database, name: string, ref names: string[]): SelectResult errors IndexAccessErrors =>
+public let execute_select_columns = f(ref database: Database, name: string, ref names: string[]): SelectResult errors IndexAccessErrors, AllocationErrors =>
     let predicate: PredicateNode[] = []
     return propagate execute_select_where(ref database, name, ref names, ref predicate, new RowLimit.Unlimited)
 

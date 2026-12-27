@@ -1,0 +1,82 @@
+import bytes_encode_utf8, string_repeat from standard
+import channel from standard.async
+import own, ask from ../src/owner
+import type Request from ../src/service.types
+import empty_database from ../src/database
+import evaluate, evaluate_with_budget from ../src/engine
+import render from ../src/render
+import type Answer from ../src/answer.types
+
+scenario bounded service results:
+    it should refuse an expanded wire response and still answer a smaller query on the same owner:
+        async f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (id INT, s TEXT);')
+            let payload = propagate string_repeat('雪|', 700)
+            let inserted = propagate evaluate(created.state, 'INSERT INTO t VALUES (7, \'{payload}\');')
+            let sender, receiver = propagate channel<Request>(2, 32768)
+            let owner = start propagate own(receiver, inserted.state, '')
+            let repeated = propagate string_repeat('s, ', 19)
+            let refused = propagate await ask(propagate sender.clone_sender(), 'SELECT {repeated}id FROM t;')
+            expect refused.status to be 413
+            expect refused.text to be 'Result too large. Use LIMIT.'
+            expect refused.finished to be false
+            let accepted = propagate await ask(sender, 'SELECT id FROM t;')
+            expect accepted.status to be 200
+            expect accepted.text to be 'id\n7\n1 rows returned.'
+            await owner
+            return void
+
+    it should charge escaped text and multibyte bytes before returning a projection:
+        f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (id INT, s TEXT, flag BOOL);')
+            let added = propagate evaluate(created.state, 'INSERT INTO t VALUES (-17, \'Zoë|雪\', false);')
+            let query = 'SELECT s, id, flag FROM t WHERE id = -17;'
+            let unrestricted = propagate evaluate(added.state, query)
+            let text = propagate render(unrestricted.answer)
+            expect text to be 's | id | flag\nZoë\\|雪 | -17 | false\n1 rows returned.'
+            let bytes = propagate bytes_encode_utf8(text)
+            let exact = bytes.length as int64
+            let fits = propagate evaluate_with_budget(added.state, query, exact)
+            expect fits.answer is Answer.Rows to be true
+            let refused = propagate evaluate_with_budget(added.state, query, exact - 1)
+            expect refused.answer is Answer.TooLarge to be true
+            let retry = propagate evaluate(refused.state, query)
+            expect propagate render(retry.answer) to be text
+            return void
+
+    it should include footer digits and limit only matching rows after column validation:
+        f(): void errors inferred =>
+            let created = propagate evaluate(empty_database(), 'CREATE TABLE t (n INT);')
+            let mutable state = created.state
+            let mutable index = 0
+            while index < 12:
+                let added = propagate evaluate(state, 'INSERT INTO t VALUES ({index});')
+                state = added.state
+                index = index + 1
+            let query = 'SELECT * FROM t WHERE n >= 2 LIMIT 10;'
+            let all = propagate evaluate(state, query)
+            let text = propagate render(all.answer)
+            expect text to contain '10 rows returned.'
+            let fits = propagate evaluate_with_budget(state, query, text.length)
+            expect fits.answer is Answer.Rows to be true
+            let refused = propagate evaluate_with_budget(state, query, text.length - 1)
+            expect refused.answer is Answer.TooLarge to be true
+            let limited = propagate evaluate_with_budget(state, 'SELECT * FROM t LIMIT 1;', text.length - 1)
+            expect limited.answer is Answer.Rows to be true
+            let bad = propagate evaluate_with_budget(state, 'SELECT absent FROM t LIMIT 0;', 1)
+            expect bad.answer is Answer.Rejected to be true
+            return void
+
+    it should refuse oversized metadata before joining names or schema descriptions:
+        f(): void errors inferred =>
+            let first = propagate evaluate(empty_database(), 'CREATE TABLE a (id INT, s TEXT);')
+            let second = propagate evaluate(first.state, 'CREATE TABLE b (n INT);')
+            let names = propagate evaluate_with_budget(second.state, 'SHOW TABLES;', 12)
+            expect propagate render(names.answer) to be 'Tables: a, b'
+            let small = propagate evaluate_with_budget(second.state, 'SHOW TABLES;', 11)
+            expect small.answer is Answer.TooLarge to be true
+            let schema = propagate evaluate_with_budget(second.state, 'DESCRIBE a;', 14)
+            expect propagate render(schema.answer) to be 'id INT, s TEXT'
+            let tiny = propagate evaluate_with_budget(second.state, 'DESCRIBE a;', 13)
+            expect tiny.answer is Answer.TooLarge to be true
+            return void

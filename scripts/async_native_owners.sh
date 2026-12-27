@@ -55,7 +55,7 @@ run input 0 '2 passed'
 run storage 0 '11 passed'
 run frame-lexeme 0 '7 passed'
 run mutations 0 '28 passed' "$root/test-projects/small-database-mutations"
-run database 0 '76 passed' "$root/test-projects/small-database-extended"
+run database 0 '80 passed' "$root/test-projects/small-database-extended"
 weather="$root/test-projects/weather-greeting"
 run weather-greeting 0 '74 passed' "$weather"
 host="$tmp/weather-host"
