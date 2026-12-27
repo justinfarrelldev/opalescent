@@ -20,6 +20,7 @@ entry main = async f(args: string[]): void errors
     InvalidConcurrencyLimitError,
     TaskGroupClosedError,
     TaskGroupReentryError,
+    ReplyMissingError,
     StdoutWriteErrors
 =>
     if args.length is not 3:

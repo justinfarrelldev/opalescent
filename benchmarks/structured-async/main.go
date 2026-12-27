@@ -40,15 +40,19 @@ func startJoin(iterations int64) int64 {
 	return total
 }
 
+func sendValues(queue chan<- int64, messages int64) {
+	for value := int64(1); value <= messages; value++ {
+		queue <- value
+	}
+}
+
 func boundedChannel(messages int64) int64 {
 	queue := make(chan int64, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer close(queue)
-		for value := int64(1); value <= messages; value++ {
-			queue <- value
-		}
+		sendValues(queue, messages)
 	}()
 	var total int64
 	index, ordered := int64(1), true
@@ -83,7 +87,8 @@ func main() {
 	case "bounded-channel":
 		checksum = boundedChannel(iterations)
 	default:
-		os.Exit(2)
+		runPressure(os.Args[1], iterations)
+		return
 	}
 	fmt.Printf("%d %d\n", iterations, checksum)
 }

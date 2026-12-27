@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import suppress
+from functools import partial
 import hashlib
 import json
 import os
@@ -18,12 +19,14 @@ from typing import Callable, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "test-projects" / "async-benchmark"
-GO_SOURCE = ROOT / "benchmarks" / "structured-async" / "main.go"
+GO_DIR = ROOT / "benchmarks" / "structured-async"
 MEASURE_SOURCE = Path(__file__).with_name("async_compare_measure.c").resolve()
 WARMUPS = 2
 SAMPLE_SECONDS = 10
 SUITE_SECONDS = 120
 BUILD_SECONDS = 90
+MAX_OUTPUT_BYTES = 1024
+MIXED_PROBES = 8
 
 
 class BenchmarkError(Exception):
@@ -33,12 +36,24 @@ class BenchmarkError(Exception):
 class Workload(NamedTuple):
     unit: str
     checksum: Callable[[int], int]
+    max_iterations: int = 1_000_000
+    go_latency: str | None = None
+    probe_count: int = 0
+
+
+def sum_of_squares(n):
+    return n * (n + 1) * (2 * n + 1) // 6
 
 
 WORKLOADS = {
     "direct-await": Workload("child", lambda n: n * (n + 1) // 2),
     "start-join": Workload("pair", lambda n: n * (3 * n + 2)),
-    "bounded-channel": Workload("message", lambda n: n * (n + 1) * (2 * n + 1) // 6),
+    "bounded-channel": Workload("message", sum_of_squares),
+    "parked-timers": Workload("timer", lambda n: n, max_iterations=100_000, go_latency="probe_wait_ns"),
+    "cancel-tree": Workload("spine_level", lambda n: (2 * n + 1) * (n + 1), max_iterations=128,
+                            go_latency="cancel_to_join_ns"),
+    "mixed-fairness": Workload("hot_message", lambda n: sum_of_squares(n) + MIXED_PROBES * (MIXED_PROBES + 1) // 2,
+                               go_latency="probe_delivery_ns", probe_count=MIXED_PROBES),
 }
 
 
@@ -77,7 +92,8 @@ def build_workloads(compiler, scratch, env):
     opal_binary = project / command([compiler, "build"], env, project)
     go_binary = scratch / "go-benchmark"
     go_version = command(["go", "version"], env, scratch)
-    command(["go", "build", "-p=1", "-trimpath", "-o", go_binary, GO_SOURCE], env, scratch)
+    command(["go", "build", "-p=1", "-trimpath", "-o", go_binary, GO_DIR / "main.go", GO_DIR / "pressure.go"],
+            env, scratch)
     with compiler.open("rb") as binary:
         compiler_digest = hashlib.file_digest(binary, "sha256").hexdigest()
     return {"opal": opal_binary, "go": go_binary}, {
@@ -87,7 +103,40 @@ def build_workloads(compiler, scratch, env):
     }
 
 
-def measure(observer, args, env, expected, seconds):
+def metric_fields(line, label, count):
+    tag, *fields = line.split(b" ")
+    if tag != label or len(fields) != count or not all(field.isdigit() for field in fields):
+        raise BenchmarkError(f"invalid output for {label.decode()}: {line!r}")
+    return list(map(int, fields))
+
+
+def decode_output(case, language, iterations, actual):
+    expected = f"{iterations} {case.checksum(iterations)}".encode("ascii")
+    go_metrics = case.go_latency is not None and language == "go"
+    lines = actual.split(b"\n")
+    if len(lines) != 2 + bool(case.probe_count) + 2 * go_metrics or lines[0] != expected or lines[-1]:
+        raise BenchmarkError(f"incorrect output: expected result line {expected!r}, got {actual!r}")
+    decoded = {}
+    if case.probe_count:
+        positions = metric_fields(lines[1], b"probes", case.probe_count)
+        if positions != sorted(positions) or positions[-1] > iterations:
+            raise BenchmarkError(f"invalid output for probe positions: {positions}")
+        decoded["probe_positions"] = positions
+    if go_metrics:
+        elapsed, allocations, allocated = metric_fields(lines[-3], b"runtime", 3)
+        latency = metric_fields(lines[-2], b"latency", case.probe_count or 1)
+        if elapsed == 0 or any(not 0 < wait <= elapsed for wait in latency):
+            raise BenchmarkError("invalid output for in-process latency")
+        decoded["in_process"] = {
+            "workload_ns": elapsed, "heap_allocations": allocations, "heap_allocated_bytes": allocated,
+            case.go_latency: latency,
+        }
+    elif case.go_latency:
+        decoded["in_process"] = None
+    return decoded
+
+
+def measure(observer, args, env, validate_output, seconds):
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr, tempfile.TemporaryFile() as stats:
         fd = stats.fileno()
         with subprocess.Popen(
@@ -116,39 +165,62 @@ def measure(observer, args, env, expected, seconds):
         if diagnostics:
             raise BenchmarkError(f"unexpected stderr: {diagnostics!r}")
         stdout.seek(0)
-        actual = stdout.read(256)
-        if actual != expected:
-            raise BenchmarkError(f"incorrect output: expected {expected!r}, got {actual!r}")
+        actual = stdout.read(MAX_OUTPUT_BYTES + 1)
+        if len(actual) > MAX_OUTPUT_BYTES:
+            raise BenchmarkError("process output exceeds the measurement limit")
         return {
             "wall_ns": wall_ns,
             "user_cpu_ns": user_ns,
             "system_cpu_ns": system_ns,
             "peak_rss_kib": peak_rss_kib,
+            **validate_output(actual),
         }
 
 
-def summarize(samples, iterations):
-    timings = sorted(sample["wall_ns"] for sample in samples)
+def nearest_rank(ordered, per_mille=500):
+    return ordered[(per_mille * len(ordered) + 999) // 1000 - 1]
 
-    def nearest_rank(per_mille):
-        return timings[(per_mille * len(timings) + 999) // 1000 - 1]
 
-    p50 = nearest_rank(500)
+def latency_summary(values):
+    ordered = sorted(values)
+    count = len(ordered)
     return {
-        "wall_p50_ns": p50,
-        "wall_p99_ns": nearest_rank(990) if len(timings) >= 100 else None,
-        "wall_p999_ns": nearest_rank(999) if len(timings) >= 1000 else None,
-        "units_per_second_at_p50": iterations * 1e9 / p50,
+        "observations": count,
+        "p50_ns": nearest_rank(ordered),
+        "p99_ns": nearest_rank(ordered, 990) if count >= 100 else None,
+        "p999_ns": nearest_rank(ordered, 999) if count >= 1000 else None,
+    }
+
+
+def summarize(samples, iterations, case):
+    wall = latency_summary(sample["wall_ns"] for sample in samples)
+    summary = {
+        "wall_p50_ns": wall["p50_ns"],
+        "wall_p99_ns": wall["p99_ns"],
+        "wall_p999_ns": wall["p999_ns"],
+        "units_per_second_at_p50": iterations * 1e9 / wall["p50_ns"],
         "peak_rss_kib": max(sample["peak_rss_kib"] for sample in samples),
     }
+    if case.probe_count:
+        summary["probes_before_hot_drain_p50"] = nearest_rank(sorted(
+            sum(position < iterations for position in sample["probe_positions"]) for sample in samples
+        ))
+    if case.go_latency:
+        runs = [sample["in_process"] for sample in samples]
+        summary["in_process"] = None if runs[0] is None else {
+            "workload_ns": latency_summary(run["workload_ns"] for run in runs),
+            "heap_allocations_p50": nearest_rank(sorted(run["heap_allocations"] for run in runs)),
+            "heap_allocated_bytes_p50": nearest_rank(sorted(run["heap_allocated_bytes"] for run in runs)),
+            case.go_latency: latency_summary(wait for run in runs for wait in run[case.go_latency]),
+        }
+    return summary
 
 
 def compare(observer, binaries, env, iterations, count):
     results = {}
     deadline = time.monotonic() + SUITE_SECONDS
     for index, (name, case) in enumerate(WORKLOADS.items()):
-        checksum = case.checksum(iterations)
-        expected = f"{iterations} {checksum}\n".encode("ascii")
+        units = min(iterations, case.max_iterations)
         samples = {language: [] for language in binaries}
         order = tuple(binaries)
         for repetition in range(WARMUPS + count):
@@ -156,18 +228,20 @@ def compare(observer, binaries, env, iterations, count):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise BenchmarkError("measurement budget exhausted")
-                args = [str(binaries[language]), name, str(iterations)]
+                args = [str(binaries[language]), name, str(units)]
+                decode = partial(decode_output, case, language, units)
                 try:
-                    sample = measure(observer, args, env, expected, min(remaining, SAMPLE_SECONDS))
+                    sample = measure(observer, args, env, decode, min(remaining, SAMPLE_SECONDS))
                 except BenchmarkError as error:
                     raise BenchmarkError(f"{name} / {language}: {error}") from error
                 if repetition >= WARMUPS:
                     samples[language].append(sample)
         results[name] = {
             "unit": case.unit,
-            "expected_checksum": checksum,
+            "iterations": units,
+            "expected_checksum": case.checksum(units),
             "languages": {
-                language: {"summary": summarize(runs, iterations), "samples": runs}
+                language: {"summary": summarize(runs, units, case), "samples": runs}
                 for language, runs in samples.items()
             },
         }
