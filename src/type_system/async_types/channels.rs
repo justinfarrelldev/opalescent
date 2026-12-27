@@ -68,6 +68,22 @@ pub fn is_endpoint(ty: &CoreType) -> bool {
     matches!(*ty, CoreType::Generic {ref name, ref type_args} if ENDPOINTS.contains(&name.as_str()) && (type_args.len() == 1 || name == "AsyncStream" && !type_args.is_empty()))
 }
 
+/// A private projection, not a first-class endpoint. Each pull has the same
+/// checked transport failures as a buffered request-body read.
+pub fn request_body() -> CoreType {
+    let read = super::exchange_operation(true);
+    let (values, errors) = super::outcome(&read).expect("HTTP body read is an operation");
+    CoreType::Generic {
+        name: "$RequestBodyStream".to_owned(),
+        type_args: values.iter().chain(errors).cloned().collect(),
+    }
+}
+
+/// Only the checker can introduce a borrowed request-body source.
+pub fn is_request_body(ty: &CoreType) -> bool {
+    matches!(*ty, CoreType::Generic { ref name, .. } if name == "$RequestBodyStream")
+}
+
 /// The unique ordinary receiver is also a consuming infallible stream.
 pub fn received(ty: &CoreType) -> Option<&CoreType> {
     pull(ty).map(|(item, _)| item)
@@ -85,7 +101,7 @@ pub fn pull(ty: &CoreType) -> Option<(&CoreType, &[CoreType])> {
     };
     match name.as_str() {
         "Receiver" if type_args.len() == 1 => type_args.split_first(),
-        "AsyncStream" => type_args.split_first(),
+        "AsyncStream" | "$RequestBodyStream" => type_args.split_first(),
         _ => None,
     }
 }

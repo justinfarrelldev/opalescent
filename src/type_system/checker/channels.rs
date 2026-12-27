@@ -100,6 +100,31 @@ impl TypeChecker {
         super::operation_flow::Observation::of(ty, self.endpoint_owner(ty))
     }
 
+    /// A request body is borrowed only by a sequential loop. Never let
+    /// mapper construction store the exchange in a cold stream operation.
+    pub(super) fn check_for_source(
+        &mut self,
+        source: &crate::ast::Expr,
+        iteration: crate::ast::Iteration,
+    ) -> Result<CoreType, TypeError> {
+        if let crate::ast::Expr::Member {
+            ref object,
+            ref member,
+            ..
+        } = *source.direct_callee()
+        {
+            if iteration != crate::ast::Iteration::Sync
+                && member == "body"
+                && self.borrow_exchange(object)?
+            {
+                let ty = async_types::channels::request_body();
+                self.context.batch_layouts.record(source, ty.clone());
+                return Ok(ty);
+            }
+        }
+        self.check_iteration_source(source, iteration)
+    }
+
     /// The projected stream cannot outlive its listener. Do not materialize a
     /// second close authority or offer the stream as an ordinary value.
     pub(super) fn check_iteration_source(

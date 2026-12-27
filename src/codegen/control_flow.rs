@@ -359,7 +359,10 @@ pub fn codegen_loop_statement<'context>(
             let iterable_type = env
                 .batch_layouts
                 .member(iterable)
-                .filter(|ty| **ty == crate::type_system::async_types::connections())
+                .filter(|ty| {
+                    use crate::type_system::async_types;
+                    **ty == async_types::connections() || async_types::channels::is_request_body(ty)
+                })
                 .cloned()
                 .unwrap_or_else(|| {
                     crate::codegen::statements::inference::infer_core_type_from_expr(

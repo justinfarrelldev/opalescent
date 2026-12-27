@@ -11,6 +11,7 @@ typedef struct {
     OpalTcpHandle *peer;
     int status, claimed, consumed, retire, committed, finished;
     OpalRequestHead head;
+    OpalRequestBody decoder; /* Cumulative framing and payload limits across pulls. */
     size_t offset, length;
     char input[8192];
 } OpalServerExchange;
@@ -18,9 +19,8 @@ typedef struct {
 typedef struct {
     OpalTcpOperation io; /* Mandatory readiness and stop_accepting prefix. */
     OpalServerExchange *exchange;
-    OpalRequestBody decoder;
     size_t interim;
-    int reading_body, started;
+    int reading_body, started, streaming, first;
 } OpalServerRead;
 
 static void opal_server_exchange_drop(void *data, void ***stack, size_t *top, size_t *cap) {
@@ -111,8 +111,12 @@ static const char *opal_server_begin_body(OpalServerRead *read) {
     if (read->io.maximum < 0 || read->io.maximum > OPAL_REQUEST_BODY_LIMIT) return "HttpRequestSizeError";
     size_t limit = (size_t)read->io.maximum;
     if (head->content > limit) return "HttpRequestSizeError";
-    read->decoder = (OpalRequestBody){.limit = limit, .chunked = head->transfer, .remaining = head->content};
-    read->io.bytes = opal_bytes_try_storage(head->transfer ? limit : head->content, 1);
+    if (!read->streaming || read->first)
+        exchange->decoder = (OpalRequestBody){.limit = limit, .chunked = head->transfer, .remaining = head->content};
+    if (read->streaming && exchange->consumed) return NULL;
+    size_t capacity = head->transfer ? limit : exchange->decoder.remaining;
+    if (read->streaming && capacity > sizeof(exchange->input)) capacity = sizeof(exchange->input);
+    read->io.bytes = opal_bytes_try_storage(capacity, 1);
     return read->io.bytes ? NULL : "AllocationFailureError";
 }
 
@@ -148,14 +152,16 @@ static int32_t opal_server_read_step(void *data) {
     }
     if (!read->started) {
         if (peer->active) return opal_server_read_finish(read, "TcpBusyError");
-        if (read->reading_body && (exchange->claimed || exchange->committed))
+        int continuing = read->streaming && !read->first;
+        if (read->reading_body && (exchange->claimed != continuing || exchange->committed || exchange->retire))
             return opal_server_read_finish(read, "HttpBodyConsumedError");
         read->started = 1;
         peer->active = opal_current_task;
         if (read->reading_body) {
             exchange->claimed = 1;
             const char *error = opal_server_begin_body(read);
-            if (error) return opal_server_read_finish(read, error);
+            if (error || (read->streaming && exchange->consumed))
+                return opal_server_read_finish(read, error); /* NULL value is EOF, not empty Bytes. */
         }
     }
     int sending = read->reading_body && exchange->head.expect_continue && !exchange->consumed;
@@ -190,14 +196,15 @@ static int32_t opal_server_read_step(void *data) {
         return opal_server_read_finish(read, exchange->status == 1 ? opal_server_fields(exchange) : NULL);
     }
     OpalBytes *bytes = read->io.bytes;
-    size_t offset = read->decoder.total, made;
-    int status = opal_body_feed(&read->decoder, input, available, &used,
+    size_t offset = read->streaming ? 0 : exchange->decoder.total, made;
+    int status = opal_body_feed(&exchange->decoder, input, available, &used,
                                 offset ? bytes->data + offset : bytes->data, bytes->length - offset, &made);
     exchange->offset += used;
-    if (!status) return OPAL_ASYNC_YIELD;
-    if (status != 1) return opal_server_read_finish(read, status == 413 ? "HttpRequestSizeError" : "HttpIncompleteBodyError");
-    bytes->length = read->decoder.total;
-    exchange->consumed = 1;
+    if (status > 1) return opal_server_read_finish(read, status == 413 ? "HttpRequestSizeError" : "HttpIncompleteBodyError");
+    if (!status && !(read->streaming && made)) return OPAL_ASYNC_YIELD;
+    exchange->consumed = status == 1;
+    if (read->streaming && !made) return opal_server_read_finish(read, NULL);
+    bytes->length = offset + made;
     read->io.result.value = bytes;
     read->io.bytes = NULL;
     return opal_server_read_finish(read, NULL);
@@ -220,6 +227,27 @@ OpalAsyncTask *opal_std_http_read_all(OpalServerExchange *exchange, int32_t maxi
     read->reading_body = 1;
     read->io.maximum = maximum;
     return task;
+}
+
+/* Each operation borrows the session only through its own retained share.
+ * No background read survives a break. An unfinished body keeps consumed
+ * false, forcing retirement before another request could use this socket. */
+OpalAsyncTask *opal_std_http_pull(OpalServerExchange *exchange, int32_t first) {
+    OpalAsyncTask *task = opal_std_http_read_all(exchange, OPAL_REQUEST_BODY_LIMIT);
+    OpalServerRead *read = opal_async_frame(task);
+    read->streaming = 1;
+    read->first = first;
+    return task;
+}
+
+int32_t opal_std_http_take_chunk(OpalAsyncTask *task, void *out, size_t size, const char **failure) {
+    if (size != sizeof(OpalBytes *) || task->resume != opal_server_read_step) abort();
+    OpalAsyncVoidResult *packet = opal_std_async_take_checked(task, offsetof(OpalAsyncVoidResult, error));
+    *failure = packet->error;
+    int32_t present = !packet->error && packet->value;
+    if (present) memcpy(out, &packet->value, size);
+    opal_async_release(task);
+    return present;
 }
 #endif
 #endif

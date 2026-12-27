@@ -1,0 +1,76 @@
+import scripted_peer, captured_frames, pending_connections from standard.testing
+import listen_http from standard.async.http
+import type HttpExchange, HttpServerErrors from standard.async.http
+import for_each_concurrent, yield_now from standard.async
+import bytes_encode_utf8, bytes_decode_utf8 from standard
+
+let echo = async f(exchange: HttpExchange): void errors HttpServerErrors, HttpBodyConsumedError, HttpIncompleteBodyError, HttpRequestSizeError, TcpBusyError, InvalidUtf8Error, EmbeddedNulError =>
+    let mutable result = ''
+    for await chunk in propagate exchange.body:
+        expect chunk.length > 0 to be true
+        await yield_now()
+        let part = propagate bytes_decode_utf8(chunk)
+        result = '{result}{part}'
+        if exchange.uri is '/first':
+            break
+    if exchange.uri is '/again':
+        for await _extra in propagate exchange.body:
+            expect false to be true
+    let body = propagate bytes_encode_utf8('[{result}]')
+    propagate await exchange.respond(200, 'text/plain', body)
+    return void
+
+let serve = async f(address: string): void errors HttpServerErrors, HttpBodyConsumedError, HttpIncompleteBodyError, HttpRequestSizeError, TcpBusyError, InvalidUtf8Error, EmbeddedNulError =>
+    using server = propagate await listen_http(address)
+    propagate await for_each_concurrent(server.requests, 1, echo)
+    return void
+
+scenario demand driven request bodies:
+    it should reject a second iterator even on a fully drained request:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9013'
+            let input = 'POST /again HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\nXY'
+            scripted_peer(address, propagate bytes_encode_utf8(input), 1, false)
+            guard await serve(address) else failure =>
+                expect '{failure}' to be 'HttpBodyConsumedError'
+                return void
+            expect true to be false
+            return void
+
+    it should propagate premature EOF instead of treating a delivered prefix as completion:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9014'
+            let input = 'POST / HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxy'
+            scripted_peer(address, propagate bytes_encode_utf8(input), 1, false)
+            guard await serve(address) else failure =>
+                expect '{failure}' to be 'HttpIncompleteBodyError'
+                let output = propagate captured_frames(address)
+                expect output.length to be 0
+                return void
+            expect true to be false
+            return void
+
+    it should keep fixed and chunked bodies separate from the pipelined empty request:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9011'
+            let fixed = 'POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\n\r\nABCD'
+            let chunks = 'POST / HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nEF\r\n1\r\nG\r\n0\r\n\r\n'
+            let empty = 'GET / HTTP/1.1\r\nHost: local\r\n\r\n'
+            scripted_peer(address, propagate bytes_encode_utf8('{fixed}{chunks}{empty}'), 4096, false)
+            propagate await serve(address)
+            let output = propagate bytes_decode_utf8(propagate captured_frames(address))
+            let head = 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: '
+            expect output to be '{head}6\r\n\r\n[ABCD]{head}5\r\n\r\n[EFG]{head}2\r\n\r\n[]'
+            expect pending_connections() to be 0
+            return void
+
+    it should answer after one byte without waiting for the stalled tail:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9012'
+            let input = 'POST /first HTTP/1.1\r\nHost: local\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\nZ'
+            scripted_peer(address, propagate bytes_encode_utf8(input), 1, true)
+            propagate await serve(address)
+            let output = propagate bytes_decode_utf8(propagate captured_frames(address))
+            expect output to contain '100 Continue\r\n\r\nHTTP/1.1 200 OK'
+            expect output to contain 'Connection: close\r\n\r\n[Z]'
+            return void

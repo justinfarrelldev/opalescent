@@ -158,10 +158,19 @@ fn exchanges() {
         assert!(error.contains("read-only"), "{error}");
     }
     accepted(grouped);
+    for (source, expected) in [
+        ("exchange.body", "fallible pulls require"),
+        ("propagate exchange.body", "HttpIncompleteBodyError"),
+    ] {
+        let body = format!("for await _part in {source}:\n        break");
+        let error = check(&direct.replace(inspect, &body)).expect_err("unchecked body error");
+        assert!(error.contains(expected), "{error}");
+    }
     let server = direct.as_str();
     for invalid in [
         "let _alias = exchange",
         "let _body = exchange.body",
+        "let _work = for_each_concurrent(exchange.body, 1, serve)",
         "let _pending = exchange.body.read_all(4)",
         "let _job = start exchange.body.read_all(4)",
         "let _capture = async f(): string => exchange.method",

@@ -6,13 +6,23 @@ use crate::ast::{AstNode, Stmt};
 use crate::codegen::{binding_store, control_flow, expressions, statements, suspension, types};
 use inkwell::{AddressSpace, IntPredicate, types::BasicType, values::BasicValueEnum};
 
+/// Only body pulls carry a first-pull bit. It lives in the loop frame,
+/// never in a child or the shared exchange, so re-entry cannot resume a
+/// previous consumer's abandoned decoder.
+struct Source<'ctx> {
+    /// Lexically live receiver, listener or scoped exchange.
+    owner: BasicValueEnum<'ctx>,
+    /// Initialized on loop entry and cleared before the first wait.
+    first: Option<inkwell::values::PointerValue<'ctx>>,
+}
+
 /// Pull exactly once per iteration. The ordinary wait marker preserves the
 /// same frame ownership checks and cancellation edge as an explicit await.
 fn pull<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     source: &Expr,
-    owner: BasicValueEnum<'ctx>,
+    input: &Source<'ctx>,
     slot: inkwell::values::PointerValue<'ctx>,
     item: &CoreType,
     failure: Option<inkwell::values::PointerValue<'ctx>>,
@@ -21,17 +31,21 @@ fn pull<'ctx>(
     let ctx = cg.context;
     let raw = ctx.i8_type().ptr_type(AddressSpace::default());
     let peer = is_peer(item);
-    let next = declare(
-        &cg.module,
-        if peer {
-            "opal_std_tcp_accept"
-        } else {
-            "opal_std_channel_pull"
-        },
-        raw.fn_type(&[raw.into()], false),
-    );
+    let mut operands = vec![input.owner.into()];
+    let mut types = vec![raw.into()];
+    let factory = if let Some(first) = input.first {
+        types.push(ctx.i32_type().into());
+        operands.push(b.build_load(first, "body.first")?.into());
+        b.build_store(first, ctx.i32_type().const_zero())?;
+        "opal_std_http_pull"
+    } else if peer {
+        "opal_std_tcp_accept"
+    } else {
+        "opal_std_channel_pull"
+    };
+    let next = declare(&cg.module, factory, raw.fn_type(&types, false));
     let task = b
-        .build_call(next, &[owner.into()], "pull")?
+        .build_call(next, &operands, "pull")?
         .try_as_basic_value()
         .basic()
         .ok_or_else(|| CodegenError::new("missing channel pull"))?;
@@ -56,7 +70,9 @@ fn pull<'ctx>(
     let symbol = failure.map_or("opal_std_channel_take_item", |error| {
         parameters.push(error.get_type().into());
         arguments.push(error.into());
-        if peer {
+        if input.first.is_some() {
+            "opal_std_http_take_chunk"
+        } else if peer {
             "opal_std_tcp_take_peer"
         } else {
             "opal_std_stream_take_item"
@@ -100,9 +116,10 @@ pub(in crate::codegen) fn iterate<'ctx>(
     item: &CoreType,
 ) -> Result<(), CodegenError> {
     let _scope = env.enter_scope();
-    let owner = if is_peer(item) {
+    let streaming = crate::type_system::async_types::channels::is_request_body(receiver);
+    let owner = if is_peer(item) || streaming {
         let Expr::Member { ref object, .. } = *source.direct_callee() else {
-            return Err(CodegenError::new("missing listener for scoped TCP pull"));
+            return Err(CodegenError::new("missing scoped stream owner"));
         };
         super::borrow(cg, env, object)?
     } else {
@@ -120,6 +137,14 @@ pub(in crate::codegen) fn iterate<'ctx>(
     };
     let b = &cg.builder;
     let ctx = cg.context;
+    let first = if streaming {
+        let bit = b.build_alloca(ctx.i32_type(), "body.initial")?;
+        b.build_store(bit, ctx.i32_type().const_int(1, false))?;
+        Some(bit)
+    } else {
+        None
+    };
+    let input = Source { owner, first };
     let function = expressions::current_function(cg)?;
     let header = ctx.append_basic_block(function, "channel.header");
     let iteration = ctx.append_basic_block(function, "channel.item");
@@ -137,7 +162,7 @@ pub(in crate::codegen) fn iterate<'ctx>(
     b.build_unconditional_branch(header)?;
     b.position_at_end(header);
     suspension::loop_checkpoint(cg, env)?;
-    let present = pull(cg, env, source, owner, slot, item, failure)?;
+    let present = pull(cg, env, source, &input, slot, item, failure)?;
     b.build_conditional_branch(present, iteration, exit)?;
     b.position_at_end(iteration);
     let depth = env.current_scope_depth();

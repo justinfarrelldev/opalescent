@@ -268,7 +268,7 @@ impl TypeChecker {
     }
 
     /// Resolve methods against the registered socket type, not a source spelling.
-    fn borrow_exchange(&mut self, object: &Expr) -> Result<bool, TypeError> {
+    pub(super) fn borrow_exchange(&mut self, object: &Expr) -> Result<bool, TypeError> {
         let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
             return Ok(false);
         };

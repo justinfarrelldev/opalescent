@@ -139,7 +139,7 @@ impl TypeChecker {
                 span,
                 ..
             } => {
-                let iterable_type = self.check_iteration_source(iterable, iteration)?;
+                let iterable_type = self.check_for_source(iterable, iteration)?;
                 if iterable_type == crate::type_system::async_types::requests() {
                     return Err(super::async_effects::invalid(
                         iterable.span(),
