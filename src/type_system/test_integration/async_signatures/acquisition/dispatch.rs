@@ -118,6 +118,39 @@ fn typed_uploads() {
 }
 
 fn streaming_response() {
+    let invalid =
+        include_str!("../../../../../test-projects/async-download/negative/comparison.op");
+    for (operation, errors, argument) in [
+        (
+            "open_reader",
+            "FilesystemRawReadErrors",
+            "path_from('input')",
+        ),
+        (
+            "open_writer",
+            "FilesystemOverwriteErrors",
+            "path_from('output')",
+        ),
+    ] {
+        let source = invalid
+            .replace("get_stream", operation)
+            .replace("'invalid'", argument)
+            .replace(
+                "import type HttpRequestErrors from standard.async.http",
+                &format!(
+                    "import path_from from standard\nimport type {errors} from standard.errors"
+                ),
+            )
+            .replace(
+                "errors HttpRequestErrors",
+                &format!("errors {errors}, FileScopeLimitError"),
+            );
+        accepted(&source.replace("let _bad = response is n", "let _ok = n is 0"));
+        let diagnostic = check(&source).expect_err(operation);
+        assert!(diagnostic.contains("scoped file"), "{diagnostic}");
+    }
+    let error = check(invalid).expect_err("a scoped response has no value identity");
+    assert!(error.contains("scoped HTTP response"), "{error}");
     let source = include_str!("../../../../../test-projects/async-http/tests/download.test.op");
     let (helper, _) = source
         .split_once("scenario streaming")
@@ -186,6 +219,14 @@ fn writers() {
         ("await yield_now()", "let _saved = writer.finish()"),
         (
             "await yield_now()",
+            "let n: int32 = 0\n    let _bad = writer is n",
+        ),
+        (
+            "using server = propagate await listen_http(address)",
+            "using server = propagate await listen_http(address)\n    let n: int32 = 0\n    let _bad = server is n",
+        ),
+        (
+            "await yield_now()",
             "let _job = start propagate writer.finish()",
         ),
         ("await yield_now()", "defer propagate await writer.finish()"),
@@ -227,6 +268,12 @@ entry main = async f(): void errors FilesystemTextReadErrors, FileScopeLimitErro
     accepted(eager);
     let echo = include_str!("../../../../../test-projects/async-tcp-echo/src/main.op");
     accepted(echo);
+    let comparison = echo.replace(
+        "    propagate await flush_standard_output_async()",
+        "    let n: int32 = 0\n    let _bad = listener is n",
+    );
+    let failure = check(&comparison).expect_err("listener is not an ordinary value");
+    assert!(failure.contains("scoped listener"), "{failure}");
     let delayed = echo.replace(
         "propagate await timeout(acknowledge",
         "defer propagate await timeout(acknowledge",

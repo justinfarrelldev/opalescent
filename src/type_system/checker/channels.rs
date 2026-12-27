@@ -19,6 +19,22 @@ pub(super) fn check_transport_read(
         return Ok(());
     };
     match name.as_str() {
+        async_types::DOWNLOAD => Err(invalid(
+            span,
+            "a scoped HTTP response can only be inspected or iterated directly",
+        )),
+        async_types::files::READER | async_types::files::WRITER => Err(invalid(
+            span,
+            "a scoped file can only be borrowed by a directly awaited operation",
+        )),
+        async_types::HTTP_WRITER => Err(invalid(
+            span,
+            "a scoped response writer can only be borrowed by a directly awaited operation",
+        )),
+        async_types::TCP_LISTENER | async_types::HTTP_SERVER => Err(invalid(
+            span,
+            "a scoped listener cannot escape; use its operations directly",
+        )),
         async_types::TCP_CONTROL => Err(invalid(
             span,
             "a shutdown control cannot escape; call stop_accepting directly",
@@ -178,7 +194,7 @@ impl TypeChecker {
                 "listener connections already have an exclusive reader",
             ));
         }
-        self.type_check_expr(object)?;
+        self.record_transport_borrow(name);
         self.context.batch_layouts.record(source, stream.clone());
         Ok(stream)
     }

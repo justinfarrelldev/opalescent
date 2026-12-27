@@ -327,10 +327,15 @@ impl TypeChecker {
                 "expected an HTTP exchange local to this handler",
             ));
         }
+        self.record_transport_borrow(name);
+        Ok(true)
+    }
+
+    /// Count a verified receiver loan without permitting a general value read.
+    pub(super) fn record_transport_borrow(&mut self, name: &str) {
         if let Some(local) = self.symbol_table_mut().lookup_mut(name) {
             local.read_count = local.read_count.saturating_add(1);
         }
-        Ok(true)
     }
 
     /// Projections are snapshots, not assignable fields of a source record.
@@ -658,7 +663,7 @@ impl TypeChecker {
             return Ok(None); // ordinary checked call via direct_stop
         }
         let owner = symbol.source_location.start.offset;
-        self.type_check_expr(object)?;
+        self.record_transport_borrow(name);
         let sockets = &self.context.operations.sockets;
         if generics.is_some() || !args.is_empty() || !sockets.owners.contains(&owner) {
             return Err(invalid(span, "expected a local listener and no arguments"));

@@ -1,0 +1,9 @@
+import get_stream from standard.async
+import type HttpRequestErrors from standard.async.http
+
+## Description: A download handle has no ordinary value comparison. ##
+entry main = async f(): void errors HttpRequestErrors =>
+    using response = propagate await get_stream('invalid')
+    let n: int32 = 0
+    let _bad = response is n
+    return void
