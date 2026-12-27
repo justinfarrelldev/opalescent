@@ -976,6 +976,7 @@ static void opal_async_report_notes(const char *, const OpalAsyncSuppressed *);
 
 static OPAL_THREAD_LOCAL OpalAsyncWatchdog *opal_watchdog;
 static void opal_watchdog_publish(const OpalAsyncQueue *, OpalAsyncTask *);
+static void opal_snapshot_stall(const OpalAsyncQueue *);
 
 static void opal_async_drain(OpalAsyncQueue *queue) {
     OpalAsyncQueue *previous = opal_running_queue;
@@ -1052,6 +1053,10 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
         if (opal_watchdog && !queue->head && queue->diagnostic_root)
             opal_watchdog_publish(queue, queue->diagnostic_root);
     }
+    /* All poll sources are exhausted. Report the still-live task tree before
+     * the fatal registration check, while every owner and site is valid. */
+    if (queue->registrations.live && queue->diagnostic_root && !opal_leak_observer)
+        opal_snapshot_stall(queue);
     free(queue->io);
     queue->io = NULL;
     opal_output_finish(queue);

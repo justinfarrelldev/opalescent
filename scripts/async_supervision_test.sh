@@ -18,6 +18,23 @@ run_report() {
 
 # The bounded diagnostic lane writes to pipes, never blocking regular files.
 if [[ $(uname -s) == Linux ]]; then
+    mkdir "$tmp/stall"
+    cd "$tmp/stall"
+    cp -r "$root/test-projects/async-stall/"{opal.toml,src} .
+    timeout 20 "$compiler" build
+    python3 - <<'PY'
+import resource, signal, subprocess
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+result = subprocess.run(['target/program'], capture_output=True, text=True, timeout=4)
+assert result.returncode == -signal.SIGABRT and not result.stdout, result
+report = result.stderr
+assert 'private' not in report and len(report.encode()) < 33000, report
+for evidence in ('async stall', 'ready=0 timers=0', 'main.op:13 — await producer',
+                 'main.op:6 — await sender.send', 'waiting to send on channel',
+                 'wait cycle:', 'drain the channel before awaiting the producer'):
+    assert evidence in report, report
+print('supervision: closed cycle reported both sites and drain advice without an observer')
+PY
     mkdir "$tmp/service"
     cd "$tmp/service"
     cp -r "$root/test-projects/async-service-cleanup/"{opal.toml,src} .

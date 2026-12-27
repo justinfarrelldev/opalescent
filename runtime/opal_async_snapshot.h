@@ -135,6 +135,15 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
         memcpy(text + out.length, marker, sizeof(marker));
 }
 
+/* This is the terminal invariant failure path, not a no-progress timeout.
+ * Only the dependency walk can label a specific pair of tasks a cycle. */
+static void opal_snapshot_stall(const OpalAsyncQueue *queue) {
+    char text[OPAL_SNAPSHOT_BYTES];
+    opal_snapshot_format(text, sizeof(text), queue, queue->diagnostic_root);
+    fprintf(stderr, "Opalescent: async stall (no runnable tasks or pending event sources)\n%s", text);
+    fflush(stderr);
+}
+
 /* A paused writer must never strand the reader behind a lock or an odd
  * sequence counter. Each party owns one exclusive slot; one atomic exchange
  * trades it for the middle slot. Only the writer publishes the fresh bit.
