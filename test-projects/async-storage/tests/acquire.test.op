@@ -1,0 +1,28 @@
+import attempt_file from standard.testing
+import path_from from standard
+import open_reader, open_writer, read_text, yield_now from standard.async
+
+scenario descriptor scope:
+    it should close a new empty destination before opening it for reading:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('empty.txt'))
+            using _writer = propagate await open_writer(path):
+                await yield_now()
+            using _reader = propagate await open_reader(path):
+                await yield_now()
+            let text = propagate await read_text(path)
+            expect text to be ''
+            return void
+
+    it should reclaim each loop acquisition before admitting the next:
+        async f(): void errors inferred =>
+            let path = path_from(propagate attempt_file('loop.txt'))
+            let mutable count = 0
+            while count < 12:
+                using _writer = propagate await open_writer(path)
+                count = count + 1
+                if count is 3:
+                    continue
+                await yield_now()
+            expect count to be 12
+            return void

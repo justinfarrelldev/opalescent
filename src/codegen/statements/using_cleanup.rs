@@ -329,6 +329,8 @@ pub(in crate::codegen) fn cleanup_registration_for_type(
             Some(("tcp_close", &["TcpCloseError"], None))
         }
         crate::type_system::async_types::HTTP_WRITER => Some(("http_abort", &[], None)),
+        "$FileReader" => Some(("file_close", &["ReadFailureError"], None)),
+        "$FileWriter" => Some(("file_close", &["WriteFailureError"], None)),
         "TaskGroup" => Some(("task_group_close", &[], None)),
         "MonotonicTimer" => Some(("monotonic_timer_drop", &[], None)),
         "CancellationSource" => Some(("cancellation_source_drop", &[], None)),

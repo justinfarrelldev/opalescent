@@ -129,6 +129,8 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "read_text",
     "take_input_async",
     "read_contents",
+    "open_reader",
+    "open_writer",
     "write_text_atomic",
     "write_contents_atomic",
     "path_exists",
@@ -620,6 +622,8 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
         "path_exists" => (CoreType::Boolean, "FilesystemPathErrors"),
         "read_text" => (CoreType::String, "FilesystemTextReadErrors"),
         "read_contents" => (nominal("Bytes"), "FilesystemRawReadErrors"),
+        "open_reader" => (nominal("$FileReader"), "FilesystemRawReadErrors"),
+        "open_writer" => (nominal("$FileWriter"), "FilesystemOverwriteErrors"),
         "write_text_atomic" | "write_contents_atomic" => {
             parameters.push(if name == "write_text_atomic" {
                 CoreType::String
@@ -633,7 +637,9 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
     let errors =
         super::error_families::stdlib_error_family(family).expect("registered input/output family");
     let mut error_types: Vec<_> = errors.members.iter().map(|error| nominal(error)).collect();
-    if name == "take_input_async" {
+    if matches!(name, "open_reader" | "open_writer") {
+        error_types.push(nominal("FileScopeLimitError"));
+    } else if name == "take_input_async" {
         error_types.push(nominal("InvalidInputLineError"));
     }
     if name == "path_exists" {

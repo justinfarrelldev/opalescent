@@ -25,7 +25,10 @@ const MOVE: &str = "opal.owner.transfer";
 /// Only the registered slot owns the close, never an immediately lent peer
 /// parameter or a dispatcher's borrow. These closes cannot be transferred.
 fn scoped_close(operation: &str) -> bool {
-    matches!(operation, "tcp_close" | "http_abort" | "task_group_close")
+    matches!(
+        operation,
+        "tcp_close" | "http_abort" | "task_group_close" | "file_close"
+    )
 }
 
 /// Registration must immediately follow the actual initialization. Refuse
@@ -198,6 +201,7 @@ fn verify_close(
         name,
         b"__opal_using_cleanup_tcp_close"
             | b"__opal_using_cleanup_http_abort"
+            | b"opal_std_file_close"
             | b"opal_std_group_end_close"
     ) {
         return Ok(());

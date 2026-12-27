@@ -364,6 +364,47 @@ pub(in crate::codegen) fn drop_success<'ctx>(
     retire_success(cg, packet, success, fallible, None)
 }
 
+/// Transfer a registered owner or a displaced packet into one shielded
+/// close child. The returned error follows ordinary checked cleanup ordering.
+pub(in crate::codegen) fn close_file<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    handle: PointerValue<'ctx>,
+    displaced: bool,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    let raw = handle.get_type();
+    let action = raw.fn_type(&[raw.into()], false);
+    let close = declare(&cg.module, "opal_std_file_close", action);
+    let finish = declare(&cg.module, "opal_std_file_end_close", action);
+    let wait = declare(
+        &cg.module,
+        super::cold::WAIT,
+        cg.context.void_type().fn_type(&[raw.into()], false),
+    );
+    let builder = &cg.builder;
+    super::shield(cg, true)?;
+    let call = builder.build_call(close, &[handle.into()], "file.close")?;
+    if displaced {
+        super::ownership::displaced_close(cg, call)?;
+    }
+    let child = call
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing file close task"))?;
+    builder.build_call(wait, &[child.into()], "")?;
+    let joined = cg
+        .context
+        .append_basic_block(current_function(cg)?, "file.joined");
+    builder.build_unconditional_branch(joined)?;
+    builder.position_at_end(joined);
+    let result = builder
+        .build_call(finish, &[child.into()], "file.close.error")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing file close result"))?;
+    super::shield(cg, false)?;
+    Ok(result.into_pointer_value())
+}
+
 /// Only compiler-registered opaque resources have close authority.
 fn resource_close(ty: &CoreType) -> Option<(&'static str, bool)> {
     let CoreType::Generic {

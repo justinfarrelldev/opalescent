@@ -51,6 +51,18 @@ pub(super) struct UsingCleanupObligation {
 /// The exact Task 14 compiler-visible cleanup registry.
 const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
     CleanupRegistration {
+        resource_type: "$FileReader",
+        cleanup_operation: "file_close",
+        cleanup_errors: &["ReadFailureError"],
+        transfer: None,
+    },
+    CleanupRegistration {
+        resource_type: "$FileWriter",
+        cleanup_operation: "file_close",
+        cleanup_errors: &["WriteFailureError"],
+        transfer: None,
+    },
+    CleanupRegistration {
         resource_type: crate::type_system::async_types::HTTP_WRITER,
         cleanup_operation: "http_abort",
         cleanup_errors: &[],
@@ -692,7 +704,7 @@ impl TypeChecker {
         } else {
             SymbolType::Constant
         };
-        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER | crate::type_system::async_types::HTTP_SERVER | crate::type_system::async_types::HTTP_WRITER))
+        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), "$FileReader" | "$FileWriter" | crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER | crate::type_system::async_types::HTTP_SERVER | crate::type_system::async_types::HTTP_WRITER))
         {
             self.context
                 .operations
