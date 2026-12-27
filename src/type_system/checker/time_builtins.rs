@@ -37,6 +37,7 @@ impl TypeChecker {
         );
         self.register_affine_resource_type(crate::type_system::async_types::HTTP_SERVER.to_owned());
         self.register_affine_resource_type(crate::type_system::async_types::HTTP_WRITER.to_owned());
+        self.register_affine_resource_type(crate::type_system::async_types::DOWNLOAD.to_owned());
         self.register_affine_resource_type(
             crate::type_system::async_types::files::READER.to_owned(),
         );

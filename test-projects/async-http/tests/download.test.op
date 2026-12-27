@@ -1,0 +1,16 @@
+import get_stream as fetch, yield_now from standard.async
+import type HttpRequestErrors from standard.async.http
+
+let inspect_stream = async f(url: string): void errors HttpRequestErrors =>
+    using _response = propagate await fetch(url)
+    await yield_now()
+    return void
+
+scenario streaming GET acquisition:
+    it should validate the address before dispatching a worker:
+        async f(): void =>
+            guard await inspect_stream('file:///not-http') else err =>
+                expect '{err}' to be 'InvalidUriError'
+                return void
+            expect true to be false
+            return void

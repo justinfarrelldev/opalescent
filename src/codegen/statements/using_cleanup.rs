@@ -329,6 +329,7 @@ pub(in crate::codegen) fn cleanup_registration_for_type(
             Some(("tcp_close", &["TcpCloseError"], None))
         }
         crate::type_system::async_types::HTTP_WRITER => Some(("http_abort", &[], None)),
+        crate::type_system::async_types::DOWNLOAD => Some(("download_close", &[], None)),
         crate::type_system::async_types::files::READER => {
             Some(("file_close", &["ReadFailureError"], None))
         }

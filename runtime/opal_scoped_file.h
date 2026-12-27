@@ -288,7 +288,7 @@ OpalAsyncTask *opal_std_file_close(OpalScopedFile *file) {
 
 /* The shielded compiler continuation is the sole observer. Transfer error
  * provenance before releasing the task that pinned the worker provider. */
-const char *opal_std_file_end_close(OpalAsyncTask *close) {
+const char *opal_std_async_end_close(OpalAsyncTask *close) {
     OpalAsyncVoidResult *result = opal_std_async_take_checked(close, offsetof(OpalAsyncVoidResult, error));
     const char *error = result->error;
     opal_async_release(close);

@@ -366,15 +366,16 @@ pub(in crate::codegen) fn drop_success<'ctx>(
 
 /// Transfer a registered owner or a displaced packet into one shielded
 /// close child. The returned error follows ordinary checked cleanup ordering.
-pub(in crate::codegen) fn close_file<'ctx>(
+pub(in crate::codegen) fn close_io<'ctx>(
     cg: &CodegenContext<'ctx>,
+    operation: &str,
     handle: PointerValue<'ctx>,
     displaced: bool,
-) -> Result<PointerValue<'ctx>, CodegenError> {
+) -> Result<Option<PointerValue<'ctx>>, CodegenError> {
     let raw = handle.get_type();
     let action = raw.fn_type(&[raw.into()], false);
-    let close = declare(&cg.module, "opal_std_file_close", action);
-    let finish = declare(&cg.module, "opal_std_file_end_close", action);
+    let close = declare(&cg.module, &format!("opal_std_{operation}"), action);
+    let finish = declare(&cg.module, "opal_std_async_end_close", action);
     let wait = declare(
         &cg.module,
         super::cold::WAIT,
@@ -382,27 +383,27 @@ pub(in crate::codegen) fn close_file<'ctx>(
     );
     let builder = &cg.builder;
     super::shield(cg, true)?;
-    let call = builder.build_call(close, &[handle.into()], "file.close")?;
+    let call = builder.build_call(close, &[handle.into()], "io.close")?;
     if displaced {
         super::ownership::displaced_close(cg, call)?;
     }
     let child = call
         .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new("missing file close task"))?;
+        .ok_or_else(|| CodegenError::new("missing IO close task"))?;
     builder.build_call(wait, &[child.into()], "")?;
     let joined = cg
         .context
-        .append_basic_block(current_function(cg)?, "file.joined");
+        .append_basic_block(current_function(cg)?, "io.joined");
     builder.build_unconditional_branch(joined)?;
     builder.position_at_end(joined);
     let result = builder
-        .build_call(finish, &[child.into()], "file.close.error")?
+        .build_call(finish, &[child.into()], "io.close.error")?
         .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new("missing file close result"))?;
+        .ok_or_else(|| CodegenError::new("missing IO close result"))?;
     super::shield(cg, false)?;
-    Ok(result.into_pointer_value())
+    Ok((operation == "file_close").then(|| result.into_pointer_value()))
 }
 
 /// Only compiler-registered opaque resources have close authority.

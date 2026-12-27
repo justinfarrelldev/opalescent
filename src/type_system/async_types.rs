@@ -137,6 +137,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "path_exists",
     "request_locality",
     "get",
+    "get_stream",
     "head",
     "options",
     "delete",
@@ -313,6 +314,8 @@ impl Consumer {
 
 /// Runtime identities cannot be spelled by a user-defined product declaration.
 pub const HTTP_RESPONSE: &str = "$HttpResponse";
+/// A lexical owner, distinct from the managed buffered response.
+pub const DOWNLOAD: &str = "$HttpDownload";
 /// Owned text or binary payload, with no public constructor fields.
 pub const HTTP_BODY: &str = "$HttpBody";
 /// Only this nominal record is accepted by body-bearing request methods.
@@ -646,15 +649,20 @@ fn input_output_signature(name: &str) -> Option<CoreType> {
         // Exhaustion or an I/O error must never look like a missing snapshot.
         error_types.push(nominal("ReadFailureError"));
     }
-    Some(callable(
+    Some(io_callable(parameters, result, error_types))
+}
+
+/// IO factories share the cold, single-result operation ABI.
+fn io_callable(args: Vec<CoreType>, result: CoreType, errors: Vec<CoreType>) -> CoreType {
+    callable(
         CoreType::Function {
             generic_params: Vec::new(),
-            parameters,
+            parameters: args,
             return_types: vec![result],
-            error_types,
+            error_types: errors,
         },
         true,
-    ))
+    )
 }
 
 /// Buffered uploads take a nominal request, never a structural substitute.
@@ -664,6 +672,7 @@ fn transport_signature(name: &str) -> Option<CoreType> {
         "listen_tcp" => (TCP_LISTENER, TCP_BIND_ERRORS),
         "listen_http" => (HTTP_SERVER, TCP_BIND_ERRORS),
         "connect_tcp" => (TCP_CONNECTION, TCP_CONNECT_ERRORS),
+        "get_stream" => (DOWNLOAD, HTTP_ERRORS),
         "get" | "head" | "options" | "delete" => (HTTP_RESPONSE, HTTP_ERRORS),
         "post" | "put" | "patch" => {
             parameters.push(nominal(HTTP_REQUEST));
@@ -671,15 +680,8 @@ fn transport_signature(name: &str) -> Option<CoreType> {
         }
         _ => return None,
     };
-    Some(callable(
-        CoreType::Function {
-            generic_params: Vec::new(),
-            parameters,
-            return_types: vec![nominal(result)],
-            error_types: errors.iter().map(|error| nominal(error)).collect(),
-        },
-        true,
-    ))
+    let failures = errors.iter().map(|error| nominal(error)).collect();
+    Some(io_callable(parameters, nominal(result), failures))
 }
 
 /// Scheduler factories take ordinary arguments and defer their error effects.
@@ -688,23 +690,16 @@ pub fn scheduler_signature(name: &str) -> CoreType {
         return signature;
     }
     if name == "request_locality" {
-        return callable(
-            CoreType::Function {
-                generic_params: Vec::new(),
-                parameters: vec![CoreType::String],
-                return_types: vec![CoreType::String],
-                error_types: [
-                    "LocalityDeniedError",
-                    "LocalityUnavailableError",
-                    "LocalityUnsupportedError",
-                    "AllocationFailureError",
-                ]
-                .into_iter()
-                .map(nominal)
-                .collect(),
-            },
-            true,
-        );
+        let errors = [
+            "LocalityDeniedError",
+            "LocalityUnavailableError",
+            "LocalityUnsupportedError",
+            "AllocationFailureError",
+        ]
+        .into_iter()
+        .map(nominal)
+        .collect();
+        return io_callable(vec![CoreType::String], CoreType::String, errors);
     }
     if matches!(name, "send_reply" | "receive_reply") {
         return channels::reply(name == "send_reply");

@@ -63,6 +63,12 @@ const CLEANUP_REGISTRATIONS: &[CleanupRegistration] = &[
         transfer: None,
     },
     CleanupRegistration {
+        resource_type: crate::type_system::async_types::DOWNLOAD,
+        cleanup_operation: "download_close",
+        cleanup_errors: &[],
+        transfer: None,
+    },
+    CleanupRegistration {
         resource_type: crate::type_system::async_types::HTTP_WRITER,
         cleanup_operation: "http_abort",
         cleanup_errors: &[],
@@ -704,7 +710,7 @@ impl TypeChecker {
         } else {
             SymbolType::Constant
         };
-        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), crate::type_system::async_types::files::READER | crate::type_system::async_types::files::WRITER | crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER | crate::type_system::async_types::HTTP_SERVER | crate::type_system::async_types::HTTP_WRITER))
+        if matches!(core_type, CoreType::Generic { ref name, .. } if matches!(name.as_str(), crate::type_system::async_types::files::READER | crate::type_system::async_types::files::WRITER | crate::type_system::async_types::TCP_CONNECTION | crate::type_system::async_types::TCP_LISTENER | crate::type_system::async_types::HTTP_SERVER | crate::type_system::async_types::HTTP_WRITER | crate::type_system::async_types::DOWNLOAD))
         {
             self.context
                 .operations

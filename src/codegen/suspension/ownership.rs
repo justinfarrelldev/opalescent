@@ -27,7 +27,12 @@ const MOVE: &str = "opal.owner.transfer";
 fn scoped_close(operation: &str) -> bool {
     matches!(
         operation,
-        "tcp_close" | "http_abort" | "task_group_close" | "file_close"
+        "tcp_close"
+            | "http_abort"
+            | "task_group_close"
+            | "file_close"
+            | "download_close"
+            | "download_end"
     )
 }
 
@@ -202,6 +207,8 @@ fn verify_close(
         b"__opal_using_cleanup_tcp_close"
             | b"__opal_using_cleanup_http_abort"
             | b"opal_std_file_close"
+            | b"opal_std_download_close"
+            | b"opal_std_download_end"
             | b"opal_std_group_end_close"
     ) {
         return Ok(());
