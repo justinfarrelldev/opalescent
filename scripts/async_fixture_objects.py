@@ -8,6 +8,9 @@ import subprocess
 import tempfile
 
 
+ASAN_OUTLINE_PARAMETER = '--param=asan-instrumentation-with-call-threshold='
+
+
 def digest(path):
     with path.open('rb') as source:
         check = hashlib.sha256()
@@ -33,6 +36,11 @@ def toolchain(driver):
     key.update(digest(binary).encode())
     key.update(subprocess.check_output([driver, '-dumpspecs']))
     return key.hexdigest()
+
+
+def supports_asan_outlining(driver):
+    result = subprocess.run([driver, '--help=params'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return result.returncode == 0 and ASAN_OUTLINE_PARAMETER.encode() in result.stdout
 
 
 def prune(directory):
@@ -76,6 +84,10 @@ def build(driver, flags, source, destination, ephemeral=()):
     the exact expansion used to compute the fingerprint, never a second read.
     """
     directory = Path(os.environ['OPAL_FIXTURE_BUILD'])
+    if os.environ.get('OPAL_FIXTURE_OUTLINE_ASAN') == '1' and '-fsanitize=address,undefined' in flags:
+        # Keep the same ASan accesses and UBSan checks; emit ASan accesses
+        # as libasan calls rather than recompiling inline check sequences.
+        flags = [*flags, ASAN_OUTLINE_PARAMETER + '0']
     result = subprocess.run([driver, *flags, '-E', source], stdout=subprocess.PIPE)
     result.check_returncode()
     expanded = result.stdout

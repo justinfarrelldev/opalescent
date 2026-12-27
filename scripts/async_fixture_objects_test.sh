@@ -96,3 +96,34 @@ Path('unwritable').touch()
 assert objects.setup(Path('unwritable/cache'), ['native', 'ordinary']) is None
 PY
 echo 'async objects: warm sanitizer, flags, transitive header, corruption and fresh registry checked'
+
+# A cold fixture object can use calls instead of inline ASan access checks.
+# Check the lowering in the object and provoke the check in a fresh link.
+if [[ $($OPAL_FIXTURE_CC --help=params 2>/dev/null || :) == *asan-instrumentation-with-call-threshold* ]]; then
+    export OPAL_FIXTURE_OUTLINE_ASAN=1
+    tee tests/async_asan_access.c >/dev/null <<'C'
+#include <stdlib.h>
+static int read_value(const volatile int *values) { return *values; }
+int main(int argc, char **argv) {
+    int *values = calloc(1, sizeof(*values));
+    if (!values) return 2;
+    if (argc > 2) return 0;
+    int value = read_value(values + (argc - 1));
+    free(values);
+    return value;
+}
+C
+    cc_fixture -std=gnu11 -no-pie -fsanitize=address,undefined -c tests/async_asan_access.c -o access.o
+    nm -u access.o | awk '$NF == "__asan_load4" {found=1} END {exit !found}'
+    cc_fixture -std=gnu11 -no-pie -fsanitize=address,undefined access.o -o program
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ./program
+    status=0
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 ./program overflow 2>log || status=$?
+    [[ $status == 86 && $(<log) == *'AddressSanitizer: heap-buffer-overflow'* ]]
+    status=0
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 ./program leave allocated 2>log || status=$?
+    [[ $status == 86 && $(<log) == *'LeakSanitizer: detected memory leaks'* ]]
+    printf 'int probe(int n){return n+2147483647;}\n' >runtime/probe.h
+    probe
+    echo 'async objects: outlined GCC profile detects ASan, LSan and UBSan failures'
+fi
