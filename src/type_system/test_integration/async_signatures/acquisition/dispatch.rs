@@ -177,7 +177,52 @@ fn writers() {
     }
 }
 
+fn files() {
+    let source = include_str!("../../../../../test-projects/async-file-copy/src/main.op");
+    accepted(source);
+    for (from, to) in [
+        ("using reader =", "let reader ="),
+        ("using writer =", "let writer ="),
+        (
+            "using writer = propagate await",
+            "let _work = start propagate",
+        ),
+        ("await yield_now()", "let _copy = writer"),
+        ("await yield_now()", "let _cold = writer.write_text(text)"),
+        (
+            "await yield_now()",
+            "let active = start propagate reader.read_text()\n    let _again = await active",
+        ),
+        (
+            "await yield_now()",
+            "defer propagate await writer.write_text(text)",
+        ),
+        (
+            "await yield_now()",
+            "propagate await writer.write_bytes(text)",
+        ),
+        (
+            "await yield_now()",
+            "propagate await reader.write_text(text)",
+        ),
+        (
+            "await yield_now()",
+            "let _read = propagate await writer.read_text()",
+        ),
+        (
+            "await yield_now()",
+            "let _read = propagate await reader.read_text(7)",
+        ),
+        (", FileScopeLimitError =>", " =>"),
+    ] {
+        let invalid = source.replace(from, to);
+        assert_ne!(invalid, source, "replacement {from}");
+        assert!(check(&invalid).is_err(), "unexpectedly accepted {to}");
+    }
+}
+
 fn exchanges() {
+    files();
     writers();
     let grouped = include_str!("../../../../../test-projects/async-http-server/src/main.op");
     let direct = grouped

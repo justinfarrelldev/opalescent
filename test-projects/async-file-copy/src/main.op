@@ -1,0 +1,32 @@
+import open_reader, open_writer, yield_now, print_async from standard.async
+import path_from, error_suppressed_length, error_suppressed_at from standard
+import type FilesystemTextReadErrors, FilesystemOverwriteErrors, StdoutWriteErrors from standard.errors
+
+## Description: Publish a receipt only after both file closes have succeeded. ##
+public let copy_report = async f(source: FilesystemPath, destination: FilesystemPath): string errors FilesystemTextReadErrors, FilesystemOverwriteErrors, FileScopeLimitError =>
+    using reader = propagate await open_reader(source)
+    using writer = propagate await open_writer(destination)
+    let text = propagate await reader.read_text()
+    await yield_now()
+    propagate await writer.write_text(text)
+    return 'copied {text.length}'
+
+## Description: Preserve the primary error and display any suppressed cleanup failures in order. ##
+entry main = async f(args: string[]): void errors IndexOutOfBoundsError, StdoutWriteErrors =>
+    let source = path_from(propagate args.at(1))
+    let destination = path_from(propagate args.at(2))
+    guard await copy_report(source, destination) into receipt else err =>
+        propagate await print_async('{err}')
+        let count = error_suppressed_length(err)
+        propagate await print_async('total {count}')
+        if count is 0:
+            return void
+        let first = propagate error_suppressed_at(err, 0)
+        propagate await print_async('suppressed {first}')
+        if count is 1:
+            return void
+        let second = propagate error_suppressed_at(err, 1)
+        propagate await print_async('suppressed {second}')
+        return void
+    propagate await print_async(receipt)
+    return void

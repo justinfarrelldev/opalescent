@@ -24,12 +24,14 @@ cp -r "$root/test-projects/async-storage/"{opal.toml,src} .
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     'for arg in "$@"; do' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
-    '    printf "#include \"%s\"\n" "$arg" "$OPAL_STORAGE_TESTS/async_rc_audit.c" "$OPAL_STORAGE_TESTS/async_storage.c" >audit.c' \
+    '    printf "#include \"%s\"\n" "$arg" "$OPAL_STORAGE_TESTS/async_rc_audit.c" "$OPAL_STORAGE_TESTS/${OPAL_STORAGE_AUDIT:-async_storage}.c" >audit.c' \
     '    arg=audit.c' \
     '  fi' \
     '  args+=("$arg")' \
     'done' \
-    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fwrite,--wrap=fdopen,--wrap=fclose,--wrap=rename "${args[@]}"' >cc
+    'wrap=--wrap=main,--wrap=poll,--wrap=read,--wrap=fread,--wrap=fdopen,--wrap=rename' \
+    'if [[ ${OPAL_STORAGE_AUDIT:-} == async_file_copy ]]; then wrap=--wrap=opal_async_child_cancelled,--wrap=opal_std_file_close; fi' \
+    'exec "$OPAL_REAL_CC" -no-pie -fsanitize=address,undefined -fno-omit-frame-pointer -Wl,"$wrap",--wrap=fwrite,--wrap=fclose "${args[@]}"' >cc
 chmod +x cc
 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 printf '%065535dë%065535d\n' 1 2 >snapshot
@@ -41,3 +43,25 @@ cmp expected destination
 if compgen -G 'destination.tmp.*' >/dev/null; then exit 1; fi
 awk '/^storage owners retired$/{owners++} /^async RC audit passed$/{rc++} END{exit !(owners==1 && rc==1)}' log || { head -50 log; exit 1; }
 echo 'Storage: scoped lanes, late close failure, read/write stops and both replacement commit boundaries balanced'
+
+mkdir copy
+cd copy
+cp -r "$root/test-projects/async-file-copy/"{opal.toml,src} .
+PATH="$tmp:$PATH" OPAL_STORAGE_AUDIT=async_file_copy timeout 30 "$compiler" build
+printf 'report' >source
+copy_case() {
+    local fault=$1 destination=$2 status=$3 owners=$4 expected=$5 actual=0
+    FILE_FAULT=$fault timeout 10 target/program source "$destination" >receipt 2>log || actual=$?
+    if [[ $actual != "$status" ]] || ! printf '%s' "$expected" | cmp - receipt ||
+        ! awk -v n="$owners" '$0=="scoped files closed: " n {closed++} /^async RC audit passed$/{rc++} END{exit !(closed==1 && rc==1)}' log; then
+        echo "$fault: status $actual"; head -40 receipt log; exit 1
+    fi
+}
+copy_case success destination 0 2 $'copied 6\n'
+cmp source destination
+copy_case reader . 0 1 $'IsADirectoryError\ntotal 1\nsuppressed ReadFailureError\n'
+copy_case closes destination 0 2 $'WriteFailureError\ntotal 1\nsuppressed ReadFailureError\n'
+copy_case all destination 0 2 $'FilesystemFullError\ntotal 2\nsuppressed WriteFailureError\nsuppressed ReadFailureError\n'
+copy_case late-reader destination 1 1 ''
+copy_case late-writer destination 1 2 ''
+echo 'File copy: displaced receipt, reverse close, suppressed failures and both late acquisitions balanced'
