@@ -27,6 +27,7 @@ python3 - <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os, socket, subprocess, threading
 
+disconnected = {mode: threading.Event() for mode in (0, 1, 2, 6, 7)}
 uploads = []
 interrupted = threading.Event()
 class Handler(BaseHTTPRequestHandler):
@@ -48,14 +49,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/download/'):
             mode = int(self.path.rsplit('/', 1)[1])
+            if mode == 6:
+                gate.settimeout(4)
+                assert gate.recv(1) == b'H'
             self.send_response(404 if not mode else 200)
-            self.send_header('Content-Length', str((5, 5, 5, 5, 0, 2097152)[mode]))
+            self.send_header('Content-Length', str((5, 5, 5, 5, 0, 2097152, 5, 5)[mode]))
             self.end_headers()
             if mode in (2, 3):
                 self.wfile.write(bytes(range(3)))
-            if mode <= 2:
+            if mode in disconnected:
                 self.connection.settimeout(4)
                 assert not self.connection.recv(1)
+                disconnected[mode].set()
             if mode == 5:
                 self.wfile.write(bytes(range(256)) * 8192)
             return
@@ -91,9 +96,14 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
-        tasks = subprocess.run(args, timeout=12, capture_output=True,
-                               env=dict(os.environ, CHECK_DOWNLOAD_TASKS=args[1]))
+        gate, sender = socket.socketpair()
+        with gate, sender:
+            tasks = subprocess.run(args, timeout=24, capture_output=True, pass_fds=(sender.fileno(),),
+                                   env=dict(os.environ, CHECK_DOWNLOAD_TASKS=args[1], DOWNLOAD_GATE=str(sender.fileno())))
         assert not tasks.returncode and b'six downloads released a single lane' in tasks.stderr, tasks
+        assert b'consumer delay excluded from network timeout' in tasks.stderr, tasks
+        for mode, event in disconnected.items():
+            assert event.wait(2), mode
         print(tasks.stderr.decode(), end='')
         sent = subprocess.check_output([*args[:2], 'uploads'], timeout=10)
         assert sent == b'saved\n' and uploads == [('POST', 'café 7'.encode()), ('PUT', b'\x00\xff\x00A'), ('PATCH', b'')]

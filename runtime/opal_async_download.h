@@ -12,13 +12,22 @@ typedef struct {
 typedef struct {
     OpalHttpExchange exchange;
     OpalDownload *pending;
+    int64_t began;
 } OpalDownloadOpen;
 
 typedef struct {
     OpalAsyncTimer poll;
     OpalDownload *owner;
     int requested, close;
+    int64_t began;
 } OpalDownloadAction;
+
+/* Each header or body demand starts its own network budget. Never count
+ * time parked in a callback waiting for the consumer's next request. */
+static int opal_download_expired(int64_t began) {
+    int64_t now;
+    return opal_monotonic_time_ms(&now) || now < began || now - began >= 10000;
+}
 
 static int32_t opal_download_poll(OpalAsyncTimer *poll) {
     poll->armed = 0;
@@ -55,7 +64,8 @@ static int32_t opal_download_open(void *data) {
     OpalHttpPacket *packet = exchange->packet;
     int stop = opal_async_cancel_requested();
     if (!stop && !exchange->error && !exchange->lane) {
-        exchange->error = opal_http_reserve(exchange);
+        exchange->error = opal_monotonic_time_ms(&open->began)
+            ? "HttpDeadlineError" : opal_http_reserve(exchange);
         if (!exchange->error) {
             open->pending = calloc(1, sizeof(OpalDownload));
             packet->stream = calloc(1, sizeof(OpalHttpWindow));
@@ -75,7 +85,10 @@ static int32_t opal_download_open(void *data) {
         int ready = packet->stream->headers_ready;
         if (packet->done) exchange->error = packet->error ? packet->error : "HttpProtocolError";
         opal_worker_unlock(worker);
-        if (!ready && !exchange->error) return opal_download_poll(&exchange->poll);
+        if (!ready && !exchange->error) {
+            if (!opal_download_expired(open->began)) return opal_download_poll(&exchange->poll);
+            exchange->error = "HttpDeadlineError";
+        }
         /* Published headers park the callback until demand or cancellation. */
         if (ready && !exchange->error) {
             OpalDownload *owner = open->pending;
@@ -121,17 +134,18 @@ static int32_t opal_download_pull_step(void *data) {
     OpalAsyncVoidResult *result = &action->poll.result;
     int stop = opal_async_cancel_requested();
     if (!owner) result->error = "HttpBodyConsumedError";
-    else if (stop) {
-        if (!opal_download_retire(&owner->transfer)) return opal_download_poll(&action->poll);
-    } else {
+    else if (!stop && !result->error) {
         if (!owner->active) abort();
         OpalHttpPacket *packet = owner->transfer.packet;
         OpalHttpWindow *window = packet->stream;
         OpalWorker *worker = &window->lane->worker;
         opal_worker_lock(worker);
         if (!action->requested) {
-            action->requested = window->demand = 1;
-            opal_worker_signal(worker);
+            if (opal_monotonic_time_ms(&action->began)) result->error = "HttpDeadlineError";
+            else {
+                action->requested = window->demand = 1;
+                opal_worker_signal(worker);
+            }
         }
         size_t length = window->length;
         int done = packet->done;
@@ -143,8 +157,13 @@ static int32_t opal_download_pull_step(void *data) {
         if (length) {
             result->value = opal_http_bytes(window->bytes, length);
             if (!result->value) result->error = "AllocationFailureError";
-        } else if (!done) return opal_download_poll(&action->poll);
+        } else if (!done && !result->error) {
+            if (!opal_download_expired(action->began)) return opal_download_poll(&action->poll);
+            result->error = "HttpDeadlineError";
+        }
     }
+    if (owner && (stop || result->error) && !opal_download_retire(&owner->transfer))
+        return opal_download_poll(&action->poll);
     if (stop) return OPAL_ASYNC_CANCELLED;
     opal_async_publish(data, result);
     return OPAL_ASYNC_DONE;

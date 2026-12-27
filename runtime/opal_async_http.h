@@ -547,7 +547,8 @@ static const char *opal_http_transfer(OpalCurl *api, OpalHttpLane *lane, OpalHtt
     }
     OPAL_SET(NOSIGNAL, 1L);
     OPAL_SET(CONNECTTIMEOUT_MS, 4000L);
-    OPAL_SET(TIMEOUT_MS, 10000L);
+    /* Streaming deadlines cover pending network demand, not consumer work. */
+    OPAL_SET(TIMEOUT_MS, packet->stream ? 0L : 10000L);
     OPAL_SET(MAXCONNECTS, 4L);
     OPAL_SET(USERAGENT, "Opalescent/1");
     OPAL_SET(SSL_VERIFYPEER, 1L);

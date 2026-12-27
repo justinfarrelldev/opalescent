@@ -111,7 +111,8 @@ int __wrap_dlclose(void *library) {
 }
 __attribute__((destructor)) static void balanced_http_lifetime(void) {
     fprintf(stderr, "backend: %u opening(s), %u release(s)\n", opened, closed);
-    assert(opened == (getenv("FIXTURE_BACKEND_OOM") ? 0 : 1) && closed == opened);
+    unsigned expected = getenv("CHECK_DOWNLOAD_TASKS") ? 2 : getenv("FIXTURE_BACKEND_OOM") ? 0 : 1;
+    assert(opened == expected && closed == opened);
     if (getenv("FIXTURE_STALL")) {
         assert(resolved == 1 && resolver > 0);
         assert(waitpid(resolver, NULL, WNOHANG) == -1 && errno == ECHILD);

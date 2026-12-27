@@ -6,9 +6,17 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
     int action;
     do {
         action = task->resume(opal_async_frame(task));
-        if (stop && !task->stop_requested) {
+        if (stop == 3) {
+            assert(action == OPAL_ASYNC_TIMER && !task->result);
+            OpalDownloadAction *pull = opal_async_frame(task);
+            assert(pull->requested);
+            pull->began -= 10000;
+            stop = 0;
+        } else if (stop && !task->stop_requested) {
             assert(action == OPAL_ASYNC_TIMER && !task->result);
             if (stop == 2) {
+                int gate = atoi(getenv("DOWNLOAD_GATE"));
+                assert(write(gate, "H", 1) == 1);
                 OpalDownloadOpen *open = opal_async_frame(task);
                 OpalWorker *worker = &open->exchange.lane->worker;
                 opal_worker_lock(worker);
@@ -31,6 +39,52 @@ static OpalAsyncVoidResult download_action(OpalAsyncTask *task, int stop) {
     }
     opal_async_release(task);
     return result;
+}
+
+/* The consumer can spend longer than the buffered GET timeout doing
+ * unrelated work. Run actual scheduler timers, not the step harness. */
+typedef struct {
+    OpalAsyncTask *child;
+    OpalDownload *owner;
+    const char *url;
+    size_t received;
+    int phase;
+} SlowDownload;
+
+static int32_t slow_download(void *data) {
+    SlowDownload *root = data;
+    OpalAsyncVoidResult packet = {0};
+    if (root->child) {
+        memcpy(&packet, opal_async_take(root->child), sizeof(packet));
+        opal_async_release(root->child);
+        if (packet.error) fprintf(stderr, "consumer delay: %s\n", packet.error);
+        assert(!packet.error);
+    }
+    switch (root->phase) {
+        case 0: root->child = opal_async_get_stream(root->url); break;
+        case 1:
+            root->owner = opal_std_download_begin(packet.value);
+            root->child = opal_async_sleep_ms(10100);
+            break;
+        case 2: root->child = opal_std_download_pull(root->owner); break;
+        case 3:
+            if (packet.value) {
+                OpalBytes *chunk = packet.value;
+                root->received += chunk->length;
+                opal_rc_dec(chunk);
+                root->child = opal_std_download_pull(root->owner);
+                --root->phase;
+            } else {
+                assert(root->received == 2097152);
+                root->child = opal_std_download_end(root->owner);
+            }
+            break;
+        case 4: root->child = opal_std_download_close(root->owner); break;
+        default: return OPAL_ASYNC_DONE;
+    }
+    ++root->phase;
+    opal_async_wait(root, root->child);
+    return OPAL_ASYNC_WAIT;
 }
 
 static void download_tasks(const char *base) {
@@ -75,10 +129,25 @@ static void download_tasks(const char *base) {
         assert(queue.http->count == 1 && !queue.http->lanes[0].packet);
     }
     char late[128];
-    snprintf(late, sizeof(late), "%s/download/0", base);
+    snprintf(late, sizeof(late), "%s/download/6", base);
     download_action(opal_async_get_stream(late), 2);
     assert(queue.http->count == 1 && !queue.http->lanes[0].packet);
+    snprintf(late, sizeof(late), "%s/download/7", base);
+    OpalAsyncVoidResult opened_stream = download_action(opal_async_get_stream(late), 0);
+    assert(!opened_stream.error);
+    OpalDownload *owner = opal_std_download_begin(opened_stream.value);
+    OpalAsyncVoidResult expired = download_action(opal_std_download_pull(owner), 3);
+    assert(!expired.value && expired.error && !strcmp(expired.error, "HttpDeadlineError"));
+    assert(!queue.http->lanes[0].packet);
+    assert(!download_action(opal_std_download_end(owner), 0).error);
+    assert(!download_action(opal_std_download_close(owner), 0).error);
     queue.finish_http(queue.http);
     opal_running_queue = NULL;
     fputs("six downloads released a single lane\n", stderr);
+    snprintf(late, sizeof(late), "%s/download/5", base);
+    OpalAsyncTask *slow = opal_async_new(sizeof(SlowDownload), slow_download);
+    ((SlowDownload *)opal_async_frame(slow))->url = late;
+    opal_async_run(slow);
+    opal_async_release(slow);
+    fputs("consumer delay excluded from network timeout\n", stderr);
 }
