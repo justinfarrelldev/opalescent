@@ -152,6 +152,8 @@ exec python3 -BS "$OPAL_FIXTURE_LINK" "$@"
         if stage:
             instrumented['OPAL_FIXTURE_STAGE'] = str(Path(resources.enter_context(stage)).resolve())
             instrumented['OPAL_FIXTURE_TOOLCHAIN'] = identity
+            if objects.supports_asan_outlining(instrumented['OPAL_FIXTURE_CC']):
+                instrumented['OPAL_FIXTURE_OUTLINE_ASAN'] = '1'
             # Keep custom toolchains untouched. On system GCC use GNU gold
             # only for this gate's fresh links, never for production builds.
             if shutil.which('ld.gold') == '/usr/bin/ld.gold' and shutil.which('ld') == '/usr/bin/ld':
@@ -205,6 +207,7 @@ def main(suites):
         env.pop('OPAL_FIXTURE_OBJECTS', None)
         env.pop('OPAL_FIXTURE_BUILD', None)
         env.pop('OPAL_FIXTURE_TOOLCHAIN', None)
+        env.pop('OPAL_FIXTURE_OUTLINE_ASAN', None)
         env.pop('OPAL_FIXTURE_GOLD', None)
         env.pop('OPAL_FIXTURE_STAGE', None)
         try:
