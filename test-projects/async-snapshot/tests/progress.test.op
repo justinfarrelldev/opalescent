@@ -1,5 +1,5 @@
 import async_snapshot, format_async_snapshot from standard.async.debug
-import channel, sleep_ms, task_group, yield_now from standard.async
+import channel, sleep_ms, task_group, yield_now, timeout, for_each_concurrent from standard.async
 import string_contains from standard
 import observe from ../src/main
 import inspect_archive from ../src/archive
@@ -16,7 +16,44 @@ let closing = async f(): void errors TaskGroupClosedError, TaskGroupReentryError
     propagate await sleep_ms(1)
     return void
 
+let hold = async f(item: string): void errors InvalidDurationError =>
+    propagate await sleep_ms(10)
+    expect item to be 'hidden payload'
+    return void
+
 scenario bounded progress snapshots:
+    it should identify private deadlines and remove them from the live inventory after drain:
+        async f(): void errors inferred =>
+            using service = propagate await task_group(1)
+            propagate await service.submit(sleep_ms(10))
+            let draining = start independent timeout(service.shutdown_gracefully(20, 5), 30)
+            propagate await sleep_ms(1)
+            let saved = async_snapshot()
+            propagate await draining
+            let after = format_async_snapshot(async_snapshot())
+            expect after to contain 'timers=0'
+            expect string_contains(after, 'timer task=') to be false
+            let text = format_async_snapshot(saved)
+            expect text to contain 'timers=3'
+            expect text to contain 'deadline_ms=20 kind=shutdown'
+            expect text to contain 'deadline_ms=30 kind=timeout'
+            expect string_contains(text, ' owner=0 ') to be false
+            return void
+
+    it should account for a reserved pull alongside an active handler:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string>(1)
+            propagate await sender.send('hidden payload')
+            let dispatch = start propagate for_each_concurrent(receiver, 2, hold)
+            propagate await sleep_ms(1)
+            let saved = async_snapshot()
+            sender.close()
+            await dispatch
+            let text = format_async_snapshot(saved)
+            expect text to contain 'owns=stream reserved=2/2 pulling=1'
+            expect string_contains(text, 'hidden payload') to be false
+            return void
+
     it should own a field declared with a private import alias:
         async f(): void =>
             let archived = await inspect_archive()
@@ -41,6 +78,8 @@ scenario bounded progress snapshots:
             propagate await sleep_ms(1)
             let text = format_async_snapshot(async_snapshot())
             propagate await pending
+            expect text to contain 'owns=task-group'
+            expect text to contain 'active=1/1'
             expect text to contain 'waiting for group activity'
             expect text to contain 'waiting for group capacity'
             expect string_contains(text, 'external event') to be false
@@ -51,6 +90,9 @@ scenario bounded progress snapshots:
             let captured = propagate await observe('private query {123}')
             let text = format_async_snapshot(captured)
             expect text to contain 'timers=1'
+            expect text to contain 'timer task='
+            expect text to contain 'deadline_ms=10'
+            expect text to contain 'kind=sleep'
             expect text to contain 'main.op:'
             expect text to contain 'Task '
             expect text to contain 'parent='

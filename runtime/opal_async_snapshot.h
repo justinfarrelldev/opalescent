@@ -84,6 +84,15 @@ static void opal_snapshot_task(OpalSnapshotBuffer *out, const OpalAsyncTask *tas
         }
         if (task->wait_site) opal_snapshot_append(out, " at %s", task->wait_site);
     }
+    if (task->resume == opal_group_step) {
+        const OpalGroup *group = (const void *)task->frame;
+        opal_snapshot_append(out, " owns=task-group active=%" PRId32 "/%" PRId32 " queued=%zu",
+                             group->jobs.reserved, group->jobs.limit, group->queued);
+    } else if (task->resume == opal_each_step) {
+        const OpalEach *each = (const void *)task->frame;
+        opal_snapshot_append(out, " owns=stream reserved=%" PRId32 "/%" PRId32 " pulling=%d",
+                             each->reserved, each->limit, each->pull != NULL);
+    }
     opal_snapshot_append(out, "\n");
 }
 
@@ -108,7 +117,22 @@ static inline void opal_snapshot_format(char *text, size_t capacity, const OpalA
         opal_snapshot_task(&out, task);
         task = opal_scope_next(root, task, 1);
     }
-    if (task || root->owner || out.truncated) memcpy(text + out.length, marker, sizeof(marker));
+    /* Private timeout and shutdown alarms live in the heap, not the child
+     * tree. Copy their owner IDs here while the heap still holds the alarm.
+     * Do not sample the clock: inspection must not change deadline ordering. */
+    size_t i = 0;
+    for (; i < queue->timer_count && i < OPAL_SNAPSHOT_TASKS && !out.truncated; ++i) {
+        const OpalAsyncTask *alarm = queue->timers[i];
+        const OpalAsyncTimer *timer = (const void *)alarm->frame;
+        const OpalAsyncTask *owner = timer->deadline_owner;
+        const char *kind = alarm->resume == opal_timer_step ? "sleep" : "poll";
+        if (owner) kind = owner->resume == opal_group_step ? "shutdown" : "timeout";
+        else owner = alarm->owner;
+        opal_snapshot_append(&out, "timer task=%" PRIu64 " owner=%" PRIu64 " deadline_ms=%" PRId64 " kind=%s\n",
+                             alarm->diagnostic_id, owner ? owner->diagnostic_id : 0, timer->deadline, kind);
+    }
+    if (task || root->owner || i < queue->timer_count || out.truncated)
+        memcpy(text + out.length, marker, sizeof(marker));
 }
 
 /* A paused writer must never strand the reader behind a lock or an odd
