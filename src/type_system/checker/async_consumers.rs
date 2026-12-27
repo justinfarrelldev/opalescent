@@ -297,6 +297,12 @@ impl TypeChecker {
         self.borrow_http_owner(object, async_types::HTTP_EXCHANGE)
     }
 
+    /// A stream owns its transport; only the status check and the iteration
+    /// source may borrow it, never general expression evaluation.
+    pub(super) fn borrow_download(&mut self, object: &Expr) -> Result<bool, TypeError> {
+        self.borrow_http_owner(object, async_types::DOWNLOAD)
+    }
+
     /// Resolve lexical transport loans without moving their cleanup authority.
     fn borrow_http_owner(&mut self, object: &Expr, identity: &str) -> Result<bool, TypeError> {
         let Expr::Identifier { ref name, .. } = *object.direct_callee() else {
@@ -305,7 +311,8 @@ impl TypeChecker {
         let Some(binding) = self.symbol_table.lookup(name) else {
             return Ok(false);
         };
-        if async_types::transport_identity(&binding.core_type) != Some(identity) {
+        if !matches!(binding.core_type, CoreType::Generic { name: ref key, .. } if key == identity)
+        {
             return Ok(false);
         }
         if !self

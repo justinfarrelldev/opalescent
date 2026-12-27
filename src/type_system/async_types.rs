@@ -337,28 +337,30 @@ pub const HTTP_CONSTRUCTORS: &[&str] = &["text_body", "bytes_body"];
 /// Receiver-bound operations have no independent function address. The
 /// response checks are local; they cannot activate a second request.
 pub fn receiver_method(receiver: &CoreType, member: &str) -> Option<CoreType> {
-    let (parameters, result, errors): (_, _, &[&str]) =
-        if let Some(payload) = channels::message(receiver, member) {
-            (vec![payload.clone()], channels::send_result(), &[])
-        } else if channels::close(receiver, member) {
-            (Vec::new(), CoreType::Unit, &[])
-        } else if matches!(*receiver, CoreType::Generic {ref name, ..} if name == HTTP_RESPONSE) {
-            match member {
-                "ensure_success" => (Vec::new(), CoreType::Unit, &["HttpStatusError"]),
-                "text" => (
-                    Vec::new(),
-                    CoreType::String,
-                    &[
-                        "InvalidUtf8Error",
-                        "EmbeddedNulError",
-                        "AllocationFailureError",
-                    ],
-                ),
-                _ => return None,
-            }
-        } else {
-            return None;
-        };
+    let (parameters, result, errors): (_, _, &[&str]) = if let Some(payload) =
+        channels::message(receiver, member)
+    {
+        (vec![payload.clone()], channels::send_result(), &[])
+    } else if channels::close(receiver, member) {
+        (Vec::new(), CoreType::Unit, &[])
+    } else if matches!(*receiver, CoreType::Generic {ref name, ..} if name == HTTP_RESPONSE || (name == DOWNLOAD && member == "ensure_success"))
+    {
+        match member {
+            "ensure_success" => (Vec::new(), CoreType::Unit, &["HttpStatusError"]),
+            "text" => (
+                Vec::new(),
+                CoreType::String,
+                &[
+                    "InvalidUtf8Error",
+                    "EmbeddedNulError",
+                    "AllocationFailureError",
+                ],
+            ),
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
     Some(CoreType::Function {
         generic_params: Vec::new(),
         parameters,

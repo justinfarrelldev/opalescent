@@ -80,11 +80,19 @@ impl Layouts {
             .filter(|ty| outcome(ty).is_some())
     }
 
+    /// Streaming handles use a lexical loan instead of a buffered RC share.
+    pub fn download_method(&self, callee: &Expr) -> bool {
+        matches!(self.member(callee.direct_callee()), Some(&CoreType::Generic {ref name, ..}) if name == super::DOWNLOAD)
+    }
+
     /// Only a private response identity can use the HTTP inspection ABI.
     pub fn response_method(&self, callee: &Expr) -> Option<&'static CoreType> {
         let Expr::Member { ref member, .. } = *callee.direct_callee() else {
             return None;
         };
+        if self.download_method(callee) {
+            return (member == "ensure_success").then_some(&CoreType::Unit);
+        }
         if !matches!(self.member(callee.direct_callee())?, &CoreType::Generic {ref name, ..} if name == super::HTTP_RESPONSE)
         {
             return None;

@@ -117,7 +117,31 @@ fn typed_uploads() {
     }
 }
 
+fn streaming_response() {
+    let source = include_str!("../../../../../test-projects/async-http/tests/download.test.op");
+    let (helper, _) = source
+        .split_once("scenario streaming")
+        .expect("stream scenario");
+    let probe = format!("{helper}entry main = f(): void =>\n    return void\n");
+    accepted(&probe);
+    for (from, to) in [
+        ("using response", "let response"),
+        (", HttpStatusError", ""),
+        ("propagate response", "defer propagate response"),
+        (
+            "propagate response.ensure_success()",
+            "let _saved = response.ensure_success",
+        ),
+        ("await yield_now()", "let _copy = response"),
+        ("await yield_now()", "let _body = response.body"),
+        ("await yield_now()", "let _text = propagate response.text()"),
+    ] {
+        check(&probe.replace(from, to)).expect_err(to);
+    }
+}
+
 fn buffered_response() {
+    streaming_response();
     let probe = "import type HttpRequestErrors from standard.async.http\nimport get from standard.async\nentry main = async f(): void errors HttpRequestErrors, HttpStatusError, InvalidUtf8Error, EmbeddedNulError =>\n    let reply = propagate await get('bad')\n    propagate reply.ensure_success()\n    let _text = propagate reply.text()\n    return void\n";
     accepted(probe);
     for invalid in [

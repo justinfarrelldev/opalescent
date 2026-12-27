@@ -1,4 +1,4 @@
-import get, timeout, print_text_async, all from standard.async
+import get, get_stream, timeout, print_text_async, all, yield_now from standard.async
 import methods from ./methods
 import publish, upload_limit, interrupt from ./uploads
 import type StdoutWriteErrors from standard.errors
@@ -14,6 +14,13 @@ let status = f(response: HttpResponse): int32 =>
 let concurrent = async f(base: string): void errors HttpRequestErrors =>
     let result = propagate await read('{base}/parallel')
     let _status = status(result)
+    return void
+
+let check_status = async f(url: string): void errors HttpRequestErrors, HttpStatusError =>
+    using response = propagate await get_stream(url)
+    propagate response.ensure_success()
+    await yield_now()
+    propagate (response.ensure_success)()
     return void
 
 ## Description: Inspect buffered loopback responses and recover from a stalled exchange. ##
@@ -37,6 +44,13 @@ entry main = async f(args: string[]): void errors StdoutWriteErrors =>
             propagate await print_text_async('{failure}\n')
             return void
         propagate await print_text_async('{summary}\n')
+        return void
+    if mode is 'stream-status':
+        for path in ['rain', 'missing', 'rain', 'missing', 'rain']:
+            guard await check_status('{base}/{path}') else failure =>
+                propagate await print_text_async('{failure}\n')
+                continue
+            propagate await print_text_async('ok\n')
         return void
     if mode is 'inspect':
         for path in ['rain', 'missing', 'utf8', 'nul', 'again']:

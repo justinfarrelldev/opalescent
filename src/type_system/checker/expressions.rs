@@ -201,7 +201,11 @@ impl TypeChecker {
                     return Ok(field);
                 }
                 self.require_tagged_value(object, "read a payload field from")?;
-                let object_type = self.type_check_expr(object.as_ref())?;
+                let object_type = if member == "ensure_success" && self.borrow_download(object)? {
+                    Self::nominal_type(crate::type_system::async_types::DOWNLOAD)
+                } else {
+                    self.type_check_expr(object.as_ref())?
+                };
                 if let Some(method) =
                     crate::type_system::async_types::receiver_method(&object_type, member)
                 {

@@ -436,7 +436,11 @@ pub(in crate::codegen) fn inspect_response<'ctx>(
         type_args: Vec::new(),
     };
     env.enter_operand_scope();
-    let response = binding_store::lower_initializer(ctx, env, object, &ty)?;
+    let response = if env.batch_layouts.download_method(callee) {
+        super::channel::borrow(ctx, env, object)?
+    } else {
+        binding_store::lower_initializer(ctx, env, object, &ty)?
+    };
     let text = *result == CoreType::String;
     let symbol = if text {
         "opal_std_http_body"

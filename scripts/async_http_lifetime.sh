@@ -120,6 +120,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert uploads == [('POST', b'exactly once')], uploads
         assert recovered.stderr.count(b'cancelled private upload prefix') == 1, recovered.stderr
         print(recovered.stderr.decode(), end='')
+        status = subprocess.run([*args[:2], 'stream-status'], timeout=10, capture_output=True)
+        assert status.returncode == 0 and status.stdout == b'ok\nHttpStatusError\nok\nHttpStatusError\nok\n', status
+        assert b'async RC audit passed' in status.stderr, status
         probe = subprocess.run([*args[:2], 'inspect'], timeout=10, check=True, capture_output=True,
                                env=dict(os.environ, CHECK_DOWNLOAD_WINDOW='1'))
         assert b'HTTP pull window and abandoned callback balanced' in probe.stderr, probe.stderr
