@@ -8,8 +8,34 @@ import render from ../src/render
 import type Answer, Problem from ../src/answer.types
 import execute from ../src/session
 import attempt_file from standard.testing
+import deserialize, deserialize_with_budget from ../src/snapshot
+import type SnapshotResult from ../src/persistence.types
 
 scenario bounded service results:
+    it should bound snapshot error fields at the decoder without changing console detail:
+        f(): void errors inferred =>
+            let name = propagate string_repeat('a', 200)
+            let invalid = 'OPALDB 1\nINSERT INTO {name} VALUES (1);\nEND 0 0\n'
+            let console = propagate deserialize(invalid)
+            if console is SnapshotResult.InvalidSnapshot into full:
+                expect full.detail to contain name
+            else:
+                expect true to be false
+            let service = propagate deserialize_with_budget(invalid, 128)
+            if service is SnapshotResult.InvalidSnapshot into short:
+                expect short.detail to be 'invalid row for table [name omitted]'
+            else:
+                expect true to be false
+            let digits = propagate string_repeat('9', 70000)
+            let future = propagate deserialize_with_budget('OPALDB {digits}\n', 65500)
+            if future is SnapshotResult.UnsupportedVersion into unsupported:
+                expect unsupported.version to be '[detail omitted]'
+            else:
+                expect true to be false
+            let malformed = propagate deserialize_with_budget('OPALDB {digits}a\n', 65500)
+            expect malformed is SnapshotResult.InvalidSnapshot to be true
+            return void
+
     it should keep a rejected insert distinct from a large result after loading a wide schema:
         async f(): void errors inferred =>
             let filename = propagate attempt_file('wide.odb')

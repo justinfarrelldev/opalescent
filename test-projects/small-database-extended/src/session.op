@@ -3,7 +3,7 @@ import path_exists from standard.async
 import type IndexAccessErrors, AllocationErrors, FilesystemPathErrors from standard.errors
 import empty_database from ./database
 import evaluate_with_budget, notice, reject from ./engine
-import persist_database, restore_database from ./persistence
+import persist_database, restore_with_budget from ./persistence
 import type SnapshotResult, SaveResult from ./persistence.types
 import type Database from ./database.types
 import type Answer, Decision, Problem from ./answer.types
@@ -16,7 +16,7 @@ let storage_detail = f(text: string, budget: int64): string =>
     return text
 
 let load = async f(state: Database, filename: string, budget: int64): Decision =>
-    let result = await restore_database(path_from(filename))
+    let result = await restore_with_budget(path_from(filename), budget)
     if result is SnapshotResult.Loaded into loaded:
         return notice(loaded.database, 'Database loaded.')
     if result is SnapshotResult.InvalidSnapshot into invalid:

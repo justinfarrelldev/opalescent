@@ -1,5 +1,5 @@
 import string_join, string_split_lines, int64_to_string from standard
-import string_starts_with, string_is_ascii_digit from standard
+import string_starts_with, string_count, string_extract_range from standard
 import empty_database, execute_create, execute_insert, mark_clean from ./database
 import parse_query from ./parser
 import type Database, Table, Creation, CreateResult, Insertion, InsertResult from ./database.types
@@ -91,17 +91,27 @@ let invalid_snapshot = f(line: int64, detail: string): SnapshotResult =>
         line: line
         detail: detail
 
-let invalid_header = f(header: string): SnapshotResult errors IndexAccessErrors =>
-    if not string_starts_with(header, 'OPALDB ') or header.length <= 7:
+let invalid_header = f(header: string, budget: int64): SnapshotResult errors IndexAccessErrors =>
+    # The fixed prefix contains no digits. Validate even a suppressed suffix
+    # without building a second copy or repeatedly indexing a long header.
+    let length = header.length
+    if not string_starts_with(header, 'OPALDB ') or length <= 7:
         return invalid_snapshot(1, 'expected OPALDB version header')
-    let mutable index: int64 = 7
-    let mutable version: string = ''
-    while index < header.length:
-        let digit: string = propagate header.at(index)
-        if not string_is_ascii_digit(digit):
-            return invalid_snapshot(1, 'version must be decimal')
-        version = '{version}{digit}'
+    let digits = '0123456789'
+    let mutable count: int64 = 0
+    let mutable index: int64 = 0
+    while index < 10:
+        let digit = propagate digits.at(index)
+        count = count + string_count(header, digit)
         index = index + 1
+    if count is not length - 7:
+        return invalid_snapshot(1, 'version must be decimal')
+    let version = loop =>
+        if budget >= 0 and count + 96 > budget:
+            break result: '[detail omitted]'
+        guard string_extract_range(header, 7, length) into number else _unavailable =>
+            break result: '[detail omitted]'
+        break result: number
     let result: SnapshotResult = new SnapshotResult.UnsupportedVersion:
         version: version
     return result
@@ -109,13 +119,13 @@ let invalid_header = f(header: string): SnapshotResult errors IndexAccessErrors 
 ##
   Description: Parses only schema and row records into a fresh candidate, publishing it after framing validation.
 ##
-public let deserialize = f(text: string): SnapshotResult errors IndexAccessErrors, AllocationErrors =>
+public let deserialize_with_budget = f(text: string, budget: int64): SnapshotResult errors IndexAccessErrors, AllocationErrors =>
     let lines: string[] = propagate string_split_lines(text)
     if lines.length is 0:
         return invalid_snapshot(1, 'missing OPALDB version header')
     let header: string = propagate lines.at(0)
     if header is not snapshot_header():
-        return propagate invalid_header(header)
+        return propagate invalid_header(header, budget)
     let mutable database: Database = empty_database()
     let mutable index: int64 = 1
     let mutable table_count: int64 = 0
@@ -144,6 +154,8 @@ public let deserialize = f(text: string): SnapshotResult errors IndexAccessError
                 let columns: Column[] = create.columns
                 let outcome: Creation = propagate execute_create(database, create.name, ref columns)
                 if outcome.result is not CreateResult.Created:
+                    if budget >= 0 and create.name.length + 96 > budget:
+                        return invalid_snapshot(number, 'schema is invalid or duplicated [name omitted]')
                     return invalid_snapshot(number, 'schema for \'{create.name}\' is invalid or duplicated')
                 let state: Database = outcome.state
                 database = state
@@ -153,6 +165,8 @@ public let deserialize = f(text: string): SnapshotResult errors IndexAccessError
                 let values: Value[] = insert.values
                 let outcome: Insertion = propagate execute_insert(database, insert.name, ref values)
                 if outcome.result is not InsertResult.Inserted:
+                    if budget >= 0 and insert.name.length + 96 > budget:
+                        return invalid_snapshot(number, 'invalid row for table [name omitted]')
                     return invalid_snapshot(number, 'invalid row for table \'{insert.name}\'')
                 let state: Database = outcome.state
                 database = state
@@ -160,3 +174,7 @@ public let deserialize = f(text: string): SnapshotResult errors IndexAccessError
                 continue
         return invalid_snapshot(number, 'only CREATE TABLE and INSERT records are allowed')
     return invalid_snapshot(index + 1, 'missing END record')
+
+## Description: Preserve the complete diagnostic for interactive snapshot loads. ##
+public let deserialize = f(text: string): SnapshotResult errors IndexAccessErrors, AllocationErrors =>
+    return propagate deserialize_with_budget(text, -1)
