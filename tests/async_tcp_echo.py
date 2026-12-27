@@ -1,10 +1,9 @@
 """Binary echo crosses several short reads, followed by a temporary write."""
-from pathlib import Path
 import select
 import socket
 import subprocess
 
-with subprocess.Popen([Path(__file__).resolve().parent / 'target/program'], stdout=subprocess.PIPE) as process:
+with subprocess.Popen(['target/program'], stdout=subprocess.PIPE) as process:
     try:
         assert select.select([process.stdout], [], [], 5)[0]
         host, port = process.stdout.readline().decode().strip().split(':')

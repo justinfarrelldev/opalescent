@@ -1,5 +1,4 @@
 """Each new client waits for EOF on the previous item, without sleeps."""
-from pathlib import Path
 import select
 import socket
 import subprocess
@@ -7,7 +6,7 @@ import sys
 
 stop = int(sys.argv[2]) if sys.argv[1:2] == ['--audit'] else 0
 
-with subprocess.Popen([Path(__file__).parent.resolve() / 'target/program'], stdout=subprocess.PIPE) as process:
+with subprocess.Popen(['target/program'], stdout=subprocess.PIPE) as process:
     try:
         assert select.select([process.stdout], [], [], 5)[0], 'listener did not announce its port'
         host, port = process.stdout.readline().decode().strip().split(':')

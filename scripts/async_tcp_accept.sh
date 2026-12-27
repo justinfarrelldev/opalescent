@@ -4,12 +4,18 @@ set -euo pipefail
 ulimit -c 0
 root=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${OPAL_COMPILER:-$root/target/debug/opalescent}
+for project in "$root/test-projects/"{async-tcp*,small-database-mutations,small-database-extended}; do
+    if compgen -G "$project/*.py" >/dev/null; then
+        echo "unexpected host script inside $project" >&2
+        exit 1
+    fi
+done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export OPAL_REAL_CC=$(command -v cc) OPAL_TCP_TESTS="$root/tests"
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 LSAN_OPTIONS=exitcode=86 UBSAN_OPTIONS=halt_on_error=1:exitcode=86
 cd "$tmp"
-cp -r "$root/test-projects/async-tcp-accept/"{opal.toml,src,loopback.py} .
+cp -r "$root/test-projects/async-tcp-accept/"{opal.toml,src} .
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
     'for arg in "$@"; do' \
     '  if [[ $arg == */opal_runtime.c ]]; then' \
@@ -35,15 +41,15 @@ printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'args=()' \
 chmod +x cc
 CHECK_ACCEPT=1 PATH="$tmp:$PATH" timeout 30 "$compiler" build
 for edge in 0 1 2 3; do
-    FIXTURE_CANCEL_ACCEPT=$edge timeout 25 python3 loopback.py --audit "$edge" 2>log || { head -60 log; exit 1; }
+    FIXTURE_CANCEL_ACCEPT=$edge timeout 25 python3 "$root/tests/async_tcp_accept.py" --audit "$edge" 2>log || { head -60 log; exit 1; }
     awk '/^TCP owners balanced$/{peer++} /^async RC audit passed$/{rc++} END{exit !(peer==1 && rc==1)}' log || { head -60 log; exit 1; }
     echo "TCP accept: balanced at cancellation edge $edge"
 done
 mkdir echo
 cd echo
-cp -r "$root/test-projects/async-tcp-echo/"{opal.toml,src,loopback.py} .
+cp -r "$root/test-projects/async-tcp-echo/"{opal.toml,src} .
 CHECK_ACCEPT=0 PATH="$tmp:$PATH" timeout 30 "$compiler" build
-timeout 25 python3 loopback.py 2>log || { head -60 log; exit 1; }
+timeout 25 python3 "$root/tests/async_tcp_echo.py" 2>log || { head -60 log; exit 1; }
 awk '/^async RC audit passed$/{rc++} END{exit rc!=1}' log || { head -60 log; exit 1; }
 echo 'TCP echo: balanced borrowed and temporary buffers'
 mkdir "$tmp/frames"
