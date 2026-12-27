@@ -40,6 +40,71 @@ fn guard_payloads_are_read_only_on_success() {
     }
 }
 
+/// The enclosing listener, each accepted peer and the group manager own
+/// different close obligations. An immediately lent parameter owns none.
+fn scoped_slots() {
+    for (fixture, names) in [
+        (
+            include_str!("../../../test-projects/async-tcp-echo/src/main.op"),
+            &["listener", "peer"][..],
+        ),
+        (
+            include_str!("../../../test-projects/async-service-loop/src/main.op"),
+            &["service"][..],
+        ),
+    ] {
+        let context = Context::create();
+        let module = compile_to_module(&context, Path::new("main.op"), fixture)
+            .map_err(|(errors, _)| format!("{errors:?}"))
+            .expect("compile scoped owners");
+        let ir = module.print_to_string().to_string();
+        for name in names {
+            assert_scoped_slot(&ir, name);
+            if *name == "service" {
+                let mut joins = 0_usize;
+                for (offset, _) in ir.match_indices("call i8* @opal_std_group_end_close(") {
+                    let (_, joined) = ir
+                        .get(..offset)
+                        .expect("call boundary")
+                        .rsplit_once("group.joined")
+                        .expect("joined block");
+                    assert!(
+                        joined.contains("%service,") && joined.contains("!opal.owner.retire"),
+                        "group must remain owned until join: {joined}"
+                    );
+                    joins = joins.saturating_add(1);
+                }
+                assert!(joins > 0);
+            }
+        }
+        place_fixed_slots(&module);
+        lower(&module, None).expect("verify registered owners");
+        module.verify().expect("valid registered owner resumption");
+    }
+}
+
+fn assert_scoped_slot(ir: &str, name: &str) {
+    let slot = format!("** %{name},");
+    let stores: Vec<_> = ir
+        .lines()
+        .filter(|line| line.contains("store ") && line.contains(&slot))
+        .collect();
+    assert_eq!(
+        stores
+            .iter()
+            .filter(|s| s.contains("!opal.owner.publish"))
+            .count(),
+        1,
+        "{name} publication: {stores:?}"
+    );
+    assert!(
+        stores
+            .iter()
+            .any(|s| s.contains("null") && s.contains("!opal.owner.retire")),
+        "{name} retirement: {stores:?}"
+    );
+}
+
 /// Runtime balance alone cannot prove that the suspended writer slot is
 /// cleared before its consuming close. Inspect the pre-demotion stores too.
 fn writer_slot() {
@@ -56,20 +121,8 @@ fn writer_slot() {
         .map_err(|(errors, _)| format!("{errors:?}"))
         .expect("compile scoped writer");
     let ir = module.print_to_string().to_string();
-    let stores: Vec<_> = ir
-        .lines()
-        .filter(|line| line.contains("store ") && line.contains("%writer"))
-        .collect();
-    assert!(
-        stores.iter().any(|s| s.contains("!opal.owner.publish")),
-        "writer publication: {stores:?}"
-    );
-    assert!(
-        stores
-            .iter()
-            .any(|s| s.contains("null") && s.contains("!opal.owner.retire")),
-        "writer retirement: {stores:?}"
-    );
+    assert_scoped_slot(&ir, "writer");
+    assert_scoped_slot(&ir, "server");
     let mut checked = 0_usize;
     let mut retired = false;
     for line in ir.lines() {
@@ -96,6 +149,7 @@ fn writer_slot() {
 
 #[test]
 fn late_acquisition_closes_only_on_initialized_success() {
+    scoped_slots();
     writer_slot();
     let context = Context::create();
     let source = include_str!("../../../test-projects/async-using-late/src/main.op");

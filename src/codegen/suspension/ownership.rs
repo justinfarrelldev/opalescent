@@ -21,11 +21,47 @@ const DROP: &str = "opal.owner.retire";
 /// Null store after transferring a share to another owner.
 const MOVE: &str = "opal.owner.transfer";
 
-/// This private capability owns a retained exchange share, but the using
-/// scaffold, not ordinary RC retirement, consumes it. The exchange borrowed
-/// by the handler has a distinct type and must not be counted here.
-pub(in crate::codegen) fn scoped_owner(ty: &CoreType) -> bool {
-    async_types::transport_identity(ty) == Some(async_types::HTTP_WRITER)
+/// Only the registered slot owns the close, never an immediately lent peer
+/// parameter or a dispatcher's borrow. These closes cannot be transferred.
+fn scoped_close(operation: &str) -> bool {
+    matches!(operation, "tcp_close" | "http_abort" | "task_group_close")
+}
+
+/// Registration must immediately follow the actual initialization. Refuse
+/// to certify a different slot or any intervening instruction (particularly
+/// a checkpoint) rather than inserting a synthetic publication store.
+pub(in crate::codegen) fn register<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    binding: &VariableBinding<'ctx>,
+    operation: &str,
+) -> Result<(), CodegenError> {
+    if !scoped_close(operation) {
+        return Ok(());
+    }
+    let store = cg
+        .builder
+        .get_insert_block()
+        .and_then(inkwell::basic_block::BasicBlock::get_last_instruction)
+        .filter(|inst| {
+            inst.get_opcode() == InstructionOpcode::Store
+                && inst.get_operand(1).and_then(Operand::value) == Some(binding.alloca.into())
+        })
+        .ok_or_else(|| {
+            CodegenError::new("async close registration must follow owner initialization")
+        })?;
+    tag(cg, store, INIT)
+}
+
+/// The scaffold consumes the loaded handle, not a second RC decrement.
+pub(in crate::codegen) fn retire_registered<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    binding: &VariableBinding<'ctx>,
+    operation: &str,
+) -> Result<(), CodegenError> {
+    if scoped_close(operation) {
+        clear_owner(cg, binding, false)?;
+    }
+    Ok(())
 }
 
 /// Ordinary synchronous functions have neither markers nor additional stores.
@@ -34,7 +70,7 @@ fn tracked(cg: &CodegenContext<'_>, ty: &CoreType) -> bool {
         .get_insert_block()
         .and_then(inkwell::basic_block::BasicBlock::get_parent)
         .is_some_and(needs_frame)
-        && (binding_requires_rc_cleanup(cg, ty) || async_types::linear(ty) || scoped_owner(ty))
+        && (binding_requires_rc_cleanup(cg, ty) || async_types::linear(ty))
 }
 
 /// Keep the proof event attached to the store it describes.
@@ -75,6 +111,15 @@ pub(in crate::codegen) fn clear<'ctx>(
     if !tracked(cg, &binding.core_type) {
         return Ok(());
     }
+    clear_owner(cg, binding, transferred)
+}
+
+/// Emit the same typed null for both ordinary and registered owner slots.
+fn clear_owner<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    binding: &VariableBinding<'ctx>,
+    transferred: bool,
+) -> Result<(), CodegenError> {
     let alloca = binding
         .alloca
         .as_instruction_value()

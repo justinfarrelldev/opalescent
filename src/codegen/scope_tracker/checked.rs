@@ -19,19 +19,16 @@ impl<'ctx> CodegenEnv<'ctx> {
             .variables
             .get(&obligation.binding_name)
             .ok_or_else(|| CodegenError::new("missing registered cleanup slot"))?;
-        if suspension::ownership::scoped_owner(&binding.core_type) {
-            // The handle is in SSA. Retire the slot before the scaffold
-            // consumes its share; never add a second decrement here.
-            suspension::ownership::clear(cg, binding, false)?;
-        }
         let error = if obligation.cleanup_operation == "task_group_close" {
             Some(suspension::group::close(
                 cg,
+                binding,
                 handle,
                 primary,
                 self.cleanup.aborting(),
             )?)
         } else {
+            suspension::ownership::retire_registered(cg, binding, &obligation.cleanup_operation)?;
             super::emit_resource_close(
                 cg,
                 &obligation.cleanup_operation,

@@ -170,6 +170,11 @@ pub(in crate::codegen) fn iterate<'ctx>(
     let value = suspension::captures::take(cg, slot, "pull.value")?;
     bind(cg, env, name, item, value, false)?;
     if is_peer(item) {
+        let binding = env
+            .variables
+            .get(name)
+            .ok_or_else(|| CodegenError::new("missing accepted peer"))?;
+        suspension::ownership::register(cg, binding, "tcp_close")?;
         env.register_using_cleanup_obligation(name, "tcp_close", &["TcpCloseError"], None);
     }
     suspension::loop_checkpoint(cg, env)?;

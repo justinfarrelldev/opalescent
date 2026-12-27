@@ -132,6 +132,7 @@ pub(in crate::codegen) fn transfer<'ctx>(
 /// The runtime moves its one remaining checked error before freeing it.
 pub(in crate::codegen) fn close<'ctx>(
     cg: &CodegenContext<'ctx>,
+    binding: &expressions::VariableBinding<'ctx>,
     handle: PointerValue<'ctx>,
     primary: Option<PointerValue<'ctx>>,
     aborting: bool,
@@ -175,6 +176,8 @@ pub(in crate::codegen) fn close<'ctx>(
         .append_basic_block(expressions::current_function(cg)?, "group.joined");
     b.build_unconditional_branch(joined)?;
     b.position_at_end(joined);
+    // The shielded wait borrows the live manager. Only end_close consumes it.
+    super::ownership::retire_registered(cg, binding, "task_group_close")?;
     let result = b
         .build_call(finish, &[handle.into()], "group.close.error")?
         .try_as_basic_value()

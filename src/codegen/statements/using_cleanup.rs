@@ -285,6 +285,7 @@ fn register_using_cleanup_obligation<'context>(
     // Registration is a compile-time association with the initialized owner
     // slot, not a fallible runtime allocation. Only after this association
     // can a pending stop unwind without either leaking or double closing.
+    crate::codegen::suspension::ownership::register(cg, binding_info, cleanup_operation)?;
     let group_errors;
     let names;
     let cleanup_errors = if name == "TaskGroup" {
