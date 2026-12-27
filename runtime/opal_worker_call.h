@@ -12,9 +12,15 @@ typedef struct {
 } OpalWorkSlot;
 
 typedef struct {
+    OpalTransferError errors[OPAL_ERROR_MAX_SUPPRESSED];
+    size_t count, omitted;
+} OpalWorkCleanup;
+
+typedef struct {
     OpalWork work;
     void (*entry)(void *);
     OpalTransferError failure;
+    OpalWorkCleanup *cleanup;
     OpalWorkSlot output;
     int32_t count;
     OpalWorkSlot inputs[];
@@ -32,7 +38,7 @@ typedef struct {
     OpalWorkPacket *packet;
     size_t copied;
     int32_t index;
-    int blocking, reserved, submitted, joined;
+    int blocking, packetless, reserved, submitted, joined;
     char *captures[];
 } OpalWorkRequest;
 
@@ -106,7 +112,20 @@ static void opal_work_invoke(OpalWork *work) {
         if (!opal_work_copy(view.strings[i], slot->bytes, slot->size)) break;
     }
     if (!opal_work_stopping()) packet->entry(&view);
-    if (local.first_child || local.suppressed || local.shield_depth) abort();
+    if (local.first_child || local.shield_depth) abort();
+    /* Generated synchronous unwinds leave real cleanup errors on their
+     * sentinel, not in the helper's unused return placeholder. Keep them
+     * separate until the owner arbitrates explicit vs inherited stop. */
+    if (local.suppressed) {
+        OpalWorkCleanup *cleanup = calloc(1, sizeof(*cleanup));
+        if (!cleanup || local.suppressed->children) abort();
+        cleanup->count = local.suppressed->count;
+        cleanup->omitted = local.suppressed->omitted;
+        for (size_t i = 0; i < cleanup->count; ++i)
+            if (!opal_transfer_error_export(&cleanup->errors[i], local.suppressed->names[i])) abort();
+        packet->cleanup = cleanup;
+        opal_async_drop_notes(&local);
+    }
     opal_current_task = NULL;
     for (int32_t i = 0; i < packet->count; ++i) opal_string_release(view.strings[i]);
     free(view.strings);
@@ -119,6 +138,11 @@ static void opal_work_drop(void *frame) {
     for (int32_t i = 0; i < packet->count; ++i) {
         opal_string_release(request->captures[i]);
         free(packet->inputs[i].bytes);
+    }
+    if (packet->cleanup) {
+        for (size_t i = 0; i < packet->cleanup->count; ++i)
+            opal_transfer_error_drop(&packet->cleanup->errors[i]);
+        free(packet->cleanup);
     }
     opal_transfer_error_drop(&packet->failure);
     free(packet->output.bytes);
@@ -158,6 +182,41 @@ static int opal_work_prepare(OpalWorkRequest *request) {
     return 1;
 }
 
+/* Serialize queued cancellation with worker claim immediately. Waiting
+ * until the next timer turn would let an idle worker start cancelled I/O. */
+static void opal_work_stop(void *frame) {
+    OpalWorkRequest *request = frame;
+    opal_pool_poll(&request->packet->work, 1);
+}
+
+static char *opal_work_failure(OpalWorkPacket *packet, int inherited) {
+    char *primary = NULL;
+    if (packet->failure.bytes) {
+        char *error = opal_transfer_error_import(&packet->failure);
+        if (!error) abort();
+        if (inherited) {
+            opal_async_suppress(error);
+            opal_string_release(error);
+        } else primary = error;
+    }
+    OpalWorkCleanup *cleanup = packet->cleanup;
+    if (!cleanup) return primary;
+    for (size_t i = 0; i < cleanup->count; ++i) {
+        char *error = opal_transfer_error_import(&cleanup->errors[i]);
+        if (!error) abort();
+        if (inherited) {
+            opal_async_suppress_cleanup(error);
+            opal_string_release(error);
+        } else if (primary) opal_error_suppress_owned(primary, error);
+        else primary = error;
+    }
+    if (cleanup->omitted) {
+        if (inherited) opal_current_task->suppressed->omitted += cleanup->omitted;
+        else opal_error_find_meta(primary)->truncation.suppressed_count = 1;
+    }
+    return primary;
+}
+
 static int32_t opal_work_step(void *frame) {
     OpalWorkRequest *request = frame;
     OpalWorkPacket *packet = request->packet;
@@ -175,20 +234,19 @@ static int32_t opal_work_step(void *frame) {
         int admitted = opal_pool_submit(pool, &packet->work);
         if (admitted < 0) abort();
         request->submitted = admitted;
+        if (admitted) opal_current_task->notify_worker_stop = opal_work_stop;
         return OPAL_ASYNC_TIMER;
     }
     if (request->submitted && !request->joined) {
         if (!opal_pool_poll(&packet->work, stop)) return OPAL_ASYNC_TIMER;
+        opal_current_task->notify_worker_stop = NULL;
         request->joined = 1;
     }
     OpalAsyncVoidResult *result = &request->poll.result;
-    if (packet->failure.bytes) {
-        char *error = opal_transfer_error_import(&packet->failure);
-        if (!error) abort();
-        if (stop) {
-            opal_async_suppress(error);
-            opal_string_release(error);
-        } else result->error = error;
+    if (packet->failure.bytes || packet->cleanup) {
+        /* An explicit cancel still observes a real checked failure. */
+        stop = opal_async_cleanup_stop();
+        result->error = opal_work_failure(packet, stop);
     } else if (stop) opal_string_release(result->value);
     else if (packet->output.bytes) {
         size_t offset = request->copied;
@@ -205,11 +263,15 @@ static int32_t opal_work_step(void *frame) {
     }
     opal_work_drop(frame);
     if (stop) return OPAL_ASYNC_CANCELLED;
-    opal_async_publish(frame, result);
+    /* Infallible void has no take. Fallible void still owns the checked
+     * two-word ABI, even when the failure field is null. */
+    if (!request->packetless) opal_async_publish(frame, result);
+    else if (result->error || result->value) abort();
     return OPAL_ASYNC_DONE;
 }
 
-OpalAsyncTask *opal_std_work_new(void (*entry)(void *), int32_t count, int32_t blocking) {
+OpalAsyncTask *opal_std_work_new(void (*entry)(void *), int32_t count,
+                                 int32_t blocking, int32_t packetless) {
     if (!entry || count < 0 || blocking < 0 || blocking > 1) abort();
     OpalAsyncTask *task = opal_async_new(sizeof(OpalWorkRequest) + (size_t)count * sizeof(char *), opal_work_step);
     OpalWorkRequest *request = opal_async_frame(task);
@@ -220,6 +282,7 @@ OpalAsyncTask *opal_std_work_new(void (*entry)(void *), int32_t count, int32_t b
     packet->count = count;
     request->packet = packet;
     request->blocking = blocking;
+    request->packetless = packetless;
     request->poll.duration = 1;
     request->poll.drain_on_stop = 1;
     opal_async_pin_callable(task, (const void *)entry);
