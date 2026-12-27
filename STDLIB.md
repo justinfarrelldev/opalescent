@@ -848,6 +848,12 @@ An embedding host may install a current, permission-checked `OpalLocalitySnapsho
 
 These operations run on the local scheduler. Constructing a cold promise evaluates its arguments but does not start the operation. Use `timeout` **before** starting work. To stop work you already started, pass its handle to `cancel_operation` instead. Neither operation takes ownership of a native thread or an external process.
 
+### `group.finish()` and `group.finish(report_ms)`
+
+Both forms seal a scoped task group against new submissions and wait for the admitted work. Use `propagate await group.finish(500)` to report pending task IDs, resources and last progress every 500 milliseconds while the join is pending. The interval must be positive (`int32` milliseconds); otherwise the call fails with `InvalidDurationError` before sealing admission.
+
+The reporting interval is not a deadline. It does not cancel work, interrupt cleanup or replace an explicit `shutdown_gracefully(grace_ms, cleanup_ms)` deadline. In `small-database-extended`, the listeners stop first. The database group then reports slow writes while it finishes the requests already in its queue, including any `SAVE` still publishing its snapshot.
+
 ### `threaded` (worker-call syntax; execution backend in development)
 
 > **`threaded`** prepares an isolated call on the runtime’s worker pool. `start` schedules it; `await` starts it if needed and waits for the result. The compiler rejects unsafe sharing of mutable state. No dedicated thread, fixed thread identity or separate CPU core is guaranteed. Use it on a synchronous call, not a function declaration.
