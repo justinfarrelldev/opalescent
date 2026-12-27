@@ -486,6 +486,29 @@ fn shielded_cleanup_does_not_recursively_emit_impossible_stop_edges() {
 fn windows_exports_the_callable_factory() {
     use crate::build_system::targets::parse_target_triple;
     let context = Context::create();
+    for triple in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"] {
+        let windows = parse_target_triple(triple).expect("valid Windows triple");
+        let parser = crate::compiler::compile_to_module_for_target(
+            &context,
+            Path::new("main.op"),
+            include_str!("../../../test-projects/async-threaded-parser/src/main.op"),
+            &windows,
+        )
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile worker parser");
+        place_fixed_slots(&parser);
+        lower(&parser, None).expect("lower worker parser");
+        parser.verify().expect("valid Windows worker ABI");
+        let worker = parser
+            .get_function("__opal.worker.invoke")
+            .expect("worker thunk");
+        let body = worker.print_to_string().to_string();
+        assert!(
+            body.contains("call void @opal_std_string_to_int64_chunked("),
+            "{triple}: {body}"
+        );
+        assert!(body.contains("@opal_async_helper_poll"), "{triple}: {body}");
+    }
     let target = parse_target_triple("x86_64-pc-windows-msvc").expect("valid triple");
     let source = include_str!("../../../test-projects/async-callback/src/main.op");
     let module = crate::compiler::compile_to_module_for_target(

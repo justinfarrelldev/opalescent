@@ -148,6 +148,7 @@ fn completed<'ctx>(
 fn thunk<'ctx>(
     cg: &CodegenContext<'ctx>,
     target: FunctionValue<'ctx>,
+    scan: Option<crate::codegen::suspension::scans::Scan>,
     params: &[CoreType],
     result: &CoreType,
     checked: bool,
@@ -168,10 +169,15 @@ fn thunk<'ctx>(
     for (index, param) in params.iter().enumerate() {
         inputs.push(argument(cg, view, index, param)?.into());
     }
-    let called = b
-        .build_call(target, &inputs, "worker.call")?
-        .try_as_basic_value()
-        .basic();
+    let called = if let Some(adapter) = scan {
+        // The scan adapter always initializes explicit result storage. A
+        // raw C call would both skip polling and omit Win64's sret slot.
+        Some(adapter.emit(cg, &inputs)?)
+    } else {
+        b.build_call(target, &inputs, "worker.call")?
+            .try_as_basic_value()
+            .basic()
+    };
     let mut value = completed(cg, function, target, called)?;
     let text_abi = ctx.void_type().fn_type(&[raw.into(), raw.into()], false);
     if checked {
@@ -265,7 +271,15 @@ pub(in crate::codegen) fn emit<'ctx>(
     let caller = b
         .get_insert_block()
         .ok_or_else(|| CodegenError::new("missing worker call site"))?;
-    let entry = thunk(cg, target, &parameters, result, checked)?;
+    let Expr::Identifier { name: binding, .. } = callee.direct_callee() else {
+        return Err(CodegenError::new(
+            "worker target must be a direct declaration",
+        ));
+    };
+    // Even a synchronous factory may create a cold worker operation. The
+    // destination is cancellable regardless of the factory's own effect.
+    let scan = crate::codegen::suspension::scans::Scan::binding(env, target, binding);
+    let entry = thunk(cg, target, scan, &parameters, result, checked)?;
     b.position_at_end(caller);
     let depth = env.current_scope_depth();
     env.enter_operand_scope();

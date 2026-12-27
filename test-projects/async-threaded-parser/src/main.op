@@ -1,0 +1,11 @@
+import string_repeat, string_to_int64 as parse from standard
+import timeout, print_async from standard.async
+
+## Description: Direct worker parsers must use cancellable scans even through import aliases. ##
+entry main = async f(): void errors AllocationFailureError, StringEmptyInputError, StringNegativeCountError, StdoutWriteErrors =>
+    let padding = propagate string_repeat(' ', 16384)
+    guard await timeout(threaded parse('{padding}17'), 100) into number else failure =>
+        propagate await print_async('{failure}')
+        return void
+    propagate await print_async('{number}')
+    return void

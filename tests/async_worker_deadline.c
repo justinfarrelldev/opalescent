@@ -13,6 +13,11 @@ int32_t __wrap_opal_async_helper_poll(void) {
         assert(!opal_running_queue && opal_current_task);
         assert(opal_runtime_live_heap_bytes());
         ++polls;
+#ifdef OPAL_HOLD_PARSER
+        /* The fifth check is inside the scan, not a generated function
+         * prologue. Hold there until the real enclosing deadline expires. */
+        if (polls == 5) while (!opal_work_stopping()) {}
+#endif
     }
     return __real_opal_async_helper_poll();
 }
