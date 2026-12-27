@@ -9,7 +9,7 @@ cc -std=gnu11 -DPROVIDER -shared -fPIC tests/async_module.c -o "$tmp/poll.so"
 cp "$tmp/poll.so" "$tmp/drop.so"
 flags=(-std=gnu11 -pthread -DOPAL_VIRTUAL_TEST_REPLAY -fsanitize=address,undefined -no-pie)
 full=0
-if (($# == 0)); then full=1; set -- module domains pool scheduler publication shutdown timers timer_cancel registrations fairness readiness tcp http_head http_body start scope join deadline barrier shield cleanup batch map each continuous group group_failure group_deadline group_stop group_scope group_acquire channel channel_wait channel_deadline channel_owner reply civil locality ranges parse byte_copy path; fi
+if (($# == 0)); then full=1; set -- module domains pool worker_call scheduler publication shutdown timers timer_cancel registrations fairness readiness tcp http_head http_body start scope join deadline barrier shield cleanup batch map each continuous group group_failure group_deadline group_stop group_scope group_acquire channel channel_wait channel_deadline channel_owner reply civil locality ranges parse byte_copy path; fi
 for case in "$@"; do
     echo "async-$case"
     extra=()
@@ -20,7 +20,7 @@ for case in "$@"; do
     if [[ $case == channel_owner ]]; then extra+=(runtime/opal_string.c -Wl,--wrap=opal_rc_alloc,--wrap=malloc,--wrap=opal_string_release); fi
     if [[ $case == ranges ]]; then extra+=(runtime/opal_rc.c -ffunction-sections -fno-builtin-memset -Wl,--gc-sections,--wrap=memset,--wrap=calloc); fi
     if [[ $case == civil ]]; then extra+=(runtime/opal_runtime.c -Wl,--wrap=time); fi
-    if [[ $case == module || $case == cleanup || $case == path || $case == tcp ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
+    if [[ $case == worker_call || $case == module || $case == cleanup || $case == path || $case == tcp ]]; then extra+=(runtime/opal_rc.c runtime/opal_string.c -ffunction-sections -Wl,--gc-sections); fi
     # Amortize instrumentation only for the full, uniform scheduler profile.
     # Explicit selections and probes with custom linkage compile standalone.
     bundle=''

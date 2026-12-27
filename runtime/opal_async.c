@@ -3,6 +3,9 @@
 #include "opal_portability.h"
 #include "opal_module_pin.h"
 #include "opal_async_observer.h"
+#ifdef OPAL_WORK_DOMAINS
+#include "opal_work_pool.h"
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -411,6 +414,9 @@ int32_t opal_async_loop_stop(void) {
     if (!opal_current_task || opal_current_task->state != OPAL_RUNNING) abort();
     OpalAsyncTask *task = opal_current_task;
     OpalAsyncQueue *queue = opal_running_queue;
+#ifdef OPAL_WORK_DOMAINS
+    if (opal_work_stopping()) task->stop_requested = 1;
+#endif
     /* Snapshot eligibility before either expiry sets the leaf's stop bit.
      * The running leaf keeps both ancestor alarms alive until this poll
      * returns. A tie gives the enclosing timeout its ordinary priority. */
@@ -1133,6 +1139,10 @@ static void opal_async_report_notes(const char *heading, const OpalAsyncSuppress
     if (notes->omitted) fprintf(stderr, "  %zu more suppressed\n", notes->omitted);
 }
 
+#ifdef OPAL_WORK_DOMAINS
+#include "opal_worker_call.h"
+#endif
+
 /* A fresh queue per root prevents virtual clock state crossing test cases. */
 static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     OpalAsyncQueue queue = {0};
@@ -1153,6 +1163,11 @@ static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
 #endif
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);
+#ifdef OPAL_WORK_DOMAINS
+    if (opal_work_reserved[0] || opal_work_reserved[1]) abort();
+    opal_pool_close(&opal_cpu_pool);
+    opal_pool_close(&opal_blocking_pool);
+#endif
     opal_shutdown_release(&queue);
     if (root->state != OPAL_COMPLETE) abort();
     if (root->suppressed && !root->cancelled)
