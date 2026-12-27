@@ -383,6 +383,46 @@ static inline FILE* opal_fopen(const char* path, const char* mode) {
     return file;
 }
 
+/* Open an ordinary disk file without truncating by name. Share deletion so
+ * a concurrent atomic replacement leaves existing readers on their original
+ * handle. Transfer ownership to the CRT only after the handle is validated. */
+static inline FILE *opal_fopen_regular(const char *path, int writer) {
+    wchar_t *wide = opal_utf8_to_wide_path(path);
+    if (!wide) return NULL;
+    HANDLE handle = CreateFileW(wide, writer ? GENERIC_WRITE : GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        writer ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD error = GetLastError();
+    free(wide);
+    if (handle == INVALID_HANDLE_VALUE) {
+        opal_set_errno_from_win32(error);
+        return NULL;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE))) {
+        CloseHandle(handle);
+        errno = EINVAL;
+        return NULL;
+    }
+    /* A fresh synchronous handle has position zero. */
+    if (writer && !SetEndOfFile(handle)) {
+        error = GetLastError();
+        CloseHandle(handle);
+        opal_set_errno_from_win32(error);
+        return NULL;
+    }
+    int fd = _open_osfhandle((intptr_t)handle,
+        _O_BINARY | _O_NOINHERIT | (writer ? _O_WRONLY : _O_RDONLY));
+    if (fd == -1) {
+        CloseHandle(handle);
+        return NULL;
+    }
+    FILE *file = _fdopen(fd, writer ? "wb" : "rb");
+    if (!file) _close(fd);
+    return file;
+}
+
 typedef struct opal_dir_s opal_dir_t;
 typedef struct {
     char* d_name;

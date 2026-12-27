@@ -31,7 +31,7 @@ static const char *opal_scoped_open(OpalScopedFile *scope, FILE **stream) {
         return writer ? opal_replace_error(errno) : opal_file_read_error(errno);
     }
 #if OPAL_WINDOWS
-    *stream = opal_fopen(path, writer ? "wb" : "rb");
+    *stream = opal_fopen_regular(path, writer);
 #else
     /* Do not truncate until the actual descriptor is known to be regular.
      * A path replaced with a FIFO must not block the worker waiting to open. */

@@ -98,7 +98,7 @@ static const char *opal_file_read_raw(OpalFilePacket *packet) {
     if (info.is_directory) return "IsADirectoryError";
     if (!info.is_regular || info.size > OPAL_FILE_LIMIT) return "ReadFailureError";
 #if OPAL_WINDOWS
-    FILE *file = opal_fopen(packet->path, "rb");
+    FILE *file = opal_fopen_regular(packet->path, 0);
 #else
     /* Recheck the opened descriptor; a path replaced with a FIFO must not
      * leave cancellation waiting for an unrelated writer to connect. */
