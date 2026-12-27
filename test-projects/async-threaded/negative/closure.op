@@ -1,0 +1,8 @@
+## Description: A callback that captures a local cannot be mistaken for a top-level body. ##
+entry main = async f(): void =>
+    let mutable counter = 1
+    let compute = f(): int64 => counter
+    let pending = threaded compute()
+    counter = 2
+    let _result = await pending
+    return void

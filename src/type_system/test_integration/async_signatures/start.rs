@@ -2,6 +2,14 @@
 use super::{accepted, check};
 
 fn worker_boundaries() {
+    for source in [
+        include_str!("../../../../test-projects/async-threaded/negative/global.op"),
+        include_str!("../../../../test-projects/async-threaded/negative/closure.op"),
+        include_str!("../../../../test-projects/async-threaded/negative/native.op"),
+    ] {
+        let error = check(source).expect_err("worker sharing must be rejected");
+        assert!(error.contains("cannot verify worker isolation"), "{error}");
+    }
     let policy = include_str!("../../../../test-projects/async-threaded/negative/policy.op");
     for (source, reason) in [
         (

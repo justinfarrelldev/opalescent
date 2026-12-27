@@ -155,6 +155,9 @@ impl TypeChecker {
         }
         let graph = &mut self.context.output;
         let released = facts.verify(body, graph, owner.start.offset)?;
+        if !is_async {
+            graph.worker_body(owner.start.offset, parameters, body);
+        }
         if !is_async && !released.is_empty() {
             graph.released_inputs.insert(owner.start.offset, released);
         }
@@ -436,6 +439,15 @@ impl TypeChecker {
             operand.span(),
             true,
         )?;
+        let owner = self
+            .symbol_table
+            .current_function_span()
+            .ok_or_else(|| invalid(span, "cannot verify worker isolation outside a callable"))?;
+        self.context.output.worker_call(
+            owner.start.offset,
+            callee.direct_callee().node_id().0,
+            span,
+        );
         for ty in parameters.iter().chain(&resolved.return_types) {
             if !super::helpers::is_numeric_type(ty)
                 && !matches!(*ty, CoreType::String | CoreType::Boolean | CoreType::Unit)

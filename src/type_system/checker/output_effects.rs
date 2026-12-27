@@ -23,6 +23,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 mod projection;
 mod snapshots;
 use snapshots::Environment;
+mod worker;
 mod writeback;
 
 /// A normal result and a mutable argument may have the same ordinal.
@@ -214,6 +215,8 @@ impl Ord for Revision {
 /// their starting byte but must retain separate execution and argument edges.
 #[derive(Debug, Default, Clone)]
 pub(in crate::type_system) struct Graph {
+    /// Domain isolation requires a stronger proof than scheduler safety.
+    workers: worker::Workers,
     /// Initialization effects of reading module values.
     lazy: lazy::Accessors,
     /// Cold execution constraints are distinct from scheduler calls.
@@ -580,13 +583,11 @@ impl TypeChecker {
             expr = inner;
         }
         match expr {
-            Expr::Identifier { name, .. } => Some(alloc::borrow::Cow::Borrowed(name)),
-            Expr::Member { object, member, .. } => {
-                let Expr::Identifier { name, .. } = object.as_ref() else {
-                    return None;
-                };
-                Some(alloc::borrow::Cow::Owned(format!("{name}.{member}")))
-            }
+            Expr::Identifier { name, .. } => Some(name.as_str().into()),
+            Expr::Member { object, member, .. } => match object.as_ref() {
+                Expr::Identifier { name, .. } => Some(format!("{name}.{member}").into()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -885,11 +886,7 @@ impl TypeChecker {
         let id = owner.start.offset;
         let key = Self::output_name(callee)
             .filter(|key| self.symbol_table.lookup(key.as_ref()).is_some());
-        let indirect = if key.is_none() {
-            self.output_argument(callee)
-        } else {
-            None
-        };
+        let indirect = key.is_none().then(|| self.output_argument(callee)).flatten();
         let graph = &mut self.context.output;
         if self.context.is_async {
             graph.roots.insert(id);
@@ -946,6 +943,7 @@ impl TypeChecker {
         else {
             return Ok(());
         };
+        self.context.output.workers.native(site, &export);
         let Some(replacement) = blocking(&export) else {
             return Ok(());
         };

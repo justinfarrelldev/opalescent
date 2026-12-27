@@ -149,6 +149,18 @@ impl Linker {
         target: &mut Graph,
     ) {
         self.link_captures(resolver, module, source, target);
+        for (&body, sites) in &source.workers.bodies {
+            let calls = sites.iter().map(|&site| self.id(module, site)).collect();
+            target.workers.bodies.insert(self.id(module, body), calls);
+        }
+        for &site in &source.workers.leaves {
+            target.workers.leaves.insert(self.id(module, site));
+        }
+        if module.is_empty() {
+            for (&site, &(owner, span)) in &source.workers.checks {
+                target.worker_call(self.id(module, owner), self.id(module, site), span);
+            }
+        }
         for (&node, name) in &source.names {
             target.names.insert(self.id(module, node), name.clone());
         }
@@ -305,7 +317,11 @@ impl Graph {
         resolver: &ModuleResolver,
     ) -> Vec<super::TypeError> {
         self.scheduled.clear();
-        if self.roots.is_empty() && self.captures.checks.is_empty() && self.calls.is_empty() {
+        if self.roots.is_empty()
+            && self.workers.checks.is_empty()
+            && self.captures.checks.is_empty()
+            && self.calls.is_empty()
+        {
             return Vec::new();
         }
         let mut linker = Linker::default();
@@ -325,6 +341,7 @@ impl Graph {
         let mut reached = BTreeSet::new();
         let mut errors = graph.root_diagnostics(&mut reached);
         errors.extend(graph.capture_diagnostics());
+        errors.extend(graph.worker_diagnostics(&mut reached));
         for (module, ids) in linker.ids {
             let names = ids
                 .into_values()

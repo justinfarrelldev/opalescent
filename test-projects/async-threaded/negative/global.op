@@ -1,0 +1,12 @@
+let cached = 'owner text'
+
+let read_cached = f(): string =>
+    return cached
+
+let compute = f(): string =>
+    return read_cached()
+
+## Description: A worker must not touch a process-wide lazy value through a helper. ##
+entry main = async f(): void =>
+    let _result = await threaded compute()
+    return void

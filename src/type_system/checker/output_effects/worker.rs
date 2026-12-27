@@ -1,0 +1,181 @@
+//! A synchronous function may run on a worker only when every read is local
+//! and every invocation resolves to another certified body or native leaf.
+//! Missing evidence (including indirect calls) is not evidence of purity.
+use super::super::operation_flow::Body;
+use super::{AstNode, BTreeMap, BTreeSet, Edge, Expr, Graph, Span, TypeError};
+use crate::ast::{BorrowKind, LambdaBody, Parameter, Stmt, StringPart, UnaryOp};
+
+/// Source sites are relocated alongside ordinary effect edges at link time.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Workers {
+    /// Structurally closed bodies and all calls that still require proof.
+    pub(super) bodies: BTreeMap<usize, BTreeSet<usize>>,
+    /// Resolved standard calls with domain-local implementations.
+    pub(super) leaves: BTreeSet<usize>,
+    /// Caller body, invocation site and diagnostic location.
+    pub(super) checks: BTreeMap<usize, (usize, Span)>,
+}
+
+impl Workers {
+    /// Called only after ruling out user bindings and provider aliases.
+    pub(super) fn native(&mut self, site: usize, export: &str) {
+        if export == "string_to_int64" {
+            self.leaves.insert(site);
+        }
+    }
+}
+
+/// Lexical scopes are restored even for an empty nested block. A binding
+/// is unavailable in its own initializer, which might read a module value.
+#[derive(Default)]
+struct Closed {
+    /// Parameters and locals in declaration order.
+    locals: Vec<String>,
+    /// Calls must be proved separately against resolved identities.
+    calls: BTreeSet<usize>,
+}
+
+impl Closed {
+    /// Only forms whose complete effects are enumerated here can dispatch.
+    fn expression(&mut self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Literal { .. } => true,
+            Expr::Identifier { name, .. } => self.locals.contains(name),
+            Expr::Binary { left, right, .. } => self.expression(left) && self.expression(right),
+            Expr::Parenthesized { expr, .. }
+            | Expr::Propagate { call: expr, .. }
+            | Expr::Unary {
+                operator: UnaryOp::Negate | UnaryOp::Not,
+                operand: expr,
+                ..
+            } => self.expression(expr),
+            Expr::StringInterpolation { parts, .. } => parts.iter().all(|part| match part {
+                StringPart::Literal(_) => true,
+                StringPart::Expression(value) => self.expression(value),
+            }),
+            Expr::Call { callee, args, .. } => {
+                let callee = callee.direct_callee();
+                let Expr::Identifier { name, .. } = callee else {
+                    return false;
+                };
+                self.calls.insert(callee.node_id().0);
+                !self.locals.contains(name) && args.iter().all(|arg| self.expression(arg))
+            }
+            _ => false,
+        }
+    }
+
+    /// Never promote a loop-local declaration to the containing function.
+    fn block(&mut self, statements: &[Stmt]) -> bool {
+        let depth = self.locals.len();
+        let closed = statements.iter().all(|stmt| self.statement(stmt));
+        self.locals.truncate(depth);
+        closed
+    }
+
+    /// Assignments may affect only an already initialized local slot.
+    fn statement(&mut self, stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::Let {
+                binding,
+                initializer: Some(value),
+                ..
+            } => {
+                let closed = self.expression(value);
+                self.locals.push(binding.name.clone());
+                closed
+            }
+            Stmt::Assignment { target, value, .. } => {
+                matches!(target, Expr::Identifier { name, .. } if self.locals.contains(name))
+                    && self.expression(value)
+            }
+            Stmt::Expression { expr, .. } => self.expression(expr),
+            Stmt::Block { statements, .. } => self.block(statements),
+            Stmt::While {
+                condition, body, ..
+            } => self.expression(condition) && self.statement(body),
+            Stmt::Return { values, .. } => values.iter().all(|value| self.expression(&value.value)),
+            _ => false,
+        }
+    }
+}
+
+impl Graph {
+    /// Record the caller separately from the target: arguments execute on
+    /// the caller, so their effects are not worker dependencies.
+    pub(in crate::type_system::checker) fn worker_call(
+        &mut self,
+        owner: usize,
+        site: usize,
+        span: Span,
+    ) {
+        self.workers.checks.insert(site, (owner, span));
+    }
+
+    /// Only top-level functions have a capture-free calling convention.
+    pub(in crate::type_system::checker) fn worker_body(
+        &mut self,
+        owner: usize,
+        parameters: &[Parameter],
+        body: Body<'_>,
+    ) {
+        if !self.captures.module_bodies.contains(&owner)
+            || parameters
+                .iter()
+                .any(|p| p.borrow_kind != BorrowKind::Owned)
+        {
+            return;
+        }
+        let mut proof = Closed::default();
+        proof
+            .locals
+            .extend(parameters.iter().map(|p| p.name.clone()));
+        let closed = match body {
+            Body::Statement(stmt) => proof.statement(stmt),
+            Body::Lambda(LambdaBody::Block(statements), _) => proof.block(statements),
+            Body::Lambda(LambdaBody::Expression(value), _) => proof.expression(value),
+        };
+        if closed {
+            self.workers.bodies.insert(owner, proof.calls);
+        }
+    }
+
+    /// Visit every outgoing edge once per body, including recursive cycles.
+    /// Only publish reached helpers for safe-point lowering after success.
+    fn worker_closure(&self, caller: usize, root: usize) -> Result<BTreeSet<usize>, String> {
+        let mut reached = BTreeSet::new();
+        let mut pending = vec![(caller, root)];
+        while let Some((owner, site)) = pending.pop() {
+            let call = self.calls.get(&owner).and_then(|calls| calls.get(&site));
+            if call.is_none() && self.workers.leaves.contains(&site) {
+                continue;
+            }
+            let Some((Edge::Local(target), _)) = call else {
+                return Err(self.witness_name(owner));
+            };
+            if reached.insert(*target) {
+                let sites = self
+                    .workers
+                    .bodies
+                    .get(target)
+                    .ok_or_else(|| self.witness_name(*target))?;
+                pending.extend(sites.iter().map(|child| (*target, *child)));
+            }
+        }
+        Ok(reached)
+    }
+
+    /// Imported bodies contribute evidence but not new submission roots.
+    pub(super) fn worker_diagnostics(&self, reached: &mut BTreeSet<usize>) -> Vec<TypeError> {
+        let mut errors = Vec::new();
+        for (&site, &(owner, span)) in &self.workers.checks {
+            match self.worker_closure(owner, site) {
+                Ok(helpers) => reached.extend(helpers),
+                Err(name) => errors.push(super::super::async_effects::invalid(span, &format!(
+                    "cannot verify worker isolation in {name}; use a closed synchronous function with owned inputs and worker-safe calls"
+                ))),
+            }
+        }
+        errors
+    }
+}

@@ -1,0 +1,13 @@
+import diagnostic from standard.async
+
+let publish = f(number: int64): int64 =>
+    diagnostic(number)
+    return number
+
+let compute = f(number: int64): int64 =>
+    return publish(number)
+
+## Description: Local diagnostics are scheduler-safe but not worker capabilities. ##
+entry main = async f(): void =>
+    let _result = await threaded compute(1)
+    return void
