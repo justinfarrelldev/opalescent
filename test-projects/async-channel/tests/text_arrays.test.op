@@ -1,8 +1,28 @@
-import channel, yield_now, reply_channel, send_reply, receive_reply, discard_promise, cancel_operation from standard.async
+import all, channel, yield_now, reply_channel, send_reply, receive_reply, discard_promise, cancel_operation from standard.async
 import string_repeat from standard
 import type Catalog from ../src/message.types
 
+let literal = async f(): string =>
+    await yield_now()
+    return 'literal'
+
+let collect = async f(sender: Sender<string[]>): void errors SendErrors =>
+    let values = await all([literal(), literal()])
+    propagate await sender.send(values)
+    return void
+
 scenario managed array messages:
+    it should read collected literals after the producer and batch have retired:
+        async f(): void errors inferred =>
+            let sender, receiver = propagate channel<string[]>(1)
+            propagate await collect(sender)
+            await yield_now()
+            for await item in receiver:
+                expect item to be ['literal', 'literal']
+                return void
+            expect false to be true
+            return void
+
     it should charge through a record without retiring the array separately from its parent:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<Catalog>(1, 1024)

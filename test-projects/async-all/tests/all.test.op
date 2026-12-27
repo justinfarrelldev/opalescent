@@ -38,7 +38,22 @@ let later_failure = async f(): void errors InvalidDurationError, ParseError =>
     let _number = propagate string_to_int64('later')
     return void
 
+let mixed = async f(name: string): Pair<string, string> =>
+    await yield_now()
+    return new Pair:
+        first: 'literal'
+        second: 'value {name}'
+
 scenario ordered successes:
+    it should transfer inline text and managed shares into the collected array:
+        async f(): void errors inferred =>
+            let values = await all([mixed('one'), mixed('two')])
+            await yield_now()
+            let item = propagate values.at(1)
+            expect item.first to be 'literal'
+            expect item.second to be 'value two'
+            return void
+
     it should retain the logical length of zero sized results:
         async f(): void errors IndexOutOfBoundsError, InvalidDurationError, TimeoutError =>
             let pairs = propagate await all([empty_pair(), empty_pair()])

@@ -21,6 +21,7 @@ typedef struct {
     size_t success_bytes, error_offset, member_error_offset;
     size_t stride, alignment;
     void (*drop_elements)(void *, void ***, size_t *, size_t *);
+    void (*own_element)(void *);
     int mode, fallible, nested, aborted;
     max_align_t packet[];
 } OpalBatch;
@@ -131,7 +132,8 @@ static void opal_batch_drop(void *data) {
 /* Configure the target's element ABI while the batch is cold. The array
  * itself is not allocated until every input has completed successfully. */
 void opal_std_async_all_layout(OpalAsyncTask *task, uint64_t stride, uint64_t alignment,
-                               uint64_t offset, void (*drop)(void *, void ***, size_t *, size_t *)) {
+                               uint64_t offset, void (*drop)(void *, void ***, size_t *, size_t *),
+                               void (*own_element)(void *)) {
     OpalBatch *batch = opal_async_frame(task);
     if (task->state != OPAL_COLD || batch->mode != OPAL_BATCH_ALL ||
         batch->success_bytes != sizeof(void *) || stride > SIZE_MAX ||
@@ -140,6 +142,8 @@ void opal_std_async_all_layout(OpalAsyncTask *task, uint64_t stride, uint64_t al
     batch->alignment = (size_t)alignment;
     batch->member_error_offset = (size_t)offset;
     batch->drop_elements = drop;
+    batch->own_element = own_element;
+    if (own_element) opal_async_pin_callable(task, (const void *)own_element);
     if (drop) opal_async_pin_callable(task, (const void *)drop);
 }
 
@@ -158,7 +162,13 @@ static int32_t opal_all_collect(OpalBatch *batch) {
     for (size_t i = 0; i < items->count; ++i) {
         OpalAsyncTask *job = items->jobs[i];
         void *packet = opal_async_take(job);
-        if (batch->stride) memcpy(data + i * batch->stride, packet, batch->stride);
+        if (batch->stride) {
+            unsigned char *slot = data + i * batch->stride;
+            memcpy(slot, packet, batch->stride);
+            /* take() pins foreign literals to this task, not to the array.
+             * Establish independent ownership before extending its prefix. */
+            if (batch->own_element) batch->own_element(slot);
+        }
         opal_array_set_len(array, i + 1);
         opal_async_release(job);
     }

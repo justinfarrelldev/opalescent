@@ -28,8 +28,8 @@ int32_t literal_result(void *frame) {
 void drop_prefix(void *frame) { **(int **)frame += 1; }
 #else
 #include <dlfcn.h>
-#include "../runtime/opal_async.c"
 #include "../runtime/opal_rc.h"
+#include "../runtime/opal_async.c"
 #include "../runtime/opal_channel_owner.h"
 
 char *opal_string_alloc(uint64_t size);
@@ -154,6 +154,57 @@ static OpalChannelOwner *queued_literal(const char *path) {
     opal_rc_dec(pair.sender);
     assert(loaded(path));
     return pair.receiver;
+}
+
+static void own_word(void *slot) {
+    char **word = slot;
+    *word = opal_string_move_to_heap(*word);
+}
+
+static void discard_literal(void *packet) { opal_string_release(*(char **)packet); }
+
+static void drop_words(void *array, void ***stack, size_t *count, size_t *capacity) {
+    (void)stack; (void)count; (void)capacity;
+    char **words = opal_array_data(array, _Alignof(char *));
+    for (size_t i = 0; i < opal_array_len(array); ++i) opal_string_release(words[i]);
+}
+
+/* All's observing task is not a lifetime owner for a queued array. Unload
+ * the provider before inspecting any bytes through the receiving endpoint. */
+static void collected_literal(const char *path) {
+    size_t baseline = opal_runtime_live_heap_bytes();
+    void *library = dlopen(path, RTLD_NOW);
+    assert(library);
+    LiteralParent parent = {.make_result = dlsym(library, "literal_result")};
+    assert(parent.make_result);
+    next_literal(&parent);
+    OpalAsyncTask *batch = opal_std_async_choose(1, OPAL_BATCH_ALL, sizeof(void *), sizeof(void *), 0, 0);
+    opal_std_async_all_layout(batch, sizeof(char *), _Alignof(char *), 0, drop_words, own_word);
+    opal_async_batch_push(batch, parent.child, discard_literal, 0);
+    dlclose(library);
+    assert(loaded(path));
+    opal_async_run(batch);
+    void *array = *(void **)opal_async_take(batch);
+    OpalChannelPair pair;
+    opal_std_channel_create(&pair, 1, 0);
+    assert(!pair.error);
+    const size_t layout[] = {0, OPAL_FIELD_TEXT_ARRAY};
+    OpalAsyncTask *send = opal_std_channel_product(pair.sender, &array, sizeof(array), layout, 1);
+    opal_async_run(send);
+    assert(!((OpalAsyncVoidResult *)opal_async_take(send))->error);
+    opal_async_release(send);
+    opal_rc_dec(pair.sender);
+    opal_async_release(batch);
+    assert(!loaded(path));
+    OpalChannelPacket *packet = NULL;
+    assert(opal_channel_pop(pair.receiver->endpoint, &packet) == OPAL_CHANNEL_OK);
+    void *received = *(void **)opal_std_channel_payload(packet);
+    char **words = opal_array_data(received, _Alignof(char *));
+    assert(opal_array_len(received) == 1 && opal_string_capacity(words[0]) > 0);
+    assert(!strcmp(words[0], "static child text"));
+    opal_std_channel_dispose(packet);
+    opal_rc_dec(pair.receiver);
+    assert(opal_runtime_live_heap_bytes() == baseline);
 }
 
 static void channel_literal(const char *path) {
@@ -281,6 +332,7 @@ static void channel_provider(const char *path) {
 int main(int argc, char **argv) {
     assert(argc == 3);
     channel_provider(argv[2]);
+    collected_literal(argv[1]);
     channel_literal(argv[1]);
     receive_literal(argv[1]);
     reply_literal(argv[1]);

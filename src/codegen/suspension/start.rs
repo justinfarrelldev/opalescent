@@ -129,6 +129,47 @@ fn make_batch<'ctx>(
         .ok_or_else(|| CodegenError::new("missing batch handle"))
 }
 
+/// Apply the same move as an array literal, including text nested in inline
+/// products. Pointer-backed aggregates already own their own descendants.
+fn element_transfer<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    element: &CoreType,
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    use crate::codegen::{binding_store, types::core_type_to_llvm};
+    fn needs_transfer(ty: &CoreType) -> bool {
+        binding_store::uses_string_registry(ty)
+            || binding_store::inline_fields(ty)
+                .is_some_and(|fields| fields.iter().any(needs_transfer))
+    }
+    let ctx = cg.context;
+    let address = AddressSpace::default();
+    let raw = ctx.i8_type().ptr_type(address);
+    let signature = ctx.void_type().fn_type(&[raw.into()], false);
+    if !needs_transfer(element) {
+        return Ok(signature.ptr_type(address).const_null());
+    }
+    let b = &cg.builder;
+    let caller = b
+        .get_insert_block()
+        .ok_or_else(|| CodegenError::new("missing all construction block"))?;
+    let transfer =
+        cg.module
+            .add_function("__opal.all.own_element", signature, Some(Linkage::Internal));
+    b.position_at_end(ctx.append_basic_block(transfer, "entry"));
+    let bytes = transfer
+        .get_first_param()
+        .ok_or_else(|| CodegenError::new("missing element slot"))?
+        .into_pointer_value();
+    let layout = core_type_to_llvm(ctx, element);
+    let slot = b.build_pointer_cast(bytes, layout.ptr_type(address), "element.slot")?;
+    let value = b.build_load(slot, "element.value")?;
+    let owned = binding_store::aggregate_transfer(cg, element, value)?;
+    b.build_store(slot, owned)?;
+    b.build_return(None)?;
+    b.position_at_end(caller);
+    Ok(transfer.as_global_value().as_pointer_value())
+}
+
 /// The result packet contains a single array pointer, but each member
 /// has the element ABI and potentially a different trailing error offset.
 fn configure_all<'ctx>(
@@ -144,6 +185,7 @@ fn configure_all<'ctx>(
     };
     let (size, align) = array_element_layout(cg, element)?;
     let drop = array_drop_children_fn_ptr(cg, element)?;
+    let transfer = element_transfer(cg, element)?;
     let offset = if errors.is_empty() {
         0
     } else {
@@ -158,6 +200,7 @@ fn configure_all<'ctx>(
             align.get_type().into(),
             word.into(),
             drop.get_type().into(),
+            transfer.get_type().into(),
         ],
         false,
     );
@@ -170,6 +213,7 @@ fn configure_all<'ctx>(
             align.into(),
             word.const_int(offset, false).into(),
             drop.into(),
+            transfer.into(),
         ],
         "",
     )?;
