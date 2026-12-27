@@ -81,6 +81,40 @@ static void reject_incomplete_graphs(void) {
     assert(!registered_string_count && !opal_runtime_live_heap_bytes());
 }
 
+/* A successful public attachment must remain exportable when it becomes
+ * the child of another freshly allocated error. */
+static void deep_suppression(void) {
+    OpalTransferError packet = {0};
+    char *chain = with_meta("leaf");
+    for (unsigned i = 0; i < OPAL_ERROR_GRAPH_RECURSION_LIMIT; ++i) {
+        char *parent = with_meta("parent");
+        opal_error_suppress_owned(parent, chain);
+        assert(error_suppressed_length(parent) == 1);
+        chain = parent;
+    }
+    assert(opal_transfer_error_export(&packet, chain));
+    opal_transfer_error_drop(&packet);
+    char *cause = opal_error_attach_cause("wrapper", chain);
+    char *prior = opal_error_attach_cause("wrapper", "first");
+    char *fallback = opal_error_attach_cause(prior, chain);
+    assert(!error_suppressed_length(fallback) && opal_error_find_meta(fallback)->truncation.suppressed_count);
+    assert(!strcmp(opal_error_find_meta(fallback)->cause, "first"));
+    assert(!opal_error_find_meta(prior)->truncation.suppressed_count);
+    opal_string_release(prior);
+    opal_string_release(fallback);
+    char *outer = with_meta("outer");
+    opal_error_suppress_owned(outer, chain);
+    assert(opal_transfer_error_export(&packet, outer));
+    assert(!error_suppressed_length(outer) && opal_error_find_meta(outer)->truncation.suppressed_count);
+    opal_transfer_error_drop(&packet);
+    assert(opal_transfer_error_export(&packet, cause));
+    assert(!opal_error_find_meta(cause)->cause && opal_error_find_meta(cause)->truncation.cause_depth);
+    opal_transfer_error_drop(&packet);
+    opal_string_release(cause);
+    opal_string_release(outer);
+    assert(!registered_string_count && !opal_runtime_live_heap_bytes());
+}
+
 static char *local_error(void) {
     char *error = opal_error_duplicate_text("LocalError");
     assert(error && opal_error_alloc_meta(error));
@@ -111,6 +145,7 @@ static OPAL_WORKER_ENTRY domain(void *unused) {
 int main(void) {
     import_failure();
     reject_incomplete_graphs();
+    deep_suppression();
     char *original = local_error();
     OpalWeakRef *observer = opal_weak_alloc(original);
     size_t live = opal_runtime_live_heap_bytes();

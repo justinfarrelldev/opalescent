@@ -215,9 +215,8 @@ static int opal_error_cause_depth(const char* error, int depth) {
 }
 
 static size_t opal_error_graph_bytes_depth(const char* error, int depth) {
-    if (error == NULL || depth > OPAL_ERROR_GRAPH_RECURSION_LIMIT) {
-        return 0u;
-    }
+    if (error == NULL) return 0u;
+    if (depth > OPAL_ERROR_GRAPH_RECURSION_LIMIT) return SIZE_MAX;
     size_t total = strlen(error) + 1u + sizeof(OpalErrorMeta);
     OpalErrorMeta* meta = opal_error_find_meta(error);
     if (meta && meta->supervision) total += strlen(meta->supervision) + 1;
@@ -226,15 +225,25 @@ static size_t opal_error_graph_bytes_depth(const char* error, int depth) {
         return total;
     }
     if (meta->family) total += strlen(meta->family) + 1;
-    total += opal_error_graph_bytes_depth(meta->cause, depth + 1);
-    for (int64_t index = 0; index < meta->suppressed_count; ++index) {
-        total += opal_error_graph_bytes_depth(meta->suppressed[index], depth + 1);
+    /* Count the prospective incoming edge as well as the existing graph.
+     * A depth overflow must not look like a zero-byte subtree: it would
+     * become impossible to traverse, report or transfer after attachment. */
+    for (int64_t index = -1; index < meta->suppressed_count; ++index) {
+        const char *child = index < 0 ? meta->cause : meta->suppressed[index];
+        size_t bytes = opal_error_graph_bytes_depth(child, depth + 1);
+        if (bytes == SIZE_MAX) return SIZE_MAX;
+        if (total > OPAL_ERROR_MAX_BYTES || bytes > OPAL_ERROR_MAX_BYTES) return OPAL_ERROR_MAX_BYTES + 1u;
+        total += bytes;
     }
     return total;
 }
 
-static size_t opal_error_graph_bytes(const char* error) {
-    return opal_error_graph_bytes_depth(error, 0);
+static OpalErrorTruncation opal_attachment_limit(const char *primary, const char *child, int cause) {
+    size_t bytes = opal_error_graph_bytes_depth(child, 1);
+    if (bytes == SIZE_MAX) return (OpalErrorTruncation){cause, !cause, 0};
+    int excess = bytes > OPAL_ERROR_MAX_BYTES ||
+        opal_error_graph_bytes_depth(primary, 0) > OPAL_ERROR_MAX_BYTES - bytes;
+    return (OpalErrorTruncation){0, 0, excess};
 }
 
 static char* opal_error_clone_with_marker(
@@ -285,9 +294,9 @@ char* opal_error_attach_cause(const char* primary, const char* cause) {
         if (opal_error_cause_depth(cause, 0) + 1 > OPAL_ERROR_MAX_CAUSE_DEPTH) {
             return opal_error_clone_with_marker(primary, 1, 0, 0);
         }
-        if (opal_error_graph_bytes(primary) + opal_error_graph_bytes(cause) > OPAL_ERROR_MAX_BYTES) {
-            return opal_error_clone_with_marker(primary, 0, 0, 1);
-        }
+        OpalErrorTruncation limit = opal_attachment_limit(primary, cause, 1);
+        if (limit.cause_depth || limit.bytes)
+            return opal_error_clone_with_marker(primary, limit.cause_depth, 0, limit.bytes);
         OpalErrorMeta* derived_meta = NULL;
         char* derived = opal_error_clone_identity(primary, &derived_meta);
         if (derived_meta == NULL) {
@@ -301,9 +310,9 @@ char* opal_error_attach_cause(const char* primary, const char* cause) {
     if (suppressed_count >= OPAL_ERROR_MAX_SUPPRESSED) {
         return opal_error_clone_with_marker(primary, 0, 1, 0);
     }
-    if (opal_error_graph_bytes(primary) + opal_error_graph_bytes(cause) > OPAL_ERROR_MAX_BYTES) {
-        return opal_error_clone_with_marker(primary, 0, 0, 1);
-    }
+    OpalErrorTruncation limit = opal_attachment_limit(primary, cause, 0);
+    if (limit.suppressed_count || limit.bytes)
+        return opal_error_clone_with_marker(primary, 0, limit.suppressed_count, limit.bytes);
 
     OpalErrorMeta* derived_meta = NULL;
     char* derived = opal_error_clone_identity(primary, &derived_meta);
@@ -371,14 +380,14 @@ int8_t error_attachment_truncation_bytes(OpalErrorTruncation* truncation) {
 void opal_error_suppress_owned(char *primary, char *secondary) {
     OpalErrorMeta *meta = opal_error_find_meta(primary);
     if (!meta || !secondary) abort();
-    if (meta->suppressed_count >= OPAL_ERROR_MAX_SUPPRESSED) {
-        meta->truncation.suppressed_count = 1;
-    } else if (opal_error_graph_bytes(primary) + opal_error_graph_bytes(secondary) > OPAL_ERROR_MAX_BYTES) {
-        meta->truncation.bytes = 1;
-    } else {
+    OpalErrorTruncation limit = meta->suppressed_count >= OPAL_ERROR_MAX_SUPPRESSED
+        ? (OpalErrorTruncation){0, 1, 0} : opal_attachment_limit(primary, secondary, 0);
+    if (!limit.suppressed_count && !limit.bytes) {
         meta->suppressed[meta->suppressed_count++] = secondary;
         return;
     }
+    meta->truncation.suppressed_count |= limit.suppressed_count;
+    meta->truncation.bytes |= limit.bytes;
     opal_string_release(secondary);
 }
 
