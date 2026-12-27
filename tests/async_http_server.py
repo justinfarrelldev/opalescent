@@ -44,6 +44,13 @@ def exercise(address):
         payload = bytes(range(256)) * 256
         peer.sendall(b'POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 65536\r\n\r\n' + payload)
         response(stream, 200, payload)
+        # The body spans many pull windows and contains NUL and invalid UTF-8.
+        # The decoder must not count framing or consume the next request.
+        peer.sendall(b'POST /count HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n'
+                     b'10000\r\n' + payload + b'\r\n10000\r\n' + payload + b'\r\n0\r\n\r\n'
+                     b'GET /next HTTP/1.1\r\nHost: x\r\n\r\n')
+        response(stream, 200, b'131072')
+        response(stream, 404, b'GET /next')
         peer.sendall(b'POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 65537\r\n\r\n')
         response(stream, 413, b'rejected', close=True)
         with connect() as bad, bad.makefile('rb') as rejected:

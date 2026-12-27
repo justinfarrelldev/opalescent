@@ -14,15 +14,26 @@ static void stop_exchange(int body, int cancel) {
     size_t size = body ? sizeof(head) - 1 : 4;
     assert(write(client, head, size) == (ssize_t)size);
     if (body) complete(opal_server_next(exchange), NULL);
-    OpalAsyncTask *read = body ? opal_std_http_read_all(exchange, 4) : opal_server_next(exchange);
+    OpalAsyncTask *read;
+    int streaming = body == 2;
+    if (streaming) {
+        OpalBytes *prefix = complete(opal_std_http_pull(exchange, 1), NULL);
+        assert(prefix->length == 1 && prefix->data[0] == 'x');
+        opal_rc_dec(prefix);
+        assert(!peer->active && exchange->decoder.total == 1 && !exchange->consumed);
+        read = opal_std_http_pull(exchange, 0);
+    } else read = body ? opal_std_http_read_all(exchange, 4) : opal_server_next(exchange);
     OpalAsyncQueue queue = {0};
     opal_running_queue = &queue;
     opal_async_schedule(&queue, read);
     opal_current_task = opal_async_take_ready(&queue);
-    assert(opal_async_dispatch(read) == OPAL_ASYNC_YIELD);
-    opal_async_schedule(&queue, read);
-    opal_current_task = opal_async_take_ready(&queue);
+    if (!streaming) {
+        assert(opal_async_dispatch(read) == OPAL_ASYNC_YIELD);
+        opal_async_schedule(&queue, read);
+        opal_current_task = opal_async_take_ready(&queue);
+    }
     assert(opal_async_dispatch(read) == OPAL_ASYNC_IO_WAIT);
+    assert(peer->active == read);
     OpalAsyncTicket ticket = read->registration;
     opal_current_task = NULL;
     if (cancel) opal_async_request_stop(read);
@@ -97,6 +108,7 @@ static void stop_interim(int cancel) {
 
 static void exchange_reads(void) {
     for (int i = 0; i < 4; ++i) stop_exchange(i & 1, i >> 1);
+    stop_exchange(2, 1); /* Stop the second pull, not a buffered read. */
     stop_interim(0);
     stop_interim(1);
     OpalTcpHandle *listener = complete(opal_async_listen_http("127.0.0.1:0"), NULL);

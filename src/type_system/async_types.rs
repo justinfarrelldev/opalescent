@@ -428,36 +428,35 @@ pub const HTTP_SESSION_ERRORS: &[&str] = &[
     "HttpResponseCommittedError",
 ];
 
-/// Direct body reads may also write an informational 100 Continue.
+/// Both buffered and streaming reads may write an informational 100 Continue.
+pub fn body_read_errors() -> impl Iterator<Item = &'static str> {
+    TCP_IO_ERRORS.iter().copied().chain([
+        "TcpReadError",
+        "TcpWriteError",
+        "HttpBodyConsumedError",
+        "HttpIncompleteBodyError",
+        "HttpRequestSizeError",
+    ])
+}
+
+/// Direct body reads and buffered responses are checked independently.
 pub fn exchange_operation(read: bool) -> CoreType {
-    let (value, extra) = if read {
-        (
-            nominal("Bytes"),
-            &[
-                "TcpReadError",
-                "TcpWriteError",
-                "HttpBodyConsumedError",
-                "HttpIncompleteBodyError",
-                "HttpRequestSizeError",
-            ][..],
-        )
-    } else {
-        (
-            CoreType::Unit,
-            &[
-                "TcpWriteError",
-                "HttpResponseSizeError",
-                "InvalidHttpResponseError",
-                "HttpResponseCommittedError",
-            ][..],
-        )
-    };
+    if read {
+        let errors = body_read_errors().map(nominal).collect();
+        return promise(nominal("Bytes"), canonical_errors(errors), false);
+    }
+    let extra = &[
+        "TcpWriteError",
+        "HttpResponseSizeError",
+        "InvalidHttpResponseError",
+        "HttpResponseCommittedError",
+    ];
     let errors = TCP_IO_ERRORS
         .iter()
         .chain(extra)
         .map(|name| nominal(name))
         .collect();
-    promise(value, canonical_errors(errors), false)
+    promise(CoreType::Unit, canonical_errors(errors), false)
 }
 
 /// Checked stream of dispatcher-owned HTTP exchanges.

@@ -216,6 +216,7 @@ fn register_http_module(resolver: &mut ModuleResolver) {
             crate::type_system::async_types::HTTP_EXCHANGE,
         ),
         ("HttpServerErrors", "HttpServerErrors"),
+        ("HttpBodyReadErrors", "HttpBodyReadErrors"),
         ("HttpRequestErrors", "HttpRequestErrors"),
     ] {
         let ty = CoreType::Generic {
@@ -241,7 +242,9 @@ fn register_http_module(resolver: &mut ModuleResolver) {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let reads: Vec<_> = crate::type_system::async_types::body_read_errors().collect();
     for (family, errors) in [
+        ("HttpBodyReadErrors", reads.as_slice()),
         ("HttpRequestErrors", HTTP_ERRORS),
         ("HttpServerErrors", server.as_slice()),
     ] {

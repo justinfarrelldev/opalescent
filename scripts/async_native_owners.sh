@@ -48,7 +48,7 @@ run() {
     echo "async-$case: native worker balanced"
 }
 run http 0 '16 passed'
-run http-server 0 '7 passed'
+run http-server 0 '8 passed'
 run tcp 0 '10 passed'
 run tcp-each 0 '2 passed'
 run input 0 '2 passed'

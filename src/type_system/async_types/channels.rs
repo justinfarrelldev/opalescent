@@ -71,11 +71,10 @@ pub fn is_endpoint(ty: &CoreType) -> bool {
 /// A private projection, not a first-class endpoint. Each pull has the same
 /// checked transport failures as a buffered request-body read.
 pub fn request_body() -> CoreType {
-    let read = super::exchange_operation(true);
-    let (values, errors) = super::outcome(&read).expect("HTTP body read is an operation");
+    let errors = super::canonical_errors(super::body_read_errors().map(nominal).collect());
     CoreType::Generic {
         name: "$RequestBodyStream".to_owned(),
-        type_args: values.iter().chain(errors).cloned().collect(),
+        type_args: core::iter::once(nominal("Bytes")).chain(errors).collect(),
     }
 }
 

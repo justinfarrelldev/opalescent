@@ -1,10 +1,10 @@
 import scripted_peer, captured_frames, pending_connections from standard.testing
 import listen_http from standard.async.http
-import type HttpExchange, HttpServerErrors from standard.async.http
-import for_each_concurrent, yield_now from standard.async
+import type HttpExchange, HttpServerErrors, HttpBodyReadErrors from standard.async.http
+import for_each_concurrent, yield_now, timeout from standard.async
 import bytes_encode_utf8, bytes_decode_utf8 from standard
 
-let echo = async f(exchange: HttpExchange): void errors HttpServerErrors, HttpBodyConsumedError, HttpIncompleteBodyError, HttpRequestSizeError, TcpBusyError, InvalidUtf8Error, EmbeddedNulError =>
+let echo = async f(exchange: HttpExchange): void errors HttpServerErrors, HttpBodyReadErrors, InvalidUtf8Error, EmbeddedNulError =>
     let mutable result = ''
     for await chunk in propagate exchange.body:
         expect chunk.length > 0 to be true
@@ -20,12 +20,26 @@ let echo = async f(exchange: HttpExchange): void errors HttpServerErrors, HttpBo
     propagate await exchange.respond(200, 'text/plain', body)
     return void
 
-let serve = async f(address: string): void errors HttpServerErrors, HttpBodyConsumedError, HttpIncompleteBodyError, HttpRequestSizeError, TcpBusyError, InvalidUtf8Error, EmbeddedNulError =>
+let serve = async f(address: string): void errors HttpServerErrors, HttpBodyReadErrors, InvalidUtf8Error, EmbeddedNulError =>
     using server = propagate await listen_http(address)
     propagate await for_each_concurrent(server.requests, 1, echo)
     return void
 
 scenario demand driven request bodies:
+    it should cancel a parked second pull and join the session before reporting timeout:
+        async f(): void errors inferred =>
+            let address = '127.0.0.1:9015'
+            let input = 'POST /stall HTTP/1.1\r\nHost: local\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nX'
+            scripted_peer(address, propagate bytes_encode_utf8(input), 1, true)
+            guard await timeout(serve(address), 50) else failure =>
+                expect '{failure}' to be 'TimeoutError'
+                expect pending_connections() to be 0
+                let output = propagate bytes_decode_utf8(propagate captured_frames(address))
+                expect output to be 'HTTP/1.1 100 Continue\r\n\r\n'
+                return void
+            expect false to be true
+            return void
+
     it should reject a second iterator even on a fully drained request:
         async f(): void errors inferred =>
             let address = '127.0.0.1:9013'
