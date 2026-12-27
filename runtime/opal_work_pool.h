@@ -26,6 +26,7 @@ struct OpalWork {
     OpalWork *previous, *next;
     enum { OPAL_WORK_NEW, OPAL_WORK_QUEUED, OPAL_WORK_RUNNING, OPAL_WORK_DONE } state;
     OpalWorkStop stop;
+    int64_t expires_at; /* Immutable copy, never an owner alarm pointer. */
 };
 struct OpalWorkPool {
     /* The first worker's mutex and condition protect the whole queue.
@@ -38,7 +39,13 @@ struct OpalWorkPool {
 
 static OPAL_THREAD_LOCAL OpalWork *opal_active_work;
 static int opal_work_stopping(void) {
-    return opal_active_work && OPAL_WORK_STOP_GET(&opal_active_work->stop);
+    OpalWork *work = opal_active_work;
+    if (!work) return 0;
+    if (OPAL_WORK_STOP_GET(&work->stop)) return 1;
+    if (!work->expires_at) return 0;
+    int64_t now;
+    if (opal_monotonic_time_ms(&now)) abort();
+    return now >= work->expires_at;
 }
 
 static void opal_pool_remove(OpalWorkPool *pool, OpalWork *work) {

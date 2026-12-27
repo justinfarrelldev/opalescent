@@ -1181,8 +1181,8 @@ static inline int opal_monotonic_time_ms(int64_t* out_milliseconds) {
     }
 
 #if OPAL_WINDOWS
-    static LARGE_INTEGER frequency;
-    static int frequency_initialized = 0;
+    static OPAL_THREAD_LOCAL LARGE_INTEGER frequency;
+    static OPAL_THREAD_LOCAL int frequency_initialized = 0;
     LARGE_INTEGER counter;
 
     if (!frequency_initialized) {

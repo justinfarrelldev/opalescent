@@ -5,7 +5,17 @@
 #include <stdatomic.h>
 #include "../runtime/opal_runtime.h"
 #include "../runtime/opal_error.c"
+#include "../runtime/opal_portability.h"
+static atomic_int clock_ms;
+static int worker_clock(int64_t *now) {
+    int fake = atomic_load(&clock_ms);
+    if (!fake) return opal_monotonic_time_ms(now);
+    *now = fake;
+    return 0;
+}
+#define opal_monotonic_time_ms worker_clock
 #include "../runtime/opal_async.c"
+#undef opal_monotonic_time_ms
 
 static OPAL_THREAD_LOCAL int owner;
 static void describe(void *packet) {
@@ -173,8 +183,55 @@ static void stop_failure(int inherited, int supervised, int cleanup) {
     assert(!opal_runtime_live_heap_bytes());
 }
 
+static atomic_int checked_deadline;
+static void expire_inside_worker(void *packet) {
+    (void)packet;
+    assert(!opal_async_helper_poll());
+    atomic_store(&clock_ms, 1009);
+    assert(!opal_async_helper_poll());
+    atomic_store(&clock_ms, 1010);
+    assert(opal_async_helper_poll() && opal_async_helper_stopped());
+    atomic_store(&checked_deadline, 1);
+}
+
+/* Hold the scheduler after dispatching the job but before it can fire
+ * the alarm. The worker may unwind locally; only the wrapper can decide. */
+static void worker_deadline(void) {
+    atomic_store(&clock_ms, 1000);
+    OpalAsyncTask *job = opal_std_work_new(expire_inside_worker, 0, 0, 1);
+    OpalAsyncTask *root = opal_async_timeout(job, 10, 0, sizeof(void *), 0, unexpected_disposal);
+    OpalDeadline *deadline = opal_async_frame(root);
+    OpalAsyncQueue queue = {0};
+    opal_running_queue = &queue;
+    opal_current_task = root;
+    root->state = OPAL_RUNNING;
+    assert(opal_async_dispatch(root) == OPAL_ASYNC_WAIT);
+    root->state = OPAL_WAITING;
+    opal_async_schedule(&queue, job);
+    assert(opal_async_take_ready(&queue) == job);
+    opal_current_task = job;
+    job->state = OPAL_RUNNING;
+    assert(opal_async_dispatch(job) == OPAL_ASYNC_TIMER);
+    while (!atomic_load(&checked_deadline)) {}
+    assert(!deadline->expired && !job->stop_requested);
+    OpalWorkRequest *request = opal_async_frame(job);
+    while (!opal_pool_poll(&request->packet->work, 0)) {}
+    opal_async_schedule(&queue, job);
+    opal_current_task = NULL;
+    opal_running_queue = NULL;
+    opal_async_drain(&queue);
+    opal_pool_close(&opal_cpu_pool);
+    assert(deadline->expired && root->state == OPAL_COMPLETE);
+    OpalAsyncVoidResult *outcome = opal_async_take(root);
+    assert(!strcmp(outcome->error, "TimeoutError"));
+    opal_string_release((char *)outcome->error);
+    opal_async_release(root);
+    atomic_store(&clock_ms, 0);
+}
+
 int main(void) {
     owner = 1;
+    worker_deadline();
     cancel_queued();
     OpalAsyncTask *unit = opal_std_work_new(count_call, 0, 0, 1);
     opal_async_run(unit);

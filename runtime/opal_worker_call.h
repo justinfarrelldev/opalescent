@@ -231,6 +231,10 @@ static int32_t opal_work_step(void *frame) {
         }
         if (!opal_work_prepare(request)) return OPAL_ASYNC_YIELD;
         OpalWorkPool *pool = request->blocking ? &opal_blocking_pool : &opal_cpu_pool;
+        /* Real clocks are comparable across domains. Replay clocks stay
+         * on the owner, which publishes stop through the synchronized bit. */
+        if (opal_current_task->deadline_owner && !opal_running_queue->virtual_time)
+            packet->work.expires_at = opal_current_task->expires_at;
         int admitted = opal_pool_submit(pool, &packet->work);
         if (admitted < 0) abort();
         request->submitted = admitted;
@@ -241,6 +245,9 @@ static int32_t opal_work_step(void *frame) {
         if (!opal_pool_poll(&packet->work, stop)) return OPAL_ASYNC_TIMER;
         opal_current_task->notify_worker_stop = NULL;
         request->joined = 1;
+        /* A worker can see expiry between our first check and acquiring
+         * the mailbox lock. Never import its interrupted output prefix. */
+        stop = opal_async_loop_stop();
     }
     OpalAsyncVoidResult *result = &request->poll.result;
     if (packet->failure.bytes || packet->cleanup) {
