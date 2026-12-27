@@ -229,8 +229,48 @@ static void worker_deadline(void) {
     atomic_store(&clock_ms, 0);
 }
 
-int main(void) {
+static void byte_pressure(void) {
+    /* Reserve almost the entire input budget without allocating a large
+     * buffer. Admission must not acquire the first half of a two-input call
+     * while waiting for the second half. */
+    opal_work_bytes[0] = OPAL_WORK_INPUT_LIMIT - 6;
+    OpalAsyncTask *job = opal_std_work_new(count_call, 2, 0, 1);
+    opal_std_work_capture_text(job, 0, "abc");
+    opal_std_work_capture_text(job, 1, "de");
+    job->state = OPAL_RUNNING;
+    opal_current_task = job;
+    OpalWorkRequest *request = opal_async_frame(job);
+    while (opal_async_dispatch(job) == OPAL_ASYNC_YIELD) {}
+    assert(!request->submitted && !request->packet->inputs[0].bytes);
+    assert(opal_work_bytes[0] == OPAL_WORK_INPUT_LIMIT - 6);
+    --opal_work_bytes[0];
+    assert(opal_async_dispatch(job) == OPAL_ASYNC_YIELD);
+    assert(request->packet->inputs[0].bytes && opal_work_bytes[0] == OPAL_WORK_INPUT_LIMIT);
+    opal_async_request_stop(job);
+    assert(opal_async_dispatch(job) == OPAL_ASYNC_CANCELLED);
+    assert(opal_work_bytes[0] == OPAL_WORK_INPUT_LIMIT - 7 && !opal_work_reserved[0]);
+    opal_work_bytes[0] = 0;
+    opal_current_task = NULL;
+    job->state = OPAL_COMPLETE;
+    opal_async_release(job);
+    assert(!atomic_load(&ran));
+}
+
+/* Probe impossible requests without allocating the production-sized
+ * buffers. The checked arithmetic must fail before the allocator runs. */
+static void impossible_input(void) {
+    OpalAsyncTask *task = opal_std_work_new(count_call, 1, 0, 1);
+    opal_std_work_capture_text(task, 0, "x");
+    OpalWorkRequest *request = opal_async_frame(task);
+    request->input_bytes = OPAL_WORK_INPUT_LIMIT - 1;
+    opal_work_measure(request);
+    abort();
+}
+
+int main(int argc, char **argv) {
     owner = 1;
+    if (argc == 2 && !strcmp(argv[1], "oversize")) impossible_input();
+    byte_pressure();
     worker_deadline();
     cancel_queued();
     OpalAsyncTask *unit = opal_std_work_new(count_call, 0, 0, 1);

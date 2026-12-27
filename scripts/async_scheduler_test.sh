@@ -42,6 +42,12 @@ for case in "$@"; do
     fi
     cc "${flags[@]}" "${source[@]}" "${extra[@]}" -o "$tmp/test" -ldl -lm
     timeout 15 "$tmp/test" "$tmp/poll.so" "$tmp/drop.so"
+    if [[ $case == worker_call ]]; then
+        status=0
+        timeout 5 "$tmp/test" oversize 2>"$tmp/oversize" || status=$?
+        [[ $status == 1 ]] && printf '%s\n' 'worker input exceeds transfer allocation limit (64 MiB); partition the arguments' |
+            cmp - "$tmp/oversize" || { head -30 "$tmp/oversize"; exit 1; }
+    fi
     if [[ $case == parse && -f /usr/share/i18n/charmaps/UTF-8.gz ]] && command -v localedef >/dev/null; then
         # Private locales exercise both comma and multibyte radix strings.
         for language in de_DE ps_AF; do

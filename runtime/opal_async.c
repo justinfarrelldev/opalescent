@@ -1164,7 +1164,7 @@ static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);
 #ifdef OPAL_WORK_DOMAINS
-    if (opal_work_reserved[0] || opal_work_reserved[1]) abort();
+    if (opal_work_reserved[0] || opal_work_reserved[1] || opal_work_bytes[0] || opal_work_bytes[1]) abort();
     opal_pool_close(&opal_cpu_pool);
     opal_pool_close(&opal_blocking_pool);
 #endif

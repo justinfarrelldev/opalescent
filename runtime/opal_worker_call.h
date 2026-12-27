@@ -36,12 +36,19 @@ typedef struct {
 typedef struct {
     OpalAsyncTimer poll;
     OpalWorkPacket *packet;
-    size_t copied;
-    int32_t index;
+    size_t copied, input_bytes;
+    int32_t index, measured;
+    int charged;
     int blocking, packetless, reserved, submitted, joined;
     char *captures[];
 } OpalWorkRequest;
 
+/* Independent budgets prevent a stalled blocking call from starving CPU
+ * submissions. Each admitted job reserves an output allowance until the
+ * owner drains it, so a worker never waits for result-buffer capacity.
+ * Error graphs have their own stricter per-identity limit. */
+enum { OPAL_WORK_INPUT_LIMIT = 64 * 1024 * 1024, OPAL_WORK_OUTPUT_LIMIT = 16 * 1024 * 1024 };
+static OPAL_THREAD_LOCAL size_t opal_work_bytes[2];
 static OPAL_THREAD_LOCAL unsigned opal_work_reserved[2];
 static OPAL_THREAD_LOCAL OpalWorkPool opal_cpu_pool, opal_blocking_pool;
 
@@ -83,6 +90,8 @@ void opal_std_work_return_text(OpalWorkView *view, char *text) {
     OpalWorkSlot *slot = &view->packet->output;
     while (!opal_work_stopping()) {
         size_t n = strnlen(text + slot->size, OPAL_WORK_CHUNK);
+        if (n >= OPAL_WORK_OUTPUT_LIMIT - slot->size)
+            opal_runtime_error("worker output exceeds transfer allocation limit (16 MiB); partition the result");
         slot->size += n;
         if (n == OPAL_WORK_CHUNK) continue;
         ++slot->size;
@@ -148,11 +157,38 @@ static void opal_work_drop(void *frame) {
     free(packet->output.bytes);
     free(packet);
     request->packet = NULL;
+    if (request->charged) opal_work_bytes[request->blocking] -= request->input_bytes;
     if (request->reserved) --opal_work_reserved[request->blocking];
 }
 
-/* Scan unknown-length literals and copy at most one chunk per turn.
- * No runtime view of a partially copied argument is published. */
+/* Measure the complete call before allocating any raw input. Incremental
+ * reservations could deadlock two jobs each holding half the budget. A
+ * single impossible request follows the infallible allocation policy. */
+static int opal_work_measure(OpalWorkRequest *request) {
+    OpalWorkPacket *packet = request->packet;
+    size_t budget = OPAL_WORK_CHUNK;
+    while (request->measured < packet->count) {
+        int32_t index = request->measured;
+        const char *text = request->captures[index];
+        if (text) {
+            OpalWorkSlot *slot = &packet->inputs[index];
+            size_t n = strnlen(text + slot->size, budget);
+            size_t bytes = n == budget ? n : n + 1;
+            if (bytes > OPAL_WORK_INPUT_LIMIT - request->input_bytes)
+                opal_runtime_error("worker input exceeds transfer allocation limit (64 MiB); partition the arguments");
+            request->input_bytes += bytes;
+            slot->size += bytes;
+            if (n == budget) return 0;
+            budget -= bytes;
+        }
+        ++request->measured;
+        if (!budget) return 0;
+    }
+    return 1;
+}
+
+/* Copy at most one chunk per turn. No runtime view of a partially copied
+ * argument is published. */
 static int opal_work_prepare(OpalWorkRequest *request) {
     OpalWorkPacket *packet = request->packet;
     while (request->index < packet->count) {
@@ -160,10 +196,6 @@ static int opal_work_prepare(OpalWorkRequest *request) {
         OpalWorkSlot *slot = &packet->inputs[request->index];
         if (source) {
             if (!slot->bytes) {
-                size_t n = strnlen(source + slot->size, OPAL_WORK_CHUNK);
-                slot->size += n;
-                if (n == OPAL_WORK_CHUNK) return 0;
-                ++slot->size;
                 slot->bytes = malloc(slot->size);
                 if (!slot->bytes) abort();
             }
@@ -228,6 +260,13 @@ static int32_t opal_work_step(void *frame) {
             if (*used >= OPAL_WORK_WIDTH + OPAL_WORK_BACKLOG) return OPAL_ASYNC_TIMER;
             ++*used;
             request->reserved = 1;
+        }
+        if (!request->charged) {
+            if (!opal_work_measure(request)) return OPAL_ASYNC_YIELD;
+            size_t *bytes = &opal_work_bytes[request->blocking];
+            if (request->input_bytes > OPAL_WORK_INPUT_LIMIT - *bytes) return OPAL_ASYNC_TIMER;
+            *bytes += request->input_bytes;
+            request->charged = 1;
         }
         if (!opal_work_prepare(request)) return OPAL_ASYNC_YIELD;
         OpalWorkPool *pool = request->blocking ? &opal_blocking_pool : &opal_cpu_pool;
