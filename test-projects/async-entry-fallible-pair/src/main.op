@@ -1,0 +1,17 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+
+## Description: Suspend with two owned fields, then publish either the inline pair or a checked failure. ##
+public let result = async f(input: string): Pair<string, string> errors ParseError =>
+    let pair: Pair<string, string> = new Pair:
+        first: 'left {input}'
+        second: 'right {input}'
+    await yield_now()
+    let _parsed = propagate string_to_int64(input)
+    return pair
+
+## Description: Exercise both paths of the fallible entry result disposer. ##
+entry main = async f(args: string[]): Pair<string, string> errors ParseError =>
+    if args.length > 1:
+        return propagate await result('bad')
+    return propagate await result('42')

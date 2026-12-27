@@ -1,0 +1,20 @@
+import result from ../src/main
+import yield_now from standard.async
+
+scenario fallible managed entry results:
+    it should preserve the two successful shares through another suspension:
+        async f(): void errors inferred =>
+            let pair = propagate await result('42')
+            await yield_now()
+            expect pair.first to be 'left 42'
+            expect pair.second to be 'right 42'
+            return void
+
+    it should retire both shares and propagate only the parse error on failure:
+        async f(): void errors inferred =>
+            guard await result('bad') into _unexpected else failure =>
+                await yield_now()
+                expect '{failure}' to contain 'invalid digit'
+                return void
+            expect true to be false
+            return void

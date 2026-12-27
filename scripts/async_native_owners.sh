@@ -149,6 +149,7 @@ run each 0 '8 passed'
 run shutdown 0 '2 passed'
 run task-group 0 '24 passed'
 run snapshot 0 '11 passed'
+run entry-fallible-pair 0 '2 passed'
 (
     unset OPAL_NATIVE_BALANCE
     mkdir "$tmp/snapshot-program"
