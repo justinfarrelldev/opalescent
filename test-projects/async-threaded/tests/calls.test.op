@@ -1,7 +1,24 @@
 import total, describe from ../src/main
 import discard_promise, yield_now from standard.async
 
+import string_to_int64 from standard
+
+let checked = f(input: string): int64 errors ParseError =>
+    return propagate string_to_int64(input)
+
 scenario isolated synchronous calls:
+    it should reconstruct a checked error independently of the worker string registry:
+        async f(): void errors inferred =>
+            let invalid = start independent threaded checked('bad {42}')
+            let valid = start propagate threaded checked('1{7}')
+            expect await valid to be 17
+            guard await invalid into _unexpected else failure =>
+                await yield_now()
+                expect '{failure}' to contain 'invalid digit'
+                return void
+            expect false to be true
+            return void
+
     it should freeze arguments locally before the cold operation starts:
         async f(): void =>
             let mutable n = 11

@@ -9,6 +9,78 @@
 #include "../runtime/opal_string.c"
 #include "../runtime/opal_error.c"
 
+#include "../runtime/opal_transfer_error.h"
+
+static char *with_meta(const char *name) {
+    char *value = opal_error_duplicate_text(name);
+    assert(value && opal_error_alloc_meta(value));
+    return value;
+}
+
+static OPAL_WORKER_ENTRY export_failure(void *output) {
+    char *value = with_meta("Rejected");
+    OpalErrorMeta *meta = opal_error_find_meta(value);
+    meta->family = strdup("src/provider.types.op::Decision");
+    meta->cause = with_meta("cause");
+    meta->supervision = strdup("supervisor");
+    meta->observed_origin = strdup("worker.op:7");
+    meta->truncation.bytes = 1;
+    char *nested = with_meta("rename");
+    opal_error_suppress_owned(nested, with_meta("unlink"));
+    opal_error_suppress_owned(value, nested);
+    opal_error_suppress_owned(value, with_meta("close"));
+    assert(opal_transfer_error_export(output, value));
+    opal_string_release(value);
+    assert(!registered_string_count && !opal_runtime_live_heap_bytes());
+    return 0;
+}
+
+static void import_failure(void) {
+    OpalTransferError packet = {0};
+    OpalWorker producer;
+    opal_worker_start(&producer, export_failure, &packet);
+    opal_worker_join(&producer);
+    assert(packet.length && !registered_string_count);
+    /* Import rollback at every partial field, including after cause and
+     * nested suppression shares have already been installed. */
+    size_t length = packet.length;
+    for (packet.length = 0; packet.length < length; ++packet.length) {
+        assert(!opal_transfer_error_import(&packet));
+        assert(!registered_string_count && !opal_runtime_live_heap_bytes());
+    }
+    char *received = opal_transfer_error_import(&packet);
+    opal_transfer_error_drop(&packet);
+    assert(received && !strcmp(received, "Rejected"));
+    OpalErrorMeta *meta = opal_error_find_meta(received);
+    assert(meta && !strcmp(meta->cause, "cause") && !strcmp(meta->family, "src/provider.types.op::Decision"));
+    assert(!strcmp(meta->observed_origin, "worker.op:7") && !strcmp(meta->supervision, "supervisor"));
+    assert(meta->truncation.bytes && meta->suppressed_count == 2);
+    assert(!strcmp(meta->suppressed[0], "rename") && !strcmp(meta->suppressed[1], "close"));
+    assert(!strcmp(opal_error_find_meta(meta->suppressed[0])->suppressed[0], "unlink"));
+    opal_string_release(received);
+    assert(!registered_string_count && !opal_runtime_live_heap_bytes());
+}
+
+static void reject_incomplete_graphs(void) {
+    OpalTransferError packet = {0};
+    char *root = with_meta("root");
+    OpalErrorMeta *tail = opal_error_find_meta(root);
+    for (unsigned i = 0; i < OPAL_ERROR_MAX_CAUSE_DEPTH; ++i) {
+        tail->cause = with_meta("cause");
+        tail = opal_error_find_meta(tail->cause);
+    }
+    assert(opal_transfer_error_export(&packet, root));
+    char *copy = opal_transfer_error_import(&packet);
+    assert(copy && copy != root && opal_error_cause_depth(copy, 0) == OPAL_ERROR_MAX_CAUSE_DEPTH);
+    opal_string_release(copy);
+    opal_transfer_error_drop(&packet);
+    tail->cause = with_meta("too deep");
+    assert(!opal_transfer_error_export(&packet, root));
+    assert(!packet.bytes && !packet.length && !packet.capacity);
+    opal_string_release(root);
+    assert(!registered_string_count && !opal_runtime_live_heap_bytes());
+}
+
 static char *local_error(void) {
     char *error = opal_error_duplicate_text("LocalError");
     assert(error && opal_error_alloc_meta(error));
@@ -37,6 +109,8 @@ static OPAL_WORKER_ENTRY domain(void *unused) {
 }
 
 int main(void) {
+    import_failure();
+    reject_incomplete_graphs();
     char *original = local_error();
     OpalWeakRef *observer = opal_weak_alloc(original);
     size_t live = opal_runtime_live_heap_bytes();
