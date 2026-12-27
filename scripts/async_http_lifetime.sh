@@ -24,17 +24,22 @@ PATH="$tmp:$PATH" timeout 30 "$compiler" build
 mkdir download
 cp -r "$root/test-projects/async-download/"{opal.toml,src} download/
 (cd download && PATH="$tmp:$PATH" timeout 30 "$compiler" build)
+mkdir ordinary
+cp -r "$root/test-projects/async-http/"{opal.toml,src} ordinary/
+(cd ordinary && timeout 30 "$compiler" build)
 export NO_PROXY='127.0.0.1,localhost,::1' no_proxy='127.0.0.1,localhost,::1'
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 python3 - <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os, queue, socket, subprocess, threading
+import gzip, os, queue, socket, ssl, subprocess, threading
 from pathlib import Path
 
 disconnected = queue.Queue()
 expected_eof = [0, 1, 2, 6, 6, 6, 6, 7]
 uploads = []
 interrupted = threading.Event()
+gzip_input = bytes(range(256)) * 256
+gzip_wire = gzip.compress(gzip_input)
 class Handler(BaseHTTPRequestHandler):
     def upload(self):
         data = self.rfile.read(int(self.headers['Content-Length']))
@@ -52,6 +57,21 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_PATCH = upload
 
     def do_GET(self):
+        if self.path == '/tls-downgrade':
+            assert isinstance(self.connection, ssl.SSLSocket)
+            self.send_response(302)
+            self.send_header('Location', f'http://127.0.0.1:{server.server_port}/tls-forbidden')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        if self.path.startswith('/download-gzip/'):
+            body = gzip_wire[:-4] if self.path.endswith('/truncated') else gzip_wire
+            self.send_response(200)
+            self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith('/download/'):
             mode = int(self.path.rsplit('/', 1)[1])
             if mode == 6:
@@ -99,6 +119,46 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     thread.start()
     try:
         args = ['target/program', f'http://127.0.0.1:{server.server_port}', 'parallel']
+        scripted = ['target/program', 'http://127.0.0.1:1/script/start', 'dns']
+        script_env = dict(os.environ, CHECK_HTTP_SCRIPT='1')
+        uninstrumented = subprocess.run(['ordinary/target/program', args[1] + '/rain', 'dns'],
+                                        env=dict(script_env, CHECK_HTTP_CA='/unused.pem', CHECK_DOWNLOAD_WINDOW='1'),
+                                        capture_output=True, check=True, timeout=5)
+        assert (uninstrumented.stdout, uninstrumented.stderr) == (b'299\n', b''), uninstrumented
+        replay = subprocess.run(scripted, env=script_env, capture_output=True, check=True, timeout=5)
+        assert replay.stdout == b'200\n' and b'scripted HTTP redirects consumed in order' in replay.stderr, replay
+        wrong = subprocess.run([scripted[0], scripted[1] + '-wrong', scripted[2]], env=script_env,
+                               capture_output=True, timeout=5)
+        assert wrong.returncode != 0 and b'scripted.uri' in wrong.stderr, wrong
+        unmet = subprocess.run(scripted, env=dict(script_env, CHECK_HTTP_SCRIPT='unmet'),
+                               capture_output=True, timeout=5)
+        assert unmet.returncode != 0 and b'scripted_hops == 2' in unmet.stderr, unmet
+        key, cert = Path('test.key').resolve(), Path('test.pem').resolve()
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                        '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+                        '-keyout', key, '-out', cert], check=True, timeout=15, stderr=subprocess.PIPE,
+                       env=dict(os.environ, OPENSSL_CONF='/dev/null'))
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        for address in ('127.0.0.1', '127.0.0.2'):
+            with ThreadingHTTPServer((address, 0), Handler) as secure:
+                secure.socket = tls.wrap_socket(secure.socket, server_side=True)
+                tls_thread = threading.Thread(target=secure.serve_forever, daemon=True)
+                tls_thread.start()
+                try:
+                    uri = f'https://{address}:{secure.server_port}'
+                    tls_env = dict(os.environ, CHECK_HTTP_CA=str(cert), NO_PROXY=address, no_proxy=address)
+                    if address == '127.0.0.1':
+                        secure_get = subprocess.check_output([args[0], uri + '/rain', 'dns'], env=tls_env, timeout=5)
+                        downgrade = subprocess.check_output([args[0], uri + '/tls-downgrade', 'dns'],
+                                                            env=tls_env, timeout=5)
+                        assert (secure_get, downgrade) == (b'299\n', b'HttpRedirectError\n'), (secure_get, downgrade)
+                    else:
+                        mismatch = subprocess.check_output([args[0], uri + '/rain', 'dns'], env=tls_env, timeout=5)
+                        assert mismatch == b'HttpTlsError\n', mismatch
+                finally:
+                    secure.shutdown()
+                    tls_thread.join()
         for env, expected in [(os.environ, b'joined\n'), (dict(os.environ, FIXTURE_REJECT='1'), b'HttpConnectionError\n')]:
             assert subprocess.check_output(args, timeout=10, env=env) == expected
         destination = Path('result.bin')
@@ -118,6 +178,20 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             assert b'async RC audit passed' in transfer.stderr and destination.read_bytes() == content, transfer
             if mode in (0, 2):
                 assert disconnected.get(timeout=2) == mode
+        for mode in ('complete', 'first-only', 'truncated'):
+            command = ['download/target/program', f'{args[1]}/download-gzip/{mode}', str(destination)]
+            if mode == 'first-only':
+                command.append(mode)
+            transfer = subprocess.run(command, capture_output=True, check=True, timeout=10)
+            written = destination.read_bytes()
+            assert b'async RC audit passed' in transfer.stderr, transfer
+            if mode == 'first-only':
+                assert 0 < len(written) <= 16384 and written == gzip_input[:len(written)], transfer
+                assert transfer.stdout == f'received {len(written)}\n'.encode(), transfer
+            else:
+                assert written == gzip_input, transfer
+                expected = b'HttpProtocolError\n' if mode == 'truncated' else b'received 65536\n'
+                assert transfer.stdout == expected, transfer
         gate, sender = socket.socketpair()
         with gate, sender:
             tasks = subprocess.run(args, timeout=24, capture_output=True, pass_fds=(sender.fileno(),),
