@@ -25,6 +25,16 @@ void opal_std_channel_wait_owner(const OpalChannelOwner *owner) {
     channel->receiver_turn = opal_current_task->last_turn;
 }
 
+/* A direct snapshot samples live slots immediately before capture. This is
+ * a single-use observation, not evidence for a subsequent wait cycle. */
+void opal_std_channel_snapshot_owner(const OpalChannelOwner *owner) {
+    if (!opal_current_task || !owner || !owner->endpoint || owner->endpoint->closed) return;
+    if (owner->endpoint->sender) abort();
+    OpalChannel *channel = owner->endpoint->channel;
+    channel->snapshot_epoch = opal_channel_snapshot_epoch;
+    channel->snapshot_holder = opal_current_task->diagnostic_id;
+}
+
 /* A reusable closure can inspect the original endpoint's closed state,
  * but it cannot delay lexical producer retirement. Its wrapper owns only
  * a transport reference, never the open-producer authority. */

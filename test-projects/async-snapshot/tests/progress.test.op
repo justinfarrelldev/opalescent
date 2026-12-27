@@ -117,6 +117,8 @@ scenario bounded progress snapshots:
             let sender, receiver = propagate channel<string>(1)
             propagate await sender.send('queued secret')
             let idle = async_snapshot()
+            # No live slot in this helper; a prior observation must not carry over.
+            expect indirect_snapshot() to contain 'receiver=[unknown]'
             let worker = start propagate publish(sender, 'private {42}')
             propagate await sleep_ms(1)
             let saved = async_snapshot()
@@ -133,6 +135,7 @@ scenario bounded progress snapshots:
             expect before to contain 'Channel '
             expect before to contain 'buffered=1/1'
             expect before to contain 'senders=1'
+            expect before to contain 'receiver=task#1 waiters=none'
             expect before to contain 'waiters=none'
             expect string_contains(before, 'queued secret') to be false
             expect string_contains(format_async_snapshot(async_snapshot()), 'Channel ') to be false
@@ -144,3 +147,6 @@ scenario bounded progress snapshots:
             expect string_contains(text, 'private 42') to be false
             expect string_contains(text, 'cycle') to be false
             return void
+
+let indirect_snapshot = f(): string =>
+    return format_async_snapshot(async_snapshot())

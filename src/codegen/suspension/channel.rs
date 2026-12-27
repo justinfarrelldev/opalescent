@@ -14,13 +14,30 @@ pub(super) fn record_wait_owners<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &CodegenEnv<'ctx>,
 ) -> Result<(), CodegenError> {
+    mark_receivers(cg, env, "opal_std_channel_wait_owner")
+}
+
+/// Only direct snapshots observe the caller's currently initialized receivers.
+pub(in crate::codegen) fn record_snapshot_owners<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+) -> Result<(), CodegenError> {
+    mark_receivers(cg, env, "opal_std_channel_snapshot_owner")
+}
+
+/// Borrow the same physical slots for two independent observations.
+fn mark_receivers<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &CodegenEnv<'ctx>,
+    symbol: &str,
+) -> Result<(), CodegenError> {
     for binding in env.receiver_owners() {
         let owner = cg.builder.build_load(binding.alloca, "wait.receiver")?;
         let action = cg
             .context
             .void_type()
             .fn_type(&[owner.get_type().into()], false);
-        let mark = declare(&cg.module, "opal_std_channel_wait_owner", action);
+        let mark = declare(&cg.module, symbol, action);
         cg.builder.build_call(mark, &[owner.into()], "")?;
     }
     Ok(())

@@ -198,6 +198,9 @@ pub fn codegen_call_expression<'context>(
     }
 
     let function = resolve_callee_function(codegen_context, env, callee, generic_args)?;
+    if function.get_name().to_bytes() == b"opal_async_async_snapshot" {
+        super::suspension::channel::record_snapshot_owners(codegen_context, env)?;
+    }
     let function = if function.get_name().to_bytes() == b"opal_async_get" && args.len() == 2 {
         let context = codegen_context.context;
         let ptr = context.i8_type().ptr_type(inkwell::AddressSpace::default());

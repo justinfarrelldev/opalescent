@@ -112,18 +112,22 @@ static void opal_snapshot_channels(OpalSnapshotBuffer *out, const OpalAsyncQueue
                              " buffered=%zu/%zu bytes=%zu/%zu senders=%zu",
                              channel->diagnostic_id, channel->creator, channel->count, channel->capacity,
                              channel->bytes, channel->byte_limit, channel->senders);
-        if (channel->receiver_closed) opal_snapshot_append(out, " receiver=closed");
+        uint64_t holder = 0;
+        if (channel->snapshot_epoch == opal_channel_snapshot_epoch) holder = channel->snapshot_holder;
         else if (channel->receiver_task) {
             OpalAsyncTask *task = root;
             for (int i = 0; task && i < OPAL_SNAPSHOT_TASKS; ++i) {
                 if (task->diagnostic_id == channel->receiver_task && task->state == OPAL_WAITING &&
                     task->last_turn == channel->receiver_turn) {
-                    opal_snapshot_append(out, " receiver=task#%" PRIu64, task->diagnostic_id);
+                    holder = task->diagnostic_id;
                     break;
                 }
                 task = opal_scope_next(root, task, 1);
             }
         }
+        if (channel->receiver_closed) opal_snapshot_append(out, " receiver=closed");
+        else if (holder) opal_snapshot_append(out, " receiver=task#%" PRIu64, holder);
+        else opal_snapshot_append(out, " receiver=[unknown]");
         opal_snapshot_append(out, " waiters=");
         const char *separator = "";
         for (int sender = 0; sender <= 1; ++sender) {
@@ -284,6 +288,7 @@ void *opal_async_async_snapshot(void) {
     char *text = opal_rc_alloc(OPAL_SNAPSHOT_BYTES, NULL);
     if (!text) opal_runtime_error("out of memory capturing async snapshot");
     opal_snapshot_format(text, OPAL_SNAPSHOT_BYTES, opal_running_queue, opal_current_task);
+    if (!++opal_channel_snapshot_epoch) abort();
     return text;
 }
 

@@ -39,6 +39,7 @@ typedef struct OpalChannel {
     /* The receiver is unique. This observation expires on resumption, even
      * if the endpoint is later moved into an as-yet unstarted frame. */
     uint64_t receiver_task, receiver_turn;
+    uint64_t snapshot_epoch, snapshot_holder;
     size_t endpoints, senders;
     int receiver_closed, reply, sealed;
 } OpalChannel;
@@ -46,6 +47,7 @@ typedef struct OpalChannel {
 /* Non-owning, executor-local inventory. A channel can predate a drive or
  * survive it, so never install a pointer into a stack-allocated queue. */
 static OPAL_THREAD_LOCAL OpalChannel *opal_live_channels;
+static OPAL_THREAD_LOCAL uint64_t opal_channel_snapshot_epoch = 1;
 
 typedef struct {
     OpalChannel *channel;
