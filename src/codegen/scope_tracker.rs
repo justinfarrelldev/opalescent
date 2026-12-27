@@ -542,6 +542,7 @@ pub(super) fn emit_resource_close<'ctx>(
     operation: &str,
     fallible: bool,
     handle: inkwell::values::PointerValue<'ctx>,
+    displaced: bool,
 ) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
     if operation == "task_group_close" {
         super::suspension::group::transfer(cg, handle, false)?;
@@ -555,6 +556,9 @@ pub(super) fn emit_resource_close<'ctx>(
     let call = cg
         .builder
         .build_call(close, &[handle.into()], "using.cleanup.call")?;
+    if displaced {
+        super::suspension::ownership::displaced_close(cg, call)?;
+    }
     if shield {
         super::suspension::shield(cg, false)?;
     }

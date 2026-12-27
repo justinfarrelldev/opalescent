@@ -416,7 +416,7 @@ fn retire_success<'ctx>(
                 ));
             };
             if let Some(error) =
-                crate::codegen::scope_tracker::emit_resource_close(cg, name, checked, handle)?
+                crate::codegen::scope_tracker::emit_resource_close(cg, name, checked, handle, true)?
             {
                 if let Some(slot) = late {
                     accumulate(cg, slot, error, true)?;

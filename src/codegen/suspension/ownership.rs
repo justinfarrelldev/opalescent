@@ -161,10 +161,32 @@ fn checked_event(
     })
 }
 
+/// The displaced-success branch never registered a lexical slot. Mark its
+/// close explicitly: both loads and extracts also occur on ordinary paths.
+const DISPLACED: &str = "opal.owner.displaced.close";
+
+/// Only the typed packet disposer may request this exemption.
+pub(in crate::codegen) fn displaced_close<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    call: CallSiteValue<'ctx>,
+) -> Result<(), CodegenError> {
+    let inst = cg
+        .builder
+        .get_insert_block()
+        .and_then(inkwell::basic_block::BasicBlock::get_last_instruction)
+        .filter(|inst| inst.as_value_ref() == call.as_value_ref())
+        .ok_or_else(|| CodegenError::new("missing displaced close instruction"))?;
+    tag(cg, inst, DISPLACED)
+}
+
 /// Verify a consuming close against its actual handle operand. Slot balance
 /// alone cannot detect a retirement emitted *after* the destructor. The only
 /// permitted intervening operation is entry to a synchronous cleanup shield.
-fn verify_close(call: InstructionValue<'_>, retire: u32) -> Result<(), CodegenError> {
+fn verify_close(
+    call: InstructionValue<'_>,
+    retire: u32,
+    displaced: u32,
+) -> Result<(), CodegenError> {
     let Some(target) = CallSiteValue::try_from(call)
         .ok()
         .and_then(CallSiteValue::get_called_fn_value)
@@ -186,9 +208,7 @@ fn verify_close(call: InstructionValue<'_>, retire: u32) -> Result<(), CodegenEr
         .and_then(Operand::value)
         .and_then(|arg| arg.as_instruction_value())
         .ok_or_else(invalid)?;
-    if load.get_opcode() == InstructionOpcode::ExtractValue && name != b"opal_std_group_end_close" {
-        // Displaced successes are extracted directly from the checked packet.
-        // They never initialized a lexical owner.
+    if call.get_metadata(displaced).is_some() && name != b"opal_std_group_end_close" {
         return Ok(());
     }
     let mut store = call.get_previous_instruction().ok_or_else(invalid)?;
@@ -222,6 +242,7 @@ pub(super) fn verify(root: FunctionValue<'_>) -> Result<(), CodegenError> {
     let mut slots = BTreeMap::new();
     let mut graph = Vec::with_capacity(blocks.len());
     let ctx = root.get_type().get_context();
+    let displaced = ctx.get_kind_id(DISPLACED);
     let retire = ctx.get_kind_id(DROP);
     let tags = [ctx.get_kind_id(INIT), retire, ctx.get_kind_id(MOVE)];
     for block in blocks {
@@ -234,7 +255,7 @@ pub(super) fn verify(root: FunctionValue<'_>) -> Result<(), CodegenError> {
                     Event::Suspend
                 });
             } else if inst.get_opcode() == InstructionOpcode::Call {
-                verify_close(inst, retire)?;
+                verify_close(inst, retire, displaced)?;
             } else if inst.get_opcode() == InstructionOpcode::Return {
                 events.push(Event::Terminal);
             } else if inst.get_opcode() == InstructionOpcode::Store {

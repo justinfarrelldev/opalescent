@@ -1,4 +1,5 @@
 import cancellation_request from standard.system
+import type HttpServer from standard.async.http
 import string_to_int64, terminal_session_close_sync from standard
 
 ##
@@ -16,6 +17,13 @@ public let use_source = async f(open: f(): Promise<CancellationSource errors All
 public let use_infallible = async f(open: f(): Promise<CancellationSource>): void =>
     using source = propagate await open()
     cancellation_request(mutable ref source)
+    return void
+
+##
+  Description: Dispose an infallible transport packet if cancellation wins before registration.
+##
+public let use_server = async f(open: f(): Promise<HttpServer>): void errors TcpCloseError =>
+    using _server = propagate await open()
     return void
 
 ##

@@ -354,18 +354,29 @@ fn captured_callback_and_nested_literal_are_protected_before_invocation() {
 
 /// An otherwise balanced schedule must not close a live owner and clear
 /// its slot afterwards, or retire a different owner with the same layout.
-fn misordered_resource_close(operation: &str, swapped: bool) {
+fn misordered_resource_close(operation: &str, swapped: bool, extracted: bool) {
     let context = Context::create();
     let module = context.create_module("misordered");
     let pointer = context.i8_type().ptr_type(inkwell::AddressSpace::default());
     let signature = context.void_type().fn_type(&[pointer.into()], false);
     let close = module.add_function(operation, signature, None);
-    let function = module.add_function("broken", signature, None);
+    let aggregate = context.struct_type(&[pointer.into()], false);
+    let function = module.add_function(
+        "broken",
+        context.void_type().fn_type(&[aggregate.into()], false),
+        None,
+    );
     let builder = context.create_builder();
     builder.position_at_end(context.append_basic_block(function, "entry"));
     let slot = builder.build_alloca(pointer, "owner").expect("owner");
     let other = builder.build_alloca(pointer, "other").expect("other");
-    let input = function.get_first_param().expect("handle");
+    let packet = function
+        .get_first_param()
+        .expect("packet")
+        .into_struct_value();
+    let input = builder
+        .build_extract_value(packet, 0, "resource")
+        .expect("handle");
     let store = |target, value: inkwell::values::BasicValueEnum<'_>, marker| {
         builder
             .build_store(target, value)
@@ -375,7 +386,11 @@ fn misordered_resource_close(operation: &str, swapped: bool) {
     };
     store(slot, input, "opal.owner.publish");
     store(other, input, "opal.owner.publish");
-    let handle = builder.build_load(slot, "handle").expect("load");
+    let handle = if extracted {
+        input
+    } else {
+        builder.build_load(slot, "handle").expect("load")
+    };
     if swapped {
         store(other, pointer.const_null().into(), "opal.owner.retire");
     }
@@ -399,8 +414,9 @@ fn retirement_metadata_cannot_substitute_for_clearing_the_owner() {
         "__opal_using_cleanup_http_abort",
         "opal_std_group_end_close",
     ] {
-        misordered_resource_close(operation, false);
-        misordered_resource_close(operation, true);
+        misordered_resource_close(operation, false, false);
+        misordered_resource_close(operation, true, false);
+        misordered_resource_close(operation, false, true);
     }
     let context = Context::create();
     let module = context.create_module("broken_cleanup");

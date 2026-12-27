@@ -115,7 +115,10 @@ pub fn codegen_function_declaration<'context>(
 
     let parameter_core_types = parameters
         .iter()
-        .map(|parameter| ast_type_to_core_type_for_signature(&parameter.param_type))
+        .map(|parameter| {
+            ast_type_to_core_type_for_signature(&parameter.param_type)
+                .map(|ty| super::native_generics::resolve(env, ty))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let returns = declaration_results(return_types.as_deref())?;
     let error_core_types = error_types

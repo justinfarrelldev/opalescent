@@ -34,6 +34,7 @@ impl<'ctx> CodegenEnv<'ctx> {
                 &obligation.cleanup_operation,
                 !obligation.cleanup_errors.is_empty(),
                 handle,
+                false,
             )?
         };
         if let Some(error) = error {
