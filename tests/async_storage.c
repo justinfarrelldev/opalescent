@@ -6,7 +6,7 @@
 /* Hold the first worker at the read until the owner requests stop. */
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t event = PTHREAD_COND_INITIALIZER;
-enum { READ_GATE = 1, WRITE_GATE, PUBLISHED_GATE, OPEN_GATE };
+enum { READ_GATE = 1, WRITE_GATE, FAILED_RENAME_GATE, PUBLISHED_GATE, OPEN_GATE };
 static int blocked, arrived;
 static void at_gate(int point) {
     pthread_mutex_lock(&gate);
@@ -33,6 +33,11 @@ size_t __wrap_fwrite(const void *buffer, size_t width, size_t count, FILE *file)
 
 int __real_rename(const char *, const char *);
 int __wrap_rename(const char *from, const char *to) {
+    if (blocked == FAILED_RENAME_GATE) {
+        at_gate(FAILED_RENAME_GATE);
+        errno = ENOSPC;
+        return -1;
+    }
     int result = __real_rename(from, to);
     at_gate(PUBLISHED_GATE);
     return result;
@@ -73,6 +78,10 @@ static void stop_copy(OpalAsyncTask *task, int point, size_t prefix) {
     do { action = opal_file_step(read); } while (action == OPAL_ASYNC_TIMER);
     assert(action == OPAL_ASYNC_CANCELLED && !opal_file_active && !task->result);
     assert(!read->packet && !read->poll.result.value);
+    if (point == FAILED_RENAME_GATE) {
+        assert(task->suppressed && task->suppressed->count == 1);
+        assert(!strcmp(task->suppressed->names[0], "FilesystemFullError"));
+    } else assert(!task->suppressed);
     opal_current_task = NULL;
     opal_running_queue = NULL;
     task->state = OPAL_COMPLETE;
@@ -99,7 +108,7 @@ int __wrap_main(int argc, char **argv) {
         FILE *check = fopen(argv[2], "rb");
         char content[4] = {0};
         assert(check && fread(content, 1, sizeof(content), check) == 3 && !fclose(check));
-        assert(!strcmp(content, point == WRITE_GATE ? "old" : "new"));
+        assert(!strcmp(content, point == PUBLISHED_GATE ? "new" : "old"));
     }
     void *module = dlopen("./provider.so", RTLD_NOW);
     assert(module);

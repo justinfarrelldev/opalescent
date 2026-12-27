@@ -12,16 +12,28 @@ static const char *opal_replace_error(int code) {
 }
 
 static FILE *opal_replace_create(char *temporary, const char *path) {
+    /* Never extend a valid NAME_MAX component. Keep the directory (including
+     * a drive-relative Windows prefix) and choose a distinct initial byte so
+     * even an absent destination cannot be created as its own temporary. */
+    const char *base = path;
+#if OPAL_WINDOWS
+    if (path[0] && path[1] == ':') base += 2;
+#endif
+    for (const char *p = base; *p; ++p)
+        if (*p == '/' || (OPAL_WINDOWS && *p == '\\')) base = p + 1;
+    size_t prefix = (size_t)(base - path);
+    memcpy(temporary, path, prefix);
+    char initial = *base == '.' ? '_' : '.';
 #if OPAL_WINDOWS
     for (unsigned attempt = 0; attempt < 256; ++attempt) {
-        snprintf(temporary, OPAL_FILE_PATH + 40, "%s.tmp.%lu.%lu.%u", path,
+        snprintf(temporary + prefix, 40, "%copa.%lu.%lu.%u", initial,
                  (unsigned long)GetCurrentProcessId(), (unsigned long)GetCurrentThreadId(), attempt);
         FILE *file = opal_fopen(temporary, "wbx");
         if (file || errno != EEXIST) return file;
     }
     return NULL;
 #else
-    snprintf(temporary, OPAL_FILE_PATH + 40, "%s.tmp.XXXXXX", path);
+    snprintf(temporary + prefix, 40, "%copa.XXXXXX", initial);
     int fd = mkstemp(temporary);
     if (fd < 0) return NULL;
     FILE *file = fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ? NULL : fdopen(fd, "wb");

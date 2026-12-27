@@ -201,6 +201,10 @@ static int32_t opal_file_finish(OpalFileRequest *read, const char *error, int st
         else opal_rc_dec(read->poll.result.value);
         read->poll.result.value = NULL;
     }
+    /* A joined worker can have failed after its last stop check. Preserve
+     * that outcome once, never the placeholder used before launch. */
+    if (stop && read->joined && error)
+        opal_async_stage_note(opal_current_task, error, OPAL_CHILD_NOTE);
     opal_file_drop(read);
     if (stop) return OPAL_ASYNC_CANCELLED;
     if (read->operation == OPAL_FILE_EXISTS) {

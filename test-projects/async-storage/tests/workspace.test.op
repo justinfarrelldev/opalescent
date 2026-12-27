@@ -1,9 +1,20 @@
 import attempt_file, script_storage from standard.testing
 import discard_promise from standard.async
-import path_from from standard
+import path_from, string_repeat from standard
 import write_text_atomic, read_text, path_exists from standard.async
 
 scenario independent attempt storage:
+    it should publish and replace a full length filename without extending the final component:
+        async f(): void errors inferred =>
+            let suffix = propagate string_repeat('x', 254)
+            for name in ['x{suffix}', '.{suffix}']:
+                let path = path_from(propagate attempt_file(name))
+                propagate await write_text_atomic(path, 'first')
+                propagate await write_text_atomic(path, 'second')
+                let text = propagate await read_text(path)
+                expect text to be 'second'
+            return void
+
     it should retain an owned path across suspension:
         async f(): void errors inferred =>
             let path = path_from(propagate attempt_file('snapshot.odb'))

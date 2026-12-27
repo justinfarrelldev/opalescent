@@ -40,7 +40,9 @@ printf '%065535dë%065535d\n' 1 2 >>expected
 timeout 15 target/program snapshot destination >actual 2>log || { head -50 log; exit 1; }
 cmp expected actual
 cmp expected destination
-if compgen -G 'destination.tmp.*' >/dev/null; then exit 1; fi
+for pattern in 'destination.tmp.*' '.opa.*' '_opa.*'; do
+    if compgen -G "$pattern" >/dev/null; then exit 1; fi
+done
 awk '/^storage owners retired$/{owners++} /^async RC audit passed$/{rc++} END{exit !(owners==1 && rc==1)}' log || { head -50 log; exit 1; }
 echo 'Storage: scoped lanes, late close failure, read/write stops and both replacement commit boundaries balanced'
 
