@@ -1,4 +1,4 @@
-import print_async from standard.async
+import print_async, yield_now, send_reply from standard.async
 
 ## Description: Forward errors from individual pulls, not stream construction. ##
 public let consume = async f(messages: AsyncStream<string errors ParseError>): void errors ParseError, StdoutWriteErrors =>
@@ -11,6 +11,17 @@ public let first_only = async f(messages: AsyncStream<string errors ChannelError
     let moved: AsyncStream<string errors InvalidChannelCapacityError, AllocationFailureError> = messages
     for await _message in propagate moved:
         break
+    return void
+
+## Description: A full producer must finish its cleanup before this loop can return. ##
+public let joined_first = async f(messages: AsyncStream<string>, notify: ReplySender<string>): void errors ReceiverClosedError, AllocationFailureError =>
+    let mutable first = ''
+    for await message in messages:
+        first = message
+        await yield_now()
+        await yield_now()
+        break
+    propagate send_reply(notify, first)
     return void
 
 ## Description: Compile the stream consumer without opening an external source. ##

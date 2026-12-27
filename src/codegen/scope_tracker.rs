@@ -544,7 +544,7 @@ pub(super) fn emit_resource_close<'ctx>(
     handle: inkwell::values::PointerValue<'ctx>,
     displaced: bool,
 ) -> Result<Option<inkwell::values::PointerValue<'ctx>>, CodegenError> {
-    if matches!(operation, "file_close" | "download_close" | "download_end") {
+    if super::suspension::completed::is_io_close(operation) {
         return super::suspension::completed::close_io(cg, operation, handle, displaced);
     }
     if operation == "task_group_close" {

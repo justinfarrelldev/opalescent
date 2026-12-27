@@ -53,6 +53,7 @@ typedef struct {
     OpalChannel *channel;
     size_t shares;
     OpalChannelWait *first, *last; /* Same-endpoint FIFO for bounded close. */
+    OpalAsyncTask *producer; /* Cold until the consuming iterator takes it. */
     int sender, closed;
 } OpalChannelEndpoint;
 
@@ -208,6 +209,11 @@ void opal_std_channel_close(OpalChannelEndpoint *endpoint) {
     /* Detach the whole queue before a payload destructor can close a
      * nested reply sender. No destructor observes partially drained state. */
     channel->receiver_closed = 1;
+    if (endpoint->producer) {
+        OpalAsyncTask *cold = endpoint->producer;
+        endpoint->producer = NULL;
+        opal_async_drop_cold(cold);
+    }
     OpalChannelPacket *packet = channel->head;
     channel->head = channel->tail = NULL;
     channel->count = channel->bytes = 0;

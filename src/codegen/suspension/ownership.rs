@@ -33,6 +33,7 @@ fn scoped_close(operation: &str) -> bool {
             | "file_close"
             | "download_close"
             | "download_end"
+            | "stream_end"
     )
 }
 
@@ -209,6 +210,7 @@ fn verify_close(
             | b"opal_std_file_close"
             | b"opal_std_download_close"
             | b"opal_std_download_end"
+            | b"opal_std_stream_end"
             | b"opal_std_group_end_close"
     ) {
         return Ok(());

@@ -3,6 +3,60 @@
 #include <assert.h>
 extern OpalAsyncTask *consume(OpalChannelOwner *);
 extern OpalAsyncTask *first_only(OpalChannelOwner *);
+extern OpalAsyncTask *joined_first(OpalChannelOwner *, OpalChannelOwner *);
+
+typedef struct {
+    OpalChannelOwner *sender;
+    OpalAsyncTask *blocked;
+    OpalChannel *notification;
+} Producer;
+static int cleaning, barrier, retired;
+
+static void retire_producer(void *data) {
+    Producer *producer = data;
+    assert(!producer->blocked && !retired);
+    opal_rc_dec(producer->sender);
+    ++retired;
+}
+
+static int32_t publish_until_stopped(void *data) {
+    Producer *producer = data;
+    assert(!producer->notification->count);
+    if (!producer->blocked && !cleaning) {
+        /* The first item was supplied before activation. Its pull makes room
+         * for a second. Park on the third while the consumer still owns #1. */
+        OpalChannel *channel = producer->sender->endpoint->channel;
+        if (channel->count) return OPAL_ASYNC_YIELD;
+        char *second = opal_string_alloc(8);
+        strcpy(second, "second");
+        OpalChannelPacket *packet = opal_std_channel_packet(sizeof(second), 8, opal_channel_drop_string);
+        memcpy(packet->payload, &second, sizeof(second));
+        assert(opal_channel_push(producer->sender->endpoint, &packet) == OPAL_CHANNEL_OK);
+        char *third = opal_string_alloc(8);
+        strcpy(third, "third");
+        producer->blocked = opal_std_channel_offer_string(producer->sender, third);
+        opal_async_wait(data, producer->blocked);
+        return OPAL_ASYNC_WAIT;
+    }
+    if (producer->blocked) {
+        assert(opal_current_task->stop_requested && producer->blocked->cancelled);
+        opal_async_release(producer->blocked);
+        producer->blocked = NULL;
+        cleaning = 1;
+    }
+    assert(!producer->sender->endpoint->channel->receiver_closed);
+    if (!barrier) return OPAL_ASYNC_YIELD;
+    retire_producer(data);
+    return OPAL_ASYNC_CANCELLED;
+}
+
+static int32_t release_cleanup(void *data) {
+    int *turn = data;
+    assert(++*turn < 32);
+    if (!cleaning) return OPAL_ASYNC_YIELD;
+    barrier = 1;
+    return OPAL_ASYNC_DONE;
+}
 
 static void supply(OpalChannelOwner *sender, const char *word) {
     char *owned = opal_string_alloc(strlen(word) + 1);
@@ -56,7 +110,46 @@ static void failed_pull(int early) {
     opal_rc_dec(pair.sender);
 }
 
+static void producer_backed(int discard) {
+    OpalChannelPair stream, signal;
+    opal_std_channel_create(&stream, 1, 0);
+    opal_std_channel_create(&signal, 1, 1);
+    supply(stream.sender, "first");
+    retired = cleaning = barrier = 0;
+    OpalAsyncTask *task = opal_async_new(sizeof(Producer), publish_until_stopped);
+    Producer *producer = opal_async_frame(task);
+    producer->sender = stream.sender;
+    producer->notification = signal.receiver->endpoint->channel;
+    opal_async_set_cold_drop(task, retire_producer);
+    opal_std_stream_bind(stream.receiver, task);
+    OpalAsyncTask *consumer = joined_first(stream.receiver, signal.sender);
+    if (discard) opal_rc_dec(stream.receiver);
+    opal_rc_dec(signal.sender);
+    if (discard) {
+        opal_async_drop_cold(consumer);
+        assert(retired && !cleaning && !barrier);
+    } else {
+        OpalAsyncQueue q = {0};
+        OpalAsyncTask *gate = opal_async_new(sizeof(int), release_cleanup);
+        opal_async_schedule(&q, consumer);
+        opal_async_schedule(&q, gate);
+        opal_async_drain(&q);
+        assert(cleaning && barrier && retired && !q.registrations.live);
+        assert(stream.receiver->endpoint->closed && !stream.receiver->endpoint->channel->count);
+        opal_rc_dec(stream.receiver);
+        assert(!((OpalAsyncVoidResult *)opal_async_take(consumer))->error);
+        OpalChannelPacket *packet = signal.receiver->endpoint->channel->head;
+        assert(packet && !strcmp(*(char **)packet->payload, "first"));
+        opal_async_release(consumer);
+        opal_async_release(gate);
+    }
+    opal_rc_dec(signal.receiver);
+    assert(!opal_live_channels);
+}
+
 int __wrap_main(void) {
+    producer_backed(1);
+    producer_backed(0);
     discard_consumer();
     failed_pull(0);
     failed_pull(1);

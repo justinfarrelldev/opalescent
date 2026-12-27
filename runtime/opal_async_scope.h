@@ -36,11 +36,16 @@ static void opal_scope_detach(OpalAsyncTask *child) {
     child->owner = child->deadline_owner = NULL;
 }
 
+/* A lexical owner shields the join itself, not the already running work.
+ * Unlike a fresh cleanup operation, that work may already be cancelled. */
+static int opal_lexical_join(OpalAsyncTask *child) {
+    return child->stream_producer == OPAL_STREAM_JOINING || opal_group_closing(child);
+}
+
 static void opal_scope_unlink(OpalAsyncTask *child) {
     OpalAsyncTask *parent = child->owner;
     if (!parent || parent->child != child || child->waiter != parent) abort();
-    /* A shielded wait cannot produce packetless cancellation. */
-    if (parent->shield_depth && child->cancelled && !opal_group_closing(child)) abort();
+    if (parent->shield_depth && child->cancelled && !opal_lexical_join(child)) abort();
     opal_scope_detach(child);
     child->waiter = parent->child = NULL;
 }
@@ -80,7 +85,7 @@ void opal_async_request_stop(OpalAsyncTask *root) {
         /* A group close shields the join, not the jobs admitted before
          * cleanup. Their own cleanup waits remain protected as usual. */
         int protected_wait = node != root && node->owner->shield_depth &&
-            node->owner->child == node && !opal_group_closing(node);
+            node->owner->child == node && !opal_lexical_join(node);
         next = opal_scope_next(root, node, !protected_wait);
         if (protected_wait || node->state == OPAL_COMPLETE || node->stop_requested) continue;
         node->stop_requested = 1;
@@ -168,7 +173,8 @@ static void opal_scope_decide(OpalAsyncTask *task) {
  * are the sole join authority. They must not be disposed as bare starts. */
 static OpalAsyncTask *opal_scope_unjoined_start(OpalAsyncTask *owner) {
     OpalAsyncTask *child = owner->first_child;
-    while (child && child->resume == opal_group_step) child = child->next_sibling;
+    while (child && (child->resume == opal_group_step || child->stream_producer))
+        child = child->next_sibling;
     return child;
 }
 

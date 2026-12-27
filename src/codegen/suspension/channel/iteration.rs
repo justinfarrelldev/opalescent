@@ -119,32 +119,38 @@ fn pull<'ctx>(
 
 /// Register the lease in the outer loop scope, not the item scope. It must
 /// survive continue, but drain before break, return, propagation or stop.
-fn begin_download<'ctx>(
+fn begin_iterator<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     response: BasicValueEnum<'ctx>,
     ty: &CoreType,
+    download: bool,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    let (factory, operation) = if download {
+        ("opal_std_download_begin", "download_end")
+    } else {
+        ("opal_std_stream_begin", "stream_end")
+    };
     let raw = cg.context.i8_type().ptr_type(AddressSpace::default());
-    let begin = declare(
-        &cg.module,
-        "opal_std_download_begin",
-        raw.fn_type(&[raw.into()], false),
-    );
+    let begin = declare(&cg.module, factory, raw.fn_type(&[raw.into()], false));
     let lease = cg
         .builder
         .build_call(begin, &[response.into()], "body.lease")?
         .try_as_basic_value()
         .basic()
-        .ok_or_else(|| CodegenError::new("missing download lease"))?;
-    let local = env.next_name("download.iterator");
+        .ok_or_else(|| CodegenError::new("missing iterator lease"))?;
+    let local = env.next_name(if download {
+        "download.iterator"
+    } else {
+        "stream.iterator"
+    });
     bind(cg, env, &local, ty, lease, false)?;
     let binding = env
         .variables
         .get(&local)
-        .ok_or_else(|| CodegenError::new("missing download slot"))?;
-    suspension::ownership::register(cg, binding, "download_end")?;
-    env.register_using_cleanup_obligation(&local, "download_end", &[], None);
+        .ok_or_else(|| CodegenError::new("missing iterator slot"))?;
+    suspension::ownership::register(cg, binding, operation)?;
+    env.register_using_cleanup_obligation(&local, operation, &[], None);
     Ok(lease)
 }
 
@@ -168,7 +174,7 @@ pub(in crate::codegen) fn iterate<'ctx>(
         };
         let resource = super::borrow(cg, env, object)?;
         if download {
-            begin_download(cg, env, resource, receiver)?
+            begin_iterator(cg, env, resource, receiver, true)?
         } else {
             resource
         }
@@ -183,6 +189,13 @@ pub(in crate::codegen) fn iterate<'ctx>(
             span: source.span(),
             id: source.node_id(),
         })?;
+        if matches!(*receiver, CoreType::Generic { name: ref kind, .. } if kind == "AsyncStream") {
+            let lease = CoreType::Generic {
+                name: "$StreamLease".to_owned(),
+                type_args: Vec::new(),
+            };
+            begin_iterator(cg, env, value, &lease, false)?;
+        }
         value
     };
     let b = &cg.builder;

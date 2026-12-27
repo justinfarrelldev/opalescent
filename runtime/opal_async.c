@@ -104,6 +104,7 @@ struct OpalAsyncTask {
     uint32_t shield_depth;
     int activated;
     int cancelled;
+    enum { OPAL_NO_STREAM, OPAL_STREAM_ACTIVE, OPAL_STREAM_JOINING } stream_producer;
     /* Borrow the earliest enclosing alarm. The wrapper joins this entire
      * subtree before retiring its alarm, never the other way around. */
     OpalAsyncTask *deadline_owner;
@@ -591,7 +592,8 @@ void opal_async_wait(void *frame, OpalAsyncTask *child) {
     OpalAsyncTask *parent = opal_async_owner(frame);
     if (parent->state != OPAL_RUNNING || parent->child || child->waiter) abort();
     if (child->state == OPAL_COLD) opal_scope_attach(parent, child);
-    else if (child->owner != parent || (parent->shield_depth && !opal_group_closing(child))) abort();
+    else if (child->owner != parent ||
+             (parent->shield_depth && !opal_lexical_join(child))) abort();
     parent->child = child;
     child->waiter = parent;
     if (parent->stop_requested && !parent->shield_depth) opal_async_request_stop(child);

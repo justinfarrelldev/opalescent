@@ -386,6 +386,14 @@ pub(in crate::codegen) fn drop_success<'ctx>(
     retire_success(cg, packet, success, fallible, None)
 }
 
+/// These lexical closes require a shield and a joined runtime operation.
+pub(in crate::codegen) fn is_io_close(operation: &str) -> bool {
+    matches!(
+        operation,
+        "file_close" | "download_close" | "download_end" | "stream_end"
+    )
+}
+
 /// Transfer a registered owner or a displaced packet into one shielded
 /// close child. The returned error follows ordinary checked cleanup ordering.
 pub(in crate::codegen) fn close_io<'ctx>(
@@ -397,7 +405,12 @@ pub(in crate::codegen) fn close_io<'ctx>(
     let raw = handle.get_type();
     let action = raw.fn_type(&[raw.into()], false);
     let close = declare(&cg.module, &format!("opal_std_{operation}"), action);
-    let finish = declare(&cg.module, "opal_std_async_end_close", action);
+    let end = if operation == "stream_end" {
+        "opal_std_stream_joined"
+    } else {
+        "opal_std_async_end_close"
+    };
+    let finish = declare(&cg.module, end, action);
     let wait = declare(
         &cg.module,
         super::cold::WAIT,

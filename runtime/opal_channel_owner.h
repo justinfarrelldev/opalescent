@@ -322,6 +322,43 @@ int32_t opal_std_channel_take_item(OpalAsyncTask *pull, void *destination, size_
     return opal_channel_take_item(pull, destination, size, NULL);
 }
 
+/* Provider ABI: the producer owns the sender and reports errors in source
+ * order via offer_error. Its own completion is void. Ordinary channels never
+ * acquire a join right over independent callers of send. */
+void opal_std_stream_bind(OpalChannelOwner *receiver, OpalAsyncTask *producer) {
+    OpalChannelEndpoint *endpoint = receiver->endpoint;
+    if (!endpoint || endpoint->closed || endpoint->sender || endpoint->channel->reply ||
+        endpoint->producer || !producer || producer->state != OPAL_COLD || producer->owner) abort();
+    endpoint->producer = producer;
+}
+
+OpalAsyncTask *opal_std_stream_begin(OpalChannelOwner *receiver) {
+    OpalChannelEndpoint *endpoint = receiver->endpoint;
+    OpalAsyncTask *producer = endpoint->producer;
+    if (producer) {
+        endpoint->producer = NULL;
+        producer->stream_producer = OPAL_STREAM_ACTIVE;
+        opal_async_start(producer);
+    }
+    return producer;
+}
+
+/* Join the existing child, not a second child that waits on its sibling.
+ * The lexical receiver remains live throughout the shielded join. */
+OpalAsyncTask *opal_std_stream_end(OpalAsyncTask *producer) {
+    if (!producer) return opal_async_yield_now();
+    if (producer->stream_producer != OPAL_STREAM_ACTIVE || producer->owner != opal_current_task ||
+        !opal_current_task->shield_depth) abort();
+    producer->stream_producer = OPAL_STREAM_JOINING;
+    opal_async_request_stop(producer);
+    return producer;
+}
+
+void *opal_std_stream_joined(OpalAsyncTask *producer) {
+    opal_async_dispose(producer);
+    return NULL;
+}
+
 /* A failed pull occupies one normal bounded slot in source order. The
  * consumer propagates it before publishing a new iteration binding. */
 OpalAsyncTask *opal_std_stream_offer_error(OpalChannelOwner *source, char *error) {
