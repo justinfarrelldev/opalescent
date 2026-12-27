@@ -24,7 +24,7 @@ fn native_lifecycle_obeys_failure_boundaries_and_retains_secondary_failures() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let cases: [(i32, &str); 13] = [
+    let cases: [(i32, &str); 15] = [
         (0, "ABCDEFHGJIKL"),
         (1, "X"),
         (2, "ABL"),
@@ -38,6 +38,8 @@ fn native_lifecycle_obeys_failure_boundaries_and_retains_secondary_failures() {
         (10, "XABCDEFHGJIKLVbax"),
         (11, "XABLVax"),
         (12, "XV"),
+        (13, "XABCDEFHGJIKbLax"),
+        (14, "XABCDEFHGJIKbLVax"),
     ];
     for (scenario, expected) in cases {
         let result = std::process::Command::new(&executable)
@@ -64,7 +66,7 @@ static char log_text[64];
 static size_t log_count;
 static int scenario;
 static int token;
-static int dropped_values, released_errors;
+static int dropped_values, released_errors, scripted;
 const char *opal_std_error_supervision_context(const char *error) {
     (void)error;
     return NULL;
@@ -80,12 +82,14 @@ static void drop_value(void *value) { if (value == &token) ++dropped_values; }
 static void drop_outer(void *value) { log_text[log_count++] = 'a'; drop_value(value); }
 static void drop_inner(void *value) { log_text[log_count++] = 'b'; drop_value(value); }
 static void drop_example(void *value) { if (value == &token) log_text[log_count++] = 'x'; }
+static int needs_verification(void) { return scripted; }
 static void verify_fixture(void *context) {
     (void)context;
-    log_text[log_count++] = dropped_values ? '!' : 'V';
+    if (scripted) log_text[log_count++] = dropped_values == (scenario == 14) ? 'V' : '!';
 }
 static int event(char name, void **created, uint64_t *failure, const char **error) {
     log_text[log_count++] = name;
+    if (scenario == 14 && name == 'L') scripted = 1;
     if (created) *created = &token;
     int fail = ((scenario == 1 || scenario == 12) && name == 'X') || (scenario == 2 && name == 'B') ||
         (scenario == 3 && name == 'C') || (scenario == 4 && name == 'E') ||
@@ -123,12 +127,13 @@ int main(int argc, char **argv) {
         descriptor.drop_example = drop_example;
         worlds[0].drop_value = drop_outer;
         worlds[1].drop_value = drop_inner;
-        opal_test_set_fixture_verifier(verify_fixture, NULL);
+        scripted = scenario <= 12;
+        opal_test_set_fixture_verifier(needs_verification, verify_fixture, NULL);
     }
     OpalTestLifecycleResult result;
     int failed = opal_test_run_case(&descriptor, &result);
     if (strcmp(log_text, argv[2])) { fprintf(stderr, "expected %s, got %s\n", argv[2], log_text); return 3; }
-    int expected_failure = scenario != 0 && scenario != 9 && scenario != 10;
+    int expected_failure = scenario != 0 && scenario != 9 && scenario != 10 && scenario < 13;
     if (!!failed != expected_failure || !!opal_test_attempt_failed() != expected_failure) return 4;
     int failed_example = scenario == 1 || scenario == 12;
     int partial_setup = scenario == 2 || scenario == 11;

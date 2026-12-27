@@ -81,6 +81,10 @@ int64_t pending_connections(void) {
     return total;
 }
 
+int opal_testing_tcp_has_script(void) {
+    return opal_script_count != 0 || opal_script_failure != NULL;
+}
+
 /* Run after lifecycle cleanup, even if user code caught a transport error. */
 const char *opal_testing_tcp_verify(void) {
     if (opal_script_failure) return opal_script_failure;

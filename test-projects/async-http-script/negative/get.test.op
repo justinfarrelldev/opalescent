@@ -1,7 +1,12 @@
-import script_http_get, http_attempts from standard.testing
+import script_http_get, http_attempts, script_connect from standard.testing
+import bytes_from_hex, int64_to_string, weak_ref from standard
 import get, head from standard.async
 
 let uri = 'https://weather.invalid/expected'
+
+let expect_tcp = f(): void errors HexDecodeError =>
+    script_connect('127.0.0.1:8002', propagate bytes_from_hex('01'))
+    return void
 
 let catch_failure = async f(address: string): void =>
     guard await get(address) into _response else _ignored =>
@@ -61,11 +66,19 @@ scenario scripted HTTP lifecycle:
             expect fixture.state to be 0
             return void
 
+scenario mixed scripted transports without an earlier failure:
+    it should report both unmet scripts:
+        f(): void errors inferred =>
+            script_http_get(uri, 200, 'expected', 0)
+            propagate expect_tcp()
+            return void
+
 world BrokenSetup:
     worlds: ExpectedGet
 
-    setup: f(ref script: ExpectedGet): int64 =>
+    setup: f(ref script: ExpectedGet): int64 errors HexDecodeError =>
         expect script.state to be 0
+        propagate expect_tcp()
         expect 'original setup diagnostic' to be 'successful setup'
         return 0
 
@@ -75,4 +88,35 @@ scenario scripted HTTP after a setup failure:
     it should keep a failed World setup primary when its dependency scripted a request:
         f(): void =>
             expect true to be false
+            return void
+
+world Observer:
+    setup: f(): Weak<string> =>
+        return weak_ref('not yet set')
+
+    cleanup: f(ref state: Weak<string>): void =>
+        guard state into _unexpected else _expired =>
+            return void
+        expect 'inner World still live' to be 'inner World already dropped'
+        return void
+
+world Owner:
+    worlds: Observer
+
+    setup: f(ref observer: Observer): string =>
+        guard observer.state into initial else _expired =>
+            return ''
+        expect initial to be 'not yet set'
+        return int64_to_string(27)
+
+scenario non scripted lifecycle:
+    worlds: Observer, Owner
+
+    it should drop the inner World before outer cleanup:
+        f(mutable ref observer: Observer, ref owner: Owner): void =>
+            observer.state = weak_ref(owner.state)
+            guard observer.state into live else _expired =>
+                expect true to be false
+                return void
+            expect live to be '27'
             return void
