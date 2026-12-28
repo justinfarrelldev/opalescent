@@ -153,7 +153,22 @@ pub fn codegen_expression<'context>(
             operator: crate::ast::UnaryOp::Threaded,
             ref operand,
             ..
-        } => crate::codegen::functions_call::worker::emit(codegen_context, env, operand),
+        } => crate::codegen::functions_call::worker::emit(
+            codegen_context,
+            env,
+            operand,
+            crate::codegen::functions_call::worker::Destination::Compute,
+        ),
+        Expr::Unary {
+            operator: crate::ast::UnaryOp::Isolated,
+            ref operand,
+            ..
+        } => crate::codegen::functions_call::worker::emit(
+            codegen_context,
+            env,
+            operand,
+            crate::codegen::functions_call::worker::Destination::Process,
+        ),
         Expr::Unary {
             operator: crate::ast::UnaryOp::Start(policy),
             ref operand,

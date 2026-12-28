@@ -12,6 +12,19 @@ use inkwell::{
     values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, PointerValue},
 };
 
+mod process;
+
+/// Where an already-checked submission runs. All modes capture operands locally.
+#[derive(Clone, Copy)]
+pub(in crate::codegen) enum Destination {
+    /// Cooperative compute pool.
+    Compute,
+    /// Dedicated blocking pool.
+    Blocking,
+    /// Fresh supervised address space.
+    Process,
+}
+
 /// Widen the bit pattern, not the numeric value. In particular preserve NaN
 /// payloads, negative zero and the high bit of signed narrow integers.
 fn word<'ctx>(
@@ -262,6 +275,7 @@ pub(in crate::codegen) fn emit<'ctx>(
     cg: &CodegenContext<'ctx>,
     env: &mut CodegenEnv<'ctx>,
     operand: &Expr,
+    destination: Destination,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let Expr::Call {
         callee,
@@ -272,7 +286,14 @@ pub(in crate::codegen) fn emit<'ctx>(
     else {
         return Err(CodegenError::new("expected worker call"));
     };
-    submission(cg, env, callee, generic_args.as_deref(), args, false)
+    submission(
+        cg,
+        env,
+        callee.direct_callee(),
+        generic_args.as_deref(),
+        args,
+        destination,
+    )
 }
 
 /// The blocking pool is selected independently of the result ABI.
@@ -282,7 +303,7 @@ pub(super) fn submission<'ctx>(
     callee: &Expr,
     generic_args: Option<&[crate::ast::Type]>,
     args: &[Expr],
-    blocking: bool,
+    destination: Destination,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let Some(CoreType::Function {
         parameters,
@@ -330,7 +351,20 @@ pub(super) fn submission<'ctx>(
             &mut records,
         )?);
     }
-    let job = capture(cg, entry, &parameters, result, checked, blocking, values)?;
+    let job = match destination {
+        Destination::Process => {
+            process::capture(cg, entry, &parameters, result, &error_types, values)?
+        }
+        Destination::Blocking | Destination::Compute => capture(
+            cg,
+            entry,
+            &parameters,
+            result,
+            checked,
+            matches!(destination, Destination::Blocking),
+            values,
+        )?,
+    };
     cleanup_call_argument_temporaries(cg, env, depth, &records)?;
     Ok(job)
 }

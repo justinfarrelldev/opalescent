@@ -46,8 +46,15 @@ pub(super) fn redirect<'ctx>(
         let (target, inputs) = args
             .split_first()
             .ok_or_else(|| CodegenError::new("missing blocking target"))?;
-        return super::worker::submission(ctx, env, target.direct_callee(), None, inputs, true)
-            .map(Some);
+        return super::worker::submission(
+            ctx,
+            env,
+            target.direct_callee(),
+            None,
+            inputs,
+            super::worker::Destination::Blocking,
+        )
+        .map(Some);
     }
     if consumer == Some(Consumer::Group) {
         return crate::codegen::suspension::group::acquire(ctx, env, args).map(Some);

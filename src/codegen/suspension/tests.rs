@@ -482,10 +482,45 @@ fn shielded_cleanup_does_not_recursively_emit_impossible_stop_edges() {
     }
 }
 
+/// Verify the allowlist slot survives lowering and the submitting task
+/// never calls the target body directly.
+fn isolated_factory(context: &Context) {
+    let source = include_str!("../../../test-projects/async-isolated/src/main.op");
+    let target = crate::build_system::targets::parse_target_triple("x86_64-unknown-linux-gnu")
+        .expect("Linux target");
+    let module = crate::compiler::compile_to_module_for_target(
+        context,
+        Path::new("main.op"),
+        source,
+        &target,
+    )
+    .map_err(|(errors, _)| format!("{errors:?}"))
+    .expect("compile isolated entry");
+    place_fixed_slots(&module);
+    lower(&module, None).expect("lower process owner");
+    module.verify().expect("valid isolated module");
+    let ir = module.print_to_string().to_string();
+    for marker in [
+        "section \"opal_process_entries\"",
+        "call i32 @opal_std_process_slot(",
+        "call i8* @opal_std_process_new(",
+        "call void @opal_std_process_word(",
+    ] {
+        assert_eq!(ir.matches(marker).count(), 1, "{marker}");
+    }
+    let thunk = module
+        .get_function("__opal.worker.invoke")
+        .expect("isolated target");
+    let body = thunk.print_to_string().to_string();
+    assert!(body.contains("@opal_std_work_return_text"), "{body}");
+    assert!(!body.contains("@opal_std_process_new"), "{body}");
+}
+
 #[test]
 fn windows_exports_the_callable_factory() {
     use crate::build_system::targets::parse_target_triple;
     let context = Context::create();
+    isolated_factory(&context);
     for triple in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"] {
         let windows = parse_target_triple(triple).expect("valid Windows triple");
         let blocking = crate::compiler::compile_to_module_for_target(
@@ -683,7 +718,10 @@ fn byte_scan_callbacks_do_not_introduce_synchronous_polling() {
 
         let share_ir = compile(share, scheduled);
         assert!(share_ir.contains("@__opal.scalar.ShareBytes("));
-        assert_eq!(share_ir.contains("@__opal.scalar.ShareBytes.checked("), scheduled);
+        assert_eq!(
+            share_ir.contains("@__opal.scalar.ShareBytes.checked("),
+            scheduled
+        );
     }
 }
 
