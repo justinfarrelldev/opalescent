@@ -1,0 +1,32 @@
+import task_group, println_async from standard.async
+
+# Keep a worker-owned result live at a loop checkpoint without relying on a sleep.
+
+let compute = f(input: string): string =>
+    let payload = 'working {input}'
+    let mutable i = 0
+    while i < 1000000000000:
+        i = i + 1
+    return payload
+
+let job = async f(input: string): void errors StdoutWriteErrors =>
+    defer propagate await println_async('worker cleanup: {input}')
+    let pending = start threaded compute(input)
+    let result = await pending
+    propagate await println_async('unexpected result: {result}')
+    return void
+
+##
+ Description: Cancel a threaded group member and join its cleanup before returning.
+##
+entry main = async f(): void errors
+    TaskGroupClosedError,
+    TaskGroupReentryError,
+    InvalidDurationError,
+    StdoutWriteErrors
+=>
+    using group = propagate await task_group(1)
+    propagate await group.submit(job('input {42}'))
+    propagate await group.shutdown_gracefully(20, 5000)
+    propagate await println_async('group joined')
+    return void
