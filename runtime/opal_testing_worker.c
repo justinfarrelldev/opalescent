@@ -116,11 +116,18 @@ static int finish_result(OpalTestTransport *transport, int failed,
     return transport->failed ? 2 : (failed ? 1 : 0);
 }
 
-static int infrastructure_failure(FILE *stream, const char *message) {
-    fputs("{\"event\":\"infrastructure\",\"message\":", stream);
-    json_text(stream, message); fputs("}\n", stream);
+static int infrastructure_failures(FILE *stream, const char *first, const char *second) {
+    fputs("{\"event\":\"infrastructure\",\"message\":\"", stream);
+    if (first) json_content(stream, first);
+    if (first && second) fputs("; ", stream);
+    if (second) json_content(stream, second);
+    fputs("\"}\n", stream);
     (void)fclose(stream);
     return 2;
+}
+
+static int infrastructure_failure(FILE *stream, const char *message) {
+    return infrastructure_failures(stream, message, NULL);
 }
 
 /* The graph cannot be safely unwound. Flush only this worker's protocol
@@ -136,21 +143,36 @@ static void async_leak(const char *kind, uint64_t owner, const char *site, void 
     _Exit(2);
 }
 
+typedef struct {
+    const char *http;
+    const char *tcp;
+} OpalTestScriptFailures;
+
+static int scripted_transport_needs_verification(void) {
+    extern int opal_testing_http_has_script(void);
+#if !OPAL_WINDOWS
+    extern int opal_testing_tcp_has_script(void);
+    if (opal_testing_tcp_has_script()) return 1;
+#endif
+    return opal_testing_http_has_script();
+}
+
 static void verify_scripted_transport(void *context) {
     extern const char *opal_testing_http_verify(void);
-    const char *script_error = opal_testing_http_verify();
+    OpalTestScriptFailures failures = {.http = opal_testing_http_verify()};
 #if !OPAL_WINDOWS
     extern const char *opal_testing_tcp_verify(void);
-    const char *tcp_error = opal_testing_tcp_verify();
-    if (!script_error) script_error = tcp_error;
+    failures.tcp = opal_testing_tcp_verify();
 #endif
-    if (!script_error) return;
     /* A standalone infrastructure event would discard the ordinary result. */
     if (opal_test_attempt_failed()) {
-        opal_test_record_failure(OPAL_TEST_FAILURE_INFRASTRUCTURE, script_error, "", 0, 0);
+        if (failures.http)
+            opal_test_record_failure(OPAL_TEST_FAILURE_INFRASTRUCTURE, failures.http, "", 0, 0);
+        if (failures.tcp)
+            opal_test_record_failure(OPAL_TEST_FAILURE_INFRASTRUCTURE, failures.tcp, "", 0, 0);
     } else {
-        const char **verification_error = context;
-        *verification_error = script_error;
+        OpalTestScriptFailures *standalone = context;
+        *standalone = failures;
     }
 }
 
@@ -183,15 +205,17 @@ int main(int argc, char **argv) {
     opal_test_set_phase_observer(phase_event, &transport);
     phase_event(OPAL_TEST_PHASE_STARTUP, &transport);
     OpalTestLifecycleResult result;
-    const char *script_error = NULL;
-    opal_test_set_fixture_verifier(verify_scripted_transport, &script_error);
+    OpalTestScriptFailures standalone = {0};
+    opal_test_set_fixture_verifier(scripted_transport_needs_verification,
+        verify_scripted_transport, &standalone);
     opal_std_async_set_leak_observer(async_leak, &transport);
     opal_async_set_turn_observer(slow_turn_event, &transport);
     int failed = opal_test_run_case(descriptor, &result);
     opal_async_set_turn_observer(NULL, NULL);
     opal_std_async_set_leak_observer(NULL, NULL);
-    opal_test_set_fixture_verifier(NULL, NULL);
-    int status = script_error ? 2 : finish_result(&transport, failed, &result);
+    opal_test_set_fixture_verifier(NULL, NULL, NULL);
+    int script_failed = standalone.http || standalone.tcp;
+    int status = script_failed ? 2 : finish_result(&transport, failed, &result);
     opal_test_set_phase_observer(NULL, NULL);
     opal_test_set_callback_observer(NULL, NULL);
     opal_test_set_attachment_observer(NULL, NULL);
@@ -200,7 +224,7 @@ int main(int argc, char **argv) {
     opal_test_doubles_end();
     opal_test_attempt_end();
     opal_rc_release_module_roots();
-    if (script_error) return infrastructure_failure(stream, script_error);
+    if (script_failed) return infrastructure_failures(stream, standalone.http, standalone.tcp);
     if (fclose(stream)) return 2;
     return status;
 }

@@ -12,10 +12,14 @@ void opal_test_set_callback_observer(OpalTestCallbackObserver observer, void *co
     callback_observer = observer; callback_observer_context = context;
 }
 
+static OpalTestFixtureNeedsVerification fixture_needs_verification;
 static OpalTestFixtureVerifier fixture_verifier;
 static void *fixture_verifier_context;
-void opal_test_set_fixture_verifier(OpalTestFixtureVerifier verifier, void *context) {
-    fixture_verifier = verifier; fixture_verifier_context = context;
+void opal_test_set_fixture_verifier(OpalTestFixtureNeedsVerification needs_verification,
+    OpalTestFixtureVerifier verifier, void *context) {
+    fixture_needs_verification = verifier ? needs_verification : NULL;
+    fixture_verifier = verifier;
+    fixture_verifier_context = context;
 }
 
 static int infrastructure_failure(const char *message) {
@@ -169,23 +173,36 @@ static void exit_scopes(const OpalTestCaseDescriptor *descriptor,
     }
 }
 
-static void cleanup_worlds(const OpalTestCaseDescriptor *descriptor,
+/* Ordinary typed value memory only. No synthesized resource cleanup. */
+static void drop_world(const OpalTestWorldDescriptor *world, void **slot) {
+    if (world->drop_value) world->drop_value(*slot);
+    *slot = NULL;
+}
+
+static size_t cleanup_worlds(const OpalTestCaseDescriptor *descriptor,
     size_t initialized, void **worlds, const void *example) {
+    size_t live = initialized;
+    int retain = 0;
     for (size_t index = initialized; index > 0; --index) {
         const OpalTestWorldDescriptor *world = &descriptor->worlds[index - 1];
         if (world->cleanup.invoke) {
             void *unused = NULL;
             invoke(&world->cleanup, OPAL_TEST_PHASE_WORLD_CLEANUP, worlds, example, &unused, world->identity);
         }
+        /* Cleanup can register the first script. Earlier drops stay final. */
+        if (!retain && fixture_needs_verification) retain = fixture_needs_verification();
+        if (!retain) {
+            drop_world(world, &worlds[index - 1]);
+            --live;
+        }
     }
+    return live;
 }
 
-/* Ordinary typed value memory only. No synthesized resource cleanup. */
 static void dispose_fixture(const OpalTestCaseDescriptor *descriptor,
-    size_t initialized, void **worlds, void *example) {
-    for (size_t index = initialized; index > 0; --index) {
-        const OpalTestWorldDescriptor *world = &descriptor->worlds[index - 1];
-        if (world->drop_value) world->drop_value(worlds[index - 1]);
+    size_t live, void **worlds, void *example) {
+    for (size_t index = live; index > 0; --index) {
+        drop_world(&descriptor->worlds[index - 1], &worlds[index - 1]);
     }
     if (example && descriptor->drop_example) descriptor->drop_example(example);
     free(worlds);
@@ -213,7 +230,7 @@ int opal_test_run_case(const OpalTestCaseDescriptor *descriptor,
         return 1;
     }
     void *example = NULL;
-    size_t initialized = 0;
+    size_t live = 0;
     if (descriptor->construct_example.invoke) {
         void *created = NULL;
         if (!invoke(&descriptor->construct_example, OPAL_TEST_PHASE_EXAMPLE,
@@ -236,11 +253,10 @@ int opal_test_run_case(const OpalTestCaseDescriptor *descriptor,
             (result->initialized_worlds && !worlds)) {
         infrastructure_failure("native initialized-World count exceeds its state slots");
     } else {
-        initialized = result->initialized_worlds;
-        cleanup_worlds(descriptor, initialized, worlds, example);
+        live = cleanup_worlds(descriptor, result->initialized_worlds, worlds, example);
     }
 verify_fixture:
     if (fixture_verifier) fixture_verifier(fixture_verifier_context);
-    dispose_fixture(descriptor, initialized, worlds, example);
+    dispose_fixture(descriptor, live, worlds, example);
     return opal_test_attempt_failed();
 }

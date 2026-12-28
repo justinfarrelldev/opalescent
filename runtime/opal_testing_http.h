@@ -118,6 +118,10 @@ static int opal_testing_http_ready(OpalHttpExchange *exchange, int stop) {
     return 1;
 }
 
+int opal_testing_http_has_script(void) {
+    return opal_http_script_count != 0 || opal_http_script_failure != NULL;
+}
+
 /* This runs only after the test's lifecycle drained children and cleanup. */
 const char *opal_testing_http_verify(void) {
     const char *failure = opal_http_script_failure;

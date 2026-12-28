@@ -4,6 +4,8 @@ extern crate alloc;
 use super::command::execute;
 use std::path::Path;
 
+mod scripted_http;
+
 #[test]
 fn list_discovers_independent_examples_without_creating_build_products() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/native-testing-basic");
@@ -901,82 +903,8 @@ fn actual_retries_reinitialize_worlds_and_scripted_http_after_failures() {
                 .is_empty()
         );
     }
-    scripted_http_gets_run_on_the_virtual_scheduler();
-    scripted_http_verification_survives_caught_errors_and_resets_on_retry();
-}
-
-/// Run the Opalescent sources in a disposable project, including negative cases.
-fn scripted_http_fixture(source: &str, retries: &str) -> (i32, serde_json::Value) {
-    let root = tempfile::tempdir().expect("scripted HTTP project");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/async-http-script");
-    std::fs::create_dir_all(root.path().join("tests")).expect("test directory");
-    std::fs::copy(fixtures.join(source), root.path().join("tests/get.test.op"))
-        .expect("scripted HTTP cases");
-    let output = execute(&[
-        "--root".to_owned(),
-        root.path().display().to_string(),
-        "--retries".to_owned(),
-        retries.to_owned(),
-        "--reporter".to_owned(),
-        "json".to_owned(),
-    ])
-    .expect("scripted HTTP command");
-    let report = serde_json::from_str(&output.text).expect("scripted HTTP report");
-    (output.exit_code, report)
-}
-
-/// Successful fixtures exercise cancellation before and after dispatch.
-fn scripted_http_gets_run_on_the_virtual_scheduler() {
-    let (status, report) = scripted_http_fixture("tests/get.test.op", "0");
-    assert_eq!(status, 0_i32, "{report}");
-    assert_eq!(report["totals"]["passed"], 5_u64);
-}
-
-/// Verification still sees failures caught by the body, but not prior attempts.
-fn scripted_http_verification_survives_caught_errors_and_resets_on_retry() {
-    let (status, report) = scripted_http_fixture("negative/get.test.op", "1");
-    assert_eq!(status, 2_i32, "{report}");
-    let all_cases = report["cases"].as_array().expect("verification cases");
-    let (setup_case, cases) = all_cases.split_last().expect("failed setup case");
-    let messages = [
-        "unexpected scripted HTTP request; expected the next exact buffered GET URI",
-        "unexpected scripted HTTP request; expected the next exact buffered GET URI",
-        "extra scripted HTTP request",
-        "HTTP script configured after request construction",
-        "invalid scripted HTTP expectation",
-        "unmet scripted HTTP expectation",
-    ];
-    assert_eq!(cases.len(), messages.len(), "{report}");
-    for (case, message) in cases.iter().zip(messages) {
-        let attempts = case["execution"]["attempts"].as_array().expect("attempts");
-        assert_eq!(attempts.len(), 2, "{case}");
-        assert_ne!(attempts[0]["process_id"], attempts[1]["process_id"]);
-        for attempt in attempts {
-            assert_eq!(attempt["outcome"], "infrastructure_failed", "{case}");
-            assert_eq!(attempt["infrastructure_message"], message, "{case}");
-            if message == "unmet scripted HTTP expectation" {
-                let cleanup = &attempt["callbacks"][2];
-                assert_eq!(cleanup["phase"], 6_u64, "{case}");
-                assert_eq!(cleanup["outcome"], "passed", "{case}");
-            }
-        }
-    }
-    let setup = &setup_case["execution"];
-    let attempts = setup["attempts"].as_array().expect("setup attempts");
-    assert_eq!(attempts.len(), 2, "{setup}");
-    assert_ne!(attempts[0]["process_id"], attempts[1]["process_id"]);
-    for attempt in attempts {
-        assert_eq!(attempt["outcome"], "world_setup_failed", "{attempt}");
-        let result = &attempt["result"];
-        assert_eq!(result["body_started"], false);
-        let failures = result["failures"].as_array().expect("both diagnostics");
-        assert_eq!(failures.len(), 2, "{attempt}");
-        let original = failures[0]["message"].as_str().expect("setup message");
-        assert!(original.contains("original setup diagnostic"), "{attempt}");
-        assert_eq!(result["primary_failure_id"], failures[0]["id"]);
-        assert_eq!(failures[1]["primary_failure_id"], failures[0]["id"]);
-        assert_eq!(failures[1]["message"], "unmet scripted HTTP expectation");
-    }
+    scripted_http::scripted_http_gets_run_on_the_virtual_scheduler();
+    scripted_http::scripted_http_verification_survives_caught_errors_and_resets_on_retry();
 }
 
 #[test]
