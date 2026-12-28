@@ -4,6 +4,8 @@
 const uint8_t provider_tags[] = {OPAL_ISOLATED_TEXT};
 const char provider_text[] = "module é🙂";
 const char provider_error[] = "ParseError";
+const char provider_family[] = "app.Format";
+const char provider_variant[] = "Rejected";
 #else
 #include "../runtime/opal_portability.h"
 #include "../runtime/opal_error.c"
@@ -21,8 +23,15 @@ const char provider_error[] = "ParseError";
 
 static pthread_t owner_thread;
 static atomic_uint launches, blocked_launches;
-static atomic_bool fail_launch, hold_launches, ready;
-static bool deadline_clock;
+static atomic_bool fail_launch, hold_launches, ready, force_grace, stop_sent;
+static bool deadline_clock, revoked_diagnostics;
+
+int __real_shutdown(int, int);
+int __wrap_shutdown(int fd, int how) {
+    int status = __real_shutdown(fd, how);
+    if (!status && how == SHUT_WR && atomic_load(&force_grace)) atomic_store(&stop_sent, true);
+    return status;
+}
 
 int __real_posix_spawn(pid_t *, const char *, const posix_spawn_file_actions_t *,
     const posix_spawnattr_t *, char *const[], char *const[]);
@@ -43,8 +52,12 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now) {
     /* A loaded test must not kill the cooperative child during grace. */
     if (clock == CLOCK_MONOTONIC) {
         if (!pthread_equal(pthread_self(), owner_thread)) {
-            *now = (struct timespec){0};
+            *now = (struct timespec){.tv_nsec = atomic_load(&stop_sent) ? OPAL_PROCESS_GRACE_MS * 1000000L : 0};
             return 0;
+        }
+        if (atomic_load(&force_grace) && atomic_load(&ready) && !revoked_diagnostics) {
+            assert(opal_terminal_transition(OPAL_TERMINAL_OPENING));
+            revoked_diagnostics = true;
         }
         if (deadline_clock) {
             if (!atomic_load(&ready)) *now = (struct timespec){.tv_sec = 1};
@@ -68,7 +81,7 @@ ssize_t __wrap_recv(int fd, void *bytes, size_t size, int flags) {
 }
 
 enum { CHILD_ECHO = 1, CHILD_WORD, CHILD_UNIT, CHILD_ERROR, CHILD_LATE,
-       CHILD_MALFORMED, CHILD_TRAILING, CHILD_ABNORMAL };
+       CHILD_MALFORMED, CHILD_TRAILING, CHILD_ABNORMAL, CHILD_STUCK, CHILD_EXACT, CHILD_BARE };
 
 static void reply_error(OpalIsolatedChild *child) {
     uint8_t packet[256];
@@ -82,6 +95,21 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
     const uint8_t word_args[] = {OPAL_ISOLATED_BOOL, OPAL_ISOLATED_I32};
     uint64_t words[2] = {0};
     char *texts[2] = {0};
+    if (entry == CHILD_EXACT || entry == CHILD_BARE) {
+        char *error = entry == CHILD_EXACT ? opal_error_source("Rejected", "app.Format") : opal_error_new("BareRejected");
+        uint8_t packet[256];
+        uint64_t result_size;
+        assert(opal_isolated_error_encode(error, NULL, packet, sizeof(packet), &result_size));
+        assert(opal_isolated_child_reply(child, OPAL_ISOLATED_APPLICATION_ERROR, packet, result_size));
+        opal_string_release(error);
+        return;
+    }
+    if (entry == CHILD_STUCK) {
+        const uint8_t marker = 0;
+        alarm(5);
+        assert(opal_isolated_child_diagnostic(child, &marker, 1));
+        for (;;) pause();
+    }
     if (entry == CHILD_ERROR || entry == CHILD_ABNORMAL || entry == CHILD_LATE) {
         if (entry == CHILD_LATE) {
             const uint8_t marker = 0;
@@ -151,10 +179,30 @@ static void captures(const char *image) {
     OpalAsyncTask *text = opal_std_process_new(CHILD_ECHO, dlsym(module, "provider_tags"), 1, OPAL_ISOLATED_TEXT, NULL);
     opal_std_process_text(text, 0, dlsym(module, "provider_text"));
     OpalAsyncTask *error = opal_std_process_new(CHILD_ERROR, NULL, 0, OPAL_ISOLATED_VOID, dlsym(module, "provider_error"));
+    OpalAsyncTask *exact = opal_std_process_new(CHILD_EXACT, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    opal_std_process_error(exact, "app.Other", "Rejected");
+    opal_std_process_error(exact, dlsym(module, "provider_family"), dlsym(module, "provider_variant"));
     assert(!dlclose(module));
     expect_echo(text, "module é🙂");
     assert(!dlopen(image, RTLD_NOW | RTLD_NOLOAD));
     expect_error(error, "invalid digit", NULL);
+    run(exact);
+    OpalAsyncVoidResult *checked = opal_async_take(exact);
+    assert(checked->error && opal_error_is_source(checked->error, "app.Format", "Rejected"));
+    opal_string_release((char *)checked->error);
+    opal_async_release(exact);
+
+    OpalAsyncTask *wrong_family = opal_std_process_new(CHILD_EXACT, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    opal_std_process_error(wrong_family, "app.Other", "Rejected");
+    expect_error(wrong_family, "ProcessTransferError", NULL);
+    OpalAsyncTask *bare = opal_std_process_new(CHILD_BARE, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    opal_std_process_error(bare, NULL, "BareRejected");
+    expect_error(bare, "BareRejected", NULL);
+    unsigned before = atomic_load(&launches);
+    OpalAsyncTask *mixed = opal_std_process_new(CHILD_ERROR, NULL, 0, OPAL_ISOLATED_VOID, "ParseError");
+    opal_std_process_error(mixed, NULL, "BareRejected");
+    expect_error(mixed, "ProcessTransferError", NULL);
+    assert(atomic_load(&launches) == before);
 
     uint8_t tags[] = {OPAL_ISOLATED_BOOL, OPAL_ISOLATED_I32};
     OpalAsyncTask *word = opal_std_process_new(CHILD_WORD, tags, 2, OPAL_ISOLATED_I32, NULL);
@@ -171,12 +219,14 @@ static void captures(const char *image) {
 
 static void unexpected_disposal(void *packet) { (void)packet; abort(); }
 
-enum { EXPLICIT, INHERITED, SUPERVISED };
+enum { EXPLICIT, INHERITED, SUPERVISED, FORCED_STOP };
 typedef struct { OpalAsyncTask *child; int mode; bool waiting; } Parent;
 static int32_t stop_job(void *data) {
     Parent *parent = data;
     if (!parent->child) {
-        parent->child = opal_std_process_new(CHILD_LATE, NULL, 0, OPAL_ISOLATED_VOID, "ParseError");
+        bool forced = parent->mode == FORCED_STOP;
+        parent->child = opal_std_process_new(forced ? CHILD_STUCK : CHILD_LATE, NULL, 0, OPAL_ISOLATED_VOID,
+            forced ? NULL : "ParseError");
         if (parent->mode == SUPERVISED)
             opal_async_supervise(parent->child, offsetof(OpalAsyncVoidResult, error), 1, "start propagate");
         opal_async_start_owned(parent->child, unexpected_disposal);
@@ -195,6 +245,9 @@ static int32_t stop_job(void *data) {
     if (parent->mode == INHERITED) {
         assert(child->cancelled && !child->result && child->suppressed->count == 1);
         assert(!strcmp(child->suppressed->names[0], "invalid digit"));
+    } else if (parent->mode == FORCED_STOP) {
+        assert(child->cancelled && !child->suppressed && !child->result);
+        assert(!opal_async_cancel_result(child, offsetof(OpalAsyncVoidResult, error)));
     } else {
         char *error = parent->mode == SUPERVISED ? opal_async_take_supervised() :
             opal_async_cancel_result(child, offsetof(OpalAsyncVoidResult, error));
@@ -219,9 +272,11 @@ static int32_t cancel_before_claim(void *data) {
         if (atomic_load(&blocked_launches) != OPAL_PROCESS_WORKERS) return OPAL_ASYNC_YIELD;
         OpalAsyncTask *queued = test->jobs[OPAL_PROCESS_JOBS - 1];
         OpalAsyncTask *waiting = test->jobs[OPAL_PROCESS_JOBS];
-        assert(queued->notify_worker_stop && waiting->activated && !waiting->notify_worker_stop);
+        OpalIsolatedTaskRequest *admission = opal_async_frame(waiting);
+        assert(queued->notify_worker_stop && waiting->activated && admission->waiting_scope && !admission->job);
         opal_async_request_cancel(queued);
         opal_async_request_cancel(waiting);
+        assert(!admission->waiting_scope && !waiting->notify_worker_stop);
         /* Prove immediate removal, before the owner grants either this task
          * another poll or the service threads another chance to claim it. */
         OpalIsolatedTaskRequest *request = opal_async_frame(queued);
@@ -237,6 +292,62 @@ static int32_t cancel_before_claim(void *data) {
     }
     opal_async_wait(data, test->jobs[test->joined]);
     return OPAL_ASYNC_WAIT;
+}
+
+static void give_admission_turn(OpalAsyncTask *task) {
+    assert(!opal_current_task);
+    opal_current_task = task;
+    task->state = OPAL_RUNNING;
+    assert(opal_async_dispatch(task) == OPAL_ASYNC_TIMER);
+    opal_current_task = NULL;
+}
+
+static void release_reservation(OpalIsolatedServiceJob *reservation) {
+    opal_isolated_service_cancel(reservation);
+    assert(opal_isolated_service_poll(reservation, NULL, NULL)->cancelled);
+    opal_isolated_service_release(reservation);
+}
+
+static void wait_in_order(void) {
+    OpalIsolatedTaskScope scope;
+    opal_isolated_task_enter(&scope);
+    int error;
+    scope.service = opal_isolated_service_new("/proc/self/exe", 1, OPAL_PROCESS_JOBS,
+        OPAL_PROCESS_BYTES, OPAL_PROCESS_GRACE_MS, &error);
+    assert(scope.service && !error);
+    const size_t max = OPAL_ISOLATED_PACKET_LIMIT;
+    const size_t limits[] = {max, max, max, max - 9, 9};
+    OpalIsolatedServiceJob *reservations[5];
+    for (size_t i = 0; i < 5; ++i) {
+        uint8_t *input;
+        assert(opal_isolated_service_reserve(scope.service, CHILD_UNIT, 0, limits[i],
+            &reservations[i], &input) == OPAL_ISOLATED_OK);
+    }
+    OpalAsyncTask *head = opal_std_process_new(CHILD_ECHO, NULL, 0, OPAL_ISOLATED_TEXT, NULL);
+    OpalAsyncTask *middle = opal_std_process_new(CHILD_UNIT, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    OpalAsyncTask *younger = opal_std_process_new(CHILD_UNIT, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    give_admission_turn(head);
+    give_admission_turn(middle);
+    release_reservation(reservations[4]); /* A small opening cannot bypass the large head. */
+    give_admission_turn(younger);
+    OpalIsolatedTaskRequest *young = opal_async_frame(younger);
+    assert(!young->job);
+    opal_async_request_stop(head);
+    give_admission_turn(younger);
+    assert(!young->job); /* The second waiter is now head, not this retry. */
+    opal_async_request_stop(middle);
+    give_admission_turn(younger);
+    assert(young->job); /* Neither stopped waiter needed another turn to unlink. */
+    opal_async_run(younger);
+    assert(!((OpalAsyncVoidResult *)opal_async_take(younger))->error);
+    opal_async_release(younger);
+    opal_async_run(head);
+    opal_async_run(middle);
+    assert(head->cancelled && middle->cancelled);
+    opal_async_release(head);
+    opal_async_release(middle);
+    for (size_t i = 0; i < 4; ++i) release_reservation(reservations[i]);
+    opal_isolated_task_leave(&scope);
 }
 
 static int32_t diagnostic_generation(void *data) {
@@ -255,6 +366,46 @@ static int32_t diagnostic_generation(void *data) {
     opal_isolated_task_note(&request, note, sizeof(note) - 1);
     assert(!queue->diagnostics.count);
     return OPAL_ASYNC_DONE;
+}
+
+static void forced_stop_report(void) {
+    int pipe_fds[2];
+    assert(!pipe(pipe_fds));
+    int saved = dup(STDERR_FILENO);
+    assert(saved >= 0 && dup2(pipe_fds[1], STDERR_FILENO) == STDERR_FILENO);
+    assert(!close(pipe_fds[1]));
+    OpalIsolatedTaskScope scope;
+    opal_isolated_task_enter(&scope);
+    atomic_store(&force_grace, true);
+    atomic_store(&ready, false);
+    deadline_clock = true;
+    OpalAsyncTask *job = opal_std_process_new(CHILD_STUCK, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    opal_std_async_constructed(job, "forced\033site");
+    uint64_t first = job->diagnostic_id;
+    OpalAsyncTask *timeout = opal_async_timeout(job, 20, 0, offsetof(OpalAsyncVoidResult, error), 1, unexpected_disposal);
+    run(timeout);
+    OpalAsyncVoidResult *result = opal_async_take(timeout);
+    assert(!strcmp(result->error, "TimeoutError") && !error_suppressed_length(result->error));
+    opal_string_release((char *)result->error);
+    opal_async_release(timeout);
+    deadline_clock = false;
+    atomic_store(&stop_sent, false);
+    atomic_store(&ready, false);
+    OpalAsyncTask *root = opal_async_new(sizeof(Parent), stop_job);
+    ((Parent *)opal_async_frame(root))->mode = FORCED_STOP;
+    run(root);
+    assert(!root->cancelled && !root->suppressed && !root->result);
+    opal_async_release(root);
+    assert(revoked_diagnostics && opal_terminal_transition(OPAL_TERMINAL_FREE));
+    atomic_store(&force_grace, false);
+    atomic_store(&stop_sent, false);
+    opal_isolated_task_leave(&scope);
+    assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) == STDERR_FILENO && !close(saved));
+    char report[512] = {0}, task[64];
+    assert(read(pipe_fds[0], report, sizeof(report) - 1) > 0 && !close(pipe_fds[0]));
+    snprintf(task, sizeof(task), "task %" PRIu64, first);
+    assert(strstr(report, "outcome unknown") && strstr(report, task) && strstr(report, "forced\\x1Bsite"));
+    assert(strstr(report, "1 more"));
 }
 
 static void stop_before_spawn(void) {
@@ -278,6 +429,8 @@ int main(int argc, char **argv) {
     if (opal_isolated_child_requested(argc, argv)) return opal_isolated_child_main(dispatch);
     assert(argc == 2);
     stop_before_spawn();
+    forced_stop_report();
+    wait_in_order();
     captures(argv[1]);
     const unsigned before = atomic_load(&launches);
     atomic_store(&hold_launches, true);
