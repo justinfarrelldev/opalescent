@@ -6,7 +6,10 @@
 #include <string.h>
 
 typedef enum {
-    OPAL_CHUNK_SIZE, OPAL_CHUNK_SIZE_LF, OPAL_CHUNK_DATA, OPAL_CHUNK_CR,
+    OPAL_CHUNK_SIZE, OPAL_CHUNK_EXT_SEPARATOR, OPAL_CHUNK_EXT_NAME_START,
+    OPAL_CHUNK_EXT_NAME, OPAL_CHUNK_EXT_NAME_BWS, OPAL_CHUNK_EXT_VALUE_START,
+    OPAL_CHUNK_EXT_TOKEN, OPAL_CHUNK_EXT_QUOTED, OPAL_CHUNK_EXT_ESCAPE,
+    OPAL_CHUNK_EXT_AFTER_QUOTE, OPAL_CHUNK_SIZE_LF, OPAL_CHUNK_DATA, OPAL_CHUNK_CR,
     OPAL_CHUNK_LF, OPAL_CHUNK_END_CR, OPAL_CHUNK_END_LF, OPAL_CHUNK_DONE
 } OpalChunkPhase;
 
@@ -23,24 +26,76 @@ static int opal_chunk_digit(unsigned char c) {
     return -1;
 }
 
-/* The supported framing subset has no extensions or trailers. Reject
- * these explicitly and retire the peer rather than treating a suffix as
- * another request. Charge framing independently of decoded body bytes. */
+static int opal_chunk_bws(unsigned char c) { return c == ' ' || c == '\t'; }
+
+/* BWS in a chunk extension precedes a semicolon or equals sign. It
+ * cannot introduce an otherwise empty suffix before CRLF. */
+static int opal_chunk_ext_end(OpalRequestBody *body, unsigned char c) {
+    if (c == '\r') body->phase = OPAL_CHUNK_SIZE_LF;
+    else if (c == ';') body->phase = OPAL_CHUNK_EXT_NAME_START;
+    else if (opal_chunk_bws(c)) body->phase = OPAL_CHUNK_EXT_SEPARATOR;
+    else return 400;
+    return 0;
+}
+
+static int opal_chunk_quote_byte(unsigned char c) {
+    return c == '\t' || (c >= ' ' && c != 0x7f);
+}
+
+/* RFC 9112 chunk extensions have no local semantics. Validate them without
+ * storing them, including on the last chunk, within the same framing cap.
+ * Trailers are not supported; require the empty line immediately after it. */
 static int opal_chunk_frame(OpalRequestBody *body, unsigned char c) {
     if (++body->framing > OPAL_REQUEST_HEAD_LIMIT) return 413;
     switch (body->phase) {
         case OPAL_CHUNK_SIZE: {
-            if (c == '\r' && body->digits) {
-                body->phase = OPAL_CHUNK_SIZE_LF;
-                return 0;
-            }
             int digit = opal_chunk_digit(c);
-            if (digit < 0 || ++body->digits > 16) return 400;
+            if (digit < 0) return body->digits ? opal_chunk_ext_end(body, c) : 400;
+            if (++body->digits > 16) return 400;
             /* Remaining is always bounded by the 1 MiB server cap. */
             body->remaining = body->remaining * 16 + (size_t)digit;
             if (body->remaining > body->limit - body->total) return 413;
             break;
         }
+        case OPAL_CHUNK_EXT_SEPARATOR:
+        case OPAL_CHUNK_EXT_NAME_BWS:
+            if (opal_chunk_bws(c)) break;
+            if (c == ';') body->phase = OPAL_CHUNK_EXT_NAME_START;
+            else if (c == '=' && body->phase == OPAL_CHUNK_EXT_NAME_BWS)
+                body->phase = OPAL_CHUNK_EXT_VALUE_START;
+            else return 400;
+            break;
+        case OPAL_CHUNK_EXT_NAME_START:
+            if (opal_chunk_bws(c)) break;
+            if (!opal_http_token(c)) return 400;
+            body->phase = OPAL_CHUNK_EXT_NAME;
+            break;
+        case OPAL_CHUNK_EXT_NAME:
+            if (opal_http_token(c)) break;
+            if (c == '=') body->phase = OPAL_CHUNK_EXT_VALUE_START;
+            else if (opal_chunk_bws(c)) body->phase = OPAL_CHUNK_EXT_NAME_BWS;
+            else return opal_chunk_ext_end(body, c);
+            break;
+        case OPAL_CHUNK_EXT_VALUE_START:
+            if (opal_chunk_bws(c)) break;
+            if (c == '"') body->phase = OPAL_CHUNK_EXT_QUOTED;
+            else if (opal_http_token(c)) body->phase = OPAL_CHUNK_EXT_TOKEN;
+            else return 400;
+            break;
+        case OPAL_CHUNK_EXT_TOKEN:
+            if (opal_http_token(c)) break;
+            return opal_chunk_ext_end(body, c);
+        case OPAL_CHUNK_EXT_QUOTED:
+            if (c == '"') body->phase = OPAL_CHUNK_EXT_AFTER_QUOTE;
+            else if (c == '\\') body->phase = OPAL_CHUNK_EXT_ESCAPE;
+            else if (!opal_chunk_quote_byte(c)) return 400;
+            break;
+        case OPAL_CHUNK_EXT_ESCAPE:
+            if (!opal_chunk_quote_byte(c)) return 400;
+            body->phase = OPAL_CHUNK_EXT_QUOTED;
+            break;
+        case OPAL_CHUNK_EXT_AFTER_QUOTE:
+            return opal_chunk_ext_end(body, c);
         case OPAL_CHUNK_SIZE_LF:
             if (c != '\n') return 400;
             body->phase = body->remaining ? OPAL_CHUNK_DATA : OPAL_CHUNK_END_CR;

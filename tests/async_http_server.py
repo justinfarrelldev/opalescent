@@ -35,7 +35,8 @@ def exercise(server, address):
                      b'Transfer-Encoding: chunked\r\n\r\n')
         assert stream.readline(100) == b'HTTP/1.1 100 Continue\r\n'
         assert stream.readline(100) == b'\r\n'
-        for part in [b'1\r\n\0\r', b'\n2\r\n\xffa\r\n0\r\n\r\n',
+        for part in [b'1; note="semicolon; escaped quote\\',
+                     b'""\r\n\0\r', b'\n2;flag\r\n\xffa\r\n0; last=done\r\n\r\n',
                      b'HEAD /test HTTP/1.1\r\nHost: x\r\n\r\n',
                      b'GET /after HTTP/1.1\r\nHost: x\r\n\r\n']:
             peer.sendall(part)
@@ -48,7 +49,8 @@ def exercise(server, address):
         # The body spans many pull windows and contains NUL and invalid UTF-8.
         # The decoder must not count framing or consume the next request.
         peer.sendall(b'POST /count HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n'
-                     b'10000\r\n' + payload + b'\r\n10000\r\n' + payload + b'\r\n0\r\n\r\n'
+                     b'10000 \t; sequence = 1\r\n' + payload + b'\r\n10000; sequence=2\r\n' + payload +
+                     b'\r\n0;end=""\r\n\r\n'
                      b'GET /next HTTP/1.1\r\nHost: x\r\n\r\n')
         response(stream, 200, b'131072')
         response(stream, 404, b'GET /next')
@@ -105,4 +107,4 @@ def run(exercise, expected_output=b''):
 
 run(exercise)
 run(drain_with_idle_body, b'body read failed: TcpReadError: TimeoutError\n')
-print('HTTP exchanges: binary echo, pipelining, limits, admitted replies and idle body shutdown passed')
+print('HTTP exchanges: binary echo, chunk extensions, pipelining, limits and idle shutdown passed')
