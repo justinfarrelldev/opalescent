@@ -29,9 +29,17 @@ typedef struct {
     OpalWorkSlot inputs[];
 } OpalWorkPacket;
 
+/* A process owns both sides of this view locally, so its reply codec can
+ * encode the outgoing shares directly without a thread-transfer packet. */
+typedef struct {
+    char *text;
+    char *error;
+} OpalWorkLocalResult;
+
 typedef struct {
     OpalWorkPacket *packet;
     void **locals;
+    OpalWorkLocalResult *local_result;
 } OpalWorkView;
 
 /* The task retains the original frozen inputs until admission. Limit
@@ -85,6 +93,10 @@ void opal_std_work_return_word(OpalWorkView *view, uint64_t value) {
 /* These two calls consume the callee's single outgoing managed share.
  * Bookkeeping exhaustion is not a fabricated application error. */
 void opal_std_work_return_error(OpalWorkView *view, char *error) {
+    if (view->local_result) {
+        view->local_result->error = error;
+        return;
+    }
     if (!opal_transfer_error_export(&view->packet->failure, error)) abort();
     opal_string_release(error);
 }
@@ -103,6 +115,10 @@ static int opal_work_copy(char *dest, const char *src, size_t size) {
 }
 
 void opal_std_work_return_text(OpalWorkView *view, char *text) {
+    if (view->local_result) {
+        view->local_result->text = text;
+        return;
+    }
     OpalWorkSlot *slot = &view->packet->output;
     while (!opal_work_stopping()) {
         size_t n = strnlen(text + slot->size, OPAL_WORK_CHUNK);
@@ -121,8 +137,12 @@ void opal_std_work_return_text(OpalWorkView *view, char *text) {
 
 void opal_std_work_return_bytes(OpalWorkView *view, OpalBytes *value) {
     OpalWorkSlot *slot = &view->packet->output;
-    OpalSharedBuffer *shared = opal_shared_backing(value);
     slot->binary = 1;
+    if (view->local_result) {
+        opal_rc_dec(value);
+        return;
+    }
+    OpalSharedBuffer *shared = opal_shared_backing(value);
     if (shared) slot->shared = opal_shared_retain(shared);
     else if (!opal_work_stopping()) {
         slot->size = value->length;
@@ -139,7 +159,7 @@ void opal_std_work_return_bytes(OpalWorkView *view, OpalBytes *value) {
 
 static void opal_work_invoke(OpalWork *work) {
     OpalWorkPacket *packet = (OpalWorkPacket *)work;
-    OpalWorkView view = {packet, calloc((size_t)packet->count, sizeof(void *))};
+    OpalWorkView view = {.packet = packet, .locals = calloc((size_t)packet->count, sizeof(void *))};
     if (packet->count && !view.locals) abort();
     /* Only the synchronous unwind ABI uses this local sentinel. It has
      * no scheduler, continuation, wait ticket or borrowed parent task. */
