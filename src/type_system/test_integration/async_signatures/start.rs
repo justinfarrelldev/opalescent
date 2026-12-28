@@ -155,6 +155,11 @@ fn process_boundaries() {
             "no verified no-spawn contract",
         ),
         (
+            include_str!("../../../../test-projects/async-isolated/negative/sink_callback.op"),
+            "entry_work -> invoke -> println",
+            "no verified no-spawn contract",
+        ),
+        (
             include_str!("../../../../test-projects/async-isolated/negative/async_native.op"),
             "entry_work -> wait -> sleep_ms",
             "no verified no-spawn contract",

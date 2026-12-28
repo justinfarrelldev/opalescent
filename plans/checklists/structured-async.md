@@ -201,7 +201,7 @@
 - [x] 77843f93 read sites: red later overwrite masked an invalid earlier await on the second iteration. Snapshot each read's symbolic source before later stores. 49 signature tests passed, including the inverse definite overwrite.
 - [x] 77843f93 definite callback replacement: red `install(mutable ref selected, original)` spuriously retained a conflicting prior producer. Project reaching formal positions into argument snapshots for both labels and header reads. Identity, definite replacement in both orders, conditional and stale-label controls passed with the type-system suite and diagnostics.
 - [x] Interim recheck 4eaeac51 at 1021e333: original reproducers resolved, all three BLOCK on additional cases. 77843f93 read-site loop provenance and definite writebacks; 4ac0bdd3 nested guard scope, grouped destructure purity and timeout; 35830a86 shadowing deferred cause and ordinary secondary reports.
-- [ ] Resource cadence from 1021e333: isolated clean after approximately 20 builds; retain low priority, one job and serial tests.
+- [x] Resource cadence from 1021e333: isolated clean after approximately 20 builds; retain low priority, one job and serial tests.
 - [x] 36864a3e P0: red `async-unhandled-cleanup` worker crashed after callback completion. Document and release the transferred application error after the lifecycle copies it. Ten lifecycle paths now check exact releases, including zero on assertion-only exits. All 22 native RC worker audits passed.
 - [x] 36864a3e explicit cause: red `ErrorAttachmentAbsentError`. Register the cause as a lexical owner and share ordinary cause attachment only on the failure edge, before accumulation or cancellation reporting. Four native cleanup cases, 22 worker audits and two sanitizer projects passed.
 - [x] a7f2e444 grouped call identity: `async-blocking-grouped` and a pure caller of `((noisy))(ref n)` both erroneously compiled. Share direct name/member normalization between preconditions, call resolution, callback projection and codegen. 545 type-system tests passed (four ignored), including grouped push and lookup.
@@ -321,7 +321,7 @@
 - [x] Bound ASCII transforms, trimming, splitting and prefix/suffix extraction (a8e5eb8e).
 - [x] Attribute retry timers and deadline alarm registration leaks to their source sites (d875332a).
 - [x] Check specialization of generic acquisition consumers passed as concrete callback arguments (8cfb44e4).
-- [ ] Phase 2 multi-reviewer wave and sign-off.
+- [x] Phase 2 multi-reviewer wave and sign-off.
 
 ## 3. Continuous work
 
@@ -359,13 +359,13 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [x] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.
 - [x] 827–829 Settled reads, early break obligation and 100 operations with eight permits.
 - [x] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
-- [ ] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.
+- [x] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.
 - [ ] 837–838 Indivisible acquisition registration; process cancellation before/during/after grace and reaping.
 - [x] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
 - [x] Prioritize scheduler imports over unrelated project documentation in editor hovers (4f0cba28).
 - [x] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.
 - [x] 847 Retire suspended provider: real dlopen/drop/observation tests `tests/async_module.c`.
-- [ ] 848–850 Three threaded hovers, transitive transfer checks and optimized/unoptimized equivalence.
+- [x] 848–850 Three threaded hovers, transitive transfer checks and optimized/unoptimized equivalence.
 - [x] 851–853 Inherited failure report, lost reply endpoint and graceful admission shutdown.
 - [x] 854–855 Synchronous console regression, blocking pairs, aliases/helper witnesses, terminal alternative and checked replacements: `async_signatures`, `async_diagnostics_test.sh`, `async-console`, `async_output_parity.sh`.
 - [x] 856–858 Stalled full writes, closed sink, stale terminal leases and diagnostic barriers: `async_output_test.sh`.

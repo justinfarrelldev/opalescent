@@ -1,0 +1,15 @@
+import println as write_line from standard
+
+let invoke = f(callback: f(string): void, text: string): void =>
+    callback(text)
+    return void
+
+let entry_work = f(value: int64): string =>
+    invoke(write_line, 'child')
+    return '{value}'
+
+## Description: A synchronous output sink still needs process certification. ##
+entry main = async f(): void =>
+    guard await isolated entry_work(1) into _result else failure =>
+        return void
+    return void

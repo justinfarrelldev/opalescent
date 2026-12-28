@@ -476,7 +476,9 @@ impl Graph {
                     );
                 }
                 Edge::Native(name) if Workers::trusted_leaf(&name) => {}
-                Edge::Unverified(name) | Edge::Native(name) => {
+                // Blocking is a scheduler property, not a no-spawn certificate.
+                Edge::Sink(name) if name == "sleep_ms_sync" => {}
+                Edge::Unverified(name) | Edge::Native(name) | Edge::Sink(name) => {
                     path.push(name);
                     return Some(process_error(
                         &path,
