@@ -140,6 +140,42 @@ fn register_http_scripts(interface: &mut ModuleInterface) {
             vec![CoreType::String, CoreType::Int32],
             CoreType::Unit,
         ),
+        (
+            "script_http_response",
+            vec![
+                CoreType::String,
+                CoreType::String,
+                named("Bytes"),
+                CoreType::Int32,
+                named("Bytes"),
+                named("Bytes"),
+                CoreType::Int32,
+            ],
+            CoreType::Unit,
+        ),
+        (
+            "script_http_disconnect",
+            vec![
+                CoreType::String,
+                CoreType::String,
+                named("Bytes"),
+                CoreType::Int32,
+            ],
+            CoreType::Unit,
+        ),
+        (
+            "expect_http_denied",
+            vec![CoreType::String, CoreType::String],
+            CoreType::Unit,
+        ),
+        (
+            "http_headers_equal",
+            vec![
+                named(crate::type_system::async_types::HTTP_HEADERS),
+                named("Bytes"),
+            ],
+            CoreType::Boolean,
+        ),
         ("http_attempts", vec![], CoreType::Int64),
         ("pending_http_requests", vec![], CoreType::Int64),
     ];

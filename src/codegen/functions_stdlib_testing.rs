@@ -14,6 +14,10 @@ pub(super) fn is_name(name: &str) -> bool {
             | "script_connect"
             | "script_http_get"
             | "script_http_failure"
+            | "script_http_response"
+            | "script_http_disconnect"
+            | "expect_http_denied"
+            | "http_headers_equal"
             | "http_attempts"
             | "pending_http_requests"
             | "scripted_peer"
@@ -157,6 +161,13 @@ fn declare_http_script<'context>(
     let signature = match name {
         "script_http_get" => unit.fn_type(&[pointer, int32, pointer, int32], false),
         "script_http_failure" => unit.fn_type(&[pointer, int32], false),
+        "script_http_response" => unit.fn_type(
+            &[pointer, pointer, pointer, int32, pointer, pointer, int32],
+            false,
+        ),
+        "script_http_disconnect" => unit.fn_type(&[pointer, pointer, pointer, int32], false),
+        "expect_http_denied" => unit.fn_type(&[pointer, pointer], false),
+        "http_headers_equal" => ctx.context.bool_type().fn_type(&[pointer, pointer], false),
         "http_attempts" | "pending_http_requests" => ctx.context.i64_type().fn_type(&[], false),
         _ => return None,
     };

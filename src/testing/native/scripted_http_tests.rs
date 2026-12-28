@@ -40,7 +40,7 @@ fn scripted_http_fixture(source: &str, retries: &str) -> (i32, serde_json::Value
 fn scripted_http_gets_run_on_the_virtual_scheduler() {
     let (status, report) = scripted_http_fixture("tests/get.test.op", "0");
     assert_eq!(status, 0_i32, "{report}");
-    assert_eq!(report["totals"]["passed"], 5_u64);
+    assert_eq!(report["totals"]["passed"], 7_u64);
 }
 
 /// The portable negative suite also proves the non-scripted World lifetime.
@@ -52,8 +52,12 @@ fn scripted_http_failures_and_unscripted_teardown() {
     assert_eq!(unscripted["execution"]["outcome"], "passed", "{unscripted}");
     let (setup_case, cases) = negative_cases.split_last().expect("failed setup case");
     let messages = [
-        "unexpected scripted HTTP request; expected the next exact buffered GET URI",
-        "unexpected scripted HTTP request; expected the next exact buffered GET URI",
+        "unexpected HTTP request without a script",
+        "unexpected HTTP request without a script",
+        "unexpected HTTP stream; replay only supports deliberate denial",
+        "unexpected scripted HTTP request; payload differs",
+        "unexpected scripted HTTP request; method or URI differs",
+        "unexpected scripted HTTP request; method or URI differs",
         "extra scripted HTTP request",
         "HTTP script configured after request construction",
         "invalid scripted HTTP expectation",

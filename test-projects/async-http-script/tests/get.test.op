@@ -1,6 +1,8 @@
-import script_http_get, script_http_failure, http_attempts, pending_http_requests from standard.testing
-import get, timeout, sleep_ms, cancel_operation from standard.async
-import bytes_decode_utf8 from standard
+import script_http_get, script_http_failure, script_http_response, script_http_disconnect, http_headers_equal, http_attempts, pending_http_requests from standard.testing
+import get, post, head, timeout, sleep_ms, cancel_operation from standard.async
+import bytes_body from standard.async.http
+import type HttpBodyRequest from standard.async.http
+import bytes_decode_utf8, bytes_from_hex, bytes_encode_utf8, bytes_equals from standard
 
 let uri = 'https://weather.invalid/Orlando%2CFL?format=%25C&lang=en'
 
@@ -21,6 +23,35 @@ scenario scripted buffered HTTP:
                 let unavailable = propagate await get(uri)
                 expect unavailable.status to be 503
                 expect http_attempts() to be 3
+                expect pending_http_requests() to be 0
+                return void
+            expect true to be false
+            return void
+
+    it should match a binary upload and expose the scripted response headers and bytes:
+        async f(): void errors inferred =>
+            let upload = propagate bytes_from_hex('ff0042')
+            let headers = propagate bytes_encode_utf8('HTTP/1.1 201 Created\r\nContent-Type: application/octet-stream\r\nX-Replay: exact\r\n\r\n')
+            let reply = propagate bytes_from_hex('0001feff')
+            script_http_response('POST', uri, upload, 201, headers, reply, 3)
+            let request: HttpBodyRequest = new HttpBodyRequest:
+                body: bytes_body(propagate bytes_from_hex('ff0042'))
+            let pending = post(uri, request)
+            expect http_attempts() to be 0
+            let response = propagate await pending
+            expect response.status to be 201
+            expect http_headers_equal(response.headers, headers) to be true
+            expect bytes_equals(response.body, reply) to be true
+            expect http_attempts() to be 1
+            expect pending_http_requests() to be 0
+            return void
+
+    it should reject a disconnected exchange without manufacturing a response:
+        async f(): void errors inferred =>
+            script_http_disconnect('HEAD', uri, new Bytes, 2)
+            guard await head(uri) into _response else failure =>
+                expect '{failure}' to be 'HttpProtocolError'
+                expect http_attempts() to be 1
                 expect pending_http_requests() to be 0
                 return void
             expect true to be false
