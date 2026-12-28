@@ -1,0 +1,5 @@
+##
+  Description: Increase the input without accessing shared state.
+##
+public let increment = f(value: int64): int64 =>
+    return value + 1

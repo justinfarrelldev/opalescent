@@ -5,6 +5,7 @@ mod callbacks;
 mod declarations;
 mod double_signatures;
 mod module_order;
+mod worker_doubles;
 use super::cases::{ResolvedSuite, resolve_cases};
 use super::doubles::{DoubleResolutionError, ResolvedDoubleSet, resolve_doubles};
 use super::identity::{DoubleIdentity, WorldIdentity};
@@ -114,6 +115,7 @@ pub fn check_project(
         &world_states,
         &double_signatures,
     )?;
+    worker_doubles::check(project, &doubles, &compilation.modules)?;
     activation::check(&suite, &worlds, &doubles)?;
     Ok(CheckedNativeProject {
         worlds,

@@ -1,0 +1,10 @@
+import increment as step from ./provider
+
+let forward = f(value: int64): int64 =>
+    return step(value)
+
+##
+  Description: Forward the input through a private synchronous helper.
+##
+public let bridge = f(value: int64): int64 =>
+    return forward(value)

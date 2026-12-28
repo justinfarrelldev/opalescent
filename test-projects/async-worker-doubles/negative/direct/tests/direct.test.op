@@ -1,0 +1,11 @@
+import map_threaded from standard.async
+import increment as step from ../../../src/provider
+
+double Step replaces increment from ../../../src/provider
+    as used by './direct.test.op'
+
+scenario doubled worker targets:
+    it should be rejected before native lowering: async f(): void =>
+        let _single = await threaded step(1)
+        let _mapped = await map_threaded([1], step)
+        return void
