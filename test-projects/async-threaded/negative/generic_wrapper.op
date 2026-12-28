@@ -1,0 +1,11 @@
+import type Wrapper from ./wrapper.types
+
+let compute = f<U>(_request: Wrapper<U>): int64 => 0
+
+let submit = async f(request: Wrapper<int64>): void =>
+    let _result = await threaded compute(request)
+    return void
+
+## Description: The imported layout and the caller have independent variable IDs. ##
+entry main = f(): void =>
+    return void

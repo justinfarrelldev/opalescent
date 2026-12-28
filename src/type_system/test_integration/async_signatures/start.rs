@@ -214,6 +214,17 @@ fn nominal_builder_boundaries() {
         .module_interface("__main__")
         .expect("type provider interface");
     interface.module_path = "./wrapper.types".to_owned();
+    let mut generic = TypeChecker::new();
+    generic.register_module_interface(interface.clone());
+    let source =
+        include_str!("../../../../test-projects/async-threaded/negative/generic_wrapper.op");
+    let unsupported = generic
+        .type_check_program(&parse_pipeline(source))
+        .expect_err("generic wrapper is not a worker packet");
+    assert!(
+        format!("{unsupported:?}").contains("cannot transfer"),
+        "{unsupported:?}"
+    );
     let mut consumer = TypeChecker::new();
     consumer.register_module_interface(interface);
     let imported_rejection = consumer

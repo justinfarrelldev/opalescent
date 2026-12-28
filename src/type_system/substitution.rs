@@ -28,6 +28,26 @@ impl Substitution {
         Self { mappings }
     }
 
+    /// Instantiate a product field from a separately checked provider.
+    pub(super) fn rename_fields(
+        formals: &[CoreType],
+        actuals: &[CoreType],
+        template: &CoreType,
+    ) -> CoreType {
+        if formals.len() != actuals.len() {
+            return template.clone();
+        }
+        let mut substitution = Self::empty();
+        for (formal, actual) in formals.iter().zip(actuals) {
+            let CoreType::Variable(ref variable) = *formal else {
+                return template.clone();
+            };
+            // IDs in actuals belong to the consumer, not the provider.
+            substitution.mappings.insert(variable.id, actual.clone());
+        }
+        substitution.rename(template)
+    }
+
     /// Apply this substitution to a type
     pub fn apply(&self, core_type: &CoreType) -> CoreType {
         self.transform(core_type, true)

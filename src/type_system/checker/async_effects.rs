@@ -808,17 +808,7 @@ impl TypeChecker {
         else {
             return template.clone();
         };
-        if formals.len() != actuals.len() {
-            return template.clone();
-        }
-        let mut substitution = Substitution::empty();
-        for (formal, actual) in formals.iter().zip(actuals) {
-            let CoreType::Variable(ref variable) = *formal else {
-                return template.clone();
-            };
-            substitution = Substitution::single(variable.id, actual.clone()).compose(&substitution);
-        }
-        substitution.apply(template)
+        Substitution::rename_fields(formals, actuals, template)
     }
 
     /// Strict subterms cannot recur forever, even with recursive product layouts.

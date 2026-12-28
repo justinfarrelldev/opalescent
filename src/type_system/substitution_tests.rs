@@ -17,6 +17,8 @@ fn imported_bound_renaming_does_not_follow_overlapping_variable_ids() {
         name: "Pair".to_owned(),
         type_args: vec![var(0), var(1), var(2)],
     };
+    let fields = Substitution::rename_fields(&[var(0), var(1)], &[var(1), var(0)], &bound);
+    assert_eq!(fields, renaming.rename(&bound));
     assert_eq!(
         renaming.rename(&bound),
         CoreType::Generic {
