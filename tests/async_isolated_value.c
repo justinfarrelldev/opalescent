@@ -5,13 +5,15 @@
 #include <assert.h>
 
 static size_t allocations, fail_at = SIZE_MAX;
-void *__real_opal_test_malloc_for_test(size_t size);
-void *__real_opal_test_calloc_for_test(size_t count, size_t size);
-void *__wrap_opal_test_malloc_for_test(size_t size) {
-    return allocations++ == fail_at ? NULL : __real_opal_test_malloc_for_test(size);
+/* Wrap the libc calls so allocations made inside opal_rc.c, including
+ * growth of its drop stack, are counted and can fail as well. */
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t count, size_t size);
+void *__wrap_malloc(size_t size) {
+    return allocations++ == fail_at ? NULL : __real_malloc(size);
 }
-void *__wrap_opal_test_calloc_for_test(size_t count, size_t size) {
-    return allocations++ == fail_at ? NULL : __real_opal_test_calloc_for_test(count, size);
+void *__wrap_calloc(size_t count, size_t size) {
+    return allocations++ == fail_at ? NULL : __real_calloc(count, size);
 }
 
 static void values_roundtrip(void) {
@@ -86,7 +88,13 @@ static void value_limit_and_allocation_rollback(void) {
     const uint8_t types[] = {OPAL_ISOLATED_TEXT, OPAL_ISOLATED_TEXT};
     const uint8_t pair[] = {OPAL_ISOLATED_TEXT, 0, 0, 0, 1, 'x', OPAL_ISOLATED_TEXT, 0, 0, 0, 1, 'y'};
     const size_t before = opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS);
-    fail_at = allocations + 1; /* The first decoded text owns a share when the second fails. */
+    const size_t start = allocations;
+    uint64_t word = 0;
+    char *first = NULL;
+    assert(opal_isolated_values_decode(pair, sizeof(pair) / 2, types, 1, &word, &first));
+    const size_t prefix_allocations = allocations - start;
+    opal_string_release(first);
+    fail_at = allocations + prefix_allocations; /* Fail after the first text owns a share. */
     rejected_values(pair, sizeof(pair), types, 2);
     fail_at = SIZE_MAX;
     assert(opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS) == before);
@@ -180,6 +188,59 @@ static void rejected_graph(const uint8_t *bytes, uint64_t size) {
         1, NULL, &decoded) && !decoded);
 }
 
+static void reject_without_rollback_allocation(const uint8_t *bytes, size_t size, size_t prefix_allocations) {
+    const size_t before = opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS);
+    fail_at = allocations + prefix_allocations;
+    rejected_graph(bytes, size);
+    assert(allocations == fail_at);
+    fail_at = SIZE_MAX;
+    assert(opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS) == before);
+}
+
+static void wide_error_rollback(void) {
+    const uint8_t leaf[] = {0, 0, 0, 0, 0, 1, 'E'};
+    enum { levels = 10, nodes = 2 + levels * OPAL_ERROR_MAX_SUPPRESSED };
+    uint8_t bytes[4 + nodes * sizeof(leaf) + 1] = {0};
+    memcpy(bytes + 4, leaf, sizeof(leaf));
+    bytes[4] = 1;
+    size_t size = 4 + sizeof(leaf);
+    /* Each branch puts seven leaves before the continuing child. An
+     * ordinary LIFO drop has to queue all outstanding siblings. */
+    for (unsigned level = 0; level < levels; ++level) {
+        for (unsigned i = 0; i < OPAL_ERROR_MAX_SUPPRESSED; ++i) {
+            memcpy(bytes + size, leaf, sizeof(leaf));
+            if (!i) bytes[size] = OPAL_ERROR_MAX_SUPPRESSED;
+            size += sizeof(leaf);
+        }
+    }
+    memcpy(bytes + size, leaf, sizeof(leaf));
+    size += sizeof(leaf);
+
+    char *decoded = NULL;
+    const size_t start = allocations;
+    assert(opal_isolated_error_decode(bytes, size, &(OpalIsolatedErrorType){NULL, "E"}, 1, NULL, &decoded));
+    const size_t prefix_allocations = allocations - start;
+    const size_t before_release = allocations;
+    opal_string_release(decoded);
+    const size_t release_allocations = allocations - before_release;
+    assert(release_allocations > 0); /* Positive control: this real RC drop spills. */
+    printf("async-isolated: %u-node control allocations: decode=%zu, ordinary RC drop=%zu\n",
+        (unsigned)nodes, prefix_allocations, release_allocations);
+    fflush(stdout);
+
+    reject_without_rollback_allocation(bytes, size + 1, prefix_allocations); /* Trailing byte. */
+    bytes[4] = 2;
+    reject_without_rollback_allocation(bytes, size, prefix_allocations); /* Missing second sibling. */
+}
+
+static void supervision_requires_origin(void) {
+    const uint8_t root[] = {0, 0, 0, 0, 0, 0x40, 0, 0, 0, 1, 'E', 0, 0, 0, 1, 'S'};
+    const uint8_t suppressed[] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 'E',
+        0, 0x40, 0, 0, 0, 1, 'S', 0, 0, 0, 1, 'x'};
+    rejected_graph(root, sizeof(root));
+    rejected_graph(suppressed, sizeof(suppressed));
+}
+
 static void malformed_graph(void) {
     uint8_t bytes[OPAL_ERROR_MAX_BYTES + 100] = {0};
     const uint8_t leaf[] = {0, 0, 0, 0, 0, 1, 'E'};
@@ -219,6 +280,8 @@ int main(void) {
     value_limit_and_allocation_rollback();
     error_roundtrip();
     legacy_error();
+    wide_error_rollback();
+    supervision_requires_origin();
     malformed_graph();
     assert(opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS) == before);
     return 0;

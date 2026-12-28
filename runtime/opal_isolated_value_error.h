@@ -121,6 +121,26 @@ static bool opal_isolated_error_matches(const OpalIsolatedExpectedError *expecte
     return false;
 }
 
+/* Decoder-owned trees have neither shared nodes nor pending cleanup.
+ * Sever their edges before releasing each node: the decode depth bound
+ * bounds this traversal, and the RC worklist never has to allocate. */
+static void opal_isolated_drop_unpublished_error(const char *error) {
+    if (!error) return;
+    OpalErrorMeta *meta = opal_error_find_meta(error);
+    if (meta) {
+        const char *cause = meta->cause;
+        meta->cause = NULL;
+        opal_isolated_drop_unpublished_error(cause);
+        while (meta->suppressed_count) {
+            size_t index = (size_t)--meta->suppressed_count;
+            const char *child = meta->suppressed[index];
+            meta->suppressed[index] = NULL;
+            opal_isolated_drop_unpublished_error(child);
+        }
+    }
+    opal_string_release((char *)error);
+}
+
 static char *opal_isolated_read_error(OpalIsolatedValueReader *reader, const OpalIsolatedExpectedError *expected,
     size_t *remaining, unsigned depth, unsigned causes) {
     if (depth > OPAL_ERROR_GRAPH_RECURSION_LIMIT || causes > OPAL_ERROR_MAX_CAUSE_DEPTH) return NULL;
@@ -133,6 +153,9 @@ static char *opal_isolated_read_error(OpalIsolatedValueReader *reader, const Opa
         if (!opal_isolated_read_text(reader, opal_isolated_error_field_limit[i], &fields[i]) ||
             (i <= OPAL_ISOLATED_ERROR_FAMILY && !fields[i].size)) return NULL;
     }
+    /* Supervision must not hide a missing observation origin. */
+    if (fields[OPAL_ISOLATED_ERROR_SUPERVISION].bytes && !fields[OPAL_ISOLATED_ERROR_ORIGIN].bytes)
+        return NULL;
     if ((expected && !opal_isolated_error_matches(expected, fields)) ||
         !opal_isolated_charge_error(remaining, fields, depth, header[0] || has_cause)) return NULL;
     char *name = opal_isolated_copy_text(fields[OPAL_ISOLATED_ERROR_NAME], true);
@@ -158,7 +181,7 @@ static char *opal_isolated_read_error(OpalIsolatedValueReader *reader, const Opa
     }
     return name;
 failed:
-    opal_string_release(name);
+    opal_isolated_drop_unpublished_error(name);
     return NULL;
 }
 
@@ -175,7 +198,7 @@ int32_t opal_isolated_error_decode(const uint8_t *bytes, uint64_t size,
     OpalIsolatedExpectedError type = {expected, count, legacy_type != NULL};
     char *decoded = opal_isolated_read_error(&reader, &type, &remaining, 0, 0);
     if (!decoded || reader.left) {
-        opal_string_release(decoded);
+        opal_isolated_drop_unpublished_error(decoded);
         return 0;
     }
     *error = decoded;
