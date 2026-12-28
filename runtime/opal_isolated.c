@@ -263,8 +263,10 @@ static void opal_isolated_complete(OpalIsolated *job) {
             opal_isolated_note(job, OPAL_ISOLATED_UNEXPECTED_EXIT, 0);
         }
     }
-    bool stopped_notes = job->reply_tag == OPAL_ISOLATED_STOPPED && job->output_size &&
-                         !result->terminated && result->status == OPAL_ISOLATED_OK;
+    /* EOF establishes packet completeness independently of exit status. A
+     * child can finish cleanup, seal its reply and then stall during exit.
+     * Keep the notes for owner-side validation, never as a success packet. */
+    bool stopped_notes = job->reply_tag == OPAL_ISOLATED_STOPPED && job->output_size;
     if (packet && (job->reply_tag == OPAL_ISOLATED_APPLICATION_ERROR || stopped_notes ||
                    (job->reply_tag == OPAL_ISOLATED_SUCCESS && !result->cancelled && result->status == OPAL_ISOLATED_OK))) {
         result->kind = (OpalIsolatedPacketKind)job->reply_tag;

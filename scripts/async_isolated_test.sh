@@ -23,7 +23,7 @@ cc -std=c11 -Wall -Wextra -Werror -DPROCESS_TASK_PROVIDER -shared -fPIC \
     tests/async_isolated_task.c -o "$tmp/process-provider.so"
 cc "${flags[@]}" -pthread -ffunction-sections tests/async_isolated_task.c runtime/opal_isolated_service.c \
     runtime/opal_isolated.c runtime/opal_isolated_child.c runtime/opal_rc.c runtime/opal_string.c \
-    -Wl,--gc-sections,--wrap=posix_spawn,--wrap=clock_gettime,--wrap=recv,--wrap=shutdown -ldl -lm -o "$tmp/task"
+    -Wl,--gc-sections,--wrap=posix_spawn,--wrap=waitpid,--wrap=clock_gettime,--wrap=recv,--wrap=shutdown -ldl -lm -o "$tmp/task"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 15 "$tmp/task" "$tmp/process-provider.so"
 printf '%s\n' 'async-isolated: owner bridge, checked ABI, captures and stop precedence passed'
 cc "${flags[@]}" tests/async_isolated_launch.c -o "$tmp/launch"

@@ -25,6 +25,17 @@ static pthread_t owner_thread;
 static atomic_uint launches, blocked_launches;
 static atomic_bool fail_launch, hold_launches, ready, force_grace, stop_sent;
 static bool deadline_clock, revoked_diagnostics;
+static atomic_bool expire_at_reply_eof, framed_reaped;
+
+pid_t __real_waitpid(pid_t, int *, int);
+pid_t __wrap_waitpid(pid_t pid, int *status, int flags) {
+    pid_t reaped = __real_waitpid(pid, status, flags);
+    if (reaped > 0 && atomic_load(&expire_at_reply_eof)) {
+        assert(reaped == pid && WIFSIGNALED(*status) && WTERMSIG(*status) == SIGKILL);
+        assert(!atomic_exchange(&framed_reaped, true));
+    }
+    return reaped;
+}
 
 int __real_shutdown(int, int);
 int __wrap_shutdown(int fd, int how) {
@@ -76,13 +87,16 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now) {
 ssize_t __real_recv(int, void *, size_t, int);
 ssize_t __wrap_recv(int fd, void *bytes, size_t size, int flags) {
     ssize_t got = __real_recv(fd, bytes, size, flags);
+    /* Advance grace only after the supervisor has the entire note packet. */
+    if (!got && !(flags & MSG_TRUNC) && atomic_load(&expire_at_reply_eof))
+        atomic_store(&stop_sent, true);
     if ((flags & MSG_TRUNC) && got == 1 && *(uint8_t *)bytes == 0) atomic_store(&ready, true);
     return got;
 }
 
 enum { CHILD_ECHO = 1, CHILD_WORD, CHILD_UNIT, CHILD_ERROR, CHILD_LATE,
        CHILD_MALFORMED, CHILD_TRAILING, CHILD_ABNORMAL, CHILD_STUCK, CHILD_EXACT, CHILD_BARE,
-       CHILD_OMITTED, CHILD_UNSOLICITED_NOTES };
+       CHILD_OMITTED, CHILD_UNSOLICITED_NOTES, CHILD_FRAMED_STUCK };
 
 static void reply_error(OpalIsolatedChild *child) {
     uint8_t packet[256];
@@ -111,11 +125,21 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
         assert(opal_isolated_child_diagnostic(child, &marker, 1));
         for (;;) pause();
     }
-    if (entry == CHILD_LATE || entry == CHILD_OMITTED) {
+    if (entry == CHILD_LATE || entry == CHILD_OMITTED || entry == CHILD_FRAMED_STUCK) {
         const uint8_t marker = 0;
         assert(opal_isolated_child_diagnostic(child, &marker, 1));
         struct pollfd stop = {OPAL_ISOLATED_CHILD_DATA, POLLIN, 0};
         assert(poll(&stop, 1, 3000) == 1 && opal_isolated_child_stopping(child));
+    }
+    if (entry == CHILD_FRAMED_STUCK) {
+        uint8_t packet[256];
+        uint64_t length;
+        char *notes[] = {"CleanupError"};
+        alarm(5);
+        assert(opal_isolated_stop_notes_encode(notes, 1, 0, packet, sizeof(packet), &length));
+        assert(opal_isolated_child_reply(child, OPAL_ISOLATED_STOPPED, packet, length));
+        assert(!shutdown(OPAL_ISOLATED_CHILD_DATA, SHUT_WR));
+        for (;;) pause();
     }
     if (entry == CHILD_OMITTED || entry == CHILD_UNSOLICITED_NOTES) {
         uint8_t packet[OPAL_ISOLATED_STOP_HEADER];
@@ -417,6 +441,19 @@ static void forced_stop_report(void) {
     assert(strstr(report, "1 more"));
 }
 
+static void framed_notes_before_forced_reap(void) {
+    atomic_store(&ready, false);
+    atomic_store(&expire_at_reply_eof, true);
+    deadline_clock = true;
+    OpalAsyncTask *job = opal_std_process_new(CHILD_FRAMED_STUCK, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    expect_error(opal_async_timeout(job, 20, 0, offsetof(OpalAsyncVoidResult, error), 1, unexpected_disposal),
+        "TimeoutError", "CleanupError");
+    assert(atomic_load(&stop_sent) && atomic_load(&framed_reaped));
+    atomic_store(&stop_sent, false);
+    atomic_store(&expire_at_reply_eof, false);
+    deadline_clock = false;
+}
+
 static void stopped_note_truncation(void) {
     expect_error(opal_std_process_new(CHILD_UNSOLICITED_NOTES, NULL, 0, OPAL_ISOLATED_VOID, NULL),
         "ProcessCommunicationError", NULL);
@@ -460,6 +497,7 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     stop_before_spawn();
     forced_stop_report();
+    framed_notes_before_forced_reap();
     stopped_note_truncation();
     wait_in_order();
     captures(argv[1]);
