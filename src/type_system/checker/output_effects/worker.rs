@@ -32,7 +32,10 @@ impl Workers {
         if export == "sleep_ms_sync" {
             self.legacy.insert(site, export.to_owned());
         }
-        if matches!(export, "string_to_int64" | "bytes_count" | "share_bytes") {
+        if matches!(
+            export,
+            "string_to_int64" | "bytes_count" | "share_bytes" | "yield_now"
+        ) {
             self.leaves.insert(site);
         }
         self.blocking.contains_key(&site)
@@ -63,7 +66,7 @@ impl Closed {
                 ..
             }
             | Expr::Unary {
-                operator: UnaryOp::Negate | UnaryOp::Not,
+                operator: UnaryOp::Negate | UnaryOp::Not | UnaryOp::Await,
                 operand: expr,
                 ..
             } => self.expression(expr),

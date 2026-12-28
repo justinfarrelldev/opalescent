@@ -1,0 +1,29 @@
+import yield_now from standard.async
+import string_to_int64 from standard
+
+let resume = async f(text: string): string =>
+    await yield_now()
+    return 'done: {text}'
+
+let parse_later = async f(text: string): int64 errors ParseError =>
+    await yield_now()
+    return propagate string_to_int64(text)
+
+scenario child scheduler:
+    it should drive a suspended callee before transferring its owned result:
+        async f(): void errors inferred =>
+            let mutable input = 'task {42}'
+            let operation = isolated resume(input)
+            input = 'changed'
+            expect propagate await operation to be 'done: task 42'
+            expect input to be 'changed'
+            return void
+
+    it should transfer checked packets after suspension:
+        async f(): void errors inferred =>
+            expect propagate await isolated parse_later('17') to be 17
+            guard await isolated parse_later('bad') into _unexpected else failure =>
+                expect '{failure}' to contain 'invalid digit'
+                return void
+            expect false to be true
+            return void

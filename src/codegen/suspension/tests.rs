@@ -514,6 +514,37 @@ fn isolated_factory(context: &Context) {
     let body = thunk.print_to_string().to_string();
     assert!(body.contains("@opal_std_work_return_text"), "{body}");
     assert!(!body.contains("@opal_std_process_new"), "{body}");
+    let asynchronous = source
+        .replace("describe = f", "describe = async f")
+        .replace(
+            "    return 'value",
+            "    await yield_now()\n    return 'value",
+        )
+        .replace("import print_async", "import yield_now, print_async");
+    let resumed = crate::compiler::compile_to_module_for_target(
+        context,
+        Path::new("main.op"),
+        &asynchronous,
+        &target,
+    )
+    .map_err(|(errors, _)| format!("{errors:?}"))
+    .expect("compile process scheduler");
+    place_fixed_slots(&resumed);
+    lower(&resumed, None).expect("lower process scheduler");
+    resumed.verify().expect("valid child scheduler");
+    let driver = resumed
+        .get_function("__opal.worker.invoke")
+        .expect("async entry")
+        .print_to_string()
+        .to_string();
+    for marker in [
+        "@opal_async_run(",
+        "@opal_async_child_cancelled(",
+        "@opal_async_take(",
+        "@opal_async_release(",
+    ] {
+        assert!(driver.contains(marker), "{driver}");
+    }
 }
 
 #[test]

@@ -5,6 +5,17 @@ use crate::ast::{AstNode, BorrowKind, Expr, Parameter};
 use crate::token::Span;
 use crate::type_system::{async_types, types::CoreType};
 
+/// Only an isolated child owns a scheduler for its entry point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Submission {
+    /// Cooperative CPU pool.
+    Threaded,
+    /// Native blocking pool.
+    Blocking,
+    /// Supervised process.
+    Isolated,
+}
+
 /// Capturing the producer does not imply its result will be inspected.
 #[derive(Clone)]
 pub(super) struct Producer {
@@ -155,9 +166,7 @@ impl TypeChecker {
         }
         let graph = &mut self.context.output;
         let released = facts.verify(body, graph, owner.start.offset)?;
-        if !is_async {
-            graph.worker_body(owner.start.offset, parameters, body);
-        }
+        graph.worker_body(owner.start.offset, parameters, body);
         if !is_async && !released.is_empty() {
             graph.released_inputs.insert(owner.start.offset, released);
         }
@@ -422,7 +431,7 @@ impl TypeChecker {
             args,
             operand.span(),
             span,
-            false,
+            Submission::Threaded,
         )?;
         self.context
             .batch_layouts
@@ -451,7 +460,14 @@ impl TypeChecker {
         };
         let target = callee.direct_callee();
         self.context.output.blocking_submission(target, operand);
-        let job = self.check_worker_call(target, None, args, operand.span(), span, true)?;
+        let job = self.check_worker_call(
+            target,
+            None,
+            args,
+            operand.span(),
+            span,
+            Submission::Isolated,
+        )?;
         let Some((&[ref result], declared)) = async_types::outcome(&job) else {
             return Err(invalid(span, "isolated requires one serializable result"));
         };
@@ -520,8 +536,14 @@ impl TypeChecker {
             binding.read_count = binding.read_count.saturating_add(1);
         }
         self.context.output.blocking_submission(target, consumer);
-        let operation =
-            self.check_worker_call(target.direct_callee(), None, inputs, span, span, true)?;
+        let operation = self.check_worker_call(
+            target.direct_callee(),
+            None,
+            inputs,
+            span,
+            span,
+            Submission::Blocking,
+        )?;
         self.context
             .batch_layouts
             .record(consumer, operation.clone());
@@ -536,19 +558,24 @@ impl TypeChecker {
         args: &[Expr],
         call_span: Span,
         span: Span,
-        blocking: bool,
+        submission: Submission,
     ) -> Result<CoreType, TypeError> {
         self.validate_call_preconditions(callee)?;
         let signature = self.check_direct_callee(callee)?;
-        if blocking
+        if submission != Submission::Threaded
             && matches!(signature, CoreType::Function { ref generic_params, .. } if !generic_params.is_empty())
         {
             return Err(invalid(
                 callee.span(),
-                "run_blocking requires a concrete synchronous function; wrap the generic target in a non-generic function",
+                if submission == Submission::Isolated {
+                    "isolated requires a concrete process entry; wrap the generic target in a non-generic function"
+                } else {
+                    "run_blocking requires a concrete synchronous function; wrap the generic target in a non-generic function"
+                },
             ));
         }
-        if async_types::is_async_callable(&signature) {
+        let asynchronous = async_types::is_async_callable(&signature);
+        if asynchronous && submission != Submission::Isolated {
             return Err(invalid(
                 span,
                 "threaded requires a synchronous call; start or await async work directly",
@@ -559,8 +586,9 @@ impl TypeChecker {
         let CoreType::Function {
             parameters,
             error_types,
+            return_types,
             ..
-        } = signature
+        } = async_types::root_signature(signature)
         else {
             return Err(invalid(span, "threaded requires a synchronous call"));
         };
@@ -568,7 +596,11 @@ impl TypeChecker {
         self.worker_operation(
             callee,
             &parameters,
-            &resolved.return_types,
+            if asynchronous {
+                &return_types
+            } else {
+                &resolved.return_types
+            },
             error_types,
             span,
         )

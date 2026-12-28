@@ -173,6 +173,7 @@ fn thunk<'ctx>(
     params: &[CoreType],
     result: &CoreType,
     checked: bool,
+    child_errors: Option<&[CoreType]>,
 ) -> Result<PointerValue<'ctx>, CodegenError> {
     let ctx = cg.context;
     let b = &cg.builder;
@@ -210,6 +211,9 @@ fn thunk<'ctx>(
             .basic()
     };
     let mut value = completed(cg, function, target, called)?;
+    if let Some(errors) = child_errors {
+        value = process::drive(cg, function, value, result, errors)?;
+    }
     let text_abi = ctx.void_type().fn_type(&[raw.into(), raw.into()], false);
     if checked {
         let packet = value
@@ -305,12 +309,20 @@ pub(super) fn submission<'ctx>(
     args: &[Expr],
     destination: Destination,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-    let Some(CoreType::Function {
+    let signature = inference::batch_operand(env, callee)
+        .ok_or_else(|| CodegenError::new("missing worker signature"))?;
+    let asynchronous = crate::type_system::async_types::is_async_callable(&signature);
+    if asynchronous && !matches!(destination, Destination::Process) {
+        return Err(CodegenError::new(
+            "only an isolated child may drive an asynchronous entry",
+        ));
+    }
+    let CoreType::Function {
         parameters,
         return_types,
         error_types,
         ..
-    }) = inference::batch_operand(env, callee)
+    } = crate::type_system::async_types::root_signature(signature)
     else {
         return Err(CodegenError::new("missing worker signature"));
     };
@@ -334,7 +346,15 @@ pub(super) fn submission<'ctx>(
     // Even a synchronous factory may create a cold worker operation. The
     // destination is cancellable regardless of the factory's own effect.
     let scan = crate::codegen::suspension::scans::Scan::binding(env, target, binding);
-    let entry = thunk(cg, target, scan, &parameters, result, checked)?;
+    let entry = thunk(
+        cg,
+        target,
+        scan,
+        &parameters,
+        result,
+        checked,
+        asynchronous.then_some(error_types.as_slice()),
+    )?;
     b.position_at_end(caller);
     let depth = env.current_scope_depth();
     env.enter_operand_scope();
@@ -461,7 +481,7 @@ pub(in crate::codegen) fn mapped_job<'ctx>(
     let target = resolve_callee_function(cg, env, mapper.direct_callee(), None)?;
     let scan = crate::codegen::suspension::scans::Scan::binding(env, target, name);
     let checked = !error_types.is_empty();
-    let entry = thunk(cg, target, scan, parameters, result, checked)?;
+    let entry = thunk(cg, target, scan, parameters, result, checked, None)?;
     cg.builder.position_at_end(block);
     capture(cg, entry, parameters, result, checked, false, vec![value])
 }

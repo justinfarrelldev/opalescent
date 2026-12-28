@@ -6,6 +6,87 @@ use super::{
 };
 use inkwell::values::{BasicValue, IntValue};
 
+/// An async target returns a cold task, not an application packet. Drive it
+/// in the child, testing cancellation before touching the result storage.
+/// Move the result and clear the published slot before releasing its frame.
+pub(super) fn drive<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    thunk: inkwell::values::FunctionValue<'ctx>,
+    value: Option<BasicValueEnum<'ctx>>,
+    result: &CoreType,
+    errors: &[CoreType],
+) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    let task = value.ok_or_else(|| CodegenError::new("missing child process root"))?;
+    let ctx = cg.context;
+    let b = &cg.builder;
+    let raw = ctx.i8_type().ptr_type(AddressSpace::default());
+    let args = &[raw.into()];
+    let action = ctx.void_type().fn_type(args, false);
+    let release = declare(&cg.module, "opal_async_release", action);
+    b.build_call(
+        declare(&cg.module, "opal_async_run", action),
+        &[task.into()],
+        "",
+    )?;
+    let check = declare(
+        &cg.module,
+        "opal_async_child_cancelled",
+        ctx.i32_type().fn_type(args, false),
+    );
+    let cancelled = b
+        .build_call(check, &[task.into()], "child.cancelled")?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("missing child status"))?
+        .into_int_value();
+    let stopped = ctx.append_basic_block(thunk, "child.stopped");
+    let ready = ctx.append_basic_block(thunk, "child.ready");
+    b.build_conditional_branch(
+        b.build_int_compare(
+            inkwell::IntPredicate::EQ,
+            cancelled,
+            ctx.i32_type().const_zero(),
+            "child.ok",
+        )?,
+        ready,
+        stopped,
+    )?;
+    b.position_at_end(stopped);
+    b.build_call(release, &[task.into()], "")?;
+    b.build_return(None)?;
+    b.position_at_end(ready);
+    let output = crate::codegen::functions_call::build_function_type(
+        cg,
+        &[],
+        core::slice::from_ref(result),
+        errors,
+    )?
+    .get_return_type();
+    let moved = if let Some(ty) = output {
+        let take = declare(&cg.module, "opal_async_take", raw.fn_type(args, false));
+        let slot = b
+            .build_call(take, &[task.into()], "child.packet")?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("missing isolated result"))?
+            .into_pointer_value();
+        let ptr = b.build_pointer_cast(
+            slot,
+            inkwell::types::BasicType::ptr_type(&ty, AddressSpace::default()),
+            "child.output",
+        )?;
+        Some(crate::codegen::suspension::captures::take(
+            cg,
+            ptr,
+            "child.transfer",
+        )?)
+    } else {
+        None
+    };
+    b.build_call(release, &[task.into()], "")?;
+    Ok(moved)
+}
+
 /// Stable tags in `opal_isolated_value.h`, independent of LLVM widths.
 fn tag(ty: &CoreType) -> Result<u8, CodegenError> {
     Ok(match *ty {
