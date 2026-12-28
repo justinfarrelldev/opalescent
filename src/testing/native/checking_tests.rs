@@ -31,43 +31,67 @@ fn double_fixtures_check_native_contracts_and_worker_isolation() {
 
 /// Every worker form must fail at the submission site before native lowering.
 fn worker_isolation_rejects_direct_and_transitively_doubled_imports() {
-    use super::checking::NativeCheckError;
-    use crate::type_system::errors::TypeError;
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/async-worker-doubles");
     for (fixture, target) in [("direct", "step"), ("transitive", "bridge")] {
-        let root = root.join("negative").join(fixture);
-        let path = root.join("tests").join(format!("{fixture}.test.op"));
-        let project =
-            NativeTestProject::load(&root, core::slice::from_ref(&path)).expect("source graph");
-        let source = &project.modules[&path].source;
-        let (rejected, errors) = match check_project(&project) {
-            Err(NativeCheckError::Type {
-                path: rejected,
-                errors,
-            }) => Ok((rejected, errors)),
-            Err(error) => Err(error.to_string()),
-            Ok(_) => Err(format!("accepted {fixture} doubled worker import")),
-        }
-        .expect("worker isolation compilation diagnostic");
-        assert_eq!(rejected, path);
-        assert_eq!(errors.len(), 3, "{errors:?}");
-        for submission in [
+        let entry = format!("{fixture}.test.op");
+        let submissions = [
             format!("run_blocking({target}, 1)"),
             format!("threaded {target}(1)"),
             format!("map_threaded([1], {target})"),
-        ] {
-            assert!(
-                errors.iter().any(|error| {
-                    matches!(*error, TypeError::ConstraintSolvingFailed { ref reason, span }
-                    if reason.contains("cannot verify worker isolation")
-                        && reason.contains("import `step` is doubled")
-                        && source.get(span.offset()..span.offset().saturating_add(span.len()))
-                            == Some(submission.as_str()))
-                }),
-                "missing diagnostic for {submission}: {errors:?}"
-            );
-        }
+        ];
+        reject_doubled_worker_sites(
+            fixture,
+            &entry,
+            &entry,
+            &submissions.each_ref().map(String::as_str),
+        );
+    }
+    reject_doubled_worker_sites(
+        "attribution",
+        "importer.test.op",
+        "worker.op",
+        &["run_blocking(step, value)"],
+    );
+}
+
+/// The native checker must report both the original file and the exact submission span.
+fn reject_doubled_worker_sites(
+    fixture: &str,
+    entry: &str,
+    rejected_file: &str,
+    submissions: &[&str],
+) {
+    use super::checking::NativeCheckError;
+    use crate::type_system::errors::TypeError;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("test-projects/async-worker-doubles/negative")
+        .join(fixture);
+    let tests = root.join("tests");
+    let project = NativeTestProject::load(&root, &[tests.join(entry)]).expect("source graph");
+    let path = tests.join(rejected_file);
+    let source = &project.modules[&path].source;
+    let (rejected, errors) = match check_project(&project) {
+        Err(NativeCheckError::Type {
+            path: rejected,
+            errors,
+        }) => Ok((rejected, errors)),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Err(format!("accepted {fixture} doubled worker import")),
+    }
+    .expect("worker isolation compilation diagnostic");
+    assert_eq!(rejected, path, "{errors:?}");
+    assert_eq!(errors.len(), submissions.len(), "{errors:?}");
+    for &submission in submissions {
+        assert!(
+            errors.iter().any(|error| {
+                matches!(*error, TypeError::ConstraintSolvingFailed { ref reason, span }
+                if reason.contains("cannot verify worker isolation")
+                    && reason.contains("import `step` is doubled")
+                    && source.get(span.offset()..span.offset().saturating_add(span.len()))
+                        == Some(submission))
+            }),
+            "missing diagnostic for {submission}: {errors:?}"
+        );
     }
 }
 
