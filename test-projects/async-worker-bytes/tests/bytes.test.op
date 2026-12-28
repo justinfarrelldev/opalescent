@@ -1,0 +1,30 @@
+import bytes_count, bytes_new, bytes_from_hex, bytes_equals from standard
+import share_bytes, map_threaded, discard_promise, yield_now from standard.async
+import count_lines from ../src/main
+
+let identity = f(data: Bytes): Bytes => data
+
+scenario immutable worker inputs:
+    it should preserve binary bytes and empty buffers on both return paths:
+        async f(): void errors inferred =>
+            let input = propagate bytes_from_hex('000a00ff0a')
+            let copy = start threaded identity(input)
+            let shared = share_bytes(input)
+            let returned = await threaded identity(shared)
+            await yield_now()
+            expect bytes_equals(returned, input) to be true
+            expect bytes_equals(await copy, input) to be true
+            let zero: uint8 = 0
+            expect await threaded bytes_count(returned, zero) to be 2
+            expect await threaded count_lines(bytes_new()) to be 0
+            discard_promise(threaded identity(share_bytes(bytes_new())))
+            return void
+
+    it should keep eight independent scans alive after the view is replaced:
+        async f(): void errors inferred =>
+            let mutable view = share_bytes(propagate bytes_from_hex('0a000a'))
+            let scans = map_threaded([view, view, view, view, view, view, view, view], count_lines)
+            view = share_bytes(bytes_new())
+            expect await scans to be [2, 2, 2, 2, 2, 2, 2, 2]
+            expect await threaded count_lines(view) to be 0
+            return void

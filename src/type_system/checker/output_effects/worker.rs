@@ -21,7 +21,7 @@ pub(super) struct Workers {
 impl Workers {
     /// Called only after ruling out user bindings and provider aliases.
     pub(super) fn native(&mut self, site: usize, export: &str) {
-        if export == "string_to_int64" {
+        if matches!(export, "string_to_int64" | "bytes_count" | "share_bytes") {
             self.leaves.insert(site);
         }
     }

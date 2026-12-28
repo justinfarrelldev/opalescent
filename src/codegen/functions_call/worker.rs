@@ -48,7 +48,14 @@ fn argument<'ctx>(
     let ctx = cg.context;
     let raw = view.get_type();
     let params = &[raw.into(), ctx.i32_type().into()];
-    let read = if *ty == CoreType::String {
+    let binary = *ty == crate::standard_helpers::Kind::Bytes.core();
+    let read = if binary {
+        declare(
+            &cg.module,
+            "opal_std_work_bytes",
+            raw.fn_type(params, false),
+        )
+    } else if *ty == CoreType::String {
         declare(&cg.module, "opal_std_work_text", raw.fn_type(params, false))
     } else {
         declare(
@@ -65,6 +72,7 @@ fn argument<'ctx>(
         .ok_or_else(|| CodegenError::new("missing worker argument"))?;
     let llvm = core_type_to_llvm(ctx, ty);
     match ty {
+        _ if binary => Ok(value),
         CoreType::String => Ok(value),
         CoreType::Unit => Ok(llvm.const_zero()),
         CoreType::Float32 | CoreType::Float64 => {
@@ -199,7 +207,12 @@ fn thunk<'ctx>(
     }
     if *result != CoreType::Unit {
         let success = value.ok_or_else(|| CodegenError::new("missing worker success"))?;
-        let (export, payload) = if *result == CoreType::String {
+        let (export, payload) = if *result == crate::standard_helpers::Kind::Bytes.core() {
+            (
+                declare(&cg.module, "opal_std_work_return_bytes", text_abi),
+                success,
+            )
+        } else if *result == CoreType::String {
             (
                 declare(&cg.module, "opal_std_work_return_text", text_abi),
                 success,
@@ -354,7 +367,9 @@ fn capture<'ctx>(
         .basic()
         .ok_or_else(|| CodegenError::new("missing cold worker task"))?;
     for (index, (value, param)) in values.into_iter().zip(parameters).enumerate() {
-        let (name, payload) = if *param == CoreType::String {
+        let (name, payload) = if *param == crate::standard_helpers::Kind::Bytes.core() {
+            ("opal_std_work_capture_bytes", value)
+        } else if *param == CoreType::String {
             ("opal_std_work_capture_text", value)
         } else {
             ("opal_std_work_capture_word", word(cg, value, param)?)

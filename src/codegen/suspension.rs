@@ -124,7 +124,11 @@ pub(super) fn import_scheduler<'ctx>(
     local: String,
 ) {
     let task = cg.context.i8_type().ptr_type(AddressSpace::default());
-    let symbol = format!("opal_async_{name}");
+    let symbol = if name == "share_bytes" {
+        "opal_std_share_bytes".to_owned()
+    } else {
+        format!("opal_async_{name}")
+    };
     let signature = crate::type_system::async_types::scheduler_signature(name);
     if let crate::type_system::types::CoreType::Function { ref parameters, .. } = signature {
         let args = parameters

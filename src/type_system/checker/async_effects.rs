@@ -621,6 +621,7 @@ impl TypeChecker {
         );
         for ty in parameters.iter().chain(results) {
             if !super::helpers::is_numeric_type(ty)
+                && *ty != crate::standard_helpers::Kind::Bytes.core()
                 && !matches!(*ty, CoreType::String | CoreType::Boolean | CoreType::Unit)
             {
                 return Err(invalid(

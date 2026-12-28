@@ -104,6 +104,8 @@ pub(in crate::codegen) enum Scan {
     EncodeHex,
     /// Copy two borrowed buffers into a single private owner.
     Concatenate,
+    /// Copy immutable data into a separately counted shared backing.
+    ShareBytes,
     /// Copy a checked range with the original signed 32-bit bounds.
     Slice,
     /// Decode hexadecimal pairs into a private Bytes buffer.
@@ -167,6 +169,11 @@ impl Scan {
             Self::Primitive(name) => {
                 return error_types.is_empty()
                     && primitive::matches(name, parameters, return_types);
+            }
+            Self::ShareBytes => {
+                return *parameters == [crate::standard_helpers::Kind::Bytes.core()]
+                    && parameters == return_types
+                    && error_types.is_empty();
             }
             Self::Slice | Self::Concatenate => {
                 let bytes = crate::standard_helpers::Kind::Bytes.core();
@@ -266,6 +273,7 @@ impl Scan {
             b"bytes_to_hex" => Some(Self::EncodeHex),
             b"bytes_slice" => Some(Self::Slice),
             b"bytes_concatenate" => Some(Self::Concatenate),
+            b"opal_std_share_bytes" => Some(Self::ShareBytes),
             b"opal_std_string_repeat" => Some(Self::Repeat),
             b"opal_std_string_replace_all" => Some(Self::ReplaceAll),
             b"string_join" => Some(Self::Join),
@@ -351,6 +359,7 @@ impl Scan {
             Self::PathJoin => Some("opal_std_join_path_array_chunked"),
             Self::NormalizePath => Some("opal_std_normalize_path_chunked"),
             Self::Concatenate => Some("opal_std_bytes_concatenate_chunked"),
+            Self::ShareBytes => Some("opal_std_share_bytes_chunked"),
             Self::EncodeHex => Some("opal_std_bytes_to_hex_chunked"),
             _ => None,
         };

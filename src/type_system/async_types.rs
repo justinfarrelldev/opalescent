@@ -122,6 +122,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "first_success",
     "map_concurrent",
     "map_threaded",
+    "share_bytes",
     "run_blocking",
     "for_each_concurrent",
     "task_group",
@@ -710,6 +711,14 @@ pub fn scheduler_signature(name: &str) -> CoreType {
         .map(nominal)
         .collect();
         return io_callable(vec![CoreType::String], CoreType::String, errors);
+    }
+    if name == "share_bytes" {
+        return CoreType::Function {
+            generic_params: Vec::new(),
+            parameters: vec![nominal("Bytes")],
+            return_types: vec![nominal("Bytes")],
+            error_types: Vec::new(),
+        };
     }
     if matches!(name, "send_reply" | "receive_reply") {
         return channels::reply(name == "send_reply");

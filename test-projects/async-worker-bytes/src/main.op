@@ -1,0 +1,20 @@
+import bytes_count from standard
+import map_threaded, print_async from standard.async
+
+## Description: Count line separators without converting to text. ##
+public count_lines = f(data: Bytes): int64 =>
+    let lf: uint8 = 10
+    return bytes_count(data, lf)
+
+## Description: Print one line count per input in source order. ##
+public show_counts = async f(files: Bytes[]): void errors StdoutWriteErrors =>
+    let counts = await map_threaded(files, count_lines)
+    for count in counts:
+        propagate await print_async(count)
+    return void
+
+## Description: Exercise the empty batch without opening any files. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    let empty: Bytes[] = []
+    propagate await show_counts(empty)
+    return void
