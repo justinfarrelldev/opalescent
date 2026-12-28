@@ -566,7 +566,7 @@ let missing = post(url)
 let wrong = patch(url, 'raw text')
 ```
 
-`HttpRequestErrors` must enumerate the backend's actual recoverable URI, resolution, connection, TLS, deadline, protocol, redirect and response-size failures. Keep status checks, decoding and serialization out of that set. Put finite limits on pool queues, redirects, buffered bytes and decompression. Verify certificates, do not forward sensitive headers across origins, and never automatically replay a non-idempotent write. Convenience calls reuse a runtime-managed connection pool. A cancelled exchange may return a connection to the pool only once the protocol state is safe for reuse.
+`HttpRequestErrors` must enumerate the backend's actual recoverable URI, resolution, connection, TLS, deadline, protocol, redirect and response-size failures. Keep status checks, decoding and serialization out of that set. Put finite limits on pool queues, redirects, buffered bytes and decompression. Verify certificates and only follow GET and HEAD redirects on the same origin (scheme, host and effective port); report `HttpRedirectError` before contacting another origin. Never automatically replay a non-idempotent write. Convenience calls reuse a runtime-managed connection pool. A cancelled exchange may return a connection to the pool only once the protocol state is safe for reuse.
 
 ## Streams, channels and blocking code
 

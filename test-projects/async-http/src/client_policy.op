@@ -12,22 +12,23 @@ let check_stream = async f(uri: string): int64 errors HttpRequestErrors, HttpSta
     return count
 
 public let redirect_cases = async f(base: string): void errors StdoutWriteErrors =>
-    for path in ['relative', 'cross-origin', 'loop', 'bad-target', 'userinfo', 'ambiguous', 'folded-location', 'no-location']:
+    for path in ['relative', 'absolute', 'cross-origin', 'different-host', 'different-scheme', 'loop', 'bad-target', 'userinfo', 'ambiguous', 'folded-location', 'no-location']:
         guard await get('{base}/redirect/{path}', 4) into reply else failure =>
             propagate await print_text_async('{failure}\n')
             continue
         propagate await print_text_async('{reply.status}:{reply.body.length}\n')
-    guard await head('{base}/redirect/relative') into metadata else failure =>
-        propagate await print_text_async('{failure}\n')
-        return void
-    propagate await print_text_async('HEAD {metadata.status}:{metadata.body.length}\n')
+    for path in ['relative', 'cross-origin']:
+        guard await head('{base}/redirect/{path}') into metadata else failure =>
+            propagate await print_text_async('{failure}\n')
+            continue
+        propagate await print_text_async('HEAD {metadata.status}:{metadata.body.length}\n')
     let request = new HttpBodyRequest:
         body: text_body('write once')
     guard await post('{base}/redirect/write', request) into written else failure =>
         propagate await print_text_async('{failure}\n')
         return void
     propagate await print_text_async('POST {written.status}:{written.body.length}\n')
-    for path in ['relative', 'bad-target']:
+    for path in ['relative', 'bad-target', 'cross-origin']:
         guard await check_stream('{base}/redirect/{path}') into count else failure =>
             propagate await print_text_async('{failure}\n')
             continue

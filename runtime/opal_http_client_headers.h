@@ -3,12 +3,13 @@
 #ifndef OPAL_HTTP_CLIENT_HEADERS_H
 #define OPAL_HTTP_CLIENT_HEADERS_H
 
-static int opal_http_ascii_equal(const char *bytes, size_t length, const char *lowercase) {
-    if (length != strlen(lowercase)) return 0;
+static int opal_http_ascii_equal(const char *bytes, size_t length, const char *expected) {
+    if (length != strlen(expected)) return 0;
     for (size_t i = 0; i < length; ++i) {
-        unsigned char c = (unsigned char)bytes[i];
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        if (c != (unsigned char)lowercase[i]) return 0;
+        unsigned char actual = (unsigned char)bytes[i], wanted = (unsigned char)expected[i];
+        if (actual >= 'A' && actual <= 'Z') actual += 'a' - 'A';
+        if (wanted >= 'A' && wanted <= 'Z') wanted += 'a' - 'A';
+        if (actual != wanted) return 0;
     }
     return 1;
 }
@@ -107,6 +108,31 @@ static size_t opal_http_header(char *bytes, size_t size, size_t count, void *dat
     return !packet->stream || opal_download_publish_headers(packet) ? length : 0;
 }
 
+typedef struct {
+    char *host, *port, *zone;
+} OpalHttpAuthority;
+
+static CURLUcode opal_http_authority(OpalCurl *api, CURLU *url, OpalHttpAuthority *authority) {
+    CURLUcode code = api->url_get(url, CURLUPART_HOST, &authority->host, 0);
+    if (!code) code = api->url_get(url, CURLUPART_PORT, &authority->port, CURLU_DEFAULT_PORT);
+    if (code) return code;
+    code = api->url_get(url, CURLUPART_ZONEID, &authority->zone, 0);
+    return code == CURLUE_NO_ZONEID ? CURLUE_OK : code;
+}
+
+static void opal_http_release_authority(OpalCurl *api, const OpalHttpAuthority *authority) {
+    api->deallocate(authority->host);
+    api->deallocate(authority->port);
+    api->deallocate(authority->zone);
+}
+
+/* An IPv6 zone selects a local interface even though it is not sent on the wire. */
+static int opal_http_same_authority(const OpalHttpAuthority *base, const OpalHttpAuthority *next) {
+    return opal_http_ascii_equal(base->host, strlen(base->host), next->host) &&
+           !strcmp(base->port, next->port) &&
+           (base->zone && next->zone ? !strcmp(base->zone, next->zone) : base->zone == next->zone);
+}
+
 static const char *opal_http_redirect_target(OpalCurl *api, OpalHttpPacket *packet,
                                              const char *base, char target[OPAL_HTTP_URI + 1]) {
     size_t length = packet->location_length;
@@ -118,19 +144,26 @@ static const char *opal_http_redirect_target(OpalCurl *api, OpalHttpPacket *pack
     reference[length] = 0;
     CURLU *url = api->url();
     if (!url) return "AllocationFailureError";
+    OpalHttpAuthority origin = {0}, destination = {0};
     CURLUcode code = api->url_set(url, CURLUPART_URL, base, CURLU_DISALLOW_USER);
+    if (!code) code = opal_http_authority(api, url, &origin);
     if (!code) code = api->url_set(url, CURLUPART_URL, reference, CURLU_DISALLOW_USER);
     char *resolved = NULL;
     if (!code) code = api->url_get(url, CURLUPART_URL, &resolved, 0);
     const char *error = "HttpRedirectError";
-    if (code == CURLUE_OUT_OF_MEMORY) error = "AllocationFailureError";
     if (!code && strlen(resolved) <= OPAL_HTTP_URI) {
         size_t scheme = opal_http_uri_scheme(resolved);
-        if (scheme && !(opal_http_uri_scheme(base) == 8 && scheme == 7)) {
-            strcpy(target, resolved);
-            error = NULL;
+        if (scheme && scheme == opal_http_uri_scheme(base)) {
+            code = opal_http_authority(api, url, &destination);
+            if (!code && opal_http_same_authority(&origin, &destination)) {
+                strcpy(target, resolved);
+                error = NULL;
+            }
         }
     }
+    if (code == CURLUE_OUT_OF_MEMORY) error = "AllocationFailureError";
+    opal_http_release_authority(api, &destination);
+    opal_http_release_authority(api, &origin);
     api->deallocate(resolved);
     api->url_cleanup(url);
     return error;
