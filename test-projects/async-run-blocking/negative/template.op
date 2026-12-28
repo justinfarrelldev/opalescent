@@ -1,0 +1,9 @@
+import run_blocking from standard.async
+
+let answer = f<T: int64>(): T =>
+    return 42
+
+## Description: A bound does not emit an unspecialized runtime function. ##
+entry main = async f(): void =>
+    let _value = await run_blocking(answer)
+    return void

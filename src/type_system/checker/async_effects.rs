@@ -416,8 +416,14 @@ impl TypeChecker {
         else {
             return Err(invalid(span, "threaded requires a synchronous call"));
         };
-        let operation =
-            self.check_worker_call(callee, generic_args.as_deref(), args, operand.span(), span)?;
+        let operation = self.check_worker_call(
+            callee,
+            generic_args.as_deref(),
+            args,
+            operand.span(),
+            span,
+            false,
+        )?;
         self.context
             .batch_layouts
             .record(operand, operation.clone());
@@ -457,7 +463,8 @@ impl TypeChecker {
         if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
             binding.read_count = binding.read_count.saturating_add(1);
         }
-        let operation = self.check_worker_call(target.direct_callee(), None, inputs, span, span)?;
+        let operation =
+            self.check_worker_call(target.direct_callee(), None, inputs, span, span, true)?;
         self.context
             .batch_layouts
             .record(consumer, operation.clone());
@@ -472,9 +479,18 @@ impl TypeChecker {
         args: &[Expr],
         call_span: Span,
         span: Span,
+        blocking: bool,
     ) -> Result<CoreType, TypeError> {
         self.validate_call_preconditions(callee)?;
         let signature = self.check_direct_callee(callee)?;
+        if blocking
+            && matches!(signature, CoreType::Function { ref generic_params, .. } if !generic_params.is_empty())
+        {
+            return Err(invalid(
+                callee.span(),
+                "run_blocking requires a concrete synchronous function; wrap the generic target in a non-generic function",
+            ));
+        }
         if async_types::is_async_callable(&signature) {
             return Err(invalid(
                 span,

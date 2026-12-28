@@ -1,4 +1,4 @@
-import map_threaded from standard.async
+import map_threaded, run_blocking from standard.async
 import bridge from ../../../src/bridge
 
 double Step replaces increment from ../../../src/provider
@@ -8,4 +8,5 @@ scenario doubled worker dependencies:
     it should be rejected before native lowering: async f(): void =>
         let _single = await threaded bridge(1)
         let _mapped = await map_threaded([1], bridge)
+        let _blocked = await run_blocking(bridge, 1)
         return void

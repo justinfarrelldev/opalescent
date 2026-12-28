@@ -29,7 +29,7 @@ fn double_fixtures_check_native_contracts_and_worker_isolation() {
     worker_isolation_preserves_independent_doubles_in_native_execution();
 }
 
-/// Both forms must fail at their original submission sites before native lowering.
+/// Every worker form must fail at the submission site before native lowering.
 fn worker_isolation_rejects_direct_and_transitively_doubled_imports() {
     use super::checking::NativeCheckError;
     use crate::type_system::errors::TypeError;
@@ -51,8 +51,9 @@ fn worker_isolation_rejects_direct_and_transitively_doubled_imports() {
         }
         .expect("worker isolation compilation diagnostic");
         assert_eq!(rejected, path);
-        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors.len(), 3, "{errors:?}");
         for submission in [
+            format!("run_blocking({target}, 1)"),
             format!("threaded {target}(1)"),
             format!("map_threaded([1], {target})"),
         ] {

@@ -47,6 +47,13 @@ fn worker_accessors() {
 
 fn worker_boundaries() {
     worker_accessors();
+    let template =
+        include_str!("../../../../test-projects/async-run-blocking/negative/template.op");
+    let failure = check(template).expect_err("a result bound cannot emit a blocking target");
+    assert!(
+        failure.contains("run_blocking requires a concrete"),
+        "{failure}"
+    );
     let cause = include_str!("../../../../test-projects/async-threaded/negative/cause.op").replace(
         "import PriorError from ./prior.types",
         include_str!("../../../../test-projects/async-threaded/negative/prior.types.op"),
