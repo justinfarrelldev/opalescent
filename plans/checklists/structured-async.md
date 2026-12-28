@@ -360,7 +360,7 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [x] 827–829 Settled reads, early break obligation and 100 operations with eight permits.
 - [x] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
 - [x] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.
-- [ ] 837–838 Indivisible acquisition registration; process cancellation before/during/after grace and reaping.
+- [x] 837–838 Indivisible acquisition registration; process cancellation before/during/after grace and reaping.
 - [x] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
 - [x] Prioritize scheduler imports over unrelated project documentation in editor hovers (4f0cba28).
 - [x] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.

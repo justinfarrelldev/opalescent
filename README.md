@@ -40,6 +40,20 @@ opal run test-projects/simple-quiz/src/main.op
 
 The [quiz](test-projects/simple-quiz/src/main.op) asks for a name and a number. Try a word instead of a number to see how `guard` handles a parsing error.
 
+## Try structured async
+
+Run a [capacity-one channel](test-projects/async-channel/src/main.op) with `opal run test-projects/async-channel/src/main.op`. The producer publishes `Ada` and `Grace`. It must wait for the reader to make room before the second send. The reader drains the channel before joining the producer.
+
+For larger examples, try these offline tests from the repository root:
+
+```bash
+opal test --root test-projects/weather-greeting
+opal test --root test-projects/small-database-extended
+opal test --root test-projects/async-isolated
+```
+
+The [weather greeting](test-projects/weather-greeting/README.md) animates a terminal while a forecast is pending. Its tests use scripted responses, not your location. The [database](test-projects/small-database-extended/README.md) shares one owner between TCP and HTTP clients. The [isolated call](test-projects/async-isolated/README.md) starts a supervised child process on Linux with glibc 2.34 or later. See [the async reference](STDLIB.md#local-deadlines-and-cancellation-standardasync) for cancellation and worker choices.
+
 ## Where next?
 
 | I want to… | Start here |

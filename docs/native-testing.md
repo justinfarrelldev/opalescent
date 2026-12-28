@@ -205,6 +205,12 @@ slow-turn count after the root drains. Measurement includes synchronous helpers,
 not jumps of the virtual clock. For long scans, end borrows and `await yield_now()`
 between bounded chunks. A loop that never returns cannot report its duration.
 
+### Scripted traffic
+
+Configure expectations synchronously in each attempt, before constructing the requests. The [HTTP replay cases](../test-projects/async-http-script/tests/get.test.op) match buffered requests by method, exact URI and upload bytes. They exercise binary replies, headers, delays and disconnects. `expect_http_denied` explicitly tests the no-network path. An unexpected request fails verification even if the application catches its error. The [weather tests](../test-projects/weather-greeting/tests/http.test.op) call the production adapter with a scripted forecast.
+
+The [TCP cases](../test-projects/async-tcp/tests/script.test.op) check ordered reads and writes. Script verification runs after children and cleanup finish, before remaining fixtures are disposed. Scripts are test-worker facilities, not an application runtime switch.
+
 ## Typed doubles
 
 A `double ... replaces ... from ... as used by ...` declaration names a **single

@@ -6,7 +6,7 @@ Most functions come from `standard`. Use `standard.errors` for [error sets](#nam
 
 - The `opal_std_` function prefix is reserved for native standard-library helpers. Import helpers by their documented names, not their native symbols.
 - `Bytes`, paths, directory listings, metadata, string builders, frame clocks and stdout handles have compiler-managed lifetimes, including when stored in containers. Releasing a stdout handle does not close process stdout. Finishing a builder returns an independent string; unfinished builders also release their buffers. If push or finish reports `AllocationFailureError`, retrying is safe. An unrelated error set (for example, malformed hex) does not make allocation failure recoverable.
-- Runtime ownership is single-threaded. Break strong cycles explicitly with `weak_ref`. Expired observers cannot resurrect children; the backing allocation remains reserved until the final observer is gone. See the [ABI and ownership contract](language-spec/requirements/memory-model.md) before exchanging values with C.
+- Managed ownership is local to one execution domain. Worker queues transfer owned packets, not live managed pointers. Break strong cycles explicitly with `weak_ref`. Expired observers cannot resurrect children; the backing allocation remains reserved until the final observer is gone. See the [ABI and ownership contract](language-spec/requirements/memory-model.md) before exchanging values with C.
 - Ordinary `string` values are compiler-owned: returning, storing, reading fields, and using string arrays should not require defensive copy helpers for ownership safety.
 - Public string indexing and range-style string helpers use zero-based Unicode scalar positions, not byte offsets.
 - `string_is_blank` and `string_trim_whitespace` use the Unicode `White_Space` property for the Unicode version bundled with this Opalescent release.
@@ -854,7 +854,7 @@ Both forms seal a scoped task group against new submissions and wait for the adm
 
 The reporting interval is not a deadline. It does not cancel work, interrupt cleanup or replace an explicit `shutdown_gracefully(grace_ms, cleanup_ms)` deadline. In `small-database-extended`, the listeners stop first. The database group then reports slow writes while it finishes the requests already in its queue, including any `SAVE` still publishing its snapshot.
 
-### `threaded` (worker-call syntax; execution backend in development)
+### `threaded` (worker-call syntax)
 
 > **`threaded`** prepares an isolated call on the runtime’s worker pool. `start` schedules it; `await` starts it if needed and waits for the result. The compiler rejects unsafe sharing of mutable state. No dedicated thread, fixed thread identity or separate CPU core is guaranteed. Use it on a synchronous call, not a function declaration.
 
@@ -874,6 +874,22 @@ A `StringBuilder` is a mutable handle local to its owner. Pass immutable input a
 let builder = string_builder_new()
 let job = start threaded fill_builder(builder)  # rejected: mutable local handle
 ```
+
+### Choosing where work runs
+
+| Operation | Use it for | What crosses the boundary |
+| --- | --- | --- |
+| `start` on an async call | Overlapping local I/O | A child of the current scope; no new thread |
+| `threaded compute(input)` | Independent CPU work | Checked synchronous target and owned inputs |
+| `map_threaded(inputs, compute)` | Bounded parallel work in input order | One checked call per element; fallible calls produce ordered settlements |
+| `run_blocking(legacy, input)` | Certified synchronous code that may block | A separate bounded pool; cancellation joins a running call |
+| `isolated compute(input)` | A call that may require forced termination | A registered entry and bounded serialized values in a fresh process |
+
+Use `share_bytes(data)` from `standard.async` to reuse immutable backing across workers. Each worker owns its own view. The initial promotion can copy data; the result preserves all bytes, including zeroes. See [parallel counting](test-projects/async-worker-bytes/src/main.op) and [blocking calls](test-projects/async-run-blocking/src/main.op).
+
+An uninterruptible blocking call cannot be placed under a deadline. On Linux with glibc 2.34 or newer, [isolated calls](test-projects/async-isolated/src/main.op) can run a checked synchronous or async entry. The child does not inherit application files, sockets or the terminal. Isolation is not a security sandbox. Unsupported launches fail closed. Handle `ProcessLaunchError`, `ProcessTransferError`, `ProcessCommunicationError` and `ProcessUnexpectedExitError` in addition to the entry's declared failures.
+
+Process cancellation first requests a cooperative stop. After grace the supervisor can terminate the child and must reap it before returning. Forced termination can skip **child** cleanup. Parent cleanup still runs. Treat a lost reply as an unknown outcome, not permission to retry a write.
 
 ### `timeout(operation, milliseconds)`
 

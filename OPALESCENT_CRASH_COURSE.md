@@ -682,6 +682,34 @@ propagate frame_clock_wait_next_sync(clock)
 
 It also uses terminal rendering helpers through its `render.op` module. Read `test-projects/game-of-life-full/` for a larger real example.
 
+### Start work, then join it
+
+Calling an `async f` evaluates the arguments now and returns a **cold promise**. The body starts when you `await` it or use `start`. In this [runnable example](test-projects/async-channel/src/main.op), joining the producer *before* reading would leave it waiting for space in a full channel.
+
+```opal
+import channel, print_async from standard.async
+
+## Description: Wait for room before publishing the second name. ##
+let publish_names = async f(sender: Sender<string>): void errors SendErrors =>
+    defer sender.close()
+    propagate await sender.send('Ada')
+    propagate await sender.send('Grace')
+    return void
+
+## Description: Drain the capacity-one queue before joining its producer. ##
+entry main = async f(): void errors ChannelErrors, SendErrors, StdoutWriteErrors =>
+    let sender, receiver = propagate channel<string>(1)
+    let producer = start propagate publish_names(sender)
+    for await name in receiver:
+        propagate await print_async(name)
+    await producer
+    return void
+```
+
+`defer` closes the sender on every exit. The reader sees the end after the queue drains. `start propagate` makes producer failure the parent's responsibility from the start; `await producer` joins it. Use `start independent` instead if you need to handle a child's checked error at the join. Plain `start` requires infallible work. A started handle belongs to its scope and can be consumed only once.
+
+Use `print_async` or `println_async` inside async code. The ordinary `print` and `println` calls remain synchronous. For a deadline, wrap the **cold** operation in `timeout` before starting it. The runtime waits for cleanup even if the deadline has already expired. See [deadlines and cancellation](STDLIB.md#local-deadlines-and-cancellation-standardasync).
+
 ## 24. Formatting and checking
 
 Check one file:
