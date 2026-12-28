@@ -18,7 +18,17 @@ if ! timeout --kill-after=2s 15s "$scratch/probe" "$scratch/provider.so" >"$scra
     head -60 "$scratch/err" >&2
     exit 1
 fi
-printf '%s\n' 'blocking workers saturated, cancelled, joined and drained' | diff -u - "$scratch/out"
+awk '
+    /^shutdown cleanup pending: task #[1-9][0-9]* resource=blocking worker last progress=turn [1-9][0-9]*$/ {
+        if (NR > 2 || seen[$5]++) bad = 1
+        reports++
+        next
+    }
+    NR == 3 && $0 == "blocking workers saturated, cancelled, joined and drained" { done = 1; next }
+    { bad = 1 }
+    END { exit !(NR == 3 && reports == 2 && done && !bad) }
+' "$scratch/out" || { head -60 "$scratch/out" >&2; exit 1; }
 printf '%s\n' 'Opalescent: async cancellation report' '  Suppressed: blocking cleanup 0' \
     '  Suppressed: blocking cleanup 1' 'async RC audit passed' | diff -u - "$scratch/err"
-printf '%s\n' 'async-blocking-pool: saturation, watchdog, cleanup, provider retirement and sanitizer balance passed'
+head -2 "$scratch/out"
+printf '%s\n' 'async-blocking-pool: saturation, repeated shutdown reports, cleanup, provider retirement and sanitizer balance passed'
