@@ -10,8 +10,8 @@ use crate::ast::{BorrowKind, LambdaBody, Parameter, Stmt, StringPart, UnaryOp};
 pub(super) struct Workers {
     /// Structurally closed bodies and all calls that still require proof.
     pub(super) bodies: BTreeMap<usize, BTreeSet<usize>>,
-    /// Direct declarations only, before any accessor alias is expanded.
-    pub(super) direct: BTreeSet<usize>,
+    /// Direct calls only; a nonlocal call retains its binding name in the caller.
+    pub(super) direct: BTreeMap<usize, Option<String>>,
     /// Resolved standard calls with domain-local implementations.
     pub(super) leaves: BTreeSet<usize>,
     /// Caller body, invocation site and diagnostic location.
@@ -145,8 +145,14 @@ impl Graph {
         if !self.worker_target(symbol) {
             return false;
         }
-        self.workers.direct.insert(site);
-        let Some(&target) = self.bindings.get(&symbol.source_location.start.offset) else {
+        let target = self
+            .bindings
+            .get(&symbol.source_location.start.offset)
+            .copied();
+        self.workers
+            .direct
+            .insert(site, target.is_none().then(|| symbol.name.clone()));
+        let Some(target) = target else {
             return false;
         };
         self.calls
@@ -197,26 +203,43 @@ impl Graph {
 
     /// Visit every outgoing edge once per body, including recursive cycles.
     /// Only publish reached helpers for safe-point lowering after success.
-    fn worker_closure(&self, caller: usize, root: usize) -> Result<BTreeSet<usize>, String> {
+    fn worker_closure(
+        &self,
+        caller: usize,
+        root: usize,
+        doubled: &BTreeMap<usize, &str>,
+    ) -> Result<BTreeSet<usize>, String> {
+        let unverified = |owner| {
+            format!(
+                "cannot verify worker isolation in {}; use a closed synchronous function with owned inputs and worker-safe calls",
+                self.witness_name(owner)
+            )
+        };
         let mut reached = BTreeSet::new();
         let mut pending = vec![(caller, root)];
         while let Some((owner, site)) = pending.pop() {
-            if !self.workers.direct.contains(&site) {
-                return Err(self.witness_name(owner));
+            if let Some(name) = doubled.get(&site) {
+                return Err(format!(
+                    "cannot verify worker isolation in {}: import `{name}` is doubled in this native test artifact",
+                    self.witness_name(owner)
+                ));
+            }
+            if !self.workers.direct.contains_key(&site) {
+                return Err(unverified(owner));
             }
             let call = self.calls.get(&owner).and_then(|calls| calls.get(&site));
             if call.is_none() && self.workers.leaves.contains(&site) {
                 continue;
             }
             let Some((Edge::Local(target), _)) = call else {
-                return Err(self.witness_name(owner));
+                return Err(unverified(owner));
             };
             if reached.insert(*target) {
                 let sites = self
                     .workers
                     .bodies
                     .get(target)
-                    .ok_or_else(|| self.witness_name(*target))?;
+                    .ok_or_else(|| unverified(*target))?;
                 pending.extend(sites.iter().map(|child| (*target, *child)));
             }
         }
@@ -224,14 +247,16 @@ impl Graph {
     }
 
     /// Imported bodies contribute evidence but not new submission roots.
-    pub(super) fn worker_diagnostics(&self, reached: &mut BTreeSet<usize>) -> Vec<TypeError> {
+    pub(super) fn worker_diagnostics(
+        &self,
+        reached: &mut BTreeSet<usize>,
+        doubled: &BTreeMap<usize, &str>,
+    ) -> Vec<TypeError> {
         let mut errors = Vec::new();
         for (&site, &(owner, span)) in &self.workers.checks {
-            match self.worker_closure(owner, site) {
+            match self.worker_closure(owner, site, doubled) {
                 Ok(helpers) => reached.extend(helpers),
-                Err(name) => errors.push(super::super::async_effects::invalid(span, &format!(
-                    "cannot verify worker isolation in {name}; use a closed synchronous function with owned inputs and worker-safe calls"
-                ))),
+                Err(message) => errors.push(super::super::async_effects::invalid(span, &message)),
             }
         }
         errors

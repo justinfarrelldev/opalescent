@@ -15,7 +15,7 @@ fn minimal_fixture_checks_through_the_normal_type_checker() {
 }
 
 #[test]
-fn double_fixture_checks_nominal_errors_world_state_and_guarded_application_calls() {
+fn double_fixtures_check_native_contracts_and_worker_isolation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/native-testing-doubles");
     let project = NativeTestProject::load(&root, &[root.join("tests/operation.test.op")])
         .expect("fixture source graph");
@@ -23,6 +23,67 @@ fn double_fixture_checks_nominal_errors_world_state_and_guarded_application_call
     assert_eq!(checked.suite.cases.len(), 2);
     assert_eq!(checked.world_states.len(), 1);
     assert_eq!(checked.double_signatures.len(), 1);
+
+    worker_isolation_rejects_direct_and_transitively_doubled_imports();
+    #[cfg(target_os = "linux")]
+    worker_isolation_preserves_independent_doubles_in_native_execution();
+}
+
+/// Both forms must fail at their original submission sites before native lowering.
+fn worker_isolation_rejects_direct_and_transitively_doubled_imports() {
+    use super::checking::NativeCheckError;
+    use crate::type_system::errors::TypeError;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/async-worker-doubles");
+    for (fixture, target) in [("direct", "step"), ("transitive", "bridge")] {
+        let root = root.join("negative").join(fixture);
+        let path = root.join("tests").join(format!("{fixture}.test.op"));
+        let project =
+            NativeTestProject::load(&root, core::slice::from_ref(&path)).expect("source graph");
+        let source = &project.modules[&path].source;
+        let (rejected, errors) = match check_project(&project) {
+            Err(NativeCheckError::Type {
+                path: rejected,
+                errors,
+            }) => Ok((rejected, errors)),
+            Err(error) => Err(error.to_string()),
+            Ok(_) => Err(format!("accepted {fixture} doubled worker import")),
+        }
+        .expect("worker isolation compilation diagnostic");
+        assert_eq!(rejected, path);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        for submission in [
+            format!("threaded {target}(1)"),
+            format!("map_threaded([1], {target})"),
+        ] {
+            assert!(
+                errors.iter().any(|error| {
+                    matches!(*error, TypeError::ConstraintSolvingFailed { ref reason, span }
+                    if reason.contains("cannot verify worker isolation")
+                        && reason.contains("import `step` is doubled")
+                        && source.get(span.offset()..span.offset().saturating_add(span.len()))
+                            == Some(submission.as_str()))
+                }),
+                "missing diagnostic for {submission}: {errors:?}"
+            );
+        }
+    }
+}
+
+/// The same provider and alias remain usable through a distinct import edge.
+#[cfg(target_os = "linux")]
+fn worker_isolation_preserves_independent_doubles_in_native_execution() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/async-worker-doubles");
+    let output = super::command::execute(&[
+        "--root".to_owned(),
+        root.display().to_string(),
+        "--reporter".to_owned(),
+        "json".to_owned(),
+    ])
+    .expect("native command");
+    assert_eq!(output.exit_code, 0_i32, "{}", output.text);
+    let report: serde_json::Value = serde_json::from_str(&output.text).expect("native case report");
+    assert_eq!(report["totals"]["passed"], 1_u64);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! imported body and each of its call sites keep separate identities even
 //! when two sources have identical offsets. Never copy a dependency's roots:
 //! callers only reach private helpers through exported values.
-use super::{BTreeMap, BTreeSet, Edge, Graph, ModuleResolver};
+use super::{BTreeMap, BTreeSet, Edge, Graph, ModuleResolver, TypeChecker, TypeError};
 
 /// Dense IDs are private to one diagnostic traversal. Source spans and
 /// argument/result ordinals are not identities and must not be relocated.
@@ -153,8 +153,11 @@ impl Linker {
             let calls = sites.iter().map(|&site| self.id(module, site)).collect();
             target.workers.bodies.insert(self.id(module, body), calls);
         }
-        for &site in &source.workers.direct {
-            target.workers.direct.insert(self.id(module, site));
+        for (&site, name) in &source.workers.direct {
+            target
+                .workers
+                .direct
+                .insert(self.id(module, site), name.clone());
         }
         for &site in &source.workers.leaves {
             target.workers.leaves.insert(self.id(module, site));
@@ -339,6 +342,28 @@ impl Graph {
         {
             return Vec::new();
         }
+        let (mut graph, linker) = self.link(resolver);
+        let mut reached = BTreeSet::new();
+        let mut errors = graph.root_diagnostics(&mut reached);
+        errors.extend(graph.capture_diagnostics());
+        errors.extend(graph.worker_diagnostics(&mut reached, &BTreeMap::new()));
+        for (module, ids) in linker.ids {
+            let names = ids
+                .into_values()
+                // Only module declarations are addressed by export name.
+                // A reached lexical lambda can shadow an unrelated helper.
+                .filter(|id| reached.contains(id) && graph.captures.module_bodies.contains(id))
+                .filter_map(|id| graph.names.remove(&id))
+                .collect::<BTreeSet<_>>();
+            if !names.is_empty() {
+                self.scheduled.insert(module, names);
+            }
+        }
+        errors
+    }
+
+    /// Link reachable providers and retain the original identities of relocated sites.
+    fn link(&self, resolver: &ModuleResolver) -> (Self, Linker) {
         let mut linker = Linker::default();
         let mut graph = Self::default();
         linker.include(resolver, "", self, &mut graph);
@@ -353,22 +378,41 @@ impl Graph {
                 }
             }
         }
-        let mut reached = BTreeSet::new();
-        let mut errors = graph.root_diagnostics(&mut reached);
-        errors.extend(graph.capture_diagnostics());
-        errors.extend(graph.worker_diagnostics(&mut reached));
+        (graph, linker)
+    }
+}
+
+impl TypeChecker {
+    /// Recheck worker proofs against the native artifact's import replacements.
+    /// An import name is meaningful only in the module that invokes it.
+    pub(crate) fn native_worker_double_diagnostics(
+        &self,
+        is_doubled: impl Fn(&str, &str) -> bool,
+    ) -> Vec<TypeError> {
+        let source = &self.context.output;
+        if source.workers.checks.is_empty() {
+            return Vec::new();
+        }
+        let (graph, linker) = source.link(&self.module_resolver);
+        let mut doubled = BTreeMap::new();
         for (module, ids) in linker.ids {
-            let names = ids
-                .into_values()
-                // Only module declarations are addressed by export name.
-                // A reached lexical lambda can shadow an unrelated helper.
-                .filter(|id| reached.contains(id) && graph.captures.module_bodies.contains(id))
-                .filter_map(|id| graph.names.remove(&id))
-                .collect::<BTreeSet<_>>();
-            if !names.is_empty() {
-                self.scheduled.insert(module, names);
+            let module = if module.is_empty() {
+                &self.current_module_path
+            } else {
+                &module
+            };
+            for site in ids.into_values() {
+                if let Some(binding) = graph
+                    .workers
+                    .direct
+                    .get(&site)
+                    .and_then(Option::as_deref)
+                    .filter(|binding| is_doubled(module, binding))
+                {
+                    doubled.insert(site, binding);
+                }
             }
         }
-        errors
+        graph.worker_diagnostics(&mut BTreeSet::new(), &doubled)
     }
 }
