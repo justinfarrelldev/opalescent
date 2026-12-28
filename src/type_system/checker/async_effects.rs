@@ -430,6 +430,62 @@ impl TypeChecker {
         Ok(operation)
     }
 
+    /// Process arguments execute here; only the certified target executes
+    /// elsewhere. Its ability to stop is not required by a parent deadline.
+    pub(super) fn check_isolated(
+        &mut self,
+        operand: &Expr,
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let Expr::Call {
+            ref callee,
+            generic_args: None,
+            ref args,
+            ..
+        } = *operand
+        else {
+            return Err(invalid(
+                span,
+                "isolated requires a named process entry call",
+            ));
+        };
+        let target = callee.direct_callee();
+        self.context.output.blocking_submission(target, operand);
+        let job = self.check_worker_call(target, None, args, operand.span(), span, true)?;
+        let Some((&[ref result], declared)) = async_types::outcome(&job) else {
+            return Err(invalid(span, "isolated requires one serializable result"));
+        };
+        let Some(&CoreType::Function { ref parameters, .. }) =
+            self.context.batch_layouts.member(target)
+        else {
+            return Err(invalid(span, "missing isolated entry signature"));
+        };
+        let binary = crate::standard_helpers::Kind::Bytes.core();
+        if parameters.contains(&binary) || *result == binary || declared.len() > 1 {
+            return Err(invalid(
+                span,
+                "isolated requires a supported wire layout and unambiguous error identity",
+            ));
+        }
+        let mut errors = declared.to_vec();
+        for name in [
+            "ProcessLaunchError",
+            "ProcessTransferError",
+            "ProcessCommunicationError",
+            "ProcessUnexpectedExitError",
+        ] {
+            errors.push(CoreType::Generic {
+                name: name.to_owned(),
+                type_args: Vec::new(),
+            });
+        }
+        let operation = async_types::promise(result.clone(), errors, false);
+        self.context
+            .batch_layouts
+            .record(operand, operation.clone());
+        Ok(operation)
+    }
+
     /// Dynamic int32 values are validated at activation, not at construction.
     pub(super) fn check_limit(name: &str, limit: &Expr, ty: &CoreType) -> Result<(), TypeError> {
         let valid =

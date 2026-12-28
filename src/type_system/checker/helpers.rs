@@ -248,6 +248,7 @@ pub(super) const fn unary_operation_name(operator: &UnaryOp) -> &'static str {
         UnaryOp::Not => "logical not",
         UnaryOp::BitNot => "bitwise not",
         UnaryOp::Threaded => "threaded",
+        UnaryOp::Isolated => "isolated",
         UnaryOp::Await => "await",
         UnaryOp::Start(policy) => policy.prefix(),
         UnaryOp::Plus => "unary plus",

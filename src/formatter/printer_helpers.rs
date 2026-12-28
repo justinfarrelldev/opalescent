@@ -442,6 +442,7 @@ pub(super) const fn print_unary_op(op: &UnaryOp) -> &'static str {
         UnaryOp::Not => "not",
         UnaryOp::BitNot => "bnot",
         UnaryOp::Threaded => "threaded",
+        UnaryOp::Isolated => "isolated",
         UnaryOp::Await => "await",
         UnaryOp::Start(policy) => policy.prefix(),
     }

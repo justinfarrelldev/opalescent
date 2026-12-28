@@ -5,7 +5,9 @@ public let describe = f(number: int64): string =>
     return 'value {number}'
 
 ## Description: Observe a result after the isolated child exits. ##
-entry main = async f(): void errors inferred =>
-    let result = propagate await isolated describe(42)
+entry main = async f(): void errors StdoutWriteErrors =>
+    guard await isolated describe(42) into result else failure =>
+        propagate await print_async('worker failed: { failure }')
+        return void
     propagate await print_async(result)
     return void

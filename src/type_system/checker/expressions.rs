@@ -773,6 +773,7 @@ impl TypeChecker {
     ) -> Result<CoreType, TypeError> {
         let validate = match *operator {
             UnaryOp::Threaded => return self.check_threaded(operand, span),
+            UnaryOp::Isolated => return self.check_isolated(operand, span),
             UnaryOp::Await => return self.scalar_await(operand, span),
             UnaryOp::Start(policy) => return self.check_start(operand, policy, span),
             UnaryOp::Negate | UnaryOp::Plus => ensure_numeric_type,

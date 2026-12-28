@@ -588,7 +588,7 @@ fn codegen_unary<'context>(
             .builder
             .build_not(value.into_int_value(), "inot")?
             .as_basic_value_enum()),
-        UnaryOp::Threaded | UnaryOp::Await | UnaryOp::Start(_) => {
+        UnaryOp::Threaded | UnaryOp::Isolated | UnaryOp::Await | UnaryOp::Start(_) => {
             Err(CodegenError::new("missing async frame"))
         }
         UnaryOp::Plus => Ok(value),

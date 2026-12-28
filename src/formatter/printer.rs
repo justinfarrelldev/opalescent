@@ -622,6 +622,7 @@ impl Formatter {
                 match *operator {
                     UnaryOp::Not
                     | UnaryOp::BitNot
+                    | UnaryOp::Isolated
                     | UnaryOp::Threaded
                     | UnaryOp::Await
                     | UnaryOp::Start(_) => {
