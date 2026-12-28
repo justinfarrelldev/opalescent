@@ -491,7 +491,13 @@ pub(super) fn producer_types<'ctx>(
                     limit,
                 )?]);
             }
-            if consumer == Some(crate::type_system::async_types::Consumer::MapThreaded) {
+            if matches!(
+                consumer,
+                Some(
+                    crate::type_system::async_types::Consumer::MapThreaded
+                        | crate::type_system::async_types::Consumer::Blocking
+                )
+            ) {
                 return Some(vec![batch_operand(env, callee)?]);
             }
             if consumer == Some(crate::type_system::async_types::Consumer::Map) {

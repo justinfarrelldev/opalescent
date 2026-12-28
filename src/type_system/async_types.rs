@@ -122,6 +122,7 @@ pub const SCHEDULER_FUNCTIONS: &[&str] = &[
     "first_success",
     "map_concurrent",
     "map_threaded",
+    "run_blocking",
     "for_each_concurrent",
     "task_group",
     "cancel_operation",
@@ -252,6 +253,8 @@ pub enum Consumer {
     Map,
     /// Ordered parallel dispatch of a synchronous function.
     MapThreaded,
+    /// Isolated synchronous invocation on the blocking pool.
+    Blocking,
     /// Bounded stream handler admission without a settlement collection.
     Each,
     /// A lexical task manager, acquired only at a scoped registration.
@@ -302,6 +305,7 @@ impl Consumer {
             "$first_success" => Some(Self::Batch(BatchMode::FirstSuccess)),
             "$map_concurrent" => Some(Self::Map),
             "$map_threaded" => Some(Self::MapThreaded),
+            "$run_blocking" => Some(Self::Blocking),
             "$for_each_concurrent" => Some(Self::Each),
             "$task_group" => Some(Self::Group),
             _ => {
@@ -725,6 +729,7 @@ pub fn scheduler_signature(name: &str) -> CoreType {
                 | "first_success"
                 | "map_concurrent"
                 | "map_threaded"
+                | "run_blocking"
                 | "for_each_concurrent"
                 | "task_group"
         )

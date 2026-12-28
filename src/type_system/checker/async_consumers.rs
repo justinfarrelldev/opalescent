@@ -702,19 +702,7 @@ impl TypeChecker {
     ) -> Result<Option<CoreType>, TypeError> {
         use Consumer::{Each, Map, MapThreaded};
         let Some((name, kind)) = self.consumer(callee) else {
-            if self.check_admission_seal(callee, generics, args)? {
-                return Ok(Some(CoreType::Unit));
-            }
-            if let Some(ty) = self.file_call(callee, generics, args, span)? {
-                return Ok(Some(ty));
-            }
-            if let Some(ty) = self.exchange_call(callee, generics, args, span)? {
-                return Ok(Some(ty));
-            }
-            if let Some(ty) = self.check_tcp_call(callee, generics, args, span)? {
-                return Ok(Some(ty));
-            }
-            return self.check_group_call(callee, generics, args, span);
+            return self.check_resource_method(callee, generics, args, span);
         };
         if matches!(kind, Consumer::Close(_)) {
             return Err(invalid(
@@ -731,6 +719,11 @@ impl TypeChecker {
             let group = async_types::group(limit);
             self.check_acquisition_site(callee, core::slice::from_ref(&group), span)?;
             return Ok(Some(group));
+        }
+        if kind == Consumer::Blocking {
+            return self
+                .check_blocking(&name, callee, generics, args, span)
+                .map(Some);
         }
         if matches!(kind, Map | MapThreaded | Each) {
             return self
@@ -845,22 +838,23 @@ impl TypeChecker {
         Err(invalid(duration.span(), diagnostic))
     }
 
-    /// Dynamic int32 values are validated at activation, not at construction.
-    fn check_limit(name: &str, limit: &Expr, ty: &CoreType) -> Result<(), TypeError> {
-        let valid =
-            async_types::limits::constant_limit(limit).map_or(*ty == CoreType::Int32, |n| {
-                n > 0
-                    && i32::try_from(n).is_ok()
-                    && matches!(*ty, CoreType::Int32 | CoreType::Int64)
-            });
-        if valid {
-            Ok(())
-        } else {
-            Err(invalid(
-                limit.span(),
-                &format!("{name} requires a positive int32 limit"),
-            ))
+    /// Resource methods dispatch by receiver type, not a private consumer name.
+    fn check_resource_method(
+        &mut self,
+        callee: &Expr,
+        generics: Option<&[Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<CoreType>, TypeError> {
+        if self.check_admission_seal(callee, generics, args)? {
+            return Ok(Some(CoreType::Unit));
         }
+        for check in [Self::file_call, Self::exchange_call, Self::check_tcp_call] {
+            if let Some(ty) = check(self, callee, generics, args, span)? {
+                return Ok(Some(ty));
+            }
+        }
+        self.check_group_call(callee, generics, args, span)
     }
 
     /// Capture inputs now; validate dynamic limits only on activation.

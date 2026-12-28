@@ -249,6 +249,18 @@ pub(in crate::codegen) fn emit<'ctx>(
     else {
         return Err(CodegenError::new("expected worker call"));
     };
+    submission(cg, env, callee, generic_args.as_deref(), args, false)
+}
+
+/// The blocking pool is selected independently of the result ABI.
+pub(super) fn submission<'ctx>(
+    cg: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    callee: &Expr,
+    generic_args: Option<&[crate::ast::Type]>,
+    args: &[Expr],
+    blocking: bool,
+) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let Some(CoreType::Function {
         parameters,
         return_types,
@@ -265,7 +277,7 @@ pub(in crate::codegen) fn emit<'ctx>(
         return Err(CodegenError::new("worker arity mismatch"));
     }
     let checked = !error_types.is_empty();
-    let target = resolve_callee_function(cg, env, callee.direct_callee(), generic_args.as_deref())?;
+    let target = resolve_callee_function(cg, env, callee.direct_callee(), generic_args)?;
     let b = &cg.builder;
     let caller = b
         .get_insert_block()
@@ -295,7 +307,7 @@ pub(in crate::codegen) fn emit<'ctx>(
             &mut records,
         )?);
     }
-    let job = capture(cg, entry, &parameters, result, checked, values)?;
+    let job = capture(cg, entry, &parameters, result, checked, blocking, values)?;
     cleanup_call_argument_temporaries(cg, env, depth, &records)?;
     Ok(job)
 }
@@ -307,6 +319,7 @@ fn capture<'ctx>(
     parameters: &[CoreType],
     result: &CoreType,
     checked: bool,
+    blocking: bool,
     values: Vec<BasicValueEnum<'ctx>>,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let ctx = cg.context;
@@ -332,7 +345,7 @@ fn capture<'ctx>(
             &[
                 entry.into(),
                 ordinal(cg, parameters.len())?,
-                int.const_zero().into(),
+                int.const_int(u64::from(blocking), false).into(),
                 int.const_int(kind, false).into(),
             ],
             "worker.cold",
@@ -391,5 +404,5 @@ pub(in crate::codegen) fn mapped_job<'ctx>(
     let checked = !error_types.is_empty();
     let entry = thunk(cg, target, scan, parameters, result, checked)?;
     cg.builder.position_at_end(block);
-    capture(cg, entry, parameters, result, checked, vec![value])
+    capture(cg, entry, parameters, result, checked, false, vec![value])
 }

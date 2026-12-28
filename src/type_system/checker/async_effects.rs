@@ -416,6 +416,63 @@ impl TypeChecker {
         else {
             return Err(invalid(span, "threaded requires a synchronous call"));
         };
+        let operation =
+            self.check_worker_call(callee, generic_args.as_deref(), args, operand.span(), span)?;
+        self.context
+            .batch_layouts
+            .record(operand, operation.clone());
+        Ok(operation)
+    }
+
+    /// Dynamic int32 values are validated at activation, not at construction.
+    pub(super) fn check_limit(name: &str, limit: &Expr, ty: &CoreType) -> Result<(), TypeError> {
+        let valid =
+            async_types::limits::constant_limit(limit).map_or(*ty == CoreType::Int32, |n| {
+                n > 0
+                    && i32::try_from(n).is_ok()
+                    && matches!(*ty, CoreType::Int32 | CoreType::Int64)
+            });
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(
+                limit.span(),
+                &format!("{name} requires a positive int32 limit"),
+            ))
+        }
+    }
+
+    /// The first operand names code, not a function object crossing the pool.
+    pub(super) fn check_blocking(
+        &mut self,
+        name: &str,
+        consumer: &Expr,
+        generics: Option<&[crate::ast::Type]>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
+        let Some((target, inputs)) = args.split_first().filter(|_| generics.is_none()) else {
+            return Err(invalid(span, "expected run_blocking(function, inputs...)"));
+        };
+        if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
+            binding.read_count = binding.read_count.saturating_add(1);
+        }
+        let operation = self.check_worker_call(target.direct_callee(), None, inputs, span, span)?;
+        self.context
+            .batch_layouts
+            .record(consumer, operation.clone());
+        Ok(operation)
+    }
+
+    /// Check the synchronous signature without executing its body on the caller.
+    fn check_worker_call(
+        &mut self,
+        callee: &Expr,
+        generics: Option<&[crate::ast::Type]>,
+        args: &[Expr],
+        call_span: Span,
+        span: Span,
+    ) -> Result<CoreType, TypeError> {
         self.validate_call_preconditions(callee)?;
         let signature = self.check_direct_callee(callee)?;
         if async_types::is_async_callable(&signature) {
@@ -434,24 +491,14 @@ impl TypeChecker {
         else {
             return Err(invalid(span, "threaded requires a synchronous call"));
         };
-        let resolved = self.resolve_call_with_handling(
-            callee,
-            generic_args.as_deref(),
-            args,
-            operand.span(),
-            true,
-        )?;
-        let operation = self.worker_operation(
+        let resolved = self.resolve_call_with_handling(callee, generics, args, call_span, true)?;
+        self.worker_operation(
             callee,
             &parameters,
             &resolved.return_types,
             error_types,
             span,
-        )?;
-        self.context
-            .batch_layouts
-            .record(operand, operation.clone());
-        Ok(operation)
+        )
     }
 
     /// Preserve the callback identity separately from the ordered result ABI.

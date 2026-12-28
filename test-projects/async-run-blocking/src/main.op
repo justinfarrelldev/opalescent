@@ -1,0 +1,12 @@
+import run_blocking, print_async from standard.async
+import string_to_int64 from standard
+
+## Description: Check a legacy synchronous parser on owned input. ##
+public parse = f(text: string): int64 errors ParseError =>
+    return propagate string_to_int64(text)
+
+## Description: Explicit blocking-pool submission defers the parser. ##
+entry main = async f(): void errors ParseError, StdoutWriteErrors =>
+    let result = propagate await run_blocking(parse, '4{2}')
+    propagate await print_async('answer {result}')
+    return void

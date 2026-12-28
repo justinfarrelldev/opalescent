@@ -1,0 +1,38 @@
+import run_blocking as submit, yield_now, discard_promise, cancel_operation from standard.async
+import parse from ../src/main
+
+let append = f(left: string, right: string): string => '{left}:{right}'
+let finish = f(): void =>
+    return void
+let delayed = async f(): string =>
+    await yield_now()
+    return 'right {2}'
+
+scenario checked blocking submissions:
+    it should freeze evaluated arguments across a later suspension:
+        async f(): void =>
+            let mutable source = 'left {1}'
+            let pending = submit((append), source, await delayed())
+            source = 'changed'
+            expect await pending to be 'left 1:right 2'
+            expect source to be 'changed'
+            return void
+
+    it should propagate only the declared parser error:
+        async f(): void errors inferred =>
+            let handle = start independent submit(parse, 'bad {1}')
+            let result = propagate await submit(parse, '1{2}')
+            expect result to be 12
+            guard await handle into _value else failure =>
+                expect '{failure}' to contain 'invalid digit'
+                return void
+            expect false to be true
+            return void
+
+    it should cancel or discard without requiring a result packet:
+        async f(): void =>
+            discard_promise(submit(append, 'a {1}', 'b {2}'))
+            let child = start submit(finish)
+            await cancel_operation(child)
+            await submit(finish)
+            return void
