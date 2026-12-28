@@ -6,6 +6,10 @@
 #ifdef OPAL_WORK_DOMAINS
 #include "opal_work_pool.h"
 #endif
+#ifdef OPAL_PROCESS_DOMAINS
+#include "opal_isolated.h"
+static OPAL_THREAD_LOCAL OpalIsolatedChild *opal_process_active_child;
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -416,6 +420,12 @@ int32_t opal_async_loop_stop(void) {
     OpalAsyncQueue *queue = opal_running_queue;
 #ifdef OPAL_WORK_DOMAINS
     if (opal_work_stopping()) task->stop_requested = 1;
+#endif
+#ifdef OPAL_PROCESS_DOMAINS
+    /* This stop targets the isolated call, not just the polling leaf. Use
+     * the normal owner walk so its children stop and cleanup stays shielded. */
+    if (opal_process_active_child && !task->stop_requested && opal_isolated_child_stopping(opal_process_active_child))
+        opal_async_request_stop(queue && queue->diagnostic_root ? queue->diagnostic_root : task);
 #endif
     /* Snapshot eligibility before either expiry sets the leaf's stop bit.
      * The running leaf keeps both ancestor alarms alive until this poll
@@ -1139,6 +1149,9 @@ static void opal_async_report_notes(const char *heading, const OpalAsyncSuppress
 static OpalWorkGrace *opal_group_work_grace(OpalAsyncTask *);
 #include "opal_worker_call.h"
 #endif
+#ifdef OPAL_PROCESS_DOMAINS
+#include "opal_isolated_task.h"
+#endif
 
 /* A fresh queue per root prevents virtual clock state crossing test cases. */
 static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
@@ -1158,8 +1171,15 @@ static void opal_async_drive(OpalAsyncTask *root, int virtual_time) {
         queue.slow_ms = (int64_t)opal_async_setting("OPAL_ASYNC_LONG_TURN_MS", (uint64_t)queue.slow_ms, INT32_MAX);
     }
 #endif
+#ifdef OPAL_PROCESS_DOMAINS
+    OpalIsolatedTaskScope process_scope;
+    opal_isolated_task_enter(&process_scope);
+#endif
     opal_async_schedule(&queue, root);
     opal_async_drain(&queue);
+#ifdef OPAL_PROCESS_DOMAINS
+    opal_isolated_task_leave(&process_scope);
+#endif
 #ifdef OPAL_WORK_DOMAINS
     if (opal_work_reserved[0] || opal_work_reserved[1] || opal_work_bytes[0] || opal_work_bytes[1]) abort();
     opal_pool_close(&opal_cpu_pool);
