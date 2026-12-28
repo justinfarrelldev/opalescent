@@ -946,7 +946,7 @@ impl TypeChecker {
         else {
             return Ok(());
         };
-        let submitted = self.context.output.workers.native(site, &export);
+        let submitted = self.context.output.workers.native(id, site, &export);
         let Some(replacement) = blocking(&export).filter(|_| !submitted) else {
             return Ok(());
         };

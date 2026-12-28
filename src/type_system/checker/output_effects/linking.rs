@@ -249,6 +249,22 @@ impl Linker {
                 .legacy
                 .insert(self.id(module, site), name.clone());
         }
+        for (&owner, sites) in &source.workers.unknown_native {
+            let linked = sites
+                .iter()
+                .map(|(&site, name)| (self.id(module, site), name.clone()))
+                .collect();
+            target
+                .workers
+                .unknown_native
+                .insert(self.id(module, owner), linked);
+        }
+        for (&site, name) in &source.workers.isolated {
+            target
+                .workers
+                .isolated
+                .insert(self.id(module, site), name.clone());
+        }
         for (&site, &factory) in &source.workers.blocking {
             target
                 .workers
@@ -331,6 +347,9 @@ impl Linker {
                     }
                 }
             };
+            if let Edge::Local(slot) = edge {
+                target.lazy.slots.insert(slot);
+            }
             let site = self.next;
             self.next = self.next.checked_add(1).expect("effect graph too large");
             target

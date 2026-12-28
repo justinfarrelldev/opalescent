@@ -459,7 +459,7 @@ impl TypeChecker {
             ));
         };
         let target = callee.direct_callee();
-        self.context.output.blocking_submission(target, operand);
+        self.context.output.isolated_submission(target, operand);
         let job = self.check_worker_call(
             target,
             None,
@@ -708,11 +708,28 @@ impl TypeChecker {
             callee.direct_callee().node_id().0,
             span,
         );
-        for ty in parameters.iter().chain(results) {
+        for (index, ty) in parameters.iter().chain(results).enumerate() {
             if !super::helpers::is_numeric_type(ty)
                 && *ty != crate::standard_helpers::Kind::Bytes.core()
                 && !matches!(*ty, CoreType::String | CoreType::Boolean | CoreType::Unit)
             {
+                if let Some(field) = self.worker_builder_field(ty) {
+                    let location = if index < parameters.len() {
+                        format!("argument {}", index.saturating_add(1))
+                    } else {
+                        "result".to_owned()
+                    };
+                    let name = match *callee.direct_callee() {
+                        Expr::Identifier { ref name, .. } => name.as_str(),
+                        _ => "worker target",
+                    };
+                    return Err(invalid(
+                        span,
+                        &format!(
+                            "{name} -> {location}{field}: cannot transfer StringBuilder; finish the builder in its owner and pass immutable text instead"
+                        ),
+                    ));
+                }
                 return Err(invalid(
                     span,
                     &format!(
@@ -728,6 +745,35 @@ impl TypeChecker {
             ));
         };
         Ok(async_types::promise(value.clone(), error_types, false))
+    }
+
+    /// Descend product layouts only to explain a rejected transfer, never to allow it.
+    fn worker_builder_field(&self, root: &CoreType) -> Option<String> {
+        let mut pending = vec![(root.clone(), String::new())];
+        let mut visited = super::BTreeSet::new();
+        while let Some((item, path)) = pending.pop() {
+            let CoreType::Generic { name, type_args } = item else {
+                continue;
+            };
+            if name == "StringBuilder" {
+                return Some(path);
+            }
+            // Pair is structural, so a nested Pair has its own concrete fields.
+            if name == "Pair" {
+                if let [ref first, ref second] = *type_args.as_slice() {
+                    pending.push((second.clone(), format!("{path}.second")));
+                    pending.push((first.clone(), format!("{path}.first")));
+                }
+            } else if visited.insert(name.clone()) {
+                for (field, template) in
+                    self.adt_fields_for_owner(&name).into_iter().flatten().rev()
+                {
+                    let concrete = self.resolve_generic_adt_field_type(&name, &type_args, template);
+                    pending.push((concrete, format!("{path}.{field}")));
+                }
+            }
+        }
+        None
     }
 
     /// Admission consumes the cold handle without an implicit yield. Only

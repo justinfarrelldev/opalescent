@@ -1,0 +1,15 @@
+import string_builder_new from standard
+import type StringBuilder from standard
+
+let compute = f(_request: Pair<int64, Pair<StringBuilder, int64>>): int64 => 0
+
+## Description: A product cannot hide an owner-local mutable builder. ##
+entry main = async f(): void =>
+    let inner: Pair<StringBuilder, int64> = new Pair:
+        first: string_builder_new()
+        second: 0
+    let request: Pair<int64, Pair<StringBuilder, int64>> = new Pair:
+        first: 1
+        second: inner
+    let _result = await threaded compute(request)
+    return void
