@@ -358,18 +358,18 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [x] Ordinary failure publication: red recovered propagation had zero attachments, a separate cancellation report and `IndexOutOfBoundsError`; native nested errors and expired child each showed zero instead of one. Stage owned identities per joining task, attach only to the checked error field before publication, and transfer cancellation reports on observation. Reuse the same finish path for timeout; bounded metadata retires omitted shares. All nine gates passed including 13 balanced workers and recovered nested source assertions (`aggregate57.log`).
 - [x] 825–826 Join pending sibling; preserve error identity, ordered suppression and close failure.
 - [x] 827–829 Settled reads, early break obligation and 100 operations with eight permits.
-- [ ] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
+- [x] 830–833 Imported deadline capability chains, replacement, loop/recursion polls, native completion drain.
 - [ ] 834–836 Queued versus running blocking work, nested isolation, process handle isolation.
 - [ ] 837–838 Indivisible acquisition registration; process cancellation before/during/after grace and reaping.
 - [x] 839–842 Virtual expiry, both timeout hovers, held cleanup and late timer tie.
 - [x] Prioritize scheduler imports over unrelated project documentation in editor hovers (4f0cba28).
-- [ ] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.
+- [x] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.
 - [x] 847 Retire suspended provider: real dlopen/drop/observation tests `tests/async_module.c`.
 - [ ] 848–850 Three threaded hovers, transitive transfer checks and optimized/unoptimized equivalence.
 - [ ] 851–853 Inherited failure report, lost reply endpoint and graceful admission shutdown.
 - [x] 854–855 Synchronous console regression, blocking pairs, aliases/helper witnesses, terminal alternative and checked replacements: `async_signatures`, `async_diagnostics_test.sh`, `async-console`, `async_output_parity.sh`.
 - [x] 856–858 Stalled full writes, closed sink, stale terminal leases and diagnostic barriers: `async_output_test.sh`.
-- [ ] 859–860 Discard/cancel outcomes and hover; ready pressure including real socket, timer and peer.
+- [x] 859–860 Discard/cancel outcomes and hover; ready pressure including real socket, timer and peer.
 - [ ] 861–863 Channel wait cycle vs listener, fail during accept, saturated admission and drain.
 - [ ] 864–865 Two clients with lost committed reply, and native leaked task/registration diagnostics.
 

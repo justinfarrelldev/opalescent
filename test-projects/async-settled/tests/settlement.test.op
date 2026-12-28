@@ -24,8 +24,14 @@ let before_guard = async f(): void errors ParseError =>
             continue
     return void
 
+let later_alpha = async f(): int64 errors ParseError, InvalidDurationError =>
+    propagate await sleep_ms(1)
+    return propagate await parse('alpha')
+
 let unobserved = async f(): void errors ParseError, InvalidDurationError =>
-    let pending = start all_settled([parse('alpha'), parse('beta')])
+    # The virtual scheduler runs beta before advancing to alpha's timer.
+    # Both outcomes settle before this owner wakes, with the handle unread.
+    let pending = start all_settled([later_alpha(), parse('beta')])
     propagate await sleep_ms(10)
     let _n = propagate string_to_int64('primary')
     let results = await pending
@@ -73,9 +79,10 @@ scenario checked outcomes:
             expect false to be true
             return void
 
-    it should drain checked outcomes inside completed unawaited handles:
+    it should preserve input order when propagating with a completed unread batch:
         async f(): void errors IndexOutOfBoundsError =>
             guard await unobserved() else err =>
+                expect '{err}' to be 'invalid digit \'p\' in input'
                 expect error_suppressed_length(err) to be 2
                 let first = propagate error_suppressed_at(err, 0)
                 let second = propagate error_suppressed_at(err, 1)
