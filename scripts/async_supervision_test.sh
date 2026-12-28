@@ -225,6 +225,14 @@ awk '
 ' report || { head -20 report; exit 1; }
 echo 'cancellation: reported unread failures once, without failing the caller'
 
+# The explicitly infallible parent has a guard, but cancellation wins before it.
+if ! timeout 4 target/program infallible >output 2>report || [[ -s output ]] ||
+    ! printf '%s\n' 'Opalescent: async cancellation report' "  Suppressed: invalid digit 'z' in input" | cmp - report; then
+    head -20 report
+    exit 1
+fi
+echo 'cancellation: infallible parent reported its unread child failure exactly once'
+
 run_report choice 0
 awk '
     NR==1 && /^Opalescent: async choice diagnostics$/ {header=1}

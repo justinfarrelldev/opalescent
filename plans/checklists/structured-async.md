@@ -366,7 +366,7 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [x] 843–846 Unread batch failure, acquisition confinement, close race and early full-channel exit.
 - [x] 847 Retire suspended provider: real dlopen/drop/observation tests `tests/async_module.c`.
 - [ ] 848–850 Three threaded hovers, transitive transfer checks and optimized/unoptimized equivalence.
-- [ ] 851–853 Inherited failure report, lost reply endpoint and graceful admission shutdown.
+- [x] 851–853 Inherited failure report, lost reply endpoint and graceful admission shutdown.
 - [x] 854–855 Synchronous console regression, blocking pairs, aliases/helper witnesses, terminal alternative and checked replacements: `async_signatures`, `async_diagnostics_test.sh`, `async-console`, `async_output_parity.sh`.
 - [x] 856–858 Stalled full writes, closed sink, stale terminal leases and diagnostic barriers: `async_output_test.sh`.
 - [x] 859–860 Discard/cancel outcomes and hover; ready pressure including real socket, timer and peer.
