@@ -22,8 +22,8 @@ pub(super) struct Workers {
     targets: BTreeMap<usize, Edge>,
     /// Linked witness indexed by the cold factory, not the worker's callee.
     pub(super) uninterruptible: BTreeMap<usize, Vec<String>>,
-    /// Caller body, invocation site and diagnostic location.
-    pub(super) checks: BTreeMap<usize, (usize, Span)>,
+    /// Submission site to caller body and (for local checks only) diagnostic span.
+    pub(super) checks: BTreeMap<usize, (usize, Option<Span>)>,
 }
 
 impl Workers {
@@ -194,7 +194,7 @@ impl Graph {
         site: usize,
         span: Span,
     ) {
-        self.workers.checks.insert(site, (owner, span));
+        self.workers.checks.insert(site, (owner, Some(span)));
     }
 
     /// Only top-level functions have a capture-free calling convention.
@@ -345,7 +345,7 @@ impl Graph {
         Ok(reached)
     }
 
-    /// Imported bodies contribute evidence but not new submission roots.
+    /// Imported blocking submissions contribute reachability but not local diagnostics.
     pub(super) fn worker_diagnostics(
         &self,
         reached: &mut BTreeSet<usize>,
@@ -355,7 +355,11 @@ impl Graph {
         for (&site, &(owner, span)) in &self.workers.checks {
             match self.worker_closure(owner, site, doubled) {
                 Ok(helpers) => reached.extend(helpers),
-                Err(message) => errors.push(super::super::async_effects::invalid(span, &message)),
+                Err(message) => {
+                    if let Some(span) = span {
+                        errors.push(super::super::async_effects::invalid(span, &message));
+                    }
+                }
             }
         }
         errors

@@ -1,0 +1,11 @@
+import submit from ./worker
+import increment from ../../../src/provider
+
+double Step replaces increment from ../../../src/provider
+    as used by ./worker
+
+scenario imported worker factory:
+    it should report the provider's doubled worker submission in its own file: async f(): void =>
+        let _local = await threaded increment(1)
+        let _imported = await submit(2)
+        return void

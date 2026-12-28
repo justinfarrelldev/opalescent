@@ -1,0 +1,8 @@
+import run_blocking from standard.async
+import increment as step from ../../../src/provider
+
+##
+  Description: Submit work across a native test double boundary.
+##
+public let submit = f(value: int64): Promise<int64> =>
+    return run_blocking(step, value)

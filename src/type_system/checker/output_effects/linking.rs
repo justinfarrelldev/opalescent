@@ -257,7 +257,11 @@ impl Linker {
         }
         for (&site, &(owner, span)) in &source.workers.checks {
             if module.is_empty() || source.workers.blocking.contains_key(&site) {
-                target.worker_call(self.id(module, owner), self.id(module, site), span);
+                let span = if module.is_empty() { span } else { None };
+                target
+                    .workers
+                    .checks
+                    .insert(self.id(module, site), (self.id(module, owner), span));
             }
         }
     }
