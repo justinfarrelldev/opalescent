@@ -2,13 +2,15 @@
  * masks, not pointers into application frames. No callbacks run during poll. */
 #ifndef OPAL_ASYNC_READINESS_H
 #define OPAL_ASYNC_READINESS_H
+#include <stdbool.h>
 
 #if !OPAL_WINDOWS
 #include <poll.h>
 
 enum { OPAL_IO_LIMIT = 256, OPAL_IO_BATCH = 32 };
 typedef struct OpalIoSet {
-    struct pollfd descriptors[OPAL_IO_LIMIT];
+    /* The optional child stop endpoint has no task registration. */
+    struct pollfd descriptors[OPAL_IO_LIMIT + 1];
     OpalAsyncTicket tickets[OPAL_IO_LIMIT];
     size_t count;
 } OpalIoSet;
@@ -73,15 +75,43 @@ static inline int32_t opal_io_wait(OpalIoWait *wait, int fd, short events) {
     return OPAL_ASYNC_IO_WAIT;
 }
 
-static void opal_io_poll(OpalAsyncQueue *q, int64_t milliseconds) {
-    if (!opal_io_pending(q)) return;
+/* True only when the stop walk may have changed the timer heap. */
+static bool opal_io_poll(OpalAsyncQueue *q, int64_t milliseconds) {
     OpalIoSet *set = q->io;
+    size_t count = set ? set->count : 0;
+    struct pollfd *descriptors = count ? set->descriptors : NULL;
+    size_t watched = count;
+#if defined(OPAL_PROCESS_DOMAINS) && OPAL_ISOLATED_POSIX
+    struct pollfd stop_only;
+    int stop = opal_async_process_stop_fd(q);
+    if (stop >= 0) {
+        /* The stop source interrupts a real wait but never keeps an
+         * otherwise quiescent scheduler alive. */
+        if (!count && milliseconds < 0 && !opal_output_pending(q)) return false;
+        if (!count) descriptors = &stop_only;
+        descriptors[watched++] = (struct pollfd){stop, POLLIN, 0};
+    }
+#endif
+    if (!watched) return false;
     /* Console completion uses its own condition variable. Never wait on
      * either source indefinitely when the other can wake the executor. */
     if (opal_output_pending(q) && (milliseconds < 0 || milliseconds > 5)) milliseconds = 5;
     int timeout = milliseconds > INT_MAX ? INT_MAX : (int)milliseconds;
-    int ready = poll(set->descriptors, (nfds_t)set->count, timeout);
-    if (ready < 0 && errno == EINTR) return;
+    int ready = poll(descriptors, (nfds_t)watched, timeout);
+    if (ready < 0) {
+        if (errno == EINTR) return false;
+        if (!count) abort();
+    }
+#if defined(OPAL_PROCESS_DOMAINS) && OPAL_ISOLATED_POSIX
+    /* The child no longer reads requests here: data, EOF, or an endpoint
+     * error all request stop. The stop walk may remove other registrations,
+     * so do not dispatch their old readiness observations afterward. */
+    if (ready > 0 && stop >= 0 && descriptors[count].revents) {
+        opal_async_latch_process_stop(q, q->diagnostic_root);
+        return true;
+    }
+#endif
+    if (!count) return false;
     size_t batch = OPAL_IO_BATCH;
     for (size_t i = 0; i < set->count && ready && batch;) {
         if (ready < 0) {
@@ -93,9 +123,10 @@ static void opal_io_poll(OpalAsyncQueue *q, int64_t milliseconds) {
         opal_io_wake(q, i, OPAL_EVENT_COMPLETED);
         --batch;
     }
+    return false;
 }
 #else
 #define opal_io_pending(q) 0
-#define opal_io_poll(q, milliseconds) ((void)0)
+#define opal_io_poll(q, milliseconds) false
 #endif
 #endif
