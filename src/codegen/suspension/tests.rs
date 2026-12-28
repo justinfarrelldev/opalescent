@@ -658,24 +658,32 @@ fn synchronous_search_and_repeat_preserve_the_ordinary_runtime_abi() {
 #[test]
 fn byte_scan_callbacks_do_not_introduce_synchronous_polling() {
     let source = include_str!("../../../test-projects/async-byte-scans/src/main.op");
-    for scheduled in [false, true] {
+    let share = include_str!("../../../test-projects/async-share-bytes-callback/src/main.op");
+    let compile = |fixture: &str, scheduled| {
         let context = Context::create();
         let program = if scheduled {
-            source.to_owned()
+            fixture.to_owned()
         } else {
-            source.replace("async f", "f")
+            fixture.replace("async f", "f")
         };
         let module = compile_to_module(&context, Path::new("main.op"), &program)
             .map_err(|(errors, _)| format!("{errors:?}"))
             .expect("compile direct and indirect byte scans");
         module.verify().expect("byte scan signatures");
-        let ir = module.print_to_string().to_string();
+        module.print_to_string().to_string()
+    };
+    for scheduled in [false, true] {
+        let ir = compile(source, scheduled);
         assert_eq!(ir.contains("@opal_async_helper_poll"), scheduled);
         assert_eq!(
             ir.contains("@opal_std_bytes_find_index_or_chunked"),
             scheduled
         );
         assert_eq!(ir.contains("@__opal.scalar.bytes_count.checked"), scheduled);
+
+        let share_ir = compile(share, scheduled);
+        assert!(share_ir.contains("@__opal.scalar.ShareBytes("));
+        assert_eq!(share_ir.contains("@__opal.scalar.ShareBytes.checked("), scheduled);
     }
 }
 

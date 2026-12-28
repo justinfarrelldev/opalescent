@@ -1,24 +1,26 @@
-import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now from standard.async
+import channel, reply_channel, send_reply, receive_reply, discard_promise, yield_now, share_bytes from standard.async
 import bytes_from_hex, bytes_equals, bytes_encode_utf8, string_repeat from standard
 import type Bytes from standard
 
 scenario binary channel messages:
-    it should reject a large allocation before admitting a binary message and keep the caller share:
+    it should apply the same byte budget to plain and shared messages:
         async f(): void errors inferred =>
             let sender, receiver = propagate channel<Bytes>(1, 512)
-            let large = propagate bytes_encode_utf8(propagate string_repeat('b', 600))
-            guard await sender.send(large) else failure =>
-                expect '{failure}' to be 'ChannelMessageTooLargeError'
-                expect large.length to be 600
-                let bytes = propagate bytes_from_hex('00ff80')
-                discard_promise(sender.send(bytes))
-                propagate await sender.send(bytes)
-                sender.close()
-                for await message in receiver:
-                    await yield_now()
-                    expect bytes_equals(message, bytes) to be true
-                    return void
+            let plain = propagate bytes_encode_utf8(propagate string_repeat('b', 600))
+            for large in [plain, share_bytes(plain)]:
+                guard await sender.send(large) else failure =>
+                    expect '{failure}' to be 'ChannelMessageTooLargeError'
+                    expect large.length to be 600
+                    continue
                 expect false to be true
+                return void
+            let bytes = share_bytes(propagate bytes_from_hex('00ff80'))
+            discard_promise(sender.send(bytes))
+            propagate await sender.send(bytes)
+            sender.close()
+            for await message in receiver:
+                await yield_now()
+                expect bytes_equals(message, bytes) to be true
                 return void
             expect false to be true
             return void
@@ -31,12 +33,14 @@ scenario binary channel messages:
             let result = propagate await receive_reply(receiver)
             expect bytes_equals(result, propagate bytes_from_hex('ff0080')) to be true
             let sender, receiver = propagate channel<Bytes[]>(1, 1024)
-            let payload = propagate bytes_encode_utf8(propagate string_repeat('x', 600))
-            guard await sender.send([payload, payload]) else failure =>
-                expect '{failure}' to be 'ChannelMessageTooLargeError'
-                propagate await sender.send([result, result])
-                receiver.close()
-                expect result.length to be 3
+            let plain = propagate bytes_encode_utf8(propagate string_repeat('x', 600))
+            for payload in [plain, share_bytes(plain)]:
+                guard await sender.send([payload, payload]) else failure =>
+                    expect '{failure}' to be 'ChannelMessageTooLargeError'
+                    continue
+                expect false to be true
                 return void
-            expect false to be true
+            propagate await sender.send([result, result])
+            receiver.close()
+            expect result.length to be 3
             return void
