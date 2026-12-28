@@ -370,8 +370,8 @@ Row numbers refer to the original acceptance table; check off only with direct e
 - [x] 854–855 Synchronous console regression, blocking pairs, aliases/helper witnesses, terminal alternative and checked replacements: `async_signatures`, `async_diagnostics_test.sh`, `async-console`, `async_output_parity.sh`.
 - [x] 856–858 Stalled full writes, closed sink, stale terminal leases and diagnostic barriers: `async_output_test.sh`.
 - [x] 859–860 Discard/cancel outcomes and hover; ready pressure including real socket, timer and peer.
-- [ ] 861–863 Channel wait cycle vs listener, fail during accept, saturated admission and drain.
-- [ ] 864–865 Two clients with lost committed reply, and native leaked task/registration diagnostics.
+- [x] 861–863 Channel wait cycle vs listener, fail during accept, saturated admission and drain.
+- [x] 864–865 Two clients with lost committed reply, and native leaked task/registration diagnostics.
 
 ## Red / green / refactor evidence
 

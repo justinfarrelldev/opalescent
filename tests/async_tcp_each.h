@@ -2,7 +2,7 @@
  * handler to observe the full interval between factory call and final turn. */
 typedef struct {
     OpalTcpHandle *listener;
-    int made, active, peak, done, dropped, fail;
+    int made, active, peak, done, cancelled, dropped, fail;
 } PeerRun;
 typedef struct {
     OpalAsyncVoidResult result;
@@ -18,10 +18,19 @@ static int32_t peer_turn(void *data) {
     int stopped = opal_async_loop_stop();
     if (!stopped && handler->turns++ < 12) return OPAL_ASYNC_YIELD;
     if (!stopped && run->fail && handler->index == 1) return OPAL_ASYNC_YIELD;
-    if (run->fail && handler->index == 2) handler->result.error = "HandlerFailure";
+    if (!stopped && run->fail && handler->index == 2) {
+        OpalAsyncTask *accept = run->listener->active;
+        assert(accept && accept->state == OPAL_WAITING && accept->wait_queue == opal_running_queue);
+        assert(opal_async_lookup(opal_running_queue, accept->registration));
+        assert(opal_current_task->owner->state == OPAL_WAITING);
+        handler->result.error = "HandlerFailure";
+    }
     --run->active;
     ++run->done;
-    if (stopped) return OPAL_ASYNC_CANCELLED;
+    if (stopped) {
+        ++run->cancelled;
+        return OPAL_ASYNC_CANCELLED;
+    }
     opal_async_publish(data, &handler->result);
     return OPAL_ASYNC_DONE;
 }
@@ -128,9 +137,13 @@ static void concurrent_peers(int failing) {
     int clients[4];
     int count = failing ? 2 : 4;
     for (int i = 0; i < count; ++i) clients[i] = dial(listener->address);
-    complete(opal_std_tcp_each(listener, 2, &run, peer_make, peer_drop, peer_dispose, 1),
+    /* Leave one spare permit in the failure case so the pump blocks in
+     * accept rather than waiting at capacity for one of the two handlers. */
+    int limit = failing ? 3 : 2;
+    complete(opal_std_tcp_each(listener, limit, &run, peer_make, peer_drop, peer_dispose, 1),
              failing ? "HandlerFailure" : NULL);
     assert(run.peak == 2 && run.made == count && run.done == count && run.dropped);
+    assert(run.cancelled == failing);
     assert(listener->fd == -1 && !listener->active);
     for (int i = 0; i < count; ++i) {
         char byte;
@@ -138,4 +151,5 @@ static void concurrent_peers(int failing) {
         close(clients[i]);
     }
     opal_rc_dec(listener);
+    if (failing) puts("TCP each: handler failure woke the pump, closed the parked accept and joined its sibling");
 }
