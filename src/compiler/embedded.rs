@@ -55,6 +55,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         source.write_all(b";\n#define OPAL_DESKTOP_LOCATION 1\n#endif\n")?;
     }
     source.write_all(super::RUNTIME_SOURCE.as_bytes())?;
+    source.write_all(b"\n#include \"opal_process_dispatch.h\"\n")?;
     source.write_all(
         concat!(
             "\n#if !OPAL_WINDOWS\n",
@@ -74,6 +75,18 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_transfer_error.h"),
         header!("opal_work_pool.h"),
         header!("opal_worker_call.h"),
+        header!("opal_isolated.c"),
+        header!("opal_isolated_child.c"),
+        header!("opal_isolated_service.c"),
+        header!("opal_isolated.h"),
+        header!("opal_isolated_posix.h"),
+        header!("opal_isolated_wire.h"),
+        header!("opal_isolated_service.h"),
+        header!("opal_isolated_value.h"),
+        header!("opal_isolated_value_impl.h"),
+        header!("opal_isolated_value_error.h"),
+        header!("opal_isolated_task.h"),
+        header!("opal_process_dispatch.h"),
         header!("opal_shared_bytes.h"),
         header!("opal_async_replace.h"),
         header!("opal_scoped_file.h"),

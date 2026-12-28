@@ -149,7 +149,7 @@ static void opal_isolated_send_input(OpalIsolated *job) {
     size_t left = OPAL_ISOLATED_HEADER_SIZE + job->input_size - job->sent;
     if (!left || job->process.data < 0 || job->stopping || !job->process.pid) return;
     size_t chunk = left < ISOLATED_IO_CHUNK ? left : ISOLATED_IO_CHUNK;
-    ssize_t n = send(job->process.data, job->request + job->sent, chunk, MSG_DONTWAIT | MSG_NOSIGNAL);
+    ssize_t n = opal_isolated_write_ipc(job->process.data, job->request + job->sent, chunk);
     if (n >= 0) job->sent += (size_t)n;
     else if (errno != EAGAIN && errno != EINTR) job->stream_error = errno;
 }

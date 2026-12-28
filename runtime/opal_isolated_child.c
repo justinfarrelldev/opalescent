@@ -50,7 +50,7 @@ static OpalIsolatedChildRead opal_isolated_child_read(uint8_t *bytes, size_t siz
 
 static bool opal_isolated_child_write(const uint8_t *bytes, size_t size) {
     while (size) {
-        ssize_t n = send(OPAL_ISOLATED_CHILD_DATA, bytes, size, MSG_DONTWAIT | MSG_NOSIGNAL);
+        ssize_t n = opal_isolated_write_ipc(OPAL_ISOLATED_CHILD_DATA, bytes, size);
         if (n > 0) {
             bytes += n;
             size -= (size_t)n;
@@ -97,7 +97,7 @@ bool opal_isolated_child_diagnostic(const OpalIsolatedChild *child, const uint8_
     (void)child;
     if (!size) return true;
     if (!bytes || size > OPAL_ISOLATED_DIAGNOSTIC_LIMIT) return false;
-    return send(OPAL_ISOLATED_CHILD_DIAGNOSTICS, bytes, size, MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)size;
+    return opal_isolated_write_ipc(OPAL_ISOLATED_CHILD_DIAGNOSTICS, bytes, size) == (ssize_t)size;
 }
 
 static int opal_isolated_child_dispatch(OpalIsolatedDispatch dispatch) {

@@ -24,6 +24,35 @@
 #include <unistd.h>
 
 enum { OPAL_ISOLATED_CHILD_DATA = 3, OPAL_ISOLATED_CHILD_DIAGNOSTICS = 4, OPAL_ISOLATED_CLOSE_FROM = 5 };
+
+/* The offline native worker denies network send syscalls, even on local
+ * socketpairs. Write only to our connected, nonblocking IPC endpoints. Keep
+ * the sandbox unchanged and emulate MSG_NOSIGNAL without changing the host's
+ * signal disposition or consuming an already pending SIGPIPE. */
+static inline ssize_t opal_isolated_write_ipc(int fd, const void *bytes, size_t size) {
+#ifdef OPAL_VIRTUAL_TEST_REPLAY
+    sigset_t pipe, saved, pending;
+    sigemptyset(&pipe);
+    sigaddset(&pipe, SIGPIPE);
+    int status = pthread_sigmask(SIG_BLOCK, &pipe, &saved);
+    if (status) { errno = status; return -1; }
+    ssize_t written = -1;
+    if (!sigpending(&pending)) {
+        written = write(fd, bytes, size);
+        if (written < 0 && errno == EPIPE && !sigismember(&pending, SIGPIPE)) {
+            struct timespec immediate = {0};
+            while (sigtimedwait(&pipe, NULL, &immediate) < 0 && errno == EINTR) {}
+            errno = EPIPE;
+        }
+    }
+    int failure = errno;
+    if (pthread_sigmask(SIG_SETMASK, &saved, NULL)) abort();
+    errno = failure;
+    return written;
+#else
+    return send(fd, bytes, size, MSG_DONTWAIT | MSG_NOSIGNAL);
+#endif
+}
 typedef struct { pid_t pid; int data, diagnostics; } OpalIsolatedProcess;
 
 static inline void opal_isolated_close(int *fd) {
