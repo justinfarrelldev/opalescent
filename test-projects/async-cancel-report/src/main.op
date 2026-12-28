@@ -1,4 +1,4 @@
-import cancel_operation, sleep_ms, yield_now from standard.async
+import cancel_operation, sleep_ms, wait_for_shutdown, yield_now from standard.async
 import string_to_int64 from standard
 
 let fail = async f(text: string): int64 errors ParseError =>
@@ -16,10 +16,28 @@ let worker = async f(): void errors InvalidDurationError =>
         return void
     return void
 
+let infallible_parent = async f(): void =>
+    let child = start independent fail('zulu')
+    await wait_for_shutdown()
+    guard await child into _value else _failure =>
+        return void
+    return void
+
+let cancel_infallible_parent = async f(): void =>
+    let parent = start infallible_parent()
+    # The parent parks on shutdown, then the child fails without suspending.
+    await yield_now()
+    await yield_now()
+    await cancel_operation(parent)
+    return void
+
 ##
   Description: A cooperative stop must report a real unobserved descendant failure.
 ##
-entry main = async f(): void errors InvalidDurationError =>
+entry main = async f(args: string[]): void errors InvalidDurationError =>
+    if args.length > 1:
+        await cancel_infallible_parent()
+        return void
     let running = start independent worker()
     await yield_now()
     await yield_now()
