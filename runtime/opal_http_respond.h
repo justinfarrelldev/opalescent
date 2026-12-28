@@ -9,6 +9,7 @@ typedef enum { OPAL_REPLY_BUFFER, OPAL_REPLY_BEGIN, OPAL_REPLY_CHUNK, OPAL_REPLY
 typedef struct {
     OpalTcpOperation io;
     OpalReplyMode mode;
+    OpalServerIdle idle;
     size_t suffix_used;
     int started;
     OpalServerExchange *exchange;
@@ -88,6 +89,7 @@ static void opal_server_write_drop(void *data) {
     OpalServerWrite *write = data;
     OpalServerExchange *exchange = write->exchange;
     OpalTcpHandle *peer = exchange->peer;
+    if (write->idle.child) opal_async_dispose(write->idle.child);
     if (peer->active == opal_async_owner(data)) {
         peer->active = NULL;
         if (!exchange->finished) {
@@ -141,6 +143,8 @@ static int32_t opal_server_write_step(void *data) {
         if (error) return opal_server_write_finish(write, error);
         write->started = 1;
     }
+    const char *error = opal_server_idle_take(&write->idle, &write->io.wait, POLLOUT);
+    if (error) return opal_server_write_finish(write, error);
     if (!opal_tcp_live(peer) || (write->io.wait.events & (POLLERR | POLLNVAL)))
         return opal_server_write_finish(write, "TcpWriteError");
     /* Empty chunks are no-ops, not terminators. HEAD never sends framing
@@ -170,11 +174,11 @@ static int32_t opal_server_write_step(void *data) {
     ssize_t sent = opal_tcp_send(peer, bytes + *progress, count, flags);
     if (sent < 0 && errno == EINTR) return OPAL_ASYNC_YIELD;
     if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        int32_t action = opal_io_wait(&write->io.wait, peer->fd, POLLOUT);
-        if (action == OPAL_ASYNC_IO_WAIT) return action;
-        return opal_server_write_finish(write, write->io.wait.error);
+        error = opal_server_idle_wait(write, &write->idle, peer->fd, POLLOUT);
+        return error ? opal_server_write_finish(write, error) : OPAL_ASYNC_WAIT;
     }
     if (sent <= 0) return opal_server_write_finish(write, "TcpWriteError");
+    write->idle.deadline = 0;
     exchange->committed = 1;
     *progress += (size_t)sent;
     if (write->io.prefix_used < write->header_length || write->io.written < write->body_length ||

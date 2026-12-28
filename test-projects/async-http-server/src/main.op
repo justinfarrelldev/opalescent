@@ -2,7 +2,7 @@ import listen_http from standard.async.http
 import type HttpExchange, HttpServerErrors, HttpBodyReadErrors from standard.async.http
 import for_each_concurrent, println_async, flush_standard_output_async, wait_for_shutdown from standard.async
 import type StdoutWriterErrors from standard.errors
-import bytes_encode_utf8 from standard
+import bytes_encode_utf8, error_cause from standard
 
 let count_bytes = async f(exchange: HttpExchange): int64 errors HttpBodyReadErrors =>
     let mutable total: int64 = 0
@@ -10,7 +10,7 @@ let count_bytes = async f(exchange: HttpExchange): int64 errors HttpBodyReadErro
         total = total + (chunk.length as int64)
     return total
 
-let serve = async f(exchange: HttpExchange): void errors AllocationFailureError =>
+let serve = async f(exchange: HttpExchange): void errors AllocationFailureError, ErrorAttachmentAbsentError, SinkClosedError, WriteFailureError =>
     let _headers = exchange.headers
     if exchange.method is 'POST' and exchange.uri is '/count':
         guard await count_bytes(exchange) into total else _incomplete =>
@@ -20,7 +20,11 @@ let serve = async f(exchange: HttpExchange): void errors AllocationFailureError 
             return void
         return void
     if exchange.method is 'POST' and exchange.uri is '/echo':
-        guard await (exchange.body.read_all)(65536) into content else _invalid =>
+        guard await (exchange.body.read_all)(65536) into content else failure =>
+            if '{failure}' is 'TcpReadError':
+                let cause = propagate error_cause(failure)
+                propagate await println_async('body read failed: {failure}: {cause}')
+                return void
             guard await exchange.respond(413, 'text/plain', propagate bytes_encode_utf8('rejected')) else _closed =>
                 return void
             return void
@@ -33,7 +37,7 @@ let serve = async f(exchange: HttpExchange): void errors AllocationFailureError 
     return void
 
 ## Description: Serve bounded HTTP exchanges on a private ephemeral listener. ##
-entry main = async f(): void errors HttpServerErrors, StdoutWriterErrors =>
+entry main = async f(): void errors HttpServerErrors, StdoutWriterErrors, ErrorAttachmentAbsentError =>
     using server = propagate await listen_http('127.0.0.1:0')
     let address = server.bound_address()
     propagate await println_async('HTTP {address}')

@@ -40,13 +40,28 @@ static void check(const char *wire, int expected) {
 int main(void) {
     const char chunks[] = "2\r\na\0\r\n4\r\n\xff\r\nb\r\n0\r\n\r\nGET ";
     roundtrip(chunks, sizeof(chunks) - 1, 1);
+    const char extensions[] = "2 \t; first \t= \t\"a\\\";=\t\\\x80\" \t;flag \t;next\r\na\0\r\n"
+                              "4;name=token-v1 \t;flag\r\n\xff\r\nb\r\n0;last=\"\"\r\n\r\nGET ";
+    roundtrip(extensions, sizeof(extensions) - 1, 1);
     roundtrip("a\0\xff\r\nbGET ", 10, 0);
     check("0\r\n\r\n", 1);
     check("8\r\n12345678\r\n0\r\n\r\n", 1);
     check("1\r\nx\r\n8\r\n", 413);
     check("FFFFFFFFFFFFFFFFF\r\n", 413);
     check("-1\r\n", 400);
-    check("1;ext=foo\r\nx\r\n0\r\n\r\n", 400);
+    check("1;ext=foo\r\nx\r\n0\r\n\r\n", 1);
+    check("0;\r\n\r\n", 400);
+    check("0; =x\r\n\r\n", 400);
+    check("0;name=\r\n\r\n", 400);
+    check("0;name=two words\r\n\r\n", 400);
+    check("0;name=\"quoted\"token\r\n\r\n", 400);
+    check("0;name=\"unterminated\r\n\r\n", 400);
+    check("0;name=\"raw\x7f\"\r\n\r\n", 400);
+    check("0;name=\"escaped\\\x01\"\r\n\r\n", 400);
+    check("0 \r\n\r\n", 400);
+    check("0;name \r\n\r\n", 400);
+    check("0;name=token \r\n\r\n", 400);
+    check("0;name=\"quoted\" \r\n\r\n", 400);
     check("00000000000000000\r\n\r\n", 400);
     check("\r\n", 400);
     check("1\nx\n0\n\n", 400);
@@ -61,5 +76,13 @@ int main(void) {
     assert(used == 3 && !made && !paused.total && paused.remaining == 1);
     OpalRequestBody framing = {.chunked = 1, .limit = 8, .framing = OPAL_REQUEST_HEAD_LIMIT};
     assert(opal_body_feed(&framing, "0", 1, &used, NULL, 0, &made) == 413);
-    puts("HTTP bodies: independent windows, fixed and chunked binary, terminal boundary and total cap passed");
+    char bounded[OPAL_REQUEST_HEAD_LIMIT + 2];
+    const size_t terminal = OPAL_REQUEST_HEAD_LIMIT - 4;
+    memcpy(bounded, "0;x=", 4);
+    memset(bounded + 4, 'a', terminal - 4);
+    memcpy(bounded + terminal, "\r\n\r\n", 5);
+    check(bounded, 1);
+    memcpy(bounded + terminal, "a\r\n\r\n", 6);
+    check(bounded, 413);
+    puts("HTTP bodies: binary windows, chunk extensions, framing cap and pipelined boundary passed");
 }

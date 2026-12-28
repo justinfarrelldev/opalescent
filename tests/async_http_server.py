@@ -3,6 +3,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 
 
 def response(stream, status, payload, *, close=False, head=False):
@@ -24,7 +25,7 @@ def response(stream, status, payload, *, close=False, head=False):
         assert not stream.read(1)
 
 
-def exercise(address):
+def exercise(server, address):
     def connect():
         return socket.create_connection(address, timeout=3)
 
@@ -34,7 +35,8 @@ def exercise(address):
                      b'Transfer-Encoding: chunked\r\n\r\n')
         assert stream.readline(100) == b'HTTP/1.1 100 Continue\r\n'
         assert stream.readline(100) == b'\r\n'
-        for part in [b'1\r\n\0\r', b'\n2\r\n\xffa\r\n0\r\n\r\n',
+        for part in [b'1; note="semicolon; escaped quote\\',
+                     b'""\r\n\0\r', b'\n2;flag\r\n\xffa\r\n0; last=done\r\n\r\n',
                      b'HEAD /test HTTP/1.1\r\nHost: x\r\n\r\n',
                      b'GET /after HTTP/1.1\r\nHost: x\r\n\r\n']:
             peer.sendall(part)
@@ -47,7 +49,8 @@ def exercise(address):
         # The body spans many pull windows and contains NUL and invalid UTF-8.
         # The decoder must not count framing or consume the next request.
         peer.sendall(b'POST /count HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n'
-                     b'10000\r\n' + payload + b'\r\n10000\r\n' + payload + b'\r\n0\r\n\r\n'
+                     b'10000 \t; sequence = 1\r\n' + payload + b'\r\n10000; sequence=2\r\n' + payload +
+                     b'\r\n0;end=""\r\n\r\n'
                      b'GET /next HTTP/1.1\r\nHost: x\r\n\r\n')
         response(stream, 200, b'131072')
         response(stream, 404, b'GET /next')
@@ -63,21 +66,45 @@ def exercise(address):
             assert body.readline(100) == b'\r\n'
             server.send_signal(signal.SIGINT)
             assert idle.recv(1) == b''  # Stop is visible before completing this body.
-            active.sendall(b'doneGET /late HTTP/1.1\r\nHost: x\r\n\r\n')
+            # More than five seconds overall, but neither idle interval
+            # crosses the deadline: receiving a byte must renew the budget.
+            time.sleep(3)
+            active.sendall(b'd')
+            time.sleep(3)
+            active.sendall(b'oneGET /late HTTP/1.1\r\nHost: x\r\n\r\n')
             response(body, 200, b'done', close=True)
 
 
-with subprocess.Popen(['target/program'], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as server:
-    try:
-        announcement = server.stdout.readline(256)
-        assert announcement.startswith(b'HTTP 127.0.0.1:'), announcement
-        exercise(('127.0.0.1', int(announcement.split(b':')[1])))
-        assert server.wait(timeout=5) == 0
-    finally:
-        if server.poll() is None:
-            server.kill()
-        _, errors = server.communicate(timeout=3)
-        if errors:
-            sys.stderr.buffer.write(errors)
-    assert errors == (b'async RC audit passed\n' if '--audit' in sys.argv else b''), errors
-print('HTTP exchanges: stalled peer, binary echo, pipelining, limits and admitted shutdown passed')
+def drain_with_idle_body(server, address):
+    with socket.create_connection(address, timeout=3) as peer, peer.makefile('rb') as stream:
+        peer.sendall(b'POST /echo HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n'
+                     b'Content-Length: 4\r\n\r\n')
+        assert stream.readline(100) == b'HTTP/1.1 100 Continue\r\n'
+        assert stream.readline(100) == b'\r\n'
+        peer.sendall(b'x')
+        server.send_signal(signal.SIGINT)
+        # Neither send the missing bytes nor close the socket to release the handler.
+        assert server.wait(timeout=8) == 0
+        assert stream.read(1) == b''
+
+
+def run(exercise, expected_output=b''):
+    with subprocess.Popen(['target/program'], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as server:
+        try:
+            announcement = server.stdout.readline(256)
+            assert announcement.startswith(b'HTTP 127.0.0.1:'), announcement
+            exercise(server, ('127.0.0.1', int(announcement.split(b':')[1])))
+            assert server.wait(timeout=5) == 0
+        finally:
+            if server.poll() is None:
+                server.kill()
+            output, errors = server.communicate(timeout=3)
+            if errors:
+                sys.stderr.buffer.write(errors)
+        assert output == expected_output, output
+        assert errors == (b'async RC audit passed\n' if '--audit' in sys.argv else b''), errors
+
+
+run(exercise)
+run(drain_with_idle_body, b'body read failed: TcpReadError: TimeoutError\n')
+print('HTTP exchanges: binary echo, chunk extensions, pipelining, limits and idle shutdown passed')
