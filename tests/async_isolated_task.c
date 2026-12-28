@@ -81,7 +81,8 @@ ssize_t __wrap_recv(int fd, void *bytes, size_t size, int flags) {
 }
 
 enum { CHILD_ECHO = 1, CHILD_WORD, CHILD_UNIT, CHILD_ERROR, CHILD_LATE,
-       CHILD_MALFORMED, CHILD_TRAILING, CHILD_ABNORMAL, CHILD_STUCK, CHILD_EXACT, CHILD_BARE };
+       CHILD_MALFORMED, CHILD_TRAILING, CHILD_ABNORMAL, CHILD_STUCK, CHILD_EXACT, CHILD_BARE,
+       CHILD_OMITTED, CHILD_UNSOLICITED_NOTES };
 
 static void reply_error(OpalIsolatedChild *child) {
     uint8_t packet[256];
@@ -110,13 +111,20 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
         assert(opal_isolated_child_diagnostic(child, &marker, 1));
         for (;;) pause();
     }
+    if (entry == CHILD_LATE || entry == CHILD_OMITTED) {
+        const uint8_t marker = 0;
+        assert(opal_isolated_child_diagnostic(child, &marker, 1));
+        struct pollfd stop = {OPAL_ISOLATED_CHILD_DATA, POLLIN, 0};
+        assert(poll(&stop, 1, 3000) == 1 && opal_isolated_child_stopping(child));
+    }
+    if (entry == CHILD_OMITTED || entry == CHILD_UNSOLICITED_NOTES) {
+        uint8_t packet[OPAL_ISOLATED_STOP_HEADER];
+        uint64_t length;
+        assert(opal_isolated_stop_notes_encode(NULL, 0, UINT32_MAX, packet, sizeof(packet), &length));
+        assert(opal_isolated_child_reply(child, OPAL_ISOLATED_STOPPED, packet, length));
+        return;
+    }
     if (entry == CHILD_ERROR || entry == CHILD_ABNORMAL || entry == CHILD_LATE) {
-        if (entry == CHILD_LATE) {
-            const uint8_t marker = 0;
-            assert(opal_isolated_child_diagnostic(child, &marker, 1));
-            struct pollfd stop = {OPAL_ISOLATED_CHILD_DATA, POLLIN, 0};
-            assert(poll(&stop, 1, 3000) == 1 && opal_isolated_child_stopping(child));
-        }
         reply_error(child);
         if (entry == CHILD_ABNORMAL) {
             assert(!shutdown(OPAL_ISOLATED_CHILD_DATA, SHUT_WR));
@@ -316,7 +324,8 @@ static void wait_in_order(void) {
         OPAL_PROCESS_BYTES, OPAL_PROCESS_GRACE_MS, &error);
     assert(scope.service && !error);
     const size_t max = OPAL_ISOLATED_PACKET_LIMIT;
-    const size_t limits[] = {max, max, max, max - 9, 9};
+    const size_t small_reply = (size_t)opal_isolated_error_limit();
+    const size_t limits[] = {max, max, max, max - small_reply, small_reply};
     OpalIsolatedServiceJob *reservations[5];
     for (size_t i = 0; i < 5; ++i) {
         uint8_t *input;
@@ -408,6 +417,27 @@ static void forced_stop_report(void) {
     assert(strstr(report, "1 more"));
 }
 
+static void stopped_note_truncation(void) {
+    expect_error(opal_std_process_new(CHILD_UNSOLICITED_NOTES, NULL, 0, OPAL_ISOLATED_VOID, NULL),
+        "ProcessCommunicationError", NULL);
+    atomic_store(&ready, false);
+    deadline_clock = true;
+    OpalAsyncTask *job = opal_std_process_new(CHILD_OMITTED, NULL, 0, OPAL_ISOLATED_VOID, NULL);
+    OpalAsyncTask *timeout = opal_async_timeout(job, 20, 0, offsetof(OpalAsyncVoidResult, error), 1, unexpected_disposal);
+    run(timeout);
+    OpalAsyncVoidResult *result = opal_async_take(timeout);
+    assert(!strcmp(result->error, "TimeoutError") && !error_suppressed_length(result->error));
+    assert(opal_error_find_meta(result->error)->truncation.suppressed_count);
+    opal_string_release((char *)result->error);
+    opal_async_release(timeout);
+    deadline_clock = false;
+
+    OpalAsyncSuppressed notes = {.omitted = SIZE_MAX - 1};
+    opal_notes_add_omitted(&notes, UINT32_MAX);
+    opal_notes_add_omitted(&notes, 1);
+    assert(notes.omitted == SIZE_MAX);
+}
+
 static void stop_before_spawn(void) {
     unsigned before = atomic_load(&launches);
     const uint8_t tag = OPAL_ISOLATED_TEXT;
@@ -430,6 +460,7 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     stop_before_spawn();
     forced_stop_report();
+    stopped_note_truncation();
     wait_in_order();
     captures(argv[1]);
     const unsigned before = atomic_load(&launches);

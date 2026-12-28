@@ -249,6 +249,19 @@ static bool opal_isolated_task_success(OpalIsolatedTaskRequest *request, const O
     return true;
 }
 
+/* Poll exposes the finished packet only after the child has been reaped.
+ * Validate the whole list before staging any part of it on this task. */
+static bool opal_isolated_task_import_notes(const OpalIsolatedOutcome *outcome) {
+    OpalIsolatedStopNotes notes;
+    if (!opal_isolated_stop_notes_decode(outcome->bytes, outcome->size, &notes)) return false;
+    for (size_t i = 0; i < notes.count; ++i) {
+        opal_async_suppress(notes.names[i]);
+        opal_string_release(notes.names[i]);
+    }
+    if (notes.omitted) opal_notes_add_omitted(opal_async_notes_for(opal_current_task), notes.omitted);
+    return true;
+}
+
 static int32_t opal_isolated_task_finish(OpalIsolatedTaskRequest *request, char *error) {
     /* Recheck after import. A deadline reached during decode still wins. An
      * explicit cancellation, unlike inherited stop, may observe real errors. */
@@ -293,9 +306,10 @@ static int32_t opal_isolated_task_admit(OpalIsolatedTaskRequest *request) {
             OPAL_PROCESS_BYTES, OPAL_PROCESS_GRACE_MS, &scope->launch_error);
     if (!scope->service) return opal_isolated_task_finish(request,
         opal_isolated_task_failure(OPAL_ISOLATED_LAUNCH_FAILURE, scope->launch_error, 0, 0, false, NULL));
-    size_t limit = request->tag == OPAL_ISOLATED_TEXT ? OPAL_ISOLATED_PACKET_LIMIT : 9u;
-    if ((request->legacy || request->exact_count) && opal_isolated_error_limit() > limit)
-        limit = (size_t)opal_isolated_error_limit();
+    /* Stop notes are not checked application results and may carry descendant
+     * failures even when this entry has no declared application errors. */
+    size_t limit = request->tag == OPAL_ISOLATED_TEXT ? OPAL_ISOLATED_PACKET_LIMIT :
+        (size_t)opal_isolated_error_limit();
     uint8_t *input;
     OpalIsolatedStatus status = opal_isolated_service_reserve(scope->service, request->entry,
         (size_t)request->input_size, limit, &request->job, &input);
@@ -337,11 +351,14 @@ static int32_t opal_isolated_task_step(void *frame) {
     if (outcome->kind == OPAL_ISOLATED_APPLICATION_ERROR && (request->legacy || request->exact_count))
         (void)opal_isolated_error_decode(outcome->bytes, outcome->size, request->exact_errors,
             request->exact_count, request->legacy, &error);
+    bool invalid_notes = outcome->kind == OPAL_ISOLATED_STOPPED && !opal_isolated_task_import_notes(outcome);
     if (outcome->status != OPAL_ISOLATED_OK) {
         error = opal_isolated_task_failure(outcome->status, outcome->os_error, outcome->exit_code,
             outcome->signal, outcome->unknown_outcome, error);
     } else if (outcome->kind == OPAL_ISOLATED_APPLICATION_ERROR) {
         if (!error) error = opal_isolated_task_transfer_failure();
+    } else if (invalid_notes) {
+        error = opal_isolated_task_transfer_failure();
     } else if (!stop) {
         if (outcome->kind != OPAL_ISOLATED_SUCCESS) error = opal_error_new("ProcessUnexpectedExitError");
         else if (!opal_isolated_task_success(request, outcome)) error = opal_isolated_task_transfer_failure();

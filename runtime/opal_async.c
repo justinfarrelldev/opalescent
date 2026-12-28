@@ -511,6 +511,18 @@ int32_t opal_async_stop_after_wait(void) {
 
 typedef enum { OPAL_CHILD_NOTE, OPAL_CLEANUP_NOTE, OPAL_DISPLACED_CLOSE } OpalNoteKind;
 
+static OpalAsyncSuppressed *opal_async_notes_for(OpalAsyncTask *task) {
+    if (!task->suppressed) {
+        task->suppressed = calloc(1, sizeof(*task->suppressed));
+        if (!task->suppressed) abort();
+    }
+    return task->suppressed;
+}
+
+static void opal_notes_add_omitted(OpalAsyncSuppressed *notes, size_t count) {
+    notes->omitted = count > SIZE_MAX - notes->omitted ? SIZE_MAX : notes->omitted + count;
+}
+
 /* Completion notifications run outside task dispatch. Always name the task
  * that owns the report, never borrow an unrelated current task. */
 static void opal_async_stage_note(OpalAsyncTask *task, const char *error, OpalNoteKind kind) {
@@ -518,11 +530,7 @@ static void opal_async_stage_note(OpalAsyncTask *task, const char *error, OpalNo
     if (!task || !error) abort();
     /* Stage on the disposing task. Its owner might not observe this result
      * until much later, and may recover the error without propagating it. */
-    if (!task->suppressed) {
-        task->suppressed = calloc(1, sizeof(*task->suppressed));
-        if (!task->suppressed) abort();
-    }
-    OpalAsyncSuppressed *notes = task->suppressed;
+    OpalAsyncSuppressed *notes = opal_async_notes_for(task);
     /* Settled items can outlive their parent packet and be drained after
      * later siblings. Stable insertion preserves each child's input order,
      * moves cleanup behind all children and evicts only the last report. */
@@ -532,7 +540,7 @@ static void opal_async_stage_note(OpalAsyncTask *task, const char *error, OpalNo
     size_t index = kind == OPAL_CLEANUP_NOTE ? notes->count : notes->children;
     while (!cleanup && index && notes->order[index - 1] > task->reporting) --index;
     if (notes->count == capacity) {
-        ++notes->omitted;
+        opal_notes_add_omitted(notes, 1);
         if (index == capacity) return;
         if (notes->children == capacity) --notes->children;
         --notes->count;
@@ -587,7 +595,7 @@ void opal_async_suppress_cleanup(const char *error) {
 /* Consume a failed nonterminal accumulator when a stop wins the race. */
 void opal_async_cancel_cleanup(char *error) {
     size_t omitted = opal_error_report_cleanup(error, opal_async_suppress_cleanup);
-    opal_current_task->suppressed->omitted += omitted;
+    if (omitted) opal_notes_add_omitted(opal_async_notes_for(opal_current_task), omitted);
     opal_string_release(error);
 }
 
@@ -928,7 +936,8 @@ static void opal_choice_diagnostics(OpalAsyncTask *task) {
     size_t moved = notes->count < room ? notes->count : room;
     memcpy(out->names + out->count, notes->names, moved * sizeof(out->names[0]));
     out->count += moved;
-    out->omitted += notes->omitted + notes->count - moved;
+    opal_notes_add_omitted(out, notes->omitted);
+    opal_notes_add_omitted(out, notes->count - moved);
     opal_notes_retire(notes, moved);
     task->suppressed = NULL;
 }
@@ -1256,8 +1265,7 @@ void opal_async_release(OpalAsyncTask *task) {
         OpalAsyncSuppressed *notes = task->suppressed;
         for (size_t i = 0; i < notes->count; ++i) opal_async_suppress(notes->names[i]);
         opal_reporting_leave(enclosing);
-        if (notes->omitted && opal_current_task->suppressed)
-            opal_current_task->suppressed->omitted += notes->omitted;
+        if (notes->omitted) opal_notes_add_omitted(opal_async_notes_for(opal_current_task), notes->omitted);
     }
     if (task->resume == opal_group_step) opal_group_retire(opal_async_frame(task));
     opal_async_free_frame(task);

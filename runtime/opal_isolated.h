@@ -26,6 +26,8 @@ typedef enum {
     OPAL_ISOLATED_NO_PACKET = 0,
     OPAL_ISOLATED_SUCCESS = 1,
     OPAL_ISOLATED_APPLICATION_ERROR = 2,
+    /* A stopped reply exposes a packet only when it carries cleanup notes. */
+    OPAL_ISOLATED_STOPPED = 4,
 } OpalIsolatedPacketKind;
 
 typedef struct {

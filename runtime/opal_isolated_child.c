@@ -85,7 +85,7 @@ bool opal_isolated_child_transfer_failure(OpalIsolatedChild *child) {
 
 bool opal_isolated_child_reply(OpalIsolatedChild *child, OpalIsolatedPacketKind kind,
                                const uint8_t *bytes, size_t size) {
-    if ((kind != OPAL_ISOLATED_SUCCESS && kind != OPAL_ISOLATED_APPLICATION_ERROR) ||
+    if ((kind != OPAL_ISOLATED_SUCCESS && kind != OPAL_ISOLATED_APPLICATION_ERROR && kind != OPAL_ISOLATED_STOPPED) ||
         size > child->output_limit || (size && !bytes)) {
         opal_isolated_child_transfer_failure(child);
         return false;
@@ -104,7 +104,7 @@ static int opal_isolated_child_dispatch(OpalIsolatedDispatch dispatch) {
     uint8_t header[OPAL_ISOLATED_HEADER_SIZE];
     OpalIsolatedChildRead read = opal_isolated_child_read(header, sizeof(header));
     OpalIsolatedChild child = {0};
-    if (read == CHILD_PACKET_CLOSED) return !opal_isolated_child_send(&child, OPAL_ISOLATED_WIRE_STOPPED, NULL, 0);
+    if (read == CHILD_PACKET_CLOSED) return !opal_isolated_child_send(&child, OPAL_ISOLATED_STOPPED, NULL, 0);
     if (read == CHILD_PACKET_ERROR) return 1;
     uint32_t entry = opal_isolated_read_word(header + 4), size = opal_isolated_read_word(header + 8);
     child.output_limit = opal_isolated_read_word(header + 12);
@@ -118,7 +118,7 @@ static int opal_isolated_child_dispatch(OpalIsolatedDispatch dispatch) {
     if (read == CHILD_PACKET_OK && !opal_isolated_child_stopping(&child)) dispatch(&child, entry, input, size);
     free(input);
     if (!child.replied && (read == CHILD_PACKET_CLOSED || opal_isolated_child_stopping(&child)))
-        opal_isolated_child_send(&child, OPAL_ISOLATED_WIRE_STOPPED, NULL, 0);
+        opal_isolated_child_send(&child, OPAL_ISOLATED_STOPPED, NULL, 0);
     return child.failed || !child.replied || read == CHILD_PACKET_ERROR;
 }
 
