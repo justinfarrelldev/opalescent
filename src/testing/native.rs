@@ -25,6 +25,8 @@ pub mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
 #[cfg(test)]
+mod scripted_http_tests;
+#[cfg(test)]
 mod support_module_tests;
 #[cfg(test)]
 mod terminal_runtime_tests;

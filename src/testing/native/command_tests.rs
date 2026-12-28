@@ -4,8 +4,6 @@ extern crate alloc;
 use super::command::execute;
 use std::path::Path;
 
-mod scripted_http;
-
 #[test]
 fn list_discovers_independent_examples_without_creating_build_products() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/native-testing-basic");
@@ -866,8 +864,8 @@ fn listing_rejects_conflicting_straight_line_world_activations() {
     assert!(!root.path().join("target").exists());
 }
 
-#[test]
-fn actual_retries_reinitialize_worlds_and_scripted_http_after_failures() {
+/// The portable scripted HTTP test also checks the existing Linux World retries.
+pub(super) fn actual_retries_reinitialize_worlds_and_preserve_setup_failures() {
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("test-projects/native-testing-retry-state");
     let result = execute(&[
@@ -903,8 +901,6 @@ fn actual_retries_reinitialize_worlds_and_scripted_http_after_failures() {
                 .is_empty()
         );
     }
-    scripted_http::scripted_http_gets_run_on_the_virtual_scheduler();
-    scripted_http::scripted_http_verification_survives_caught_errors_and_resets_on_retry();
 }
 
 #[test]

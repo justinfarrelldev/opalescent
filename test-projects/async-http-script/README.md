@@ -4,8 +4,10 @@ Run `opal test --root test-projects/async-http-script`. The native worker
 replays buffered GET responses on the virtual scheduler without opening a
 socket. Register expectations with `script_http_get` or `script_http_failure`
 before constructing the request. The worker checks exact URIs in dispatch
-order. The native command tests run the cases under `negative/` separately,
-including a passing control for non-scripted teardown.
+order. The scripted HTTP command checks are registered separately from the
+Linux-only native command suite, so the HTTP-only cases and non-scripted
+teardown control also run on Windows. Only `negative/mixed.test.op` is skipped
+on Windows, where the native worker does not provide TCP scripting.
 
 Without a script, each World is released just after its cleanup callback, in
 reverse initialization order. Once a transport script is registered or a

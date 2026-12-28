@@ -1,0 +1,34 @@
+import script_http_get, script_connect from standard.testing
+import bytes_from_hex from standard
+
+let expect_requests = f(): void errors HexDecodeError =>
+    script_http_get('https://weather.invalid/expected', 200, 'expected', 0)
+    script_connect('127.0.0.1:8002', propagate bytes_from_hex('01'))
+    return void
+
+scenario mixed scripted transports without an earlier failure:
+    it should report both unmet scripts:
+        f(): void errors inferred =>
+            propagate expect_requests()
+            return void
+
+world ExpectedRequests:
+    setup: f(): int64 errors HexDecodeError =>
+        propagate expect_requests()
+        return 0
+
+world BrokenSetup:
+    worlds: ExpectedRequests
+
+    setup: f(ref scripts: ExpectedRequests): int64 =>
+        expect scripts.state to be 0
+        expect 'original setup diagnostic' to be 'successful setup'
+        return 0
+
+scenario mixed scripted transports after a setup failure:
+    activate worlds: BrokenSetup
+
+    it should retain both unmet scripts without replacing the setup failure:
+        f(): void =>
+            expect true to be false
+            return void
