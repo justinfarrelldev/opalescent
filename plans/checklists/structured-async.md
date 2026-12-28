@@ -338,15 +338,15 @@
 ## 5. Parallel execution
 
 - [x] Isolate registries, effect checks, packets, workers, threaded hover, mapping, blocking, shared immutable bytes, safe points and isolation verification.
-- [ ] Supervised processes, allowlist, IPC, deadline escalation, drain and reap.
-- [ ] Phase 5 multi-reviewer wave and sign-off.
+- [x] Supervised processes, allowlist, IPC, deadline escalation, drain and reap.
+- [x] Phase 5 multi-reviewer wave and sign-off.
 
 ## 6. HTTP and release
 
 - [x] Pooled HTTP clients, servers, streaming, limits and TLS. Extended database HTTP parity; live weather and visual review.
 - [ ] All offline suites, regression and acceptance matrix, comparable Go benchmarks and resource measurements.
 - [x] Phase 6 multi-reviewer wave and sign-off.
-- [ ] Showcase docs, references, final review and requirement audit.
+- [x] Showcase docs, references, final review and requirement audit.
 
 ## Proposal acceptance matrix
 

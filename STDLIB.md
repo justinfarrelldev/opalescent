@@ -889,7 +889,9 @@ Use `share_bytes(data)` from `standard.async` to reuse immutable backing across 
 
 An uninterruptible blocking call cannot be placed under a deadline. On Linux with glibc 2.34 or newer, [isolated calls](test-projects/async-isolated/src/main.op) can run a checked synchronous or async entry. The child does not inherit application files, sockets or the terminal. Isolation is not a security sandbox. Unsupported launches fail closed. Handle `ProcessLaunchError`, `ProcessTransferError`, `ProcessCommunicationError` and `ProcessUnexpectedExitError` in addition to the entry's declared failures.
 
-Process cancellation first requests a cooperative stop. After grace the supervisor can terminate the child and must reap it before returning. Forced termination can skip **child** cleanup. Parent cleanup still runs. Treat a lost reply as an unknown outcome, not permission to retry a write.
+Use a named entry with scalar or string arguments, a single scalar, string or `void` result, and at most one declared application error. `Bytes` and shared worker views cannot cross this process boundary.
+
+Process cancellation first requests a cooperative stop. After grace the supervisor can terminate the child and must reap it before returning. Forced termination can skip **child** cleanup. Parent cleanup still runs. If the child reports a [cleanup failure](test-projects/async-isolated-stop-notes/src/main.op) before exit, a timeout stays primary and the failure appears in its suppressed errors. Treat a lost reply as an unknown outcome, not permission to retry a write.
 
 ### `timeout(operation, milliseconds)`
 
