@@ -72,8 +72,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(200, body=b'good')
         if name == 'relative':
             return self.redirect(302, 'final', body=b'ignore me')
+        if name == 'absolute':
+            return self.redirect(302, f'HTTP://127.0.0.1:0{self.server.server_port}/redirect/final')
         if name == 'cross-origin':
-            return self.redirect(303, f'http://127.0.0.1:{other.server_port}/redirect/final')
+            return self.redirect(303, f'http://127.0.0.1:{other.server_port}/redirect/recipient?locality=Test%20City')
+        if name == 'different-host':
+            return self.redirect(302, f'http://127.0.0.2:{self.server.server_port}/redirect/recipient')
+        if name == 'different-scheme':
+            return self.redirect(302, f'https://127.0.0.1:{self.server.server_port}/redirect/recipient')
         if name == 'loop':
             return self.redirect(301, '/redirect/loop')
         if name == 'bad-target':
@@ -146,9 +152,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-# Never route the private test server through an ambient proxy.
-os.environ['no_proxy'] = os.environ['NO_PROXY'] = '127.0.0.1,localhost,::1'
+class RedirectRecipient(Handler):
+    def redirect_resource(self):
+        disclosures.append((self.command, self.path))
+        return self.redirect(200, body=b'good')
+
+
+# Never route any private test destination through an ambient proxy.
+os.environ['no_proxy'] = os.environ['NO_PROXY'] = '127.0.0.1,127.0.0.2,localhost,::1'
 requests = []
+disclosures = []
 uploads = []
 retired = Queue()
 disconnected = threading.Event()
@@ -157,7 +170,7 @@ project = root / 'test-projects/async-http'
 compiler = Path(os.getenv('OPAL_COMPILER', root / 'target/debug/opalescent')).resolve()
 subprocess.run([compiler, 'build'], cwd=project, check=True, timeout=30)
 with (ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server,
-      ThreadingHTTPServer(('127.0.0.1', 0), Handler) as other):
+      ThreadingHTTPServer(('127.0.0.1', 0), RedirectRecipient) as other):
     threads = [threading.Thread(target=listener.serve_forever, daemon=True) for listener in (server, other)]
     for thread in threads:
         thread.start()
@@ -191,17 +204,22 @@ with (ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server,
         uploads.clear()
         compressed = subprocess.check_output([project / 'target/program', base, 'gzip'], timeout=12)
         redirected = subprocess.check_output([project / 'target/program', base, 'redirects'], timeout=10)
-        expected_redirects = (b'200:4\n200:4\n' + b'HttpRedirectError\n' * 4 +
-                              b'HttpProtocolError\n302:0\nHEAD 200:0\nPOST 307:0\nstream 4\nHttpRedirectError\n')
+        assert not disclosures, disclosures
+        expected_redirects = (b'200:4\n200:4\n' + b'HttpRedirectError\n' * 7 +
+                              b'HttpProtocolError\n302:0\nHEAD 200:0\nHttpRedirectError\nPOST 307:0\n'
+                              b'stream 4\nHttpRedirectError\nHttpRedirectError\n')
         expected_gzip = (b'256\n256\nHttpResponseSizeError\n' + b'HttpProtocolError\n' * 5 +
                          b'stream 256\nHttpProtocolError\nHttpResponseSizeError\nHttpProtocolError\n')
         assert redirected == expected_redirects, redirected
         assert compressed == expected_gzip, compressed
         paths = [path for path, _ in requests]
-        assert paths == (['/redirect/relative', '/redirect/final', '/redirect/cross-origin', '/redirect/final'] +
+        assert paths == (['/redirect/relative', '/redirect/final', '/redirect/absolute', '/redirect/final',
+                          '/redirect/cross-origin', '/redirect/different-host', '/redirect/different-scheme'] +
                          ['/redirect/loop'] * 6 + ['/redirect/bad-target', '/redirect/userinfo',
-                         '/redirect/ambiguous', '/redirect/folded-location', '/redirect/no-location'] +
-                         ['/redirect/relative', '/redirect/final'] * 2 + ['/redirect/bad-target']), paths
+                          '/redirect/ambiguous', '/redirect/folded-location', '/redirect/no-location',
+                          '/redirect/relative', '/redirect/final', '/redirect/cross-origin',
+                          '/redirect/relative', '/redirect/final', '/redirect/bad-target',
+                          '/redirect/cross-origin']), paths
         assert uploads == [('POST', text, b'write once')], uploads
         requests.clear()
         saturated = subprocess.check_output([project / 'target/program', base, 'pool'], timeout=10)
