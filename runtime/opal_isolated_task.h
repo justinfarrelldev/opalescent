@@ -5,11 +5,22 @@
 #include "opal_isolated_service.h"
 #include "opal_isolated_value.h"
 
+typedef struct OpalIsolatedTaskRequest OpalIsolatedTaskRequest;
+typedef struct {
+    uint64_t first_task;
+    size_t omitted;
+#ifdef OPAL_ASYNC_OUTPUT
+    char first_site[OPAL_DIAGNOSTIC_BUFFER_CAP];
+#endif
+} OpalIsolatedStopReport;
+
 /* Enter before scheduling a root and leave after its queue drains. A
  * nested executor cannot borrow or tear down another root's budget. */
 typedef struct OpalIsolatedTaskScope {
     struct OpalIsolatedTaskScope *previous;
     OpalIsolatedService *service;
+    OpalIsolatedTaskRequest *first_waiter, *last_waiter;
+    OpalIsolatedStopReport stop_report;
     int launch_error;
 } OpalIsolatedTaskScope;
 static OPAL_THREAD_LOCAL OpalIsolatedTaskScope *opal_isolated_task_scope;
@@ -19,30 +30,71 @@ static void opal_isolated_task_enter(OpalIsolatedTaskScope *scope) {
     opal_isolated_task_scope = scope;
 }
 
+static void opal_isolated_task_report_stop(OpalIsolatedTaskScope *scope) {
+    const OpalIsolatedStopReport *report = &scope->stop_report;
+    if (!report->first_task) return;
+    if (scope->previous) {
+        OpalIsolatedStopReport *outer = &scope->previous->stop_report;
+        if (!outer->first_task) *outer = *report;
+        else if (SIZE_MAX - outer->omitted <= report->omitted) outer->omitted = SIZE_MAX;
+        else outer->omitted += 1 + report->omitted;
+        return;
+    }
+    /* Like the scheduler's stop report, use stderr only after the outer
+     * scheduler and its output coordinator have drained. Never replay
+     * child output through a new terminal lease or occupy its queue. */
+    const char *site = "";
+#ifdef OPAL_ASYNC_OUTPUT
+    site = report->first_site;
+#endif
+    fprintf(stderr, "Opalescent: isolated stop report\n"
+        "  Isolated process outcome unknown for task %" PRIu64 "%s%s; external effects may have occurred.\n",
+        report->first_task, site[0] ? " at " : "", site);
+    if (report->omitted) fprintf(stderr, "  %s%zu more unknown outcomes\n",
+        report->omitted == SIZE_MAX ? "at least " : "", report->omitted);
+}
+
 static void opal_isolated_task_leave(OpalIsolatedTaskScope *scope) {
-    if (opal_isolated_task_scope != scope) abort();
+    if (opal_isolated_task_scope != scope || scope->first_waiter || scope->last_waiter) abort();
     opal_isolated_service_drop(scope->service);
     opal_isolated_task_scope = scope->previous;
+    opal_isolated_task_report_stop(scope);
 }
 
 enum { OPAL_PROCESS_WORKERS = 2, OPAL_PROCESS_JOBS = 6,
        OPAL_PROCESS_BYTES = 64 * 1024 * 1024, OPAL_PROCESS_GRACE_MS = 100 };
 
-typedef struct {
+struct OpalIsolatedTaskRequest {
     OpalAsyncTimer poll; /* Must be first: the scheduler parks this timer. */
     OpalIsolatedServiceJob *job;
+    OpalIsolatedTaskScope *waiting_scope;
+    OpalIsolatedTaskRequest *previous_waiter, *next_waiter;
     uint32_t entry, count;
     uint8_t tag;
     uint8_t *types;
     uint64_t *words;
     const char **texts;
     char *legacy;
+    OpalIsolatedErrorType *exact_errors;
+    size_t exact_count, exact_bytes;
     uint64_t input_size;
-    bool invalid, measured;
+    bool invalid, measured, unknown_outcome;
 #ifdef OPAL_ASYNC_OUTPUT
     uint64_t diagnostic_generation;
 #endif
-} OpalIsolatedTaskRequest;
+};
+
+static void opal_isolated_task_unlink_waiter(OpalIsolatedTaskRequest *request) {
+    OpalIsolatedTaskScope *scope = request->waiting_scope;
+    if (!scope) return;
+    if (request->previous_waiter) request->previous_waiter->next_waiter = request->next_waiter;
+    else scope->first_waiter = request->next_waiter;
+    if (request->next_waiter) request->next_waiter->previous_waiter = request->previous_waiter;
+    else scope->last_waiter = request->previous_waiter;
+    request->previous_waiter = request->next_waiter = NULL;
+    request->waiting_scope = NULL;
+    opal_async_owner(request)->notify_worker_stop = NULL;
+}
 
 static void opal_isolated_task_drop_inputs(OpalIsolatedTaskRequest *request) {
     if (request->texts)
@@ -58,9 +110,17 @@ static void opal_isolated_task_drop_inputs(OpalIsolatedTaskRequest *request) {
 static void opal_isolated_task_drop(void *frame) {
     OpalIsolatedTaskRequest *request = frame;
     if (request->job) abort();
+    opal_isolated_task_unlink_waiter(request);
     opal_isolated_task_drop_inputs(request);
     free(request->legacy);
     request->legacy = NULL;
+    for (size_t i = 0; i < request->exact_count; ++i) {
+        free((char *)request->exact_errors[i].family);
+        free((char *)request->exact_errors[i].name);
+    }
+    free(request->exact_errors);
+    request->exact_errors = NULL;
+    request->exact_count = 0;
 }
 
 static bool opal_isolated_task_measure(OpalIsolatedTaskRequest *request) {
@@ -81,7 +141,17 @@ static bool opal_isolated_task_measure(OpalIsolatedTaskRequest *request) {
 
 static void opal_isolated_task_stop(void *frame) {
     OpalIsolatedTaskRequest *request = frame;
-    opal_isolated_service_cancel(request->job);
+    if (request->job) opal_isolated_service_cancel(request->job);
+    else opal_isolated_task_unlink_waiter(request);
+}
+
+static void opal_isolated_task_enqueue(OpalIsolatedTaskScope *scope, OpalIsolatedTaskRequest *request) {
+    request->waiting_scope = scope;
+    request->previous_waiter = scope->last_waiter;
+    if (scope->last_waiter) scope->last_waiter->next_waiter = request;
+    else scope->first_waiter = request;
+    scope->last_waiter = request;
+    opal_async_owner(request)->notify_worker_stop = opal_isolated_task_stop;
 }
 
 #ifdef OPAL_ASYNC_OUTPUT
@@ -97,6 +167,27 @@ static void opal_isolated_task_note(void *context, const uint8_t *bytes, size_t 
     opal_async_diagnostic_string(text);
 }
 #endif
+
+static void opal_isolated_task_note_unknown_outcome(OpalIsolatedTaskRequest *request, bool stopping) {
+    if (!stopping) {
+#ifdef OPAL_ASYNC_OUTPUT
+        const uint8_t unknown[] = "Isolated process outcome unknown; external effects may have occurred.";
+        opal_isolated_task_note(request, unknown, sizeof(unknown) - 1);
+#else
+        (void)request;
+#endif
+        return;
+    }
+    OpalIsolatedStopReport *report = &opal_isolated_task_scope->stop_report;
+    if (!report->first_task) {
+        const OpalAsyncTask *task = opal_current_task;
+        report->first_task = task->diagnostic_id;
+#ifdef OPAL_ASYNC_OUTPUT
+        diagnostic_sanitize(task->construction_site ? task->construction_site : task->creation_site,
+            report->first_site);
+#endif
+    } else if (report->omitted < SIZE_MAX) ++report->omitted;
+}
 
 static char *opal_isolated_task_failure(OpalIsolatedStatus status, int os_error, int exit_code,
     int signal, bool unknown, char *application) {
@@ -161,7 +252,9 @@ static bool opal_isolated_task_success(OpalIsolatedTaskRequest *request, const O
 static int32_t opal_isolated_task_finish(OpalIsolatedTaskRequest *request, char *error) {
     /* Recheck after import. A deadline reached during decode still wins. An
      * explicit cancellation, unlike inherited stop, may observe real errors. */
-    int stop = error ? opal_async_cleanup_stop() : opal_async_loop_stop();
+    bool stopping = opal_async_loop_stop();
+    bool stop = stopping && (!error || opal_async_cleanup_stop());
+    if (request->unknown_outcome) opal_isolated_task_note_unknown_outcome(request, stopping);
     if (stop) {
         if (error) {
             opal_async_suppress(error);
@@ -191,18 +284,24 @@ static int32_t opal_isolated_task_admit(OpalIsolatedTaskRequest *request) {
     if (opal_async_loop_stop()) return opal_isolated_task_finish(request, NULL);
     OpalIsolatedTaskScope *scope = opal_isolated_task_scope;
     if (!scope) abort();
+    if (!request->waiting_scope) opal_isolated_task_enqueue(scope, request);
+    /* Even a smaller later request must not take the free fragment the
+     * head needs to combine with future releases. */
+    if (scope->first_waiter != request) return OPAL_ASYNC_TIMER;
     if (!scope->service && !scope->launch_error)
         scope->service = opal_isolated_service_new("/proc/self/exe", OPAL_PROCESS_WORKERS, OPAL_PROCESS_JOBS,
             OPAL_PROCESS_BYTES, OPAL_PROCESS_GRACE_MS, &scope->launch_error);
     if (!scope->service) return opal_isolated_task_finish(request,
         opal_isolated_task_failure(OPAL_ISOLATED_LAUNCH_FAILURE, scope->launch_error, 0, 0, false, NULL));
     size_t limit = request->tag == OPAL_ISOLATED_TEXT ? OPAL_ISOLATED_PACKET_LIMIT : 9u;
-    if (request->legacy && opal_isolated_error_limit() > limit) limit = (size_t)opal_isolated_error_limit();
+    if ((request->legacy || request->exact_count) && opal_isolated_error_limit() > limit)
+        limit = (size_t)opal_isolated_error_limit();
     uint8_t *input;
     OpalIsolatedStatus status = opal_isolated_service_reserve(scope->service, request->entry,
         (size_t)request->input_size, limit, &request->job, &input);
     if (status == OPAL_ISOLATED_WAIT) return OPAL_ASYNC_TIMER;
     if (status != OPAL_ISOLATED_OK) return opal_isolated_task_finish(request, opal_isolated_task_transfer_failure());
+    opal_isolated_task_unlink_waiter(request);
     uint64_t wrote;
     bool encoded = opal_isolated_values_encode(request->types, request->words, request->texts,
         request->count, input, request->input_size, &wrote) && wrote == request->input_size;
@@ -235,8 +334,9 @@ static int32_t opal_isolated_task_step(void *frame) {
     if (!outcome) return OPAL_ASYNC_TIMER;
     stop = opal_async_loop_stop();
     char *error = NULL;
-    if (outcome->kind == OPAL_ISOLATED_APPLICATION_ERROR && request->legacy)
-        (void)opal_isolated_error_decode(outcome->bytes, outcome->size, NULL, 0, request->legacy, &error);
+    if (outcome->kind == OPAL_ISOLATED_APPLICATION_ERROR && (request->legacy || request->exact_count))
+        (void)opal_isolated_error_decode(outcome->bytes, outcome->size, request->exact_errors,
+            request->exact_count, request->legacy, &error);
     if (outcome->status != OPAL_ISOLATED_OK) {
         error = opal_isolated_task_failure(outcome->status, outcome->os_error, outcome->exit_code,
             outcome->signal, outcome->unknown_outcome, error);
@@ -246,14 +346,16 @@ static int32_t opal_isolated_task_step(void *frame) {
         if (outcome->kind != OPAL_ISOLATED_SUCCESS) error = opal_error_new("ProcessUnexpectedExitError");
         else if (!opal_isolated_task_success(request, outcome)) error = opal_isolated_task_transfer_failure();
     }
-#ifdef OPAL_ASYNC_OUTPUT
-    if (outcome->unknown_outcome) {
-        const uint8_t unknown[] = "Isolated process outcome unknown; external effects may have occurred.";
-        opal_isolated_task_note(request, unknown, sizeof(unknown) - 1);
-    }
-#endif
+    request->unknown_outcome = outcome->unknown_outcome;
     opal_isolated_task_release_job(request);
     return opal_isolated_task_finish(request, error);
+}
+
+static char *opal_isolated_task_copy_identity(const char *text, size_t length) {
+    char *copy = malloc(length + 1);
+    if (!copy) abort();
+    memcpy(copy, text, length + 1);
+    return copy;
 }
 
 void *opal_std_process_new(uint32_t entry, const uint8_t *input_tags, uint32_t count,
@@ -268,11 +370,7 @@ void *opal_std_process_new(uint32_t entry, const uint8_t *input_tags, uint32_t c
     if (!request->invalid && legacy_type) {
         size_t length = strnlen(legacy_type, OPAL_ERROR_IDENTITY_BYTES);
         if (!length || length == OPAL_ERROR_IDENTITY_BYTES) request->invalid = true;
-        else {
-            request->legacy = malloc(length + 1);
-            if (!request->legacy) abort();
-            memcpy(request->legacy, legacy_type, length + 1);
-        }
+        else request->legacy = opal_isolated_task_copy_identity(legacy_type, length);
     }
     if (!request->invalid && count) {
         request->types = malloc(count);
@@ -285,6 +383,31 @@ void *opal_std_process_new(uint32_t entry, const uint8_t *input_tags, uint32_t c
     request->poll.drain_on_stop = 1;
     opal_async_set_cold_drop(task, opal_isolated_task_drop);
     return task;
+}
+
+/* Add one exact declared error before scheduling. A NULL family matches a
+ * bare name. Exact declarations and the legacy adapter are alternatives. */
+void opal_std_process_error(void *task, const char *family, const char *name) {
+    OpalAsyncTask *owner = task;
+    if (owner->state != OPAL_COLD) abort();
+    OpalIsolatedTaskRequest *request = opal_async_frame(owner);
+    if (request->invalid) return;
+    size_t name_length = name ? strnlen(name, OPAL_ERROR_IDENTITY_BYTES) : 0;
+    size_t family_length = family ? strnlen(family, OPAL_ERROR_IDENTITY_BYTES) : 0;
+    size_t bytes = sizeof(*request->exact_errors) + name_length + 1 + (family ? family_length + 1 : 0);
+    if (request->legacy || !name_length || name_length == OPAL_ERROR_IDENTITY_BYTES ||
+        (family && (!family_length || family_length == OPAL_ERROR_IDENTITY_BYTES)) ||
+        bytes > OPAL_ISOLATED_PACKET_LIMIT - request->exact_bytes) {
+        request->invalid = true;
+        return;
+    }
+    OpalIsolatedErrorType *errors = realloc(request->exact_errors, (request->exact_count + 1) * sizeof(*errors));
+    if (!errors) abort();
+    request->exact_errors = errors;
+    errors[request->exact_count++] = (OpalIsolatedErrorType){
+        family ? opal_isolated_task_copy_identity(family, family_length) : NULL,
+        opal_isolated_task_copy_identity(name, name_length)};
+    request->exact_bytes += bytes;
 }
 
 static OpalIsolatedTaskRequest *opal_isolated_task_capture(OpalAsyncTask *task, uint32_t index) {
