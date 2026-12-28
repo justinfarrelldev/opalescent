@@ -488,6 +488,22 @@ fn windows_exports_the_callable_factory() {
     let context = Context::create();
     for triple in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"] {
         let windows = parse_target_triple(triple).expect("valid Windows triple");
+        let blocking = crate::compiler::compile_to_module_for_target(
+            &context,
+            Path::new("main.op"),
+            include_str!("../../../test-projects/async-run-blocking/abi/direct.op"),
+            &windows,
+        )
+        .map_err(|(errors, _)| format!("{errors:?}"))
+        .expect("compile native blocking call");
+        place_fixed_slots(&blocking);
+        lower(&blocking, None).expect("lower native blocking call");
+        blocking.verify().expect("valid Windows blocking ABI");
+        let thunk = blocking
+            .get_function("__opal.worker.invoke")
+            .expect("blocking thunk");
+        let ir = thunk.print_to_string().to_string();
+        assert!(ir.contains("call void @sleep_ms_sync("), "{triple}: {ir}");
         let parser = crate::compiler::compile_to_module_for_target(
             &context,
             Path::new("main.op"),

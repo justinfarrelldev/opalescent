@@ -1,0 +1,28 @@
+import legacy from ../src/legacy
+import run_blocking, timeout from standard.async
+import sleep_ms_sync from standard
+import parse from ../src/main
+
+scenario blocking native work:
+    it should preserve a genuine error from an imported uninterruptible call:
+        async f(): void =>
+            let job = start independent legacy(-1)
+            guard await job else failure =>
+                expect '{failure}' to contain 'InvalidDurationError'
+                return void
+            expect false to be true
+            return void
+
+    it should accept an audited direct native target without a deadline:
+        async f(): void =>
+            guard await run_blocking(sleep_ms_sync, -1) else failure =>
+                expect '{failure}' to contain 'InvalidDurationError'
+                return void
+            expect false to be true
+            return void
+
+    it should admit a bounded worker under a deadline:
+        async f(): void errors inferred =>
+            let number = propagate await timeout(run_blocking(parse, '17'), 1000)
+            expect number to be 17
+            return void

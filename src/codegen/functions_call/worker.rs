@@ -181,6 +181,16 @@ fn thunk<'ctx>(
         // The scan adapter always initializes explicit result storage. A
         // raw C call would both skip polling and omit Win64's sret slot.
         Some(adapter.emit(cg, &inputs)?)
+    } else if checked && target.get_type().get_return_type().is_none() {
+        // Checked legacy bindings use explicit result storage on Win64.
+        // The thunk owns that slot, independent of the suspended caller.
+        Some(super::aggregate_call(
+            cg,
+            &mut CodegenEnv::new(false),
+            target,
+            &inputs,
+            "worker.call",
+        )?)
     } else {
         b.build_call(target, &inputs, "worker.call")?
             .try_as_basic_value()

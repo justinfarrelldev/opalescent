@@ -1,0 +1,8 @@
+import sleep_ms_sync from standard
+import run_blocking from standard.async
+
+## Description: Recover a checked native void failure through the blocking pool. ##
+entry main = async f(): void =>
+    guard await run_blocking(sleep_ms_sync, -1) else failure =>
+        return void
+    return void

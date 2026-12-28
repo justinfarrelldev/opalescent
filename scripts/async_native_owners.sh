@@ -49,7 +49,7 @@ run() {
 }
 run threaded 0 '9 passed'
 run map-threaded 0 '5 passed'
-run run-blocking 0 '3 passed'
+run run-blocking 0 '6 passed'
 run worker-bytes 0 '2 passed'
 run download 0 '1 passed'
 run http 0 '17 passed'
