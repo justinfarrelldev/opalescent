@@ -1,13 +1,13 @@
 //! Effects which are valid in ordinary synchronous code but require a
 //! different lowering or ownership contract when reached from a task.
-use super::{OUTSIDE, Remedy, Span, TypeChecker, TypeError, blocking};
+use super::{OUTSIDE, Remedy, Span, TypeChecker, TypeError, blocking, deadline::NativeStop};
 
 /// Different evidence requires different remediation at the root call.
 pub(super) enum Boundary {
     /// Known synchronous operation.
     Blocking,
     /// Scheduler-safe service without an active cancellation adapter.
-    Uninterruptible,
+    Uninterruptible(NativeStop),
     /// Missing dependency summary.
     Unverified,
     /// Missing cancellation-safe resource registration.
@@ -25,8 +25,8 @@ pub(super) fn boundary(
         Edge::Unverified(name) => Some((name.clone(), Boundary::Unverified)),
         Edge::Sink(name) => Some((name.clone(), Boundary::Blocking)),
         Edge::Acquisition(name) if !protected => Some((name.clone(), Boundary::Unprotected)),
-        Edge::Uninterruptible(name) if constrained => {
-            Some((name.clone(), Boundary::Uninterruptible))
+        Edge::Uninterruptible(name, kind) if constrained => {
+            Some((name.clone(), Boundary::Uninterruptible(*kind)))
         }
         _ => None,
     }

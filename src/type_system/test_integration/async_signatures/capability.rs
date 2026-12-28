@@ -301,8 +301,39 @@ fn deadlines_do_not_run_discarded_composite_operations() {
     }
 }
 
+/// A source function named `run_blocking` is not a blocking-pool boundary.
+fn deadline_remedy_uses_resolved_native_boundary() {
+    let output = include_str!("../../../../test-projects/async-deadline-output/negative/remedy.op");
+    let legacy = include_str!("../../../../test-projects/async-run-blocking/negative/deadline.op");
+    for (source, sink, remedy) in [
+        (
+            output,
+            "run_blocking -> print_text_async",
+            "move output outside the deadline",
+        ),
+        (
+            legacy,
+            "run_blocking -> legacy -> sleep_ms_sync",
+            "no trusted cancellation adapter is registered",
+        ),
+    ] {
+        let errors = TypeChecker::new()
+            .type_check_program(&parse_pipeline(source))
+            .expect_err("active native work has no deadline contract");
+        assert!(
+            errors.iter().any(|error| {
+                matches!(*error, TypeError::Capability(CapabilityError::UnsupportedDeadline {
+                    ref path, ref help, ..
+                }) if path.contains(sink) && help.contains(remedy))
+            }),
+            "expected {remedy} for {sink}: {errors:?}"
+        );
+    }
+}
+
 #[test]
 fn output_service_is_scheduler_safe_but_not_deadline_safe() {
+    deadline_remedy_uses_resolved_native_boundary();
     for (expression, boundary) in [
         ("print_text_async('test')", "print_text_async"),
         ("terminal_draw_grid_async('grid')", "terminal_draw_grid_async"),

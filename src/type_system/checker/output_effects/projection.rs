@@ -1,7 +1,9 @@
 //! Resolve a value obtained by invoking one or more callable factories.
 //! This is separate from executing the factories: constructing a closure
 //! does not imply executing its body. Each application has its own actuals.
-use super::{Arguments, BTreeSet, Edge, Environment, Graph, Invocation, Output};
+use super::{
+    Arguments, BTreeSet, Edge, Environment, Graph, Invocation, Output, deadline::NativeStop,
+};
 
 /// Both forwarded results and destructuring select the outermost result,
 /// never a positional argument or a mutable writeback.
@@ -48,16 +50,16 @@ impl Projection {
         name: String,
         site: Option<(usize, Output, Arguments)>,
     ) -> Option<Invocation> {
-        let leaf = if name == "run_blocking" {
+        let (leaf, kind) = if name == "run_blocking" {
             let path = graph.workers.uninterruptible.get(&site?.0)?;
             let (last, helpers) = path.split_last()?;
             self.witness.push(name);
             self.witness.extend_from_slice(helpers);
-            last.clone()
+            (last.clone(), NativeStop::BlockingPool)
         } else {
-            name
+            (name, NativeStop::OutputService)
         };
-        Some(self.into_value(Edge::Uninterruptible(leaf)))
+        Some(self.into_value(Edge::Uninterruptible(leaf, kind)))
     }
 
     /// A projected value carries its defining environment, not the arguments

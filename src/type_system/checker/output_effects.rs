@@ -113,7 +113,7 @@ enum Edge {
     /// Zipping keeps the two element origins independent until selection.
     Pair(Box<[Self; 2]>),
     /// Projected only on activation, never on construction or discard.
-    Uninterruptible(String),
+    Uninterruptible(String, deadline::NativeStop),
     /// Source identity distinguishes a captured outer formal from an inner
     /// formal at the same argument position.
     Formal(usize),
@@ -504,7 +504,7 @@ impl Graph {
                 | Edge::Pair(_)
                 | Edge::Foreign(..)
                 | Edge::ColdNative(_)
-                | Edge::Uninterruptible(_)
+                | Edge::Uninterruptible(..)
                 | Edge::Unverified(_)
                 | Edge::Acquisition(_)
                 | Edge::Sink(_) => {}
