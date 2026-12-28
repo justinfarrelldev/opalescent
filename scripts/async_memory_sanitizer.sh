@@ -14,6 +14,9 @@ export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86
 export LSAN_OPTIONS=exitcode=86
 export UBSAN_OPTIONS=halt_on_error=1:exitcode=86
 "$root/scripts/async_scheduler_test.sh"
+if [[ $# == 0 ]]; then
+    OPAL_COMPILER="$compiler" "$root/scripts/async_worker_text_test.sh"
+fi
 printf '%s\n' '#!/usr/bin/env bash' \
     'args=()' \
     'for arg in "$@"; do' \
@@ -60,18 +63,21 @@ for project in "$@"; do
     if [[ $project == wait-owners ]]; then export OPAL_TEST_PARKED=1; fi
     if [[ $project == cancel-prefix ]]; then export CHECK_CAPTURE_TRANSFER=1; fi
     case "$project" in
-        # Three mapped, three filtered, two reduced; loop and callback entry.
-        array-checkpoints) export OPAL_TEST_CHECKPOINT=1; edges=16 ;;
-        # One helper entry, one pre-map callback check, two scans of 97 bytes.
-        # First read initializes the imported callback before measurement.
-        scan-callback) export OPAL_TEST_CHECKPOINT=1; edges=11 ;;
+        # Existing 16 loop/callback checks, plus three render interpolations
+        # (4 checks each), three comparisons, and two joins (10 checks each).
+        array-checkpoints) export OPAL_TEST_CHECKPOINT=1; edges=51 ;;
+        # Existing 11 entry/callback checks and count scans. The helper's
+        # interpolation adds 7 checks per pass: three %s pairs and one literal.
+        scan-callback) export OPAL_TEST_CHECKPOINT=1; edges=25 ;;
         # URI: 74 bytes twice; extract seeks byte 66 and copies 65.
         scan-fallible) export OPAL_TEST_CHECKPOINT=1; edges=12 ;;
         # Scan and copy chunks: extract 5, insert 7, delete 4, replace 7.
         array-edit) export OPAL_TEST_CHECKPOINT=1; edges=8 ;;
         array-copy) export OPAL_TEST_CHECKPOINT=1; edges=14 ;;
         array-prefix) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
-        lazy-deadline) export OPAL_TEST_CHECKPOINT=1; edges=10 ;;
+        # Existing 10 lazy-cache checks plus three interpolations: URI input
+        # (4 checks), provider's make result (8), and the local cache value (6).
+        lazy-deadline) export OPAL_TEST_CHECKPOINT=1; edges=28 ;;
         decode-deadline) export OPAL_TEST_CHECKPOINT=1; edges=26 ;;
         byte-scans) export OPAL_TEST_CHECKPOINT=1; edges=34 ;;
         # Two hex-decoder checkpoints, then one inside the stored callback.

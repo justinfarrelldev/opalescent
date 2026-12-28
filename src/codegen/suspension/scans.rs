@@ -485,7 +485,7 @@ pub(in crate::codegen) fn inspect_response<'ctx>(
 
 /// Passing the poll explicitly keeps the standalone string runtime independent
 /// of the executor and lets virtual tests expire a particular scan chunk.
-fn poll_callback<'ctx>(ctx: &CodegenContext<'ctx>) -> PointerValue<'ctx> {
+pub(in crate::codegen) fn poll_callback<'ctx>(ctx: &CodegenContext<'ctx>) -> PointerValue<'ctx> {
     let signature = ctx.context.i32_type().fn_type(&[], false);
     declare(&ctx.module, "opal_async_helper_poll", signature)
         .as_global_value()
