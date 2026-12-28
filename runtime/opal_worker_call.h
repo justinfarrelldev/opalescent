@@ -4,9 +4,12 @@
 #ifndef OPAL_WORKER_CALL_H
 #define OPAL_WORKER_CALL_H
 #include "opal_transfer_error.h"
+#include "opal_shared_bytes.h"
 
 typedef struct {
     uint64_t word;
+    int binary;
+    OpalSharedBuffer *shared;
     char *bytes;
     size_t size;
 } OpalWorkSlot;
@@ -28,7 +31,7 @@ typedef struct {
 
 typedef struct {
     OpalWorkPacket *packet;
-    char **strings;
+    void **locals;
 } OpalWorkView;
 
 /* The task retains the original frozen inputs until admission. Limit
@@ -40,7 +43,7 @@ typedef struct {
     int32_t index, measured;
     int charged;
     int blocking, result_kind, reserved, submitted, joined;
-    char *captures[];
+    void *captures[];
 } OpalWorkRequest;
 
 /* Independent budgets prevent a stalled blocking call from starving CPU
@@ -58,8 +61,21 @@ uint64_t opal_std_work_word(OpalWorkView *view, int32_t index) {
 }
 
 char *opal_std_work_text(OpalWorkView *view, int32_t index) {
-    if (index < 0 || index >= view->packet->count || !view->strings[index]) abort();
-    return view->strings[index];
+    if (index < 0 || index >= view->packet->count || !view->locals[index] ||
+        view->packet->inputs[index].binary) abort();
+    return view->locals[index];
+}
+
+OpalBytes *opal_std_work_bytes(OpalWorkView *view, int32_t index) {
+    if (index < 0 || index >= view->packet->count || !view->locals[index] ||
+        !view->packet->inputs[index].binary) abort();
+    return view->locals[index];
+}
+
+static void opal_work_release_local(OpalWorkSlot *slot, void *local) {
+    if (!local) return;
+    if (slot->binary) opal_rc_dec(local);
+    else opal_string_release(local);
 }
 
 void opal_std_work_return_word(OpalWorkView *view, uint64_t value) {
@@ -103,10 +119,28 @@ void opal_std_work_return_text(OpalWorkView *view, char *text) {
     opal_string_release(text);
 }
 
+void opal_std_work_return_bytes(OpalWorkView *view, OpalBytes *value) {
+    OpalWorkSlot *slot = &view->packet->output;
+    OpalSharedBuffer *shared = opal_shared_backing(value);
+    slot->binary = 1;
+    if (shared) slot->shared = opal_shared_retain(shared);
+    else if (!opal_work_stopping()) {
+        slot->size = value->length;
+        if (slot->size > OPAL_WORK_OUTPUT_LIMIT)
+            opal_runtime_error("worker output exceeds transfer allocation limit (16 MiB); partition the result");
+        if (slot->size) {
+            slot->bytes = malloc(slot->size);
+            if (!slot->bytes) abort();
+            opal_work_copy(slot->bytes, (char *)value->data, slot->size);
+        }
+    }
+    opal_rc_dec(value);
+}
+
 static void opal_work_invoke(OpalWork *work) {
     OpalWorkPacket *packet = (OpalWorkPacket *)work;
-    OpalWorkView view = {packet, calloc((size_t)packet->count, sizeof(char *))};
-    if (packet->count && !view.strings) abort();
+    OpalWorkView view = {packet, calloc((size_t)packet->count, sizeof(void *))};
+    if (packet->count && !view.locals) abort();
     /* Only the synchronous unwind ABI uses this local sentinel. It has
      * no scheduler, continuation, wait ticket or borrowed parent task. */
     OpalAsyncTask local = {0};
@@ -115,10 +149,22 @@ static void opal_work_invoke(OpalWork *work) {
     opal_current_task = &local;
     for (int32_t i = 0; i < packet->count; ++i) {
         OpalWorkSlot *slot = &packet->inputs[i];
-        if (!slot->bytes) continue;
-        view.strings[i] = opal_std_string_alloc_private(slot->size);
-        if (!view.strings[i]) abort();
-        if (!opal_work_copy(view.strings[i], slot->bytes, slot->size)) break;
+        if (slot->shared) {
+            view.locals[i] = opal_shared_view(opal_shared_retain(slot->shared));
+            continue;
+        }
+        if (!slot->bytes && !slot->binary) continue;
+        char *destination;
+        if (slot->binary) {
+            OpalBytes *local_bytes = opal_work_bytes_new(slot->size);
+            view.locals[i] = local_bytes;
+            destination = (char *)local_bytes->data;
+        } else {
+            destination = opal_std_string_alloc_private(slot->size);
+            if (!destination) abort();
+            view.locals[i] = destination;
+        }
+        if (!opal_work_copy(destination, slot->bytes, slot->size)) break;
     }
     if (!opal_work_stopping()) packet->entry(&view);
     if (local.first_child || local.shield_depth) abort();
@@ -136,8 +182,9 @@ static void opal_work_invoke(OpalWork *work) {
         opal_async_drop_notes(&local);
     }
     opal_current_task = NULL;
-    for (int32_t i = 0; i < packet->count; ++i) opal_string_release(view.strings[i]);
-    free(view.strings);
+    for (int32_t i = packet->count; i > 0; --i)
+        opal_work_release_local(&packet->inputs[i - 1], view.locals[i - 1]);
+    free(view.locals);
 }
 
 static void opal_work_drop(void *frame) {
@@ -145,7 +192,8 @@ static void opal_work_drop(void *frame) {
     if (request->submitted && !request->joined) abort();
     OpalWorkPacket *packet = request->packet;
     for (int32_t i = 0; i < packet->count; ++i) {
-        opal_string_release(request->captures[i]);
+        opal_work_release_local(&packet->inputs[i], request->captures[i]);
+        opal_shared_release(packet->inputs[i].shared);
         free(packet->inputs[i].bytes);
     }
     if (packet->cleanup) {
@@ -154,6 +202,7 @@ static void opal_work_drop(void *frame) {
         free(packet->cleanup);
     }
     opal_transfer_error_drop(&packet->failure);
+    opal_shared_release(packet->output.shared);
     free(packet->output.bytes);
     free(packet);
     request->packet = NULL;
@@ -170,8 +219,12 @@ static int opal_work_measure(OpalWorkRequest *request) {
     while (request->measured < packet->count) {
         int32_t index = request->measured;
         const char *text = request->captures[index];
-        if (text) {
-            OpalWorkSlot *slot = &packet->inputs[index];
+        OpalWorkSlot *slot = &packet->inputs[index];
+        if (slot->binary) {
+            if (slot->size > OPAL_WORK_INPUT_LIMIT - request->input_bytes)
+                opal_runtime_error("worker input exceeds transfer allocation limit (64 MiB); partition the arguments");
+            request->input_bytes += slot->size;
+        } else if (text) {
             size_t n = strnlen(text + slot->size, budget);
             size_t bytes = n == budget ? n : n + 1;
             if (bytes > OPAL_WORK_INPUT_LIMIT - request->input_bytes)
@@ -195,17 +248,18 @@ static int opal_work_prepare(OpalWorkRequest *request) {
         char *source = request->captures[request->index];
         OpalWorkSlot *slot = &packet->inputs[request->index];
         if (source) {
-            if (!slot->bytes) {
+            if (slot->binary) source = (char *)((OpalBytes *)source)->data;
+            if (!slot->bytes && slot->size) {
                 slot->bytes = malloc(slot->size);
                 if (!slot->bytes) abort();
             }
             size_t left = slot->size - request->copied;
             size_t n = left < OPAL_WORK_CHUNK ? left : OPAL_WORK_CHUNK;
-            memcpy(slot->bytes + request->copied, source + request->copied, n);
+            if (n) memcpy(slot->bytes + request->copied, source + request->copied, n);
             request->copied += n;
             if (request->copied < slot->size) return 0;
             request->copied = 0;
-            opal_string_release(source);
+            opal_work_release_local(slot, request->captures[request->index]);
             request->captures[request->index++] = NULL;
             return request->index == packet->count;
         }
@@ -299,14 +353,20 @@ static int32_t opal_work_step(void *frame) {
         /* An explicit cancel still observes a real checked failure. */
         stop = request->result_kind != OPAL_WORK_CHECKED || opal_async_cleanup_stop();
         result->error = opal_work_failure(packet, stop);
-    } else if (stop) opal_string_release(result->value);
-    else if (packet->output.bytes) {
+    } else if (stop) opal_work_release_local(&packet->output, result->value);
+    else if (packet->output.shared) {
+        result->value = opal_shared_view(packet->output.shared);
+        packet->output.shared = NULL;
+    } else if (packet->output.bytes || packet->output.binary) {
         size_t offset = request->copied;
-        if (!offset) result->value = opal_std_string_alloc_private(packet->output.size);
+        if (!offset) result->value = packet->output.binary
+            ? (void *)opal_work_bytes_new(packet->output.size)
+            : (void *)opal_std_string_alloc_private(packet->output.size);
         if (!result->value) abort();
         size_t left = packet->output.size - offset;
         size_t n = left < OPAL_WORK_CHUNK ? left : OPAL_WORK_CHUNK;
-        memcpy((char *)result->value + offset, packet->output.bytes + offset, n);
+        char *destination = packet->output.binary ? (char *)((OpalBytes *)result->value)->data : result->value;
+        if (n) memcpy(destination + offset, packet->output.bytes + offset, n);
         request->copied += n;
         if (request->copied < packet->output.size) return OPAL_ASYNC_YIELD;
     } else {
@@ -326,7 +386,7 @@ OpalAsyncTask *opal_std_work_new(void (*entry)(void *), int32_t count,
                                  int32_t blocking, int32_t result_kind) {
     if (result_kind < OPAL_WORK_VALUE || result_kind > OPAL_WORK_CHECKED) abort();
     if (!entry || count < 0 || blocking < 0 || blocking > 1) abort();
-    OpalAsyncTask *task = opal_async_new(sizeof(OpalWorkRequest) + (size_t)count * sizeof(char *), opal_work_step);
+    OpalAsyncTask *task = opal_async_new(sizeof(OpalWorkRequest) + (size_t)count * sizeof(void *), opal_work_step);
     OpalWorkRequest *request = opal_async_frame(task);
     OpalWorkPacket *packet = calloc(1, sizeof(*packet) + (size_t)count * sizeof(OpalWorkSlot));
     if (!packet) abort();
@@ -347,6 +407,21 @@ void opal_std_work_capture_word(OpalAsyncTask *task, int32_t index, uint64_t val
     OpalWorkRequest *request = opal_async_frame(task);
     if (index < 0 || index >= request->packet->count) abort();
     request->packet->inputs[index].word = value;
+}
+
+void opal_std_work_capture_bytes(OpalAsyncTask *task, int32_t index, OpalBytes *value) {
+    OpalWorkRequest *request = opal_async_frame(task);
+    if (index < 0 || index >= request->packet->count || request->captures[index]) abort();
+    OpalWorkSlot *slot = &request->packet->inputs[index];
+    if (slot->binary) abort();
+    slot->binary = 1;
+    OpalSharedBuffer *shared = opal_shared_backing(value);
+    if (shared) slot->shared = opal_shared_retain(shared);
+    else {
+        opal_rc_inc(value);
+        request->captures[index] = value;
+        slot->size = value->length;
+    }
 }
 
 void opal_std_work_capture_text(OpalAsyncTask *task, int32_t index, char *text) {

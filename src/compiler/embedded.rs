@@ -74,6 +74,7 @@ fn write(source_file: &Path, dir: &Path, profile: Profile) -> std::io::Result<()
         header!("opal_transfer_error.h"),
         header!("opal_work_pool.h"),
         header!("opal_worker_call.h"),
+        header!("opal_shared_bytes.h"),
         header!("opal_async_replace.h"),
         header!("opal_scoped_file.h"),
         header!("opal_http_window.h"),

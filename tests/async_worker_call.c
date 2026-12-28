@@ -457,6 +457,52 @@ static void impossible_input(void) {
     abort();
 }
 
+static const uint8_t *expected_backing;
+static void scan_bytes(void *raw) {
+    OpalBytes *bytes = opal_std_work_bytes(raw, 0);
+    assert(bytes->length == 3 && !memcmp(bytes->data, "a\0b", 3));
+    if (expected_backing) assert(bytes->data == expected_backing);
+    opal_rc_inc(bytes);
+    opal_std_work_return_bytes(raw, bytes);
+}
+static int32_t share_polls;
+static int32_t stop_share(void) { return ++share_polls == 2; }
+static void byte_views(void) {
+    OpalBytes *large = opal_work_bytes_new(32768);
+    memset(large->data, 0, large->length);
+    assert(!opal_std_share_bytes_chunked(large, stop_share));
+    assert(share_polls == 2 && !opal_shared_charge());
+    opal_rc_dec(large);
+    for (int shared = 0; shared <= 1; ++shared) {
+        OpalBytes *plain = opal_work_bytes_new(3);
+        memcpy(plain->data, "a\0b", 3);
+        OpalBytes *input = plain;
+        if (shared) {
+            input = opal_std_share_bytes(plain);
+            assert(input != plain && input->data != plain->data);
+            expected_backing = input->data;
+            opal_rc_dec(plain);
+        }
+        OpalAsyncTask *jobs[8];
+        for (int i = 0; i < 8; ++i) {
+            jobs[i] = opal_std_work_new(scan_bytes, 1, 0, OPAL_WORK_VALUE);
+            opal_std_work_capture_bytes(jobs[i], 0, input);
+        }
+        opal_rc_dec(input);
+        for (int i = 0; i < 8; ++i) {
+            if (!i) { opal_async_drop_cold(jobs[i]); continue; }
+            opal_async_run(jobs[i]);
+            OpalBytes *result = *(OpalBytes **)opal_async_take(jobs[i]);
+            opal_async_release(jobs[i]);
+            assert(result->length == 3 && !memcmp(result->data, "a\0b", 3));
+            if (shared) assert(result->data == expected_backing && opal_shared_charge() == 3);
+            opal_rc_dec(result);
+        }
+        expected_backing = NULL;
+        assert(!opal_shared_charge() && !opal_runtime_live_heap_bytes());
+    }
+}
+
 static size_t labels, retired;
 static void return_index(void *packet) {
     opal_std_work_return_word(packet, opal_std_work_word(packet, 0));
@@ -517,6 +563,7 @@ static void ordered_workers(void) {
 }
 
 int main(int argc, char **argv) {
+    byte_views();
     ordered_workers();
     owner = 1;
     if (argc == 2 && !strcmp(argv[1], "oversize")) impossible_input();
