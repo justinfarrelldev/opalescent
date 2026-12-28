@@ -6,15 +6,55 @@
 #include "../runtime/opal_isolated_posix.h"
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <time.h>
 
 static pthread_t owner;
 static pthread_mutex_t launches = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t launch_changed = PTHREAD_COND_INITIALIZER;
-static bool hold_launch;
+static bool hold_launch, duplicate_next_reply;
+static int reply_duplicate = -1;
 static unsigned launched;
 static pid_t pids[16];
 static unsigned thread_attempts, joined_threads, fail_thread_at;
+
+enum { SERVICE_GRACE_MS = 30 };
+/* The harness advances the service clock explicitly; child processes have
+ * their own counters, so only parent stop signals inform the grace test. */
+static atomic_uint_fast64_t service_clock_ms;
+static atomic_uint stop_signals;
+
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t id, struct timespec *now) {
+    if (id != CLOCK_MONOTONIC) return __real_clock_gettime(id, now);
+    const uint64_t ms = atomic_load(&service_clock_ms);
+    *now = (struct timespec){.tv_sec = (time_t)(ms / 1000), .tv_nsec = (long)(ms % 1000) * 1000000L};
+    return 0;
+}
+
+int __real_shutdown(int, int);
+int __wrap_shutdown(int fd, int how) {
+    int result = __real_shutdown(fd, how);
+    if (!result && how == SHUT_WR) atomic_fetch_add(&stop_signals, 1);
+    return result;
+}
+
+int __real_socketpair(int, int, int, int[2]);
+int __wrap_socketpair(int domain, int type, int protocol, int fds[2]) {
+    int result = __real_socketpair(domain, type, protocol, fds);
+    if (!result && type == (SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK)) {
+        assert(!pthread_mutex_lock(&launches));
+        if (duplicate_next_reply) {
+            /* Model a child-side fd inherited by a concurrent spawn before
+             * its close-from actions run. Keep the actual socket open. */
+            reply_duplicate = fcntl(fds[1], F_DUPFD_CLOEXEC, OPAL_ISOLATED_CLOSE_FROM);
+            assert(reply_duplicate >= 0);
+            duplicate_next_reply = false;
+        }
+        assert(!pthread_mutex_unlock(&launches));
+    }
+    return result;
+}
 
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *context) {
@@ -98,7 +138,7 @@ static void dispatch(OpalIsolatedChild *child, uint32_t entry, const uint8_t *by
 
 static OpalIsolatedService *service_new(const char *image, size_t workers, size_t jobs, size_t bytes) {
     int error = -1;
-    OpalIsolatedService *service = opal_isolated_service_new(image, workers, jobs, bytes, 30, &error);
+    OpalIsolatedService *service = opal_isolated_service_new(image, workers, jobs, bytes, SERVICE_GRACE_MS, &error);
     assert(service && !error);
     return service;
 }
@@ -205,21 +245,43 @@ static void running_stop_and_reap(const char *image) {
     uint8_t *input;
     OpalIsolatedServiceJob *cooperative = reserve(service, COOPERATIVE, 0, 8, &input);
     OpalIsolatedServiceJob *stuck = reserve(service, UNCOOPERATIVE, 0, 8, &input);
+    assert(!pthread_mutex_lock(&launches));
+    assert(!duplicate_next_reply && reply_duplicate < 0);
+    duplicate_next_reply = true;
+    assert(!pthread_mutex_unlock(&launches));
     opal_isolated_service_submit(cooperative);
-    opal_isolated_service_submit(stuck);
     wait_ready(cooperative, COOPERATIVE);
+    assert(!pthread_mutex_lock(&launches));
+    const int held_reply = reply_duplicate;
+    reply_duplicate = -1;
+    assert(!duplicate_next_reply && held_reply >= 0);
+    assert(!pthread_mutex_unlock(&launches));
+
+    opal_isolated_service_submit(stuck);
     wait_ready(stuck, UNCOOPERATIVE);
+    const unsigned before = atomic_load(&stop_signals);
     opal_isolated_service_cancel(stuck);
+    for (unsigned i = 0; atomic_load(&stop_signals) == before && i < 3000; ++i) tick();
+    assert(atomic_load(&stop_signals) == before + 1);
+    assert(!opal_isolated_service_poll(stuck, NULL, NULL));
+    /* Advance only after the first stop half-close, so the start of grace
+     * cannot move past this tick if the worker was delayed. */
+    atomic_fetch_add(&service_clock_ms, SERVICE_GRACE_MS);
     const OpalIsolatedOutcome *killed = finish(stuck);
     assert(killed->status == OPAL_ISOLATED_OK && killed->cancelled && killed->terminated);
     assert(killed->unknown_outcome && killed->signal == SIGKILL && killed->kind == OPAL_ISOLATED_NO_PACKET);
     assert(!opal_isolated_service_poll(cooperative, NULL, NULL));
+    /* Keep the clock frozen during cooperative stop, and the unrelated
+     * duplicate open until the child has replied, exited and been reaped. */
     opal_isolated_service_cancel(cooperative);
     const OpalIsolatedOutcome *late = finish(cooperative);
+    if (late->status != OPAL_ISOLATED_OK)
+        fprintf(stderr, "late application reply: status=%d, os_error=%d\n", (int)late->status, late->os_error);
     assert(late->status == OPAL_ISOLATED_OK && late->cancelled && !late->terminated);
     assert(late->kind == OPAL_ISOLATED_APPLICATION_ERROR && late->size == 3);
     assert(!memcmp(late->bytes, (uint8_t[]){0, 0xfe, 0x37}, 3));
     assert_reaped(first_spawn, first_spawn + 2);
+    assert(!close(held_reply));
     opal_isolated_service_release(cooperative);
     opal_isolated_service_release(stuck);
     opal_isolated_service_drop(service);

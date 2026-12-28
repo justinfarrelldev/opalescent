@@ -126,6 +126,9 @@ int opal_isolated_child_main(OpalIsolatedDispatch dispatch) {
     if (!dispatch || !opal_isolated_child_endpoint(OPAL_ISOLATED_CHILD_DATA, SOCK_STREAM) ||
         !opal_isolated_child_endpoint(OPAL_ISOLATED_CHILD_DIAGNOSTICS, SOCK_SEQPACKET)) return 1;
     int result = opal_isolated_child_dispatch(dispatch);
+    /* End the reply stream even if a concurrent spawn still holds a copy
+     * of this endpoint before its close-from actions run. */
+    shutdown(OPAL_ISOLATED_CHILD_DATA, SHUT_WR);
     close(OPAL_ISOLATED_CHILD_DATA);
     close(OPAL_ISOLATED_CHILD_DIAGNOSTICS);
     return result;
