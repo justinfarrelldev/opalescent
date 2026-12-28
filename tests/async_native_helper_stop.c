@@ -5,6 +5,10 @@
 static unsigned helper_checks;
 static unsigned helper_stops;
 static unsigned stop_at(void) {
+    /* The deferred 'inner {text}' now polls on the literal, format and
+     * text chunk in each of two passes. Expire at the original post-defer
+     * decision, after these six checks and the helper entry/loop polls. */
+    if (getenv("OPAL_EXPECT_NESTED_CLEANUP")) return 9;
     const char *path_stop = getenv("OPAL_EXPECT_PATH_STOP");
     if (path_stop) return (unsigned)strtoul(path_stop, NULL, 10);
     /* Three hex sizing chunks, three pair chunks, then two UTF-8

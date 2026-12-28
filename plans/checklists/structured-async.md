@@ -337,7 +337,7 @@
 
 ## 5. Parallel execution
 
-- [ ] Isolate registries, effect checks, packets, workers, threaded hover, mapping, blocking, shared immutable bytes, safe points and isolation verification.
+- [x] Isolate registries, effect checks, packets, workers, threaded hover, mapping, blocking, shared immutable bytes, safe points and isolation verification.
 - [ ] Supervised processes, allowlist, IPC, deadline escalation, drain and reap.
 - [ ] Phase 5 multi-reviewer wave and sign-off.
 
