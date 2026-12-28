@@ -1,0 +1,14 @@
+import print_text_async, timeout from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let run_blocking = async f(): void errors StdoutWriteErrors =>
+    propagate await print_text_async('output')
+    return void
+
+##
+  Description: Diagnose the actual output boundary, not the helper name.
+##
+entry main = async f(): void =>
+    guard await timeout(run_blocking(), 5) else err =>
+        return void
+    return void

@@ -59,7 +59,7 @@ impl Linker {
             | Edge::Sink(_)
             | Edge::Unverified(_)
             | Edge::ColdNative(_)
-            | Edge::Uninterruptible(_) => edge.clone(),
+            | Edge::Uninterruptible(..) => edge.clone(),
             Edge::Foreign(import) => {
                 let provider = &import.provider;
                 let unknown = || Edge::Unverified(format!("{provider}::{}", import.export));

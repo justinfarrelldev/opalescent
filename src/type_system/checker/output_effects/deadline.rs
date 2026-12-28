@@ -9,6 +9,29 @@ use super::{
 use crate::ast::{AstNode, Expr};
 use crate::type_system::errors::capability::CapabilityError;
 
+/// Why a resolved native operation cannot promise cancellation once active.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum NativeStop {
+    /// Work submitted to the blocking pool without a trusted stop adapter.
+    BlockingPool,
+    /// An admitted output operation must finish draining its sink.
+    OutputService,
+}
+
+impl NativeStop {
+    /// Keep remedy selection independent of names on the witness path.
+    const fn remedy(self) -> &'static str {
+        match self {
+            Self::BlockingPool => {
+                "no trusted cancellation adapter is registered; remove the deadline or use isolated work with transferable inputs and results"
+            }
+            Self::OutputService => {
+                "an active output write or flush cannot be interrupted; move output outside the deadline and await it separately"
+            }
+        }
+    }
+}
+
 /// Constraints survive export. A linked provider's async bodies are not
 /// local scheduler roots, but still terminate a cold factory projection.
 #[derive(Debug, Default, Clone)]
@@ -186,7 +209,7 @@ impl Graph {
                 );
                 let path = path.join(" -> ");
                 errors.push(match boundary {
-                    Boundary::Uninterruptible => continue,
+                    Boundary::Uninterruptible(_) => continue,
                     Boundary::Unverified => CapabilityError::UnverifiedSchedulerCall {
                         path,
                         help: "recheck the dependency and its callers together, use a trusted runtime adapter, or move this work outside the scheduler",
@@ -235,8 +258,7 @@ impl Graph {
                     };
                     let (reason, help) = match boundary {
                         Boundary::Unverified => ("deadline cannot verify cancellation", "recheck this dependency with its callers or use a trusted cancellation adapter".to_owned()),
-                        Boundary::Uninterruptible if path.iter().any(|step| step == "run_blocking") => ("deadline reaches uninterruptible native work", "no trusted cancellation adapter is registered; remove the deadline or use isolated work with transferable inputs and results".to_owned()),
-                        Boundary::Uninterruptible => ("deadline reaches uninterruptible native work", "an active output write or flush cannot be interrupted; move output outside the deadline and await it separately".to_owned()),
+                        Boundary::Uninterruptible(kind) => ("deadline reaches uninterruptible native work", kind.remedy().to_owned()),
                         Boundary::Blocking => ("deadline reaches uninterruptible native work", helper_remedy(path.last().map_or("", String::as_str))),
                         Boundary::Unprotected => continue,
                     };
