@@ -1,0 +1,10 @@
+import sleep_ms_sync from standard
+import run_blocking from standard.async
+
+let wait_legacy = f(delay: int32): void errors InvalidDurationError =>
+    propagate sleep_ms_sync(delay)
+    return void
+
+## Description: Preserve the native stop contract through a provider. ##
+public legacy = f(delay: int32): Promise<void errors InvalidDurationError> =>
+    return run_blocking(wait_legacy, delay)

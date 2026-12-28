@@ -162,11 +162,7 @@ impl Linker {
         for &site in &source.workers.leaves {
             target.workers.leaves.insert(self.id(module, site));
         }
-        if module.is_empty() {
-            for (&site, &(owner, span)) in &source.workers.checks {
-                target.worker_call(self.id(module, owner), self.id(module, site), span);
-            }
-        }
+        self.link_submissions(module, source, target);
         for (&node, name) in &source.names {
             target.names.insert(self.id(module, node), name.clone());
         }
@@ -242,6 +238,28 @@ impl Linker {
         }
         self.link_reads(resolver, module, source, target);
         self.link_deadlines(resolver, module, source, target);
+    }
+
+    /// Imported factories retain the exact target and activation site, even
+    /// when no scheduler root in the provider observes their result.
+    fn link_submissions(&mut self, module: &str, source: &Graph, target: &mut Graph) {
+        for (&site, name) in &source.workers.legacy {
+            target
+                .workers
+                .legacy
+                .insert(self.id(module, site), name.clone());
+        }
+        for (&site, &factory) in &source.workers.blocking {
+            target
+                .workers
+                .blocking
+                .insert(self.id(module, site), self.id(module, factory));
+        }
+        for (&site, &(owner, span)) in &source.workers.checks {
+            if module.is_empty() || source.workers.blocking.contains_key(&site) {
+                target.worker_call(self.id(module, owner), self.id(module, site), span);
+            }
+        }
     }
 
     /// Retain operation identities even when this provider isn't an entry point.
@@ -378,6 +396,7 @@ impl Graph {
                 }
             }
         }
+        graph.detach_blocking();
         (graph, linker)
     }
 }

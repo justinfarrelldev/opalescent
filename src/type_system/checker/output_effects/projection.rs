@@ -40,6 +40,26 @@ impl Projection {
         Some(selected)
     }
 
+    /// Output operations always need a joined drain. Blocking submissions
+    /// require one only when the resolved target reaches a legacy binding.
+    fn native(
+        mut self,
+        graph: &Graph,
+        name: String,
+        site: Option<(usize, Output, Arguments)>,
+    ) -> Option<Invocation> {
+        let leaf = if name == "run_blocking" {
+            let path = graph.workers.uninterruptible.get(&site?.0)?;
+            let (last, helpers) = path.split_last()?;
+            self.witness.push(name);
+            self.witness.extend_from_slice(helpers);
+            last.clone()
+        } else {
+            name
+        };
+        Some(self.into_value(Edge::Uninterruptible(leaf)))
+    }
+
     /// A projected value carries its defining environment, not the arguments
     /// supplied to the factory that returned it.
     fn into_value(self, target: Edge) -> Invocation {
@@ -114,7 +134,7 @@ impl Graph {
                     results.push(state.into_value(target));
                 }
                 Edge::ColdNative(name) if observe && site.is_some() && state.sites.is_empty() => {
-                    results.push(state.into_value(Edge::Uninterruptible(name)));
+                    results.extend(state.native(self, name, site));
                 }
                 Edge::Pair(fields) => {
                     if let Some((_, Output::Field(index), _)) = site {

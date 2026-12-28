@@ -463,6 +463,7 @@ impl TypeChecker {
         if let Some(binding) = self.symbol_table_mut().lookup_mut(name) {
             binding.read_count = binding.read_count.saturating_add(1);
         }
+        self.context.output.blocking_submission(target, consumer);
         let operation =
             self.check_worker_call(target.direct_callee(), None, inputs, span, span, true)?;
         self.context

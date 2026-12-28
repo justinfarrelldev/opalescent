@@ -14,16 +14,28 @@ pub(super) struct Workers {
     pub(super) direct: BTreeMap<usize, Option<String>>,
     /// Resolved standard calls with domain-local implementations.
     pub(super) leaves: BTreeSet<usize>,
+    /// Legacy bindings with isolated storage but no trusted stop contract.
+    pub(super) legacy: BTreeMap<usize, String>,
+    /// Inner target site to outer factory site. Arguments remain scheduler calls.
+    pub(super) blocking: BTreeMap<usize, usize>,
+    /// After linking, submissions are no longer synchronous scheduler edges.
+    targets: BTreeMap<usize, Edge>,
+    /// Linked witness indexed by the cold factory, not the worker's callee.
+    pub(super) uninterruptible: BTreeMap<usize, Vec<String>>,
     /// Caller body, invocation site and diagnostic location.
     pub(super) checks: BTreeMap<usize, (usize, Span)>,
 }
 
 impl Workers {
     /// Called only after ruling out user bindings and provider aliases.
-    pub(super) fn native(&mut self, site: usize, export: &str) {
+    pub(super) fn native(&mut self, site: usize, export: &str) -> bool {
+        if export == "sleep_ms_sync" {
+            self.legacy.insert(site, export.to_owned());
+        }
         if matches!(export, "string_to_int64" | "bytes_count" | "share_bytes") {
             self.leaves.insert(site);
         }
+        self.blocking.contains_key(&site)
     }
 }
 
@@ -201,6 +213,73 @@ impl Graph {
         }
     }
 
+    /// Mark only the selected function. Do not exempt its operand expressions.
+    pub(in crate::type_system::checker) fn blocking_submission(
+        &mut self,
+        target: &Expr,
+        consumer: &Expr,
+    ) {
+        self.workers.blocking.insert(
+            target.direct_callee().node_id().0,
+            consumer.direct_callee().node_id().0,
+        );
+    }
+
+    /// Isolate execution edges after provider resolution. Preserve each stop
+    /// witness on the factory so deadlines follow returned operations, not
+    /// the act of constructing (or discarding) a cold submission.
+    pub(super) fn detach_blocking(&mut self) {
+        for (&target, &factory) in &self.workers.blocking {
+            let Some(&(owner, _)) = self.workers.checks.get(&target) else {
+                continue;
+            };
+            if let Some((edge, _)) = self
+                .calls
+                .get_mut(&owner)
+                .and_then(|calls| calls.remove(&target))
+            {
+                self.workers.targets.insert(target, edge);
+            }
+            if let Some(path) = self.stop_witness(target) {
+                self.workers.uninterruptible.insert(factory, path);
+            }
+        }
+    }
+
+    /// Worker proof separately rejects indirect calls. Walk the same direct
+    /// graph here, retaining just one predecessor per reachable function.
+    fn stop_witness(&self, root: usize) -> Option<Vec<String>> {
+        let mut pending = vec![(root, None)];
+        let mut parents = BTreeMap::new();
+        while let Some((site, caller)) = pending.pop() {
+            if let Some(leaf) = self.workers.legacy.get(&site) {
+                let mut path = vec![leaf.clone()];
+                let mut current = caller;
+                while let Some(body) = current {
+                    path.push(self.witness_name(body));
+                    current = parents.get(&body).copied().flatten();
+                }
+                path.reverse();
+                return Some(path);
+            }
+            let edge = self
+                .workers
+                .targets
+                .get(&site)
+                .or_else(|| self.calls.get(&caller?)?.get(&site).map(|(edge, _)| edge));
+            if let Some(&Edge::Local(body)) = edge {
+                if parents.contains_key(&body) {
+                    continue;
+                }
+                parents.insert(body, caller);
+                if let Some(sites) = self.workers.bodies.get(&body) {
+                    pending.extend(sites.iter().map(|&child| (child, Some(body))));
+                }
+            }
+        }
+        None
+    }
+
     /// Visit every outgoing edge once per body, including recursive cycles.
     /// Only publish reached helpers for safe-point lowering after success.
     fn worker_closure(
@@ -227,11 +306,19 @@ impl Graph {
             if !self.workers.direct.contains_key(&site) {
                 return Err(unverified(owner));
             }
-            let call = self.calls.get(&owner).and_then(|calls| calls.get(&site));
-            if call.is_none() && self.workers.leaves.contains(&site) {
+            let call = self
+                .workers
+                .targets
+                .get(&site)
+                .or_else(|| self.calls.get(&owner)?.get(&site).map(|(edge, _)| edge));
+            if call.is_none()
+                && (self.workers.leaves.contains(&site)
+                    || (self.workers.blocking.contains_key(&root)
+                        && self.workers.legacy.contains_key(&site)))
+            {
                 continue;
             }
-            let Some((Edge::Local(target), _)) = call else {
+            let Some(Edge::Local(target)) = call else {
                 return Err(unverified(owner));
             };
             if reached.insert(*target) {

@@ -45,8 +45,62 @@ fn worker_accessors() {
     assert!(error.contains("cannot verify worker isolation"), "{error}");
 }
 
+fn imported_blocking_capability() {
+    use super::{TypeChecker, parse_pipeline};
+    let library = include_str!("../../../../test-projects/async-run-blocking/src/legacy.op");
+    let mut provider = TypeChecker::new();
+    provider.set_current_module_path("pkg/legacy.op".to_owned());
+    provider
+        .type_check_program(&parse_pipeline(&format!(
+            "{library}\nentry main = f() =>\n    return void\n"
+        )))
+        .expect("checked provider");
+    let mut view = provider
+        .module_interface("pkg/legacy.op")
+        .expect("interface");
+    let mut checker = TypeChecker::new();
+    checker.register_module_interface(view.clone());
+    view.module_path = "./legacy".to_owned();
+    checker.register_module_interface(view);
+    let caller = "import legacy from ./legacy\nimport timeout from standard.async\nentry main = async f(): void errors TimeoutError, InvalidDurationError =>\n    propagate await timeout(legacy(1), 10)\n    return void\n";
+    let errors = checker
+        .type_check_program(&parse_pipeline(caller))
+        .expect_err("import lost stop capability");
+    assert!(
+        format!("{errors:?}").contains("legacy -> run_blocking -> wait_legacy -> sleep_ms_sync"),
+        "{errors:?}"
+    );
+}
+
+fn blocking_capability() {
+    imported_blocking_capability();
+    let source = include_str!("../../../../test-projects/async-run-blocking/negative/deadline.op");
+    for (call, path) in [
+        (
+            "submit(1)",
+            "submit -> run_blocking -> legacy -> sleep_ms_sync",
+        ),
+        (
+            "run_blocking(sleep_ms_sync, 1)",
+            "run_blocking -> sleep_ms_sync",
+        ),
+    ] {
+        let operation = source.replace("submit(1)", call);
+        let rejection = check(&operation).expect_err("uninterruptible call admitted");
+        assert!(rejection.contains(path), "{rejection}");
+        accepted(&operation.replace("timeout(request, 10)", "request"));
+    }
+    let cpu = source.replace("run_blocking(legacy, ms)", "threaded legacy(ms)");
+    let rejection = check(&cpu).expect_err("legacy call on the CPU pool");
+    assert!(
+        rejection.contains("cannot verify worker isolation"),
+        "{rejection}"
+    );
+}
+
 fn worker_boundaries() {
     worker_accessors();
+    blocking_capability();
     let template =
         include_str!("../../../../test-projects/async-run-blocking/negative/template.op");
     let failure = check(template).expect_err("a result bound cannot emit a blocking target");

@@ -1,0 +1,15 @@
+import sleep_ms_sync from standard
+import timeout, run_blocking from standard.async
+
+let legacy = f(ms: int32): void errors InvalidDurationError =>
+    propagate sleep_ms_sync(ms)
+    return void
+
+let submit = f(ms: int32): Promise<void errors InvalidDurationError> =>
+    return run_blocking(legacy, ms)
+
+## Description: A running legacy call cannot promise deadline support. ##
+entry main = async f(): void errors TimeoutError, InvalidDurationError =>
+    let request = submit(1)
+    propagate await timeout(request, 10)
+    return void

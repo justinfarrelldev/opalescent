@@ -80,7 +80,8 @@ impl TypeChecker {
             .module_resolver
             .builtin_export(&self.current_module_path, name)?;
         match export {
-            "print_async"
+            "run_blocking"
+            | "print_async"
             | "println_async"
             | "print_text_async"
             | "terminal_draw_grid_async"
@@ -234,6 +235,7 @@ impl Graph {
                     };
                     let (reason, help) = match boundary {
                         Boundary::Unverified => ("deadline cannot verify cancellation", "recheck this dependency with its callers or use a trusted cancellation adapter".to_owned()),
+                        Boundary::Uninterruptible if path.iter().any(|step| step == "run_blocking") => ("deadline reaches uninterruptible native work", "no trusted cancellation adapter is registered; remove the deadline or use isolated work with transferable inputs and results".to_owned()),
                         Boundary::Uninterruptible => ("deadline reaches uninterruptible native work", "an active output write or flush cannot be interrupted; move output outside the deadline and await it separately".to_owned()),
                         Boundary::Blocking => ("deadline reaches uninterruptible native work", helper_remedy(path.last().map_or("", String::as_str))),
                         Boundary::Unprotected => continue,

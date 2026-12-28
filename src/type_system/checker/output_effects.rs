@@ -703,7 +703,7 @@ impl TypeChecker {
     fn named_argument(&self, name: &str) -> Option<Edge> {
         let symbol = self.symbol_table.lookup(name)?;
         if !Self::carries_callable(&symbol.core_type) {
-            return None;
+            return self.native_operation(name);
         }
         let position = symbol.source_location.start.offset;
         let graph = &self.context.output;
@@ -946,8 +946,8 @@ impl TypeChecker {
         else {
             return Ok(());
         };
-        self.context.output.workers.native(site, &export);
-        let Some(replacement) = blocking(&export) else {
+        let submitted = self.context.output.workers.native(site, &export);
+        let Some(replacement) = blocking(&export).filter(|_| !submitted) else {
             return Ok(());
         };
         if !self.context.is_async {
