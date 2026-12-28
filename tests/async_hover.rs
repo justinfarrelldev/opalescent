@@ -22,27 +22,30 @@ mod tests {
     }
 
     #[test]
-    fn threaded_is_a_contextual_keyword_not_an_import() {
+    fn threaded_hover_shows_the_full_contextual_keyword_contract() {
         let proposal =
             include_str!("../docs/design/language-proposals/structured-async/proposal.md");
         let summary = proposal
             .lines()
             .find(|line| line.starts_with("> **`threaded`**"))
             .expect("keyword contract");
-        let source = "entry main = async f(): void =>\n    let a = start threaded checksum(data)\n    let b = await threaded(1)\n    # start threaded checksum(data)\n    return void\n";
-        let contract = |line| {
-            get_hover(
-                source,
-                Position {
-                    line,
-                    character: 21,
-                },
-            )
-            .is_some_and(|hover| hover.contents.contains(summary.trim_start_matches("> ")))
-        };
-        assert!(contract(1));
-        assert!(!contract(2));
-        assert!(!contract(3));
+        for (example, contextual) in [
+            ("let call = threaded checksum(data)", true),
+            ("let call = start threaded checksum(data)", true),
+            ("let value = await threaded checksum(data)", true),
+            ("let value = await threaded(1)", false),
+            ("# start threaded checksum(data)", false),
+        ] {
+            let source =
+                format!("entry main = async f(): void =>\n    {example}\n    return void\n");
+            let position = Position {
+                line: 1,
+                character: 4 + example.find("threaded").expect("keyword") + 1,
+            };
+            let has_contract = get_hover(&source, position)
+                .is_some_and(|hover| hover.contents.contains(summary.trim_start_matches("> ")));
+            assert_eq!(has_contract, contextual, "{example}");
+        }
         let reference = include_str!("../STDLIB.md");
         assert!(reference.contains(summary));
         assert!(reference.contains("let left_job = start threaded checksum(left_bytes)"));

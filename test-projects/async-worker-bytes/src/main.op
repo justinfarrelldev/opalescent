@@ -1,20 +1,42 @@
-import bytes_count from standard
-import map_threaded, print_async from standard.async
+import bytes_count, bytes_from_hex, bytes_to_hex, string_to_int64 from standard
+import map_threaded, print_async, share_bytes from standard.async
 
-## Description: Count line separators without converting to text. ##
+##
+ Description: Count line separators without converting to text.
+##
 public count_lines = f(data: Bytes): int64 =>
     let lf: uint8 = 10
     return bytes_count(data, lf)
 
-## Description: Print one line count per input in source order. ##
+##
+ Description: Print one line count per input in source order.
+##
 public show_counts = async f(files: Bytes[]): void errors StdoutWriteErrors =>
     let counts = await map_threaded(files, count_lines)
     for count in counts:
         propagate await print_async(count)
     return void
 
-## Description: Exercise the empty batch without opening any files. ##
-entry main = async f(): void errors StdoutWriteErrors =>
+let checked_echo = f(input: Bytes, number: string): Bytes errors ParseError =>
+    let _number = propagate string_to_int64(number)
+    return input
+
+let show_transfer = async f(input: Bytes): void errors ParseError, StdoutWriteErrors =>
+    let result = propagate await threaded checked_echo(input, '2')
+    propagate await print_async(bytes_to_hex(result))
+    guard await threaded checked_echo(input, 'invalid') into _unexpected else failure =>
+        propagate await print_async('{failure}')
+        return void
+    propagate await print_async('unexpected success')
+    return void
+
+##
+ Description: Compare copied and shared Bytes transfers without opening any files.
+##
+entry main = async f(): void errors HexDecodeError, ParseError, StdoutWriteErrors =>
     let empty: Bytes[] = []
     propagate await show_counts(empty)
+    let input = propagate bytes_from_hex('000a00ff0a')
+    propagate await show_transfer(input)
+    propagate await show_transfer(share_bytes(input))
     return void
