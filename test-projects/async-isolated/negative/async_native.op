@@ -1,0 +1,15 @@
+import sleep_ms as pause from standard.async
+
+let wait = async f(): void errors InvalidDurationError =>
+    propagate await pause(1)
+    return void
+
+let entry_work = async f(): void errors InvalidDurationError =>
+    propagate await wait()
+    return void
+
+## Description: An awaited native operation needs a verified no-spawn contract. ##
+entry main = async f(): void =>
+    guard await isolated entry_work() else failure =>
+        return void
+    return void

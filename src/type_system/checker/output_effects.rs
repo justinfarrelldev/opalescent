@@ -103,6 +103,8 @@ enum Edge {
     Acquisition(String),
     /// A resolved blocking standard function used as a value.
     Sink(String),
+    /// Native callable identity for process checks, not a scheduler effect.
+    Native(String),
     /// Scheduler-safe construction of an operation with no active stop protocol.
     ColdNative(String),
     /// A submission activates its input under the manager's body, not
@@ -503,7 +505,7 @@ impl Graph {
                 Edge::Formal(_)
                 | Edge::Pair(_)
                 | Edge::Foreign(..)
-                | Edge::ColdNative(_)
+                | Edge::ColdNative(_) | Edge::Native(_)
                 | Edge::Uninterruptible(..)
                 | Edge::Unverified(_)
                 | Edge::Acquisition(_)
@@ -734,9 +736,7 @@ impl TypeChecker {
             })?;
             return Some(Edge::Acquisition(factory.to_owned()));
         }
-        let export = export?;
-        blocking(export)?;
-        Some(Edge::Sink(export.to_owned()))
+        Some(Edge::native_value(export?))
     }
 
     /// Record a returned callable separately. Merely constructing or

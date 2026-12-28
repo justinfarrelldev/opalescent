@@ -2,17 +2,12 @@
 use super::{CoreType, ImportOrigin, ImportedEffect, ModuleResolver, SymbolType};
 
 impl ImportOrigin {
-    /// Only these providers expose synchronous runtime operations tracked
-    /// by the scheduler's blocking-call table. Local aliases keep the export.
+    /// Preserve the export identity for scheduler and process effect checks.
     pub(super) fn scheduler_export(&self) -> Option<&str> {
-        if self.module == "standard.async"
-            && matches!(self.export.as_str(), "yield_now" | "share_bytes")
-        {
-            return Some(&self.export);
-        }
         matches!(
             self.module.as_str(),
             "standard"
+                | "standard.async"
                 | "standard.terminal"
                 | "standard.system"
                 | "standard.testing"

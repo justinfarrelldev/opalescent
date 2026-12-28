@@ -59,6 +59,7 @@ impl Linker {
             | Edge::Sink(_)
             | Edge::Unverified(_)
             | Edge::ColdNative(_)
+            | Edge::Native(_)
             | Edge::Uninterruptible(..) => edge.clone(),
             Edge::Foreign(import) => {
                 let provider = &import.provider;

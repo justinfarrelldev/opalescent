@@ -149,6 +149,16 @@ fn process_boundaries() {
             "entry_work -> render -> int64_to_string",
             "no verified no-spawn contract",
         ),
+        (
+            include_str!("../../../../test-projects/async-isolated/negative/native_callback.op"),
+            "entry_work -> invoke -> int64_to_string",
+            "no verified no-spawn contract",
+        ),
+        (
+            include_str!("../../../../test-projects/async-isolated/negative/async_native.op"),
+            "entry_work -> wait -> sleep_ms",
+            "no verified no-spawn contract",
+        ),
     ] {
         let rejection = check(fixture).expect_err("unsafe child entry must not be admitted");
         assert!(
@@ -184,8 +194,43 @@ fn process_boundaries() {
     }
 }
 
+/// The diagnostic can instantiate both local and imported field schemas.
+fn nominal_builder_boundaries() {
+    use super::{TypeChecker, parse_pipeline};
+    let wrapper =
+        include_str!("../../../../test-projects/async-threaded/negative/wrapper.types.op");
+    let nominal =
+        include_str!("../../../../test-projects/async-threaded/negative/nominal_builder.op");
+    let local = nominal.replace("import type Wrapper from ./wrapper.types", wrapper);
+    let local_rejection = check(&local).expect_err("a nested nominal does not transfer a builder");
+
+    let mut provider = TypeChecker::new();
+    provider
+        .type_check_program(&parse_pipeline(&format!(
+            "{wrapper}\nentry main = f(): void => return void\n"
+        )))
+        .expect("check the nominal layout");
+    let mut interface = provider
+        .module_interface("__main__")
+        .expect("type provider interface");
+    interface.module_path = "./wrapper.types".to_owned();
+    let mut consumer = TypeChecker::new();
+    consumer.register_module_interface(interface);
+    let imported_rejection = consumer
+        .type_check_program(&parse_pipeline(nominal))
+        .expect_err("a nested imported nominal does not transfer a builder");
+    for rejection in [local_rejection, format!("{imported_rejection:?}")] {
+        assert!(
+            rejection.contains("compute -> argument 1.value.value")
+                && rejection.contains("StringBuilder"),
+            "{rejection}"
+        );
+    }
+}
+
 fn worker_boundaries() {
     process_boundaries();
+    nominal_builder_boundaries();
     worker_accessors();
     blocking_capability();
     let template =

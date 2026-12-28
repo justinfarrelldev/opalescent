@@ -1,0 +1,12 @@
+import type StringBuilder from standard
+import type Wrapper from ./wrapper.types
+
+let compute = f(_request: Wrapper<Wrapper<StringBuilder>>): int64 => 0
+
+let submit = async f(request: Wrapper<Wrapper<StringBuilder>>): void =>
+    let _result = await threaded compute(request)
+    return void
+
+## Description: Repeated nominal wrappers cannot hide an owner-local builder. ##
+entry main = f(): void =>
+    return void

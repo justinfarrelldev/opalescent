@@ -1,0 +1,3 @@
+## Description: A nominal product carrying one typed value. ##
+public type Wrapper<T>:
+    value: T
