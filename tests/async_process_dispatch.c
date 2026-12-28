@@ -10,7 +10,14 @@
 #include "../runtime/opal_isolated_child.c"
 #include "../runtime/opal_isolated_value_impl.h"
 #define OPAL_PROCESS_DOMAINS
+static unsigned scheduler_polls;
+static int count_scheduler_poll(struct pollfd *fds, nfds_t count, int timeout) {
+    ++scheduler_polls;
+    return poll(fds, count, timeout);
+}
+#define poll count_scheduler_poll
 #include "../runtime/opal_async.c"
+#undef poll
 #endif
 #include "../runtime/opal_process_dispatch.h"
 
@@ -61,10 +68,85 @@ static int32_t suspend_then_stop(void *frame) {
     return OPAL_ASYNC_CANCELLED;
 }
 
+typedef struct {
+    OpalAsyncTask *blocked, *notifier, *cleanup;
+    unsigned cleanup_polls;
+    int pipe[2];
+    bool on_io;
+} ParkedStop;
+
+typedef struct { OpalIoWait wait; int fd; } ParkedIo;
+
+static int32_t park_on_pipe(void *frame) {
+    ParkedIo *io = frame;
+    if (opal_async_cancel_requested()) return OPAL_ASYNC_CANCELLED;
+    int32_t wait = opal_io_wait(&io->wait, io->fd, POLLIN);
+    assert(wait == OPAL_ASYNC_IO_WAIT);
+    return wait;
+}
+
+static int32_t notify_parked(void *frame) {
+    ParkedStop *job = *(ParkedStop **)frame;
+    assert(job->blocked->state == OPAL_WAITING && job->blocked->registration.generation);
+    assert(!opal_running_queue->head);
+    assert(job->on_io ? opal_io_pending(opal_running_queue) : opal_running_queue->timer_count == 1);
+    assert(opal_isolated_child_diagnostic(opal_process_active_child, (const uint8_t *)"R", 1));
+    return OPAL_ASYNC_DONE;
+}
+
+static int32_t unwind_parked(void *frame) {
+    ParkedStop *job = frame;
+    if (!job->blocked && !job->cleanup) {
+        if (job->on_io) {
+            assert(!pipe(job->pipe));
+            job->blocked = opal_async_new(sizeof(ParkedIo), park_on_pipe);
+            ((ParkedIo *)opal_async_frame(job->blocked))->fd = job->pipe[0];
+        } else job->blocked = opal_async_sleep_ms(60000);
+        job->notifier = opal_async_new(sizeof(job), notify_parked);
+        *(ParkedStop **)opal_async_frame(job->notifier) = job;
+        opal_async_start(job->blocked);
+        opal_async_start(job->notifier);
+        opal_async_wait(frame, job->blocked);
+        return OPAL_ASYNC_WAIT;
+    }
+    if (!job->cleanup) {
+        assert(opal_async_child_cancelled(job->blocked));
+        opal_async_release(job->blocked);
+        job->blocked = NULL;
+        if (job->on_io) {
+            assert(!close(job->pipe[0]));
+            assert(!close(job->pipe[1]));
+        }
+        assert(job->notifier->state == OPAL_COMPLETE);
+        opal_scope_detach(job->notifier);
+        opal_async_release(job->notifier);
+        /* The stop socket stays readable. A shielded cleanup must idle on
+         * its own timer, without waking repeatedly on the latched stop. */
+        opal_async_shield_enter();
+        job->cleanup_polls = scheduler_polls;
+        job->cleanup = opal_async_sleep_ms(40);
+        opal_async_wait(frame, job->cleanup);
+        return OPAL_ASYNC_WAIT;
+    }
+    assert(!opal_async_child_cancelled(job->cleanup) && scheduler_polls == job->cleanup_polls);
+    assert(opal_async_take(job->cleanup));
+    opal_async_release(job->cleanup);
+    opal_async_shield_leave();
+    assert(opal_async_loop_stop());
+    uint8_t ack[5] = {'A'};
+    opal_isolated_write_word(ack + 1, (uint32_t)getpid());
+    assert(opal_isolated_child_diagnostic(opal_process_active_child, ack, sizeof(ack)));
+    return OPAL_ASYNC_CANCELLED;
+}
+
+enum { PARKED_TIMER_STOP = 3, PARKED_IO_STOP };
+
 static void stop_after_dispatch(OpalWorkView *view) {
     uint64_t mode = opal_std_work_word(view, 0);
-    if (!mode) {
-        OpalAsyncTask *root = opal_async_new(1, suspend_then_stop);
+    if (!mode || mode == PARKED_TIMER_STOP || mode == PARKED_IO_STOP) {
+        OpalAsyncTask *root = mode ? opal_async_new(sizeof(ParkedStop), unwind_parked)
+            : opal_async_new(1, suspend_then_stop);
+        if (mode) ((ParkedStop *)opal_async_frame(root))->on_io = mode == PARKED_IO_STOP;
         opal_async_run(root);
         assert(opal_async_child_cancelled(root));
         opal_async_release(root);
@@ -106,21 +188,30 @@ static uint64_t now(void) {
     return (uint64_t)milliseconds;
 }
 
+typedef struct { bool entered; pid_t acknowledged; } StopProbe;
+
 static void ready(void *context, const uint8_t *bytes, size_t size) {
-    assert(size == 1 && bytes[0] == 'R' && !*(bool *)context);
-    *(bool *)context = true;
+    StopProbe *probe = context;
+    if (size == 1 && bytes[0] == 'R') {
+        assert(!probe->entered);
+        probe->entered = true;
+    } else {
+        assert(size == 5 && bytes[0] == 'A' && probe->entered && !probe->acknowledged);
+        probe->acknowledged = (pid_t)opal_isolated_read_word(bytes + 1);
+        assert(probe->acknowledged > 0);
+    }
 }
 
-static OpalIsolated *run(OpalIsolatedPool *pool, const char *image, uint32_t entry,
-    const uint8_t *input, size_t size, size_t limit, bool cancel) {
+static OpalIsolated *run_probe(OpalIsolatedPool *pool, const char *image, uint32_t entry,
+    const uint8_t *input, size_t size, size_t limit, bool cancel, StopProbe *probe) {
     OpalIsolated *operation = NULL;
     uint8_t *packet;
     assert(opal_isolated_reserve(pool, entry, size, limit, &operation, &packet) == OPAL_ISOLATED_OK);
     if (size) memcpy(packet, input, size);
     opal_isolated_launch(operation, image);
-    bool entered = false, stopped = false;
-    while (!opal_isolated_step(operation, now(), ready, &entered)) {
-        if (entered && !stopped) {
+    bool stopped = false;
+    while (!opal_isolated_step(operation, now(), ready, probe)) {
+        if (probe->entered && !stopped) {
             assert(cancel);
             opal_isolated_cancel(operation, now());
             stopped = true;
@@ -129,6 +220,28 @@ static OpalIsolated *run(OpalIsolatedPool *pool, const char *image, uint32_t ent
     }
     assert(stopped == cancel);
     return operation;
+}
+
+static OpalIsolated *run(OpalIsolatedPool *pool, const char *image, uint32_t entry,
+    const uint8_t *input, size_t size, size_t limit, bool cancel) {
+    StopProbe probe = {0};
+    OpalIsolated *operation = run_probe(pool, image, entry, input, size, limit, cancel, &probe);
+    assert(!probe.acknowledged);
+    return operation;
+}
+
+static void check_parked_stop(OpalIsolatedPool *pool, const char *image, uint32_t entry, uint8_t mode) {
+    const uint8_t request[] = {OPAL_ISOLATED_U8, mode};
+    StopProbe probe = {0};
+    OpalIsolated *operation = run_probe(pool, image, entry, request, sizeof(request), 1024, true, &probe);
+    const OpalIsolatedOutcome *outcome = opal_isolated_outcome(operation);
+    if (outcome->status != OPAL_ISOLATED_OK || outcome->terminated)
+        fprintf(stderr, "parked stop (%u): status=%d, exit=%d, signal=%d, terminated=%d\n",
+            (unsigned)mode, (int)outcome->status, outcome->exit_code, outcome->signal, outcome->terminated);
+    assert(outcome->cancelled && !outcome->terminated && outcome->status == OPAL_ISOLATED_OK);
+    assert(outcome->kind == OPAL_ISOLATED_NO_PACKET && probe.acknowledged > 0);
+    assert(waitpid(probe.acknowledged, NULL, WNOHANG) == -1 && errno == ECHILD);
+    opal_isolated_release(operation);
 }
 
 static uint32_t listed(const OpalProcessEntry *entry) {
@@ -222,6 +335,8 @@ int main(int argc, char **argv) {
         else assert(outcome->status == OPAL_ISOLATED_OK && outcome->kind == OPAL_ISOLATED_NO_PACKET);
         opal_isolated_release(operation);
     }
+    check_parked_stop(pool, image, listed(&stop_entry), PARKED_TIMER_STOP);
+    check_parked_stop(pool, image, listed(&stop_entry), PARKED_IO_STOP);
     opal_isolated_pool_drop(pool);
     free(image);
     assert(!opal_runtime_live_heap_bytes());

@@ -8,6 +8,7 @@
 #endif
 #ifdef OPAL_PROCESS_DOMAINS
 #include "opal_isolated.h"
+#include "opal_isolated_posix.h"
 static OPAL_THREAD_LOCAL OpalIsolatedChild *opal_process_active_child;
 #endif
 #include <stdint.h>
@@ -142,6 +143,9 @@ struct OpalAsyncQueue {
     unsigned ready_budget, timer_batch;
     int64_t slow_ms, longest_ms;
     int virtual_time, shutdown_subscribed;
+#if defined(OPAL_PROCESS_DOMAINS) && OPAL_ISOLATED_POSIX
+    bool process_stop_latched;
+#endif
     int64_t virtual_ms;
     struct OpalIoSet *io;
     struct OpalOutputService *output;
@@ -407,6 +411,28 @@ static int32_t opal_group_step(void *);
 static int opal_group_closing(OpalAsyncTask *);
 #include "opal_async_scope.h"
 
+#if defined(OPAL_PROCESS_DOMAINS) && OPAL_ISOLATED_POSIX
+static bool opal_async_process_stop_pending(const OpalAsyncQueue *queue) {
+    return opal_process_active_child && (!queue || !queue->process_stop_latched);
+}
+
+static int opal_async_process_stop_fd(const OpalAsyncQueue *queue) {
+    return queue->diagnostic_root && opal_async_process_stop_pending(queue) ? OPAL_ISOLATED_CHILD_DATA : -1;
+}
+
+static void opal_async_latch_process_stop(OpalAsyncQueue *queue, OpalAsyncTask *task) {
+    if (queue && queue->diagnostic_root) {
+        /* EOF stays readable through shielded cleanup. Withdraw interest
+         * before the owner walk can make a continuation ready. */
+        queue->process_stop_latched = true;
+        task = queue->diagnostic_root;
+    }
+    opal_async_request_stop(task);
+}
+#else
+#define opal_async_process_stop_fd(queue) (-1)
+#endif
+
 static int64_t opal_queue_now(OpalAsyncQueue *queue);
 static void opal_deadline_poll_at(OpalAsyncTask *task, int64_t now);
 static void opal_deadline_poll(OpalAsyncTask *task);
@@ -421,11 +447,10 @@ int32_t opal_async_loop_stop(void) {
 #ifdef OPAL_WORK_DOMAINS
     if (opal_work_stopping()) task->stop_requested = 1;
 #endif
-#ifdef OPAL_PROCESS_DOMAINS
-    /* This stop targets the isolated call, not just the polling leaf. Use
-     * the normal owner walk so its children stop and cleanup stays shielded. */
-    if (opal_process_active_child && !task->stop_requested && opal_isolated_child_stopping(opal_process_active_child))
-        opal_async_request_stop(queue && queue->diagnostic_root ? queue->diagnostic_root : task);
+#if defined(OPAL_PROCESS_DOMAINS) && OPAL_ISOLATED_POSIX
+    if (!task->stop_requested && opal_async_process_stop_pending(queue) &&
+        opal_isolated_child_stopping(opal_process_active_child))
+        opal_async_latch_process_stop(queue, task);
 #endif
     /* Snapshot eligibility before either expiry sets the leaf's stop bit.
      * The running leaf keeps both ancestor alarms alive until this poll
@@ -923,8 +948,9 @@ static void opal_timer_poll(OpalAsyncQueue *q) {
         if (timer->deadline > now) {
             if (q->head) break;
             if (q->virtual_time) q->virtual_ms = timer->deadline;
-            else if (opal_io_pending(q)) opal_io_poll(q, timer->deadline - now);
-            else if (opal_output_pending(q)) opal_output_poll(q, timer->deadline - now);
+            else if (opal_io_pending(q) || opal_async_process_stop_fd(q) >= 0) {
+                if (opal_io_poll(q, timer->deadline - now)) break;
+            } else if (opal_output_pending(q)) opal_output_poll(q, timer->deadline - now);
             else if (opal_sleep_ms((int32_t)(timer->deadline - now)) != 0) abort();
             now = opal_queue_now(q);
             if (now < timer->deadline) break;
@@ -1011,8 +1037,9 @@ static void opal_async_drain(OpalAsyncQueue *queue) {
          * poll. An older runnable peer always retains its place in the FIFO. */
         if (queue->missing_head) opal_channel_resume_missing(queue);
         if (!remaining || !queue->head) {
-            opal_output_poll(queue, queue->head || queue->timer_count || opal_io_pending(queue) ? 0 : -1);
-            opal_io_poll(queue, queue->head || queue->timer_count ? 0 : -1);
+            opal_output_poll(queue, queue->head || queue->timer_count || opal_io_pending(queue) ||
+                opal_async_process_stop_fd(queue) >= 0 ? 0 : -1);
+            (void)opal_io_poll(queue, queue->head || queue->timer_count ? 0 : -1);
             opal_timer_poll(queue);
             remaining = opal_next_budget(queue);
             if (!queue->head) continue;
