@@ -1,0 +1,14 @@
+import string_builder_new, string_builder_finish from standard
+
+let hidden_builder = string_builder_new()
+
+let read_builder = f(): string errors BuilderFinishedError, AllocationFailureError =>
+    return propagate string_builder_finish(hidden_builder)
+
+let compute = f(): string errors BuilderFinishedError, AllocationFailureError =>
+    return propagate read_builder()
+
+## Description: A worker cannot call a helper that reads a module builder. ##
+entry main = async f(): void errors BuilderFinishedError, AllocationFailureError =>
+    let _result = propagate await threaded compute()
+    return void

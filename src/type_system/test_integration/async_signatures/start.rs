@@ -98,18 +98,71 @@ fn blocking_capability() {
     );
 }
 
+/// Provider-local callbacks and native sites must survive linking with their identities.
+fn imported_process_witness(source: &str, path: &str, reason: &str) {
+    use super::{TypeChecker, parse_pipeline};
+    let (library, entry) = source
+        .split_once("## Description:")
+        .expect("entry documentation");
+    let library = library.replace("let entry_work", "## Description: Isolated candidate checked in its own source module. ##\npublic let entry_work");
+    let mut provider = TypeChecker::new();
+    provider.set_current_module_path("deps/child.op".to_owned());
+    provider
+        .type_check_program(&parse_pipeline(&format!(
+            "{library}\nentry main = f(): void => return void\n"
+        )))
+        .expect("ordinary provider is legal");
+    let mut interface = provider
+        .module_interface("deps/child.op")
+        .expect("provider interface");
+    let mut checker = TypeChecker::new();
+    checker.register_module_interface(interface.clone());
+    interface.module_path = "./child".to_owned();
+    checker.register_module_interface(interface);
+    let errors = checker
+        .type_check_program(&parse_pipeline(&format!(
+            "import entry_work from ./child\n## Description:{entry}"
+        )))
+        .expect_err("isolation must not hide provider effects");
+    let rejection = format!("{errors:?}");
+    assert!(
+        rejection.contains(path) && rejection.contains(reason),
+        "{rejection}"
+    );
+}
+
 fn process_boundaries() {
     let source = include_str!("../../../../test-projects/async-isolated/negative/branch.op");
     let error = check(source).expect_err("branch reads a global");
     assert!(
-        error.contains("cannot verify worker isolation in read"),
+        error.contains("entry_work -> read -> hidden") && error.contains("parent state"),
         "{error}"
     );
+    for (fixture, path, reason) in [
+        (
+            include_str!("../../../../test-projects/async-isolated/negative/nested_callback.op"),
+            "entry_work -> invoke -> launch -> isolated leaf",
+            "nested isolation is not supported",
+        ),
+        (
+            include_str!("../../../../test-projects/async-isolated/negative/unknown_native.op"),
+            "entry_work -> render -> int64_to_string",
+            "no verified no-spawn contract",
+        ),
+    ] {
+        let rejection = check(fixture).expect_err("unsafe child entry must not be admitted");
+        assert!(
+            rejection.contains(path) && rejection.contains(reason),
+            "{rejection}"
+        );
+        imported_process_witness(fixture, path, reason);
+    }
+    imported_process_witness(source, "entry_work -> read -> hidden", "parent state");
     let local = source.replace("return hidden", "return 'local'");
     accepted(&local);
     let checked = local.replace(
-        "guard await isolated read(false) into _text else failure =>\n        return void",
-        "let _text = propagate await isolated read(false)",
+        "guard await isolated entry_work(false) into _text else failure =>\n        return void",
+        "let _text = propagate await isolated entry_work(false)",
     );
     let names = [
         "ProcessCommunicationError",
@@ -170,6 +223,24 @@ fn worker_boundaries() {
     ] {
         let error = check(source).expect_err("invalid worker boundary");
         assert!(error.contains(reason), "{error}");
+    }
+    for (source, path, reason) in [
+        (
+            include_str!("../../../../test-projects/async-threaded/negative/product_builder.op"),
+            "compute -> argument 1.second.first",
+            "StringBuilder",
+        ),
+        (
+            include_str!("../../../../test-projects/async-threaded/negative/global_builder.op"),
+            "compute -> read_builder -> hidden_builder",
+            "parent state",
+        ),
+    ] {
+        let rejection = check(source).expect_err("builder cannot enter worker work");
+        assert!(
+            rejection.contains(path) && rejection.contains(reason),
+            "{rejection}"
+        );
     }
     accepted(&policy.replace("start threaded", "start independent threaded"));
     accepted(include_str!(

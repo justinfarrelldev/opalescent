@@ -1,0 +1,13 @@
+import int64_to_string as format_number from standard
+
+let render = f(value: int64): string =>
+    return format_number(value)
+
+let entry_work = f(value: int64): string =>
+    return render(value)
+
+## Description: A child requires a verified no-spawn contract for native work. ##
+entry main = async f(): void =>
+    guard await isolated entry_work(1) into _result else failure =>
+        return void
+    return void

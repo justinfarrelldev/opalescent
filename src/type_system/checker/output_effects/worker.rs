@@ -2,7 +2,11 @@
 //! and every invocation resolves to another certified body or native leaf.
 //! Missing evidence (including indirect calls) is not evidence of purity.
 use super::super::operation_flow::Body;
-use super::{AstNode, BTreeMap, BTreeSet, Edge, Expr, Graph, Span, TypeError};
+use super::alloc::collections::btree_map::Entry;
+use super::{
+    AstNode, BTreeMap, BTreeSet, Edge, Environment, Expr, Graph, Invocation, Span, TypeError,
+    VecDeque,
+};
 use crate::ast::{BorrowKind, LambdaBody, Parameter, Stmt, StringPart, UnaryOp};
 
 /// Source sites are relocated alongside ordinary effect edges at link time.
@@ -18,6 +22,12 @@ pub(super) struct Workers {
     pub(super) legacy: BTreeMap<usize, String>,
     /// Inner target site to outer factory site. Arguments remain scheduler calls.
     pub(super) blocking: BTreeMap<usize, usize>,
+    /// The isolated target sites (a subset of detached submissions) and their source names.
+    pub(super) isolated: BTreeMap<usize, String>,
+    /// Native calls without a trusted no-spawn contract, indexed by caller and site.
+    pub(super) unknown_native: BTreeMap<usize, BTreeMap<usize, String>>,
+    /// A nested process boundary, indexed by the body that constructs it.
+    launches: BTreeMap<usize, String>,
     /// After linking, submissions are no longer synchronous scheduler edges.
     targets: BTreeMap<usize, Edge>,
     /// Linked witness indexed by the cold factory, not the worker's callee.
@@ -28,12 +38,18 @@ pub(super) struct Workers {
 
 impl Workers {
     /// Called only after ruling out user bindings and provider aliases.
-    pub(super) fn native(&mut self, site: usize, export: &str) -> bool {
+    pub(super) fn native(&mut self, owner: usize, site: usize, export: &str) -> bool {
+        // These native implementations are trusted not to spawn, regardless
+        // of whether each one has a cooperative cancellation contract.
         if export == "sleep_ms_sync" {
             self.legacy.insert(site, export.to_owned());
-        }
-        if matches!(export, "string_to_int64" | "bytes_count" | "share_bytes") {
+        } else if matches!(export, "string_to_int64" | "bytes_count" | "share_bytes") {
             self.leaves.insert(site);
+        } else {
+            self.unknown_native
+                .entry(owner)
+                .or_default()
+                .insert(site, export.to_owned());
         }
         self.blocking.contains_key(&site)
     }
@@ -133,6 +149,22 @@ impl Closed {
             _ => false,
         }
     }
+}
+
+/// Render the execution witness at the submission, not in an imported source.
+fn process_error(path: &[String], reason: &str) -> String {
+    format!(
+        "cannot verify worker isolation: {}; {reason}",
+        path.join(" -> ")
+    )
+}
+
+/// A managed global must be made an explicit owned input on the caller domain.
+fn parent_state_error(path: &[String]) -> String {
+    process_error(
+        path,
+        "reads parent state; pass a closed immutable value instead",
+    )
 }
 
 impl Graph {
@@ -237,6 +269,20 @@ impl Graph {
         );
     }
 
+    /// Keep process creation separate from an in-process blocking submission.
+    pub(in crate::type_system::checker) fn isolated_submission(
+        &mut self,
+        target: &Expr,
+        operand: &Expr,
+    ) {
+        self.blocking_submission(target, operand);
+        if let Expr::Identifier { name, .. } = target {
+            self.workers
+                .isolated
+                .insert(target.node_id().0, name.clone());
+        }
+    }
+
     /// Isolate execution edges after provider resolution. Preserve each stop
     /// witness on the factory so deadlines follow returned operations, not
     /// the act of constructing (or discarding) a cold submission.
@@ -252,7 +298,12 @@ impl Graph {
             {
                 self.workers.targets.insert(target, edge);
             }
-            if let Some(path) = self.stop_witness(target) {
+            if let Some(name) = self.workers.isolated.get(&target) {
+                self.workers
+                    .launches
+                    .entry(owner)
+                    .or_insert_with(|| name.clone());
+            } else if let Some(path) = self.stop_witness(target) {
                 self.workers.uninterruptible.insert(factory, path);
             }
         }
@@ -265,13 +316,8 @@ impl Graph {
         let mut parents = BTreeMap::new();
         while let Some((site, caller)) = pending.pop() {
             if let Some(leaf) = self.workers.legacy.get(&site) {
-                let mut path = vec![leaf.clone()];
-                let mut current = caller;
-                while let Some(body) = current {
-                    path.push(self.witness_name(body));
-                    current = parents.get(&body).copied().flatten();
-                }
-                path.reverse();
+                let mut path = self.worker_path(caller, &parents);
+                path.push(leaf.clone());
                 return Some(path);
             }
             let edge = self
@@ -292,6 +338,175 @@ impl Graph {
         None
     }
 
+    /// Reconstruct just the witnessed route, without copying paths on success.
+    fn worker_path(
+        &self,
+        mut body: Option<usize>,
+        parents: &BTreeMap<usize, Option<usize>>,
+    ) -> Vec<String> {
+        let mut path = Vec::new();
+        while let Some(node) = body {
+            path.push(self.witness_name(node));
+            body = parents.get(&node).copied().flatten();
+        }
+        path.reverse();
+        path
+    }
+
+    /// Detachment changes scheduling, not what the worker executes.
+    fn worker_edge(&self, owner: usize, site: usize) -> Option<&Edge> {
+        self.workers
+            .targets
+            .get(&site)
+            .or_else(|| self.calls.get(&owner)?.get(&site).map(|(edge, _)| edge))
+    }
+
+    /// A linked accessor edge proves a read of parent-owned state.
+    fn parent_state(&self, owner: usize) -> Option<String> {
+        self.calls
+            .get(&owner)?
+            .values()
+            .find_map(|(edge, _)| match *edge {
+                Edge::Local(slot) if self.lazy.slots.contains(&slot) => {
+                    Some(self.witness_name(slot))
+                }
+                _ => None,
+            })
+    }
+
+    /// A witnessed path may cross callbacks the closed-worker proof rejects.
+    /// Use the linked bindings for diagnostics only; this cannot admit a body.
+    fn process_witness(&self, owner: usize, root: usize) -> Option<String> {
+        let mut root_context = Environment::default();
+        let entry = self.worker_edge(owner, root).cloned().or_else(|| {
+            self.workers
+                .unknown_native
+                .get(&owner)?
+                .get(&root)
+                .cloned()
+                .map(Edge::Unverified)
+        })?;
+        // The supervisor runs the selected entry to completion. Ordinary
+        // async calls below it remain cold until their activation is reached.
+        let activation = match entry {
+            Edge::Local(body) if self.deadlines.bodies.contains(&body) => Edge::Activated(body),
+            other => other,
+        };
+        let mut queue = VecDeque::from([Invocation {
+            target: activation,
+            arguments: root_context.actuals(self, root),
+            captured: root_context,
+            path: Vec::new(),
+        }]);
+        let mut seen = BTreeSet::new();
+        while let Some(call) = queue.pop_front() {
+            let Invocation {
+                target,
+                arguments,
+                mut captured,
+                mut path,
+            } = call;
+            let Some(resolved) = target.resolve(self, &captured.slots) else {
+                continue;
+            };
+            if !seen.insert((resolved.clone(), arguments.clone(), captured.clone())) {
+                continue;
+            }
+            match resolved {
+                Edge::Frozen(id) => {
+                    queue.push_back(Invocation {
+                        target: captured.restore(id),
+                        arguments,
+                        captured,
+                        path,
+                    });
+                }
+                Edge::Local(body) if self.deadlines.bodies.contains(&body) => {}
+                Edge::Local(body) | Edge::Activated(body) => {
+                    path.push(self.witness_name(body));
+                    if let Some(name) = self.workers.launches.get(&body) {
+                        path.push(format!("isolated {name}"));
+                        return Some(process_error(
+                            &path,
+                            "nested isolation is not supported; launch the child from the parent instead",
+                        ));
+                    }
+                    if let Some(name) = self.parent_state(body) {
+                        path.push(name);
+                        return Some(parent_state_error(&path));
+                    }
+                    self.bind_formals(body, &arguments, &mut captured.slots);
+                    self.process_calls(body, &captured, &path, &mut queue);
+                }
+                Edge::Alternatives(options) => {
+                    queue.extend(options.into_iter().map(|option| Invocation {
+                        target: option,
+                        arguments: arguments.clone(),
+                        captured: captured.clone(),
+                        path: path.clone(),
+                    }));
+                }
+                Edge::ResultOf(factory, site, output) => {
+                    queue.extend(
+                        self.project(*factory, Some((site, output)), captured, path)
+                            .into_iter()
+                            .map(|mut projected| {
+                                projected.arguments.clone_from(&arguments);
+                                projected
+                            }),
+                    );
+                }
+                Edge::Unverified(name) => {
+                    path.push(name);
+                    return Some(process_error(
+                        &path,
+                        "dependency has no verified no-spawn contract; use checked Opalescent code or a trusted native adapter",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Follow invoked callbacks using the actual arguments captured in their caller.
+    fn process_calls(
+        &self,
+        body: usize,
+        environment: &Environment,
+        path: &[String],
+        queue: &mut VecDeque<Invocation>,
+    ) {
+        queue.extend(
+            self.activations(body, environment, path)
+                .into_iter()
+                .map(|(call, _)| call),
+        );
+        for (&site, (target, _)) in self.calls.get(&body).into_iter().flatten() {
+            let mut captured = environment.clone();
+            queue.push_back(Invocation {
+                target: target.clone(),
+                arguments: captured.actuals(self, site),
+                captured,
+                path: path.to_vec(),
+            });
+        }
+        for name in self
+            .workers
+            .unknown_native
+            .get(&body)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+        {
+            queue.push_back(Invocation {
+                target: Edge::Unverified(name.clone()),
+                arguments: BTreeMap::new(),
+                captured: environment.clone(),
+                path: path.to_vec(),
+            });
+        }
+    }
+
     /// Visit every outgoing edge once per body, including recursive cycles.
     /// Only publish reached helpers for safe-point lowering after success.
     fn worker_closure(
@@ -300,13 +515,13 @@ impl Graph {
         root: usize,
         doubled: &BTreeMap<usize, &str>,
     ) -> Result<BTreeSet<usize>, String> {
-        let unverified = |owner| {
+        let unverified = |body, parents: &BTreeMap<_, _>| {
+            let path = self.worker_path(Some(body), parents).join(" -> ");
             format!(
-                "cannot verify worker isolation in {}; use a closed synchronous function with owned inputs and worker-safe calls",
-                self.witness_name(owner)
+                "cannot verify worker isolation in {path}; use a closed synchronous function with owned inputs and worker-safe calls"
             )
         };
-        let mut reached = BTreeSet::new();
+        let mut parents = BTreeMap::new();
         let mut pending = vec![(caller, root)];
         while let Some((owner, site)) = pending.pop() {
             if let Some(name) = doubled.get(&site) {
@@ -316,13 +531,9 @@ impl Graph {
                 ));
             }
             if !self.workers.direct.contains_key(&site) {
-                return Err(unverified(owner));
+                return Err(unverified(owner, &parents));
             }
-            let call = self
-                .workers
-                .targets
-                .get(&site)
-                .or_else(|| self.calls.get(&owner)?.get(&site).map(|(edge, _)| edge));
+            let call = self.worker_edge(owner, site);
             if call.is_none()
                 && (self.workers.leaves.contains(&site)
                     || (self.workers.blocking.contains_key(&root)
@@ -331,18 +542,22 @@ impl Graph {
                 continue;
             }
             let Some(Edge::Local(target)) = call else {
-                return Err(unverified(owner));
+                return Err(unverified(owner, &parents));
             };
-            if reached.insert(*target) {
-                let sites = self
-                    .workers
-                    .bodies
-                    .get(target)
-                    .ok_or_else(|| unverified(*target))?;
+            if let Entry::Vacant(entry) = parents.entry(*target) {
+                entry.insert((site != root).then_some(owner));
+                let sites = self.workers.bodies.get(target).ok_or_else(|| {
+                    let Some(state) = self.parent_state(*target) else {
+                        return unverified(*target, &parents);
+                    };
+                    let mut path = self.worker_path(Some(*target), &parents);
+                    path.push(state);
+                    parent_state_error(&path)
+                })?;
                 pending.extend(sites.iter().map(|child| (*target, *child)));
             }
         }
-        Ok(reached)
+        Ok(parents.into_keys().collect())
     }
 
     /// Imported blocking submissions contribute reachability but not local diagnostics.
@@ -357,6 +572,11 @@ impl Graph {
                 Ok(helpers) => reached.extend(helpers),
                 Err(message) => {
                     if let Some(span) = span {
+                        let message = if self.workers.isolated.contains_key(&site) {
+                            self.process_witness(owner, site).unwrap_or(message)
+                        } else {
+                            message
+                        };
                         errors.push(super::super::async_effects::invalid(span, &message));
                     }
                 }

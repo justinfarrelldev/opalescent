@@ -4,8 +4,10 @@ let read = f(flag: boolean): string =>
         return hidden
     return 'local'
 
+let entry_work = f(flag: boolean): string => read(flag)
+
 ## Description: A branch may not introduce a process-global dependency. ##
 entry main = async f(): void =>
-    guard await isolated read(false) into _text else failure =>
+    guard await isolated entry_work(false) into _text else failure =>
         return void
     return void
