@@ -155,7 +155,7 @@ pub(in crate::codegen) fn infer_core_type_from_expr<'context>(
         }
         Expr::StringInterpolation { .. } => CoreType::String,
         Expr::Unary {
-            operator: crate::ast::UnaryOp::Threaded,
+            operator: crate::ast::UnaryOp::Threaded | crate::ast::UnaryOp::Isolated,
             ref operand,
             ..
         } => batch_operand(env, operand).unwrap_or(CoreType::Unit),

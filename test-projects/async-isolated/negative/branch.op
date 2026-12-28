@@ -1,0 +1,11 @@
+let hidden = 'not a process argument'
+let read = f(flag: boolean): string =>
+    if flag:
+        return hidden
+    return 'local'
+
+## Description: A branch may not introduce a process-global dependency. ##
+entry main = async f(): void =>
+    guard await isolated read(false) into _text else failure =>
+        return void
+    return void

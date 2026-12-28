@@ -114,6 +114,18 @@ impl Closed {
             }
             Stmt::Expression { expr, .. } => self.expression(expr),
             Stmt::Block { statements, .. } => self.block(statements),
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(condition)
+                    && self.block(core::slice::from_ref(then_branch.as_ref()))
+                    && else_branch
+                        .as_deref()
+                        .is_none_or(|branch| self.block(core::slice::from_ref(branch)))
+            }
             Stmt::While {
                 condition, body, ..
             } => self.expression(condition) && self.statement(body),

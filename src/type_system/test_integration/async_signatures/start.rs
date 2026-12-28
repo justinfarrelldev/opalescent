@@ -98,7 +98,41 @@ fn blocking_capability() {
     );
 }
 
+fn process_boundaries() {
+    let source = include_str!("../../../../test-projects/async-isolated/negative/branch.op");
+    let error = check(source).expect_err("branch reads a global");
+    assert!(
+        error.contains("cannot verify worker isolation in read"),
+        "{error}"
+    );
+    let local = source.replace("return hidden", "return 'local'");
+    accepted(&local);
+    let checked = local.replace(
+        "guard await isolated read(false) into _text else failure =>\n        return void",
+        "let _text = propagate await isolated read(false)",
+    );
+    let names = [
+        "ProcessCommunicationError",
+        "ProcessLaunchError",
+        "ProcessTransferError",
+        "ProcessUnexpectedExitError",
+    ];
+    let declare = |errors: &[&str]| {
+        checked.replace("void =>", &format!("void errors {} =>", errors.join(", ")))
+    };
+    accepted(&declare(&names));
+    for name in names {
+        let remaining = names
+            .into_iter()
+            .filter(|&other| other != name)
+            .collect::<Vec<_>>();
+        let uncovered = check(&declare(&remaining)).expect_err("unhandled process failure");
+        assert!(uncovered.contains(name), "{uncovered}");
+    }
+}
+
 fn worker_boundaries() {
+    process_boundaries();
     worker_accessors();
     blocking_capability();
     let template =
