@@ -1,12 +1,8 @@
-import script_http_get, http_attempts, script_connect from standard.testing
-import bytes_from_hex, int64_to_string, weak_ref from standard
+import script_http_get, http_attempts from standard.testing
+import int64_to_string, weak_ref from standard
 import get, head from standard.async
 
 let uri = 'https://weather.invalid/expected'
-
-let expect_tcp = f(): void errors HexDecodeError =>
-    script_connect('127.0.0.1:8002', propagate bytes_from_hex('01'))
-    return void
 
 let catch_failure = async f(address: string): void =>
     guard await get(address) into _response else _ignored =>
@@ -66,19 +62,11 @@ scenario scripted HTTP lifecycle:
             expect fixture.state to be 0
             return void
 
-scenario mixed scripted transports without an earlier failure:
-    it should report both unmet scripts:
-        f(): void errors inferred =>
-            script_http_get(uri, 200, 'expected', 0)
-            propagate expect_tcp()
-            return void
-
 world BrokenSetup:
     worlds: ExpectedGet
 
-    setup: f(ref script: ExpectedGet): int64 errors HexDecodeError =>
+    setup: f(ref script: ExpectedGet): int64 =>
         expect script.state to be 0
-        propagate expect_tcp()
         expect 'original setup diagnostic' to be 'successful setup'
         return 0
 

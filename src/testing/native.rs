@@ -24,6 +24,10 @@ mod lowering_tests;
 pub mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
+// The MSVC native worker build passes uncompiled C sources to link.exe.
+#[cfg(test)]
+#[cfg(not(target_env = "msvc"))]
+mod scripted_http_tests;
 #[cfg(test)]
 mod support_module_tests;
 #[cfg(test)]

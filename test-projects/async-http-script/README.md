@@ -1,11 +1,16 @@
 # Scripted HTTP GET tests
 
-Run `opal test --root test-projects/async-http-script`. The native worker
-replays buffered GET responses on the virtual scheduler without opening a
-socket. Register expectations with `script_http_get` or `script_http_failure`
-before constructing the request. The worker checks exact URIs in dispatch
-order. The native command tests run the cases under `negative/` separately,
-including a passing control for non-scripted teardown.
+With a non-MSVC toolchain, run `opal test --root test-projects/async-http-script`.
+The native worker replays buffered GET responses on the virtual scheduler
+without opening a socket. Register expectations with `script_http_get` or
+`script_http_failure` before constructing the request. The worker checks exact
+URIs in dispatch order.
+
+The scripted HTTP checks are separate from the Linux-only native command
+suite. On Windows GNU, the suite registers HTTP replay and non-scripted
+teardown checks, but skips `negative/mixed.test.op` because Windows workers
+lack TCP scripting. On MSVC, the suite is not registered: the native worker
+build passes C sources directly to `link.exe`, which needs compiled objects.
 
 Without a script, each World is released just after its cleanup callback, in
 reverse initialization order. Once a transport script is registered or a
