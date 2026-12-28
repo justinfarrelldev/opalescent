@@ -531,7 +531,7 @@ fn codegen_binary<'context>(
         | BinaryOp::Less
         | BinaryOp::LessEqual
         | BinaryOp::Greater
-        | BinaryOp::GreaterEqual => codegen_cmp(codegen_context, lhs, rhs, operator, expected),
+        | BinaryOp::GreaterEqual => codegen_cmp(codegen_context, env, lhs, rhs, operator, expected),
         BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => {
             codegen_bool(codegen_context, lhs, rhs, operator)
         }

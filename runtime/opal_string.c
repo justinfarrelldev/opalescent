@@ -1,6 +1,10 @@
 #include "opal_portability.h"
 #include "opal_rc.h"
 #include "opal_module_pin.h"
+#include <float.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -524,6 +528,99 @@ int64_t opal_std_scalar_count(const char *value) {
  * pointer escapes this scan; a stopped count is never consumed by the caller.
  * Chunk by bytes, not scalars, so even continuation runs are bounded. */
 enum { OPAL_SCALAR_SCAN_BYTES = 32 };
+
+int32_t opal_std_string_compare_chunked(const char *left, const char *right, int32_t (*poll)(void)) {
+    for (;;) {
+        if (poll()) return 0; /* Generated callers check stop before using the result. */
+        for (unsigned i = 0; i < OPAL_SCALAR_SCAN_BYTES; ++i) {
+            unsigned char a = (unsigned char)*left++, b = (unsigned char)*right++;
+            if (a != b || !a) return (int32_t)a - (int32_t)b;
+        }
+    }
+}
+
+typedef struct { char *bytes; size_t size, limit; } OpalInterpolation;
+
+static bool opal_interpolation_append(OpalInterpolation *out, const char *text, size_t size) {
+    if (size > out->limit - out->size) return false;
+    if (out->bytes) memcpy(out->bytes + out->size, text, size);
+    out->size += size;
+    return true;
+}
+
+/* Match the compiler's closed set of interpolation specifiers. Only scalar
+ * numbers go to libc; literal spans and %s are sized and copied in chunks. */
+static bool opal_interpolation_pass(OpalInterpolation *out, const char *format,
+    va_list *args, int32_t (*poll)(void)) {
+    while (*format) {
+        if (poll()) return false;
+        if (*format != '%') {
+            size_t length = 1;
+            while (length < OPAL_SCALAR_SCAN_BYTES && format[length] && format[length] != '%') ++length;
+            if (!opal_interpolation_append(out, format, length)) return false;
+            format += length;
+            continue;
+        }
+        ++format;
+        if (*format == '%') {
+            if (!opal_interpolation_append(out, format++, 1)) return false;
+            continue;
+        }
+        if (*format == 's') {
+            ++format;
+            const char *text = va_arg(*args, const char *);
+            while (*text) {
+                if (poll()) return false;
+                size_t length = strnlen(text, OPAL_SCALAR_SCAN_BYTES);
+                if (!opal_interpolation_append(out, text, length)) return false;
+                text += length;
+            }
+            continue;
+        }
+        /* %f has fixed precision; even the largest double needs at most
+         * DBL_MAX_10_EXP + 1 integral digits. Leave space for sign, decimal
+         * separator, six fractional digits and terminator. */
+        char number[DBL_MAX_10_EXP + MB_LEN_MAX + 10];
+        int length;
+        if (*format == 'd') {
+            ++format;
+            length = snprintf(number, sizeof(number), "%d", va_arg(*args, int));
+        } else if (*format == 'f') {
+            ++format;
+            length = snprintf(number, sizeof(number), "%f", va_arg(*args, double));
+        } else if (format[0] == 'l' && format[1] == 'l' && format[2] == 'd') {
+            format += 3;
+            length = snprintf(number, sizeof(number), "%lld", va_arg(*args, long long));
+        } else abort();
+        if (length < 0 || (size_t)length >= sizeof(number) ||
+            !opal_interpolation_append(out, number, (size_t)length)) return false;
+    }
+    return true;
+}
+
+char *opal_std_string_interpolate_chunked(const char *format, int32_t (*poll)(void), ...) {
+    OpalInterpolation measured = {.limit = SIZE_MAX - 1};
+    va_list args;
+    va_start(args, poll);
+    bool ok = opal_interpolation_pass(&measured, format, &args, poll);
+    va_end(args);
+    if (!ok) return NULL;
+    /* Clearing or recycling a buffer can touch the entire output without
+     * checking stop. Uninitialized storage stays private until finished. */
+    char *bytes = opal_std_string_alloc_private(measured.size + 1);
+    if (!bytes) return NULL;
+    OpalInterpolation output = {.bytes = bytes, .limit = measured.size};
+    va_start(args, poll);
+    ok = opal_interpolation_pass(&output, format, &args, poll);
+    va_end(args);
+    if (!ok || output.size != measured.size) {
+        opal_string_release(bytes);
+        return NULL;
+    }
+    bytes[output.size] = '\0';
+    return bytes;
+}
+
 int64_t opal_std_string_length_chunked(const char *value, int32_t (*poll)(void)) {
     if (!value) return string_length(value);
     const unsigned char *cursor = (const unsigned char *)value;

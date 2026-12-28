@@ -207,6 +207,7 @@ pub fn codegen_rem<'context>(
 
 pub fn codegen_cmp<'context>(
     codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
     lhs: BasicValueEnum<'context>,
     rhs: BasicValueEnum<'context>,
     operator: &BinaryOp,
@@ -229,7 +230,7 @@ pub fn codegen_cmp<'context>(
     }
 
     if lhs.is_pointer_value() {
-        return codegen_pointer_cmp(codegen_context, lhs, rhs, operator, operand_type);
+        return codegen_pointer_cmp(codegen_context, env, lhs, rhs, operator, operand_type);
     }
 
     let signed = operand_type.is_none_or(is_signed_core_type);
@@ -305,10 +306,11 @@ fn ensure_strcmp_function<'context>(
 
 /// Lower pointer comparisons for supported pointer-typed operands.
 ///
-/// String pointers use `strcmp` and compare the result against zero.
+/// String pointers use `strcmp` or a cancellable scan, testing against zero.
 /// Function pointers are converted to integers and compared via integer predicates.
 fn codegen_pointer_cmp<'context>(
     codegen_context: &CodegenContext<'context>,
+    env: &mut CodegenEnv<'context>,
     lhs: BasicValueEnum<'context>,
     rhs: BasicValueEnum<'context>,
     operator: &BinaryOp,
@@ -317,16 +319,40 @@ fn codegen_pointer_cmp<'context>(
     let lhs_ptr = lhs.into_pointer_value();
     let rhs_ptr = rhs.into_pointer_value();
 
-    // Strings use strcmp; function pointers use direct pointer icmp.
+    // Strings compare their contents; function pointers compare identity.
     let is_string = matches!(operand_type, Some(&CoreType::String) | None);
 
     if is_string {
-        let strcmp_fn = ensure_strcmp_function(codegen_context);
-        let strcmp_call = codegen_context.builder.build_call(
-            strcmp_fn,
-            &[lhs_ptr.into(), rhs_ptr.into()],
-            "strcmp_result",
-        )?;
+        use super::suspension::{after_helper, declare, is_helper, scans::poll_callback};
+        let strcmp_call = if is_helper(super::expressions::current_function(codegen_context)?) {
+            let poll = poll_callback(codegen_context);
+            let signature = codegen_context.context.i32_type().fn_type(
+                &[
+                    lhs_ptr.get_type().into(),
+                    rhs_ptr.get_type().into(),
+                    poll.get_type().into(),
+                ],
+                false,
+            );
+            let compare = declare(
+                &codegen_context.module,
+                "opal_std_string_compare_chunked",
+                signature,
+            );
+            let call = codegen_context.builder.build_call(
+                compare,
+                &[lhs_ptr.into(), rhs_ptr.into(), poll.into()],
+                "compare.scan",
+            )?;
+            after_helper(codegen_context, env)?;
+            call
+        } else {
+            codegen_context.builder.build_call(
+                ensure_strcmp_function(codegen_context),
+                &[lhs_ptr.into(), rhs_ptr.into()],
+                "strcmp_result",
+            )?
+        };
         let strcmp_result = strcmp_call
             .try_as_basic_value()
             .basic()

@@ -1,0 +1,43 @@
+import print_async, timeout from standard.async
+
+let grow = f(input: string): string =>
+    let mutable text = input
+    let mutable step = 0
+    while step < 10:
+        text = '{text}{text}'
+        step = step + 1
+    return text
+
+let compare_text = f(): boolean =>
+    return grow('é東') is grow('é東')
+
+let interpolate_text = f(): string =>
+    let source = grow('é東')
+    let mutable rendered = grow('old')
+    rendered = '{source} | %'
+    return rendered
+
+let mixed = f(text: string, byte: uint8): string =>
+    return '100% {text} {-7} {byte} {false} {3.25}'
+
+## Description: Observe exact worker formatting and cancellation inside text scans. ##
+entry main = async f(args: string[]): void errors IndexOutOfBoundsError, StdoutWriteErrors =>
+    let mode = propagate args.at(1)
+    if mode is 'parity':
+        let byte: uint8 = 250
+        let text = await threaded mixed('é東', byte)
+        let same = await threaded compare_text()
+        propagate await print_async(text)
+        propagate await print_async('{same}')
+        return void
+    if mode is 'compare':
+        guard await timeout(threaded compare_text(), 20) into same else failure =>
+            propagate await print_async('{failure}')
+            return void
+        propagate await print_async('comparison completed: {same}')
+        return void
+    guard await timeout(threaded interpolate_text(), 20) into result else failure =>
+        propagate await print_async('{failure}')
+        return void
+    propagate await print_async(result)
+    return void

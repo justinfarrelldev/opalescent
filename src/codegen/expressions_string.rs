@@ -13,9 +13,8 @@ use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, PointerValue,
 };
 
-/// Lowers a `StringInterpolation` AST node to LLVM IR, using dynamically-sized
-/// `snprintf` for mixed literal and expression parts, or a global string
-/// constant for literal-only parts.
+/// Lower interpolation to a literal constant, a cancellable helper scan,
+/// or ordinary dynamically sized `snprintf`.
 pub fn codegen_string_interpolation<'context>(
     codegen_context: &CodegenContext<'context>,
     env: &mut CodegenEnv<'context>,
@@ -68,6 +67,11 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
         .builder
         .build_global_string_ptr(format_text.as_str(), &env.next_name("interp.fmt"))?
         .as_pointer_value();
+    if super::suspension::is_helper(super::expressions::current_function(codegen_context)?) {
+        let value = codegen_chunked_interpolation(codegen_context, env, format_ptr, &format_args)?;
+        env.exit_scope_cleanup(codegen_context, &[])?;
+        return Ok(value.into());
+    }
     let snprintf_function = ensure_snprintf_function(codegen_context);
     let (buffer_ptr, buffer_size) = allocate_interpolation_buffer(
         codegen_context,
@@ -92,6 +96,39 @@ pub(crate) fn codegen_string_interpolation_reusing<'context>(
 
     env.exit_scope_cleanup(codegen_context, &[])?;
     Ok(buffer_ptr.as_basic_value_enum())
+}
+
+/// A cancellable helper must keep the old donor and every held operand
+/// intact through both passes. The runtime retires a private partial buffer
+/// before returning a stop; the existing lexical unwind releases the inputs.
+fn codegen_chunked_interpolation<'ctx>(
+    ctx: &CodegenContext<'ctx>,
+    env: &mut CodegenEnv<'ctx>,
+    format: PointerValue<'ctx>,
+    operands: &[BasicMetadataValueEnum<'ctx>],
+) -> Result<PointerValue<'ctx>, CodegenError> {
+    use super::suspension::{after_helper, declare, scans::poll_callback};
+    let poll = poll_callback(ctx);
+    let text = format.get_type();
+    let signature = text.fn_type(&[text.into(), poll.get_type().into()], true);
+    let interpolate = declare(
+        &ctx.module,
+        "opal_std_string_interpolate_chunked",
+        signature,
+    );
+    let mut args = vec![format.into(), poll.into()];
+    args.extend_from_slice(operands);
+    let call = ctx
+        .builder
+        .build_call(interpolate, &args, &env.next_name("interp.scan"))?;
+    after_helper(ctx, env)?;
+    let value = call
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError::new("chunked interpolation returned void"))?
+        .into_pointer_value();
+    super::rc_emitter::RcEmitter::new(&ctx.builder, &ctx.module).require_allocation(value)?;
+    Ok(value)
 }
 
 /// Performs the first `snprintf` sizing pass and allocates a sufficiently sized
