@@ -1,0 +1,15 @@
+import sleep_ms, yield_now, timeout from standard.async
+
+let close = async f(): void errors InvalidDurationError =>
+    propagate await sleep_ms(1)
+    return void
+
+let work = async f(): void errors InvalidDurationError =>
+    defer propagate await close()
+    await yield_now()
+    return void
+
+## Description: A deferred call still needs a verified process dependency chain. ##
+entry main = async f(): void errors TimeoutError, InvalidDurationError, ProcessLaunchError, ProcessTransferError, ProcessCommunicationError, ProcessUnexpectedExitError =>
+    propagate await timeout(isolated work(), 20)
+    return void

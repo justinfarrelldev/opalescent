@@ -154,6 +154,9 @@ impl Linker {
             let calls = sites.iter().map(|&site| self.id(module, site)).collect();
             target.workers.bodies.insert(self.id(module, body), calls);
         }
+        for &body in &source.workers.process_cleanup {
+            target.workers.process_cleanup.insert(self.id(module, body));
+        }
         for (&site, name) in &source.workers.direct {
             target
                 .workers

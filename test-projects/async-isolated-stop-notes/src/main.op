@@ -1,0 +1,24 @@
+import print_text_async, timeout, yield_now from standard.async
+import error_suppressed_length, error_suppressed_at, string_to_int64 from standard
+import type StdoutWriteErrors from standard.errors
+
+let close = async f(): void errors ParseError =>
+    await yield_now()
+    let _value = propagate string_to_int64('cleanup')
+    return void
+
+let work = async f(): void errors ParseError =>
+    defer propagate await close()
+    await yield_now()
+    while true:
+        await yield_now()
+
+## Description: Keep a cooperative child's real close failure below the parent deadline. ##
+entry main = async f(): void errors StdoutWriteErrors, IndexOutOfBoundsError =>
+    guard await timeout(isolated work(), 20) else failure =>
+        propagate await print_text_async('{failure}: {error_suppressed_length(failure)}\n')
+        let note = propagate error_suppressed_at(failure, 0)
+        propagate await print_text_async('{note}\n')
+        return void
+    propagate await print_text_async('unexpected isolated success\n')
+    return void
