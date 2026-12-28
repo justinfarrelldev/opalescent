@@ -9,10 +9,23 @@ trap 'rm -rf "$scratch"' EXIT
 
 cp -R "$root/test-projects/async-threaded-grace/"{opal.toml,src} "$scratch/"
 cd "$scratch"
+run_bounded() {
+    timeout --verbose --kill-after=2s "$@"
+}
+
 check_output() {
     # Use a pipe: async stdout rejects a sink it cannot make nonblocking.
-    timeout 10 "$1" 2>run.err | tee run.out >/dev/null || { head -60 run.err >&2; return 1; }
+    run_bounded 10s "$1" 2>run.err | tee run.out >/dev/null || { head -60 run.err >&2; return 1; }
     printf '%s\n' 'worker cleanup: input 42' 'group joined' | diff -u - run.out
+}
+
+check_audit_markers() {
+    local grace='worker observed late group grace before scheduler stop'
+    local balance='async RC audit passed'
+    # Default-priority destructors may run in either order. Require exactly
+    # one of each complete line and no other stderr output.
+    if cmp -s <(printf '%s\n' "$grace" "$balance") run.err; then return; fi
+    printf '%s\n' "$balance" "$grace" | diff -u - run.err
 }
 
 if (($#)); then
@@ -25,9 +38,9 @@ if (($#)); then
         '    if [[ $arg == */opal_runtime.c ]]; then cp -R "${arg%/*}" "$GRACE_RUNTIME"; fi' \
         'done' 'exec "$GRACE_REAL_CC" "$@"' >driver/cc
     chmod +x driver/cc
-    PATH="$scratch/driver:$PATH" timeout 90 "$compiler" build
+    PATH="$scratch/driver:$PATH" run_bounded 90s "$compiler" build
 else
-    timeout 90 "$compiler" build
+    run_bounded 90s "$compiler" build
 fi
 check_output target/program
 # A normal compiler-produced executable has no audit barrier or wrappers.
@@ -44,14 +57,14 @@ if (($#)); then
     printf '#include "%s"\n#include "%s"\n' "$GRACE_RUNTIME/opal_runtime.c" \
         "$root/tests/async_worker_grace.c" >audit.c
     flags=(-pthread -fsanitize=address,undefined -fno-omit-frame-pointer)
-    "$GRACE_REAL_CC" "${flags[@]}" -UNDEBUG -Werror=return-type -c audit.c -o audit.o
+    run_bounded 30s "$GRACE_REAL_CC" "${flags[@]}" -UNDEBUG -Werror=return-type -c audit.c -o audit.o
     wraps=(--wrap=opal_std_group_shutdown_gracefully --wrap=clock_gettime
         --wrap=opal_async_helper_poll --wrap=opal_async_take_helper_stop)
     for object in "$@"; do
-        "$GRACE_REAL_CC" "${flags[@]}" -no-pie "$object" audit.o "${wraps[@]/#/-Wl,}" -ldl -lm -o audited
+        run_bounded 30s "$GRACE_REAL_CC" "${flags[@]}" -no-pie "$object" audit.o \
+            "${wraps[@]/#/-Wl,}" -ldl -lm -o audited
         check_output ./audited
-        printf '%s\n' 'worker observed late group grace before scheduler stop' 'async RC audit passed' |
-            diff -u - run.err
+        check_audit_markers
         printf '%s: late group grace, ASan/LSan/UBSan and RC balance passed\n' "${object##*/}"
     done
 fi

@@ -64,7 +64,9 @@ fn generated_threaded_worker_observes_late_task_group_grace() {
             .expect("emit grace fixture object");
     }
 
-    let status = Command::new("bash")
+    // Leave room for all per-step deadlines before the aggregate watchdog.
+    let status = Command::new("timeout")
+        .args(["--verbose", "--kill-after=2s", "240s", "bash"])
         .arg(root.join("scripts/async_worker_grace.sh"))
         .args([unoptimized, optimized])
         .env("OPAL_COMPILER", env!("CARGO_BIN_EXE_opalescent"))
