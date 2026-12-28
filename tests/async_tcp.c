@@ -77,6 +77,14 @@ static void interrupt_accept(OpalTcpHandle *listener, int stop_accepting) {
     opal_current_task = opal_async_take_ready(&queue);
     assert(opal_async_dispatch(pending) == OPAL_ASYNC_IO_WAIT);
     OpalAsyncTicket ticket = pending->registration;
+    if (stop_accepting) {
+        /* This real listener is the only pending operation. */
+        char report[512];
+        opal_snapshot_format(report, sizeof(report), &queue, pending);
+        assert(strstr(report, "ready=0 timers=0 registrations=1"));
+        assert(strstr(report, "waiting for external event") && !strstr(report, "wait cycle"));
+        puts("TCP snapshot: idle listener waits for an external event without a cycle");
+    }
     opal_current_task = NULL;
     if (stop_accepting) assert(!opal_std_tcp_close(listener));
     else opal_async_request_stop(pending);
