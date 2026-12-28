@@ -166,8 +166,21 @@ static size_t opal_channel_reply_charge(OpalChannelOwner *answer) {
 
 /* Bit 31 identifies a relative target-word offset. Positive rank denotes
  * array dimensions, stride, alignment and a counted layout. Rank zero is
- * one record pointer. Only the compiler supplies these descriptions. */
+ * one record pointer. Offset zero is reserved for a Bytes leaf. */
 #define OPAL_FIELD_SEQUENCE ((size_t)1 << 31)
+#define OPAL_FIELD_BYTES OPAL_FIELD_SEQUENCE
+
+/* Plain Bytes store their octets in the RC allocation. A shared view
+ * retains an additional allocation, conservatively charged per share. */
+static size_t opal_channel_bytes_charge(const void *value) {
+    size_t bytes = opal_std_rc_allocation_size(value);
+#ifdef OPAL_WORK_DOMAINS
+    size_t backing = opal_shared_backing_size(value);
+    if (backing > SIZE_MAX - bytes) return SIZE_MAX;
+    bytes += backing;
+#endif
+    return bytes;
+}
 static size_t opal_channel_member_charge(void *fields, size_t extent, const size_t *layout,
         size_t count, size_t remaining, int *stopped);
 
@@ -247,7 +260,8 @@ static size_t opal_channel_member_charge(void *fields, size_t extent, const size
         if (offset > extent - sizeof(void *)) abort();
         void *pointer = opal_channel_leaf_at(fields, offset);
         size_t bytes;
-        if (kind & OPAL_FIELD_SEQUENCE) {
+        if (kind == OPAL_FIELD_BYTES) bytes = opal_channel_bytes_charge(pointer);
+        else if (kind & OPAL_FIELD_SEQUENCE) {
             const size_t *sequence = layout + (kind ^ OPAL_FIELD_SEQUENCE);
             bytes = sequence[0] ?
                 opal_channel_sequence_charge(pointer, sequence, sequence[0], remaining - charge, stopped) :
@@ -265,7 +279,7 @@ static size_t opal_channel_member_charge(void *fields, size_t extent, const size
 static void opal_channel_drop_leaf(void *value, size_t offset, size_t kind) {
     void *pointer = opal_channel_leaf_at(value, offset);
     if (kind == OPAL_FIELD_TEXT) opal_string_release(pointer);
-    else opal_rc_dec(pointer); /* Reply wrapper or one array/record root. */
+    else opal_rc_dec(pointer); /* Reply wrapper, Bytes or one array/record root. */
 }
 
 static void opal_channel_drop_product(void *value) {

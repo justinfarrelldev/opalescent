@@ -9,13 +9,16 @@ use inkwell::{
     values::{IntValue, PointerValue},
 };
 
+/// Bit 31 marks relative layouts; a zero index is reserved for a Bytes leaf.
+const LAYOUT_BIT: u32 = 0x8000_0000;
+
 /// Mirrors the leaf tags in `opal_channel_owner.h`.
 enum Leaf {
     /// One retained string share or a pinned literal.
     Text,
     /// The only response capability for an outstanding request.
     Reply,
-    /// A single contiguous RC allocation, including its trailing octets.
+    /// An owned Bytes allocation, possibly holding separate shared backing.
     Bytes,
     /// Relative subtable for an array of products or an indirect record.
     Layout(Vec<u64>),
@@ -40,7 +43,7 @@ impl Leaf {
             table.push(match field {
                 Self::Text => 0,
                 Self::Reply => 1,
-                Self::Bytes => 2, // OPAL_FIELD_FLAT_RC, no child traversal
+                Self::Bytes => u64::from(LAYOUT_BIT), // OPAL_FIELD_BYTES
                 Self::Array { rank, text } => (rank << 1_u32) | u64::from(text),
                 Self::Layout(words) => {
                     tails.push((table.len(), words));
@@ -51,9 +54,9 @@ impl Leaf {
         for (index, words) in tails {
             let position = u32::try_from(table.len())
                 .ok()
-                .filter(|&n| n < 0x8000_0000)
+                .filter(|&n| n < LAYOUT_BIT)
                 .ok_or_else(|| CodegenError::new("channel descriptor too large"))?;
-            table[index] = u64::from(position | 0x8000_0000);
+            table[index] = u64::from(position | LAYOUT_BIT);
             table.extend(words);
         }
         Ok(table)

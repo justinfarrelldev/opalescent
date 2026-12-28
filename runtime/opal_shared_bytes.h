@@ -60,10 +60,16 @@ static void opal_shared_finalize(void *object, void ***stack, size_t *top, size_
 
 /* Only inspect the extended payload when the local RC header proves that
  * this is our own view. Ordinary buffers retain their original layout. */
-static OpalSharedBuffer *opal_shared_backing(OpalBytes *value) {
-    OpalRcHeader *header = (OpalRcHeader *)value - 1;
+static OpalSharedBuffer *opal_shared_backing(const OpalBytes *value) {
+    const OpalRcHeader *header = (const OpalRcHeader *)value - 1;
     if (header->drop_children_fn != opal_shared_finalize) return NULL;
-    return ((OpalByteView *)value)->backing;
+    return ((const OpalByteView *)value)->backing;
+}
+
+/* Backing allocation in addition to the local RC view, never its octets twice. */
+static inline size_t opal_shared_backing_size(const OpalBytes *value) {
+    const OpalSharedBuffer *backing = opal_shared_backing(value);
+    return backing ? sizeof(*backing) + backing->length : 0;
 }
 
 /* Takes an owned raw reference. Never reuse another domain's wrapper. */
