@@ -1,6 +1,8 @@
-import script_http_get, http_attempts from standard.testing
-import int64_to_string, weak_ref from standard
-import get, head from standard.async
+import script_http_get, script_http_response, http_attempts from standard.testing
+import int64_to_string, weak_ref, bytes_from_hex from standard
+import get, head, post, get_stream from standard.async
+import bytes_body from standard.async.http
+import type HttpBodyRequest, HttpRequestErrors from standard.async.http
 
 let uri = 'https://weather.invalid/expected'
 
@@ -9,7 +11,39 @@ let catch_failure = async f(address: string): void =>
         return void
     return void
 
+let probe_stream = async f(address: string): void errors HttpRequestErrors =>
+    using response = propagate await get_stream(address)
+    return void
+
 scenario scripted HTTP verification:
+    it should reject an unanticipated buffered request even with no scripts:
+        async f(): void =>
+            await catch_failure(uri)
+            return void
+
+    it should reject an unanticipated stream even with no scripts:
+        async f(): void =>
+            guard await probe_stream(uri) else _ignored =>
+                return void
+            return void
+
+    it should not use a buffered response to satisfy a stream acquisition:
+        async f(): void =>
+            script_http_get(uri, 200, 'expected', 0)
+            guard await probe_stream(uri) else _ignored =>
+                return void
+            return void
+
+    it should reject a wrong upload payload at the expected method and URI:
+        async f(): void errors inferred =>
+            let upload = propagate bytes_from_hex('ff0042')
+            script_http_response('POST', uri, upload, 200, new Bytes, new Bytes, 0)
+            let request: HttpBodyRequest = new HttpBodyRequest:
+                body: bytes_body(propagate bytes_from_hex('ff0043'))
+            guard await post(uri, request) into _response else _ignored =>
+                return void
+            return void
+
     it should reject an out-of-order URI even after a caught failure:
         async f(): void =>
             let next = 'https://weather.invalid/next'

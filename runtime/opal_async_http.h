@@ -744,6 +744,7 @@ static void opal_http_finish(OpalHttpPool *pool) {
 }
 
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
+static int opal_http_prepare(OpalHttpExchange *exchange);
 #include "opal_testing_http.h"
 #endif
 
@@ -844,8 +845,8 @@ static int32_t opal_http_step(void *data) {
     int stop = opal_async_cancel_requested();
 #ifdef OPAL_VIRTUAL_TEST_REPLAY
     if (opal_running_queue->virtual_time) {
-        if (!opal_testing_http_ready(exchange, stop)) return OPAL_ASYNC_TIMER;
-        return opal_http_finish_step(exchange, stop);
+        int32_t action = opal_testing_http_step(exchange, stop);
+        return action == OPAL_ASYNC_DONE ? opal_http_finish_step(exchange, stop) : action;
     }
 #endif
     if (!stop && !exchange->lane && !exchange->error) {

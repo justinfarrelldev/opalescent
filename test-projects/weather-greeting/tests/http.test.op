@@ -1,6 +1,7 @@
 import get, discard_promise from standard.async
 import bytes_length, bytes_from_hex from standard
-import startup from ../src/live
+import script_http_response, http_attempts, pending_http_requests from standard.testing
+import startup, timed_startup, request_weather from ../src/live
 import mock_get from ./transport
 import double Requests from ./transport
 import type WeatherReply from ../src/request.types
@@ -51,14 +52,22 @@ scenario weather without flags:
             expect preview.scene to be 'snow'
             return void
 
-scenario cold weather requests:
-    it should send the explicit live override through the selected request adapter:
-        async f(): void =>
-            let sky = await startup('--live', 'Orlando,FL', forbidden, rain)
+scenario production weather replay:
+    it should send the explicit live override through the real request adapter:
+        async f(): void errors inferred =>
+            let body = propagate bytes_from_hex('5261696e')
+            script_http_response('GET', 'https://wttr.in/Orlando%2CFL?format=%25C&lang=en', new Bytes, 200, new Bytes, body, 19)
+            let clock = f(): int64 =>
+                return 45000
+            let sky = await timed_startup('--live', 'Orlando,FL', forbidden, request_weather, clock)
             expect sky.locality to be 'Orlando,FL'
             expect sky.scene to be 'rain'
+            expect sky.detail to be 'LIVE  /  sent 12:30:00'
+            expect http_attempts() to be 1
+            expect pending_http_requests() to be 0
             return void
 
+scenario cold weather requests:
     it should resolve a missing live city only through consent and skip invalid or preview requests:
         async f(): void =>
             let device = async f(): string => 'Orlando,FL'
