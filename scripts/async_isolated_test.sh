@@ -10,6 +10,15 @@ cc "${flags[@]}" -DOPAL_ENABLE_INTERNAL_TESTING -ffunction-sections tests/async_
     -Wl,--gc-sections,--wrap=malloc,--wrap=calloc -o "$tmp/value"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 15 "$tmp/value"
 printf '%s\n' 'async-isolated: bounded value codec and rollback passed'
+cc "${flags[@]}" -pthread tests/async_isolated_service.c runtime/opal_isolated_service.c \
+    runtime/opal_isolated.c runtime/opal_isolated_child.c \
+    -Wl,--wrap=posix_spawn,--wrap=waitpid,--wrap=pthread_create,--wrap=pthread_join \
+    -Wl,--wrap=socketpair,--wrap=shutdown,--wrap=clock_gettime -o "$tmp/service"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 15 "$tmp/service"
+cc "${flags[@]}" -DOPAL_CHECKED_IMAGE=1 tests/async_isolated_service.c runtime/opal_isolated_service.c \
+    -o "$tmp/service-checked"
+timeout 15 "$tmp/service-checked"
+printf '%s\n' 'async-isolated: dedicated service admission, stop, reap and no-spawn checked image passed'
 cc "${flags[@]}" tests/async_isolated_launch.c -o "$tmp/launch"
 timeout 15 "$tmp/launch"
 printf '%s\n' 'async-isolated: allowlisted launch passed'
