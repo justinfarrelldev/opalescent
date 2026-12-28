@@ -1,0 +1,11 @@
+import bytes_from_hex from standard
+import share_bytes from standard.async
+
+##
+  Description: Copy immutable bytes through a stored standard callback.
+##
+entry main = async f(): void errors HexDecodeError =>
+    let bytes = propagate bytes_from_hex('00ff80')
+    let convert = share_bytes
+    let _view = convert(bytes)
+    return void

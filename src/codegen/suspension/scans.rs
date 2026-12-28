@@ -584,6 +584,7 @@ pub(in crate::codegen) fn scheduled_target<'ctx>(
         Scan::EncodeHex,
         Scan::Concatenate,
         Scan::Slice,
+        Scan::ShareBytes,
         Scan::Repeat,
         Scan::ReplaceAll,
         Scan::Join,
