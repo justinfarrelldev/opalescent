@@ -273,6 +273,50 @@ static void malformed_graph(void) {
     rejected_graph(bytes, opal_isolated_error_limit() + 1);
 }
 
+static void stop_notes_roundtrip(void) {
+    char *failure = opal_error_source("CloseFailed", "app.Cleanup");
+    char *cause = opal_error_new("write failed");
+    char *first = opal_error_attach_cause(failure, cause);
+    char *second = opal_error_new("second cleanup");
+    char *notes[] = {first, second};
+    uint8_t bytes[512] = {0};
+    uint64_t prefix, size;
+    assert(opal_isolated_stop_notes_encode(notes, 1, 0, NULL, sizeof(bytes), &prefix));
+    assert(opal_isolated_stop_notes_encode(notes, 2, 2, bytes, sizeof(bytes), &size));
+    const size_t before = opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS);
+    OpalIsolatedStopNotes decoded;
+    const size_t start = allocations;
+    assert(opal_isolated_stop_notes_decode(bytes, size, &decoded));
+    const size_t decode_allocations = allocations - start;
+    assert(decoded.count == 2 && decoded.omitted == 2);
+    assert(opal_error_is_source(decoded.names[0], "app.Cleanup", "CloseFailed"));
+    assert(!strcmp(opal_error_find_meta(decoded.names[0])->cause, "write failed"));
+    assert(!strcmp(decoded.names[1], "second cleanup"));
+    opal_isolated_stop_notes_drop_unpublished(&decoded);
+    assert(!opal_isolated_stop_notes_decode(bytes, size - 1, &decoded) && !decoded.count);
+    assert(!opal_isolated_stop_notes_decode(bytes, size + 1, &decoded) && !decoded.count);
+    for (size_t i = 0; i < decode_allocations; ++i) {
+        fail_at = allocations + i;
+        assert(!opal_isolated_stop_notes_decode(bytes, size, &decoded) && !decoded.count);
+        fail_at = SIZE_MAX;
+        assert(opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS) == before);
+    }
+
+    assert(opal_isolated_stop_notes_encode(notes, 2, 2, bytes, prefix, &size) && size == prefix);
+    assert(opal_isolated_stop_notes_decode(bytes, size, &decoded));
+    assert(decoded.count == 1 && decoded.omitted == 3);
+    opal_isolated_stop_notes_drop_unpublished(&decoded);
+    assert(opal_isolated_stop_notes_encode(notes, 2, SIZE_MAX, bytes, OPAL_ISOLATED_STOP_HEADER, &size));
+    assert(opal_isolated_stop_notes_decode(bytes, size, &decoded));
+    assert(!decoded.count && decoded.omitted == UINT32_MAX);
+    const uint8_t empty[OPAL_ISOLATED_STOP_HEADER] = {0};
+    assert(!opal_isolated_stop_notes_decode(empty, sizeof(empty), &decoded));
+    opal_string_release(failure);
+    opal_string_release(cause);
+    opal_string_release(first);
+    opal_string_release(second);
+}
+
 int main(void) {
     const size_t before = opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS);
     values_roundtrip();
@@ -283,6 +327,7 @@ int main(void) {
     wide_error_rollback();
     supervision_requires_origin();
     malformed_graph();
+    stop_notes_roundtrip();
     assert(opal_rc_debug_live_count_for_test(OPAL_RC_DEBUG_COUNTER_STRINGS) == before);
     return 0;
 }

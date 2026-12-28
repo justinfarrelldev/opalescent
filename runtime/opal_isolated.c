@@ -158,9 +158,12 @@ static void opal_isolated_parse_reply(OpalIsolated *job) {
     uint32_t tag = opal_isolated_read_word(job->reply_header + 4);
     uint32_t size = opal_isolated_read_word(job->reply_header + 8);
     bool application = tag == OPAL_ISOLATED_SUCCESS || tag == OPAL_ISOLATED_APPLICATION_ERROR;
-    bool valid = application ? job->sent == OPAL_ISOLATED_HEADER_SIZE + job->input_size :
-                 size == 0 && (tag == OPAL_ISOLATED_WIRE_TRANSFER_FAILURE ||
-                               (tag == OPAL_ISOLATED_WIRE_STOPPED && job->stopping));
+    bool sent = job->sent == OPAL_ISOLATED_HEADER_SIZE + job->input_size;
+    /* The empty acknowledgement also covers stop before dispatch. Notes
+     * require an actual cancellation and a fully transmitted request. */
+    bool stopped = tag == OPAL_ISOLATED_STOPPED && job->stopping &&
+                   (!size || (sent && job->outcome.cancelled));
+    bool valid = (application && sent) || stopped || (tag == OPAL_ISOLATED_WIRE_TRANSFER_FAILURE && !size);
     if (!valid || opal_isolated_read_word(job->reply_header) != OPAL_ISOLATED_MAGIC ||
         opal_isolated_read_word(job->reply_header + 12) != 0) {
         job->reply_state = ISOLATED_REPLY_MALFORMED;
@@ -260,13 +263,15 @@ static void opal_isolated_complete(OpalIsolated *job) {
             opal_isolated_note(job, OPAL_ISOLATED_UNEXPECTED_EXIT, 0);
         }
     }
-    if (packet && (job->reply_tag == OPAL_ISOLATED_APPLICATION_ERROR ||
+    bool stopped_notes = job->reply_tag == OPAL_ISOLATED_STOPPED && job->output_size &&
+                         !result->terminated && result->status == OPAL_ISOLATED_OK;
+    if (packet && (job->reply_tag == OPAL_ISOLATED_APPLICATION_ERROR || stopped_notes ||
                    (job->reply_tag == OPAL_ISOLATED_SUCCESS && !result->cancelled && result->status == OPAL_ISOLATED_OK))) {
         result->kind = (OpalIsolatedPacketKind)job->reply_tag;
         result->size = job->output_size;
         result->bytes = job->output;
     }
-    result->unknown_outcome = !packet || job->reply_tag == OPAL_ISOLATED_WIRE_STOPPED ||
+    result->unknown_outcome = !packet || job->reply_tag == OPAL_ISOLATED_STOPPED ||
                               result->terminated || result->status != OPAL_ISOLATED_OK;
     opal_isolated_close(&job->process.diagnostics);
 }

@@ -8,7 +8,6 @@ enum {
     OPAL_ISOLATED_HEADER_SIZE = 16,
     OPAL_ISOLATED_MAGIC = 0x4f504931,
     OPAL_ISOLATED_WIRE_TRANSFER_FAILURE = 3,
-    OPAL_ISOLATED_WIRE_STOPPED = 4,
 };
 
 static inline uint32_t opal_isolated_read_word(const uint8_t *bytes) {

@@ -204,4 +204,62 @@ int32_t opal_isolated_error_decode(const uint8_t *bytes, uint64_t size,
     *error = decoded;
     return 1;
 }
+
+/* A stopped reply has no application result. A nonempty payload is a
+ * forest: count, saturated u32 omitted count, and ordered error trees. */
+enum { OPAL_ISOLATED_STOP_HEADER = 5 };
+typedef struct {
+    size_t count, omitted;
+    char *names[OPAL_ERROR_MAX_SUPPRESSED];
+} OpalIsolatedStopNotes;
+
+static inline void opal_isolated_stop_notes_drop_unpublished(OpalIsolatedStopNotes *notes) {
+    for (size_t i = 0; i < notes->count; ++i) opal_isolated_drop_unpublished_error(notes->names[i]);
+    *notes = (OpalIsolatedStopNotes){0};
+}
+
+static inline bool opal_isolated_stop_notes_encode(char *const *names, size_t count, size_t omitted,
+    uint8_t *bytes, size_t limit, uint64_t *size) {
+    *size = 0;
+    if (count > OPAL_ERROR_MAX_SUPPRESSED || (!count && !omitted) || limit < OPAL_ISOLATED_STOP_HEADER)
+        return false;
+    if (limit > opal_isolated_error_limit()) limit = (size_t)opal_isolated_error_limit();
+    OpalIsolatedValueWriter writer = {bytes, OPAL_ISOLATED_STOP_HEADER, limit};
+    size_t remaining = OPAL_ERROR_MAX_BYTES, kept = 0;
+    for (; kept < count; ++kept) {
+        OpalIsolatedValueWriter candidate = writer;
+        /* Charge each root as an attached note under one shared graph budget.
+         * Discard the partial write and omit the suffix if any note won't fit. */
+        if (!opal_isolated_write_error(&candidate, names[kept], false, &remaining, 1, 0)) break;
+        writer = candidate;
+    }
+    size_t dropped = count - kept;
+    if (bytes) {
+        bytes[0] = (uint8_t)kept;
+        uint32_t lost = omitted > UINT32_MAX - dropped ? UINT32_MAX : (uint32_t)(omitted + dropped);
+        opal_isolated_write_word(bytes + 1, lost);
+    }
+    *size = writer.size;
+    return true;
+}
+
+static inline bool opal_isolated_stop_notes_decode(const uint8_t *bytes, size_t size,
+    OpalIsolatedStopNotes *notes) {
+    *notes = (OpalIsolatedStopNotes){0};
+    if (!bytes || size > opal_isolated_error_limit()) return false;
+    OpalIsolatedValueReader reader = {bytes, size};
+    const uint8_t *header = opal_isolated_value_read(&reader, OPAL_ISOLATED_STOP_HEADER);
+    if (!header || header[0] > OPAL_ERROR_MAX_SUPPRESSED) return false;
+    notes->omitted = opal_isolated_read_word(header + 1);
+    size_t remaining = OPAL_ERROR_MAX_BYTES;
+    while (notes->count < header[0]) {
+        char *error = opal_isolated_read_error(&reader, NULL, &remaining, 1, 0);
+        if (!error) goto invalid;
+        notes->names[notes->count++] = error;
+    }
+    if (!reader.left && (notes->count || notes->omitted)) return true;
+invalid:
+    opal_isolated_stop_notes_drop_unpublished(notes);
+    return false;
+}
 #endif

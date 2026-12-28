@@ -76,6 +76,18 @@ static bool opal_process_encode_reply(const OpalProcessEntry *entry, const OpalW
     return encoded;
 }
 
+/* A STOPPED packet carries only diagnostics; it never becomes a checked
+ * application failure even when a defer propagated an error in the child. */
+static bool opal_process_encode_stop(const OpalAsyncSuppressed *notes, size_t limit,
+    OpalProcessReply *reply) {
+    reply->kind = OPAL_ISOLATED_STOPPED;
+    if (!opal_isolated_stop_notes_encode(notes->names, notes->count, notes->omitted, NULL, limit, &reply->size))
+        return false;
+    reply->bytes = malloc((size_t)reply->size);
+    return reply->bytes && opal_isolated_stop_notes_encode(notes->names, notes->count, notes->omitted,
+        reply->bytes, (size_t)reply->size, &reply->size);
+}
+
 static void opal_process_dispatch(OpalIsolatedChild *child, uint32_t id, const uint8_t *input, size_t size) {
     const OpalProcessEntry *entry = id && id <= opal_process_entry_count() ? __start_opal_process_entries[id - 1] : NULL;
     if (!entry || !entry->invoke || entry->count > size || entry->count > INT32_MAX ||
@@ -113,11 +125,13 @@ static void opal_process_dispatch(OpalIsolatedChild *child, uint32_t id, const u
         opal_process_active_child = NULL;
         opal_current_task = NULL;
         if (local.first_child || local.shield_depth) abort();
-        opal_async_drop_notes(&local);
         /* Only a stop observed by the thunk displaces its success. A
          * published checked error still belongs to the owner. */
         stopped = !result.error && local.stop_requested;
         if (!stopped) encoded = opal_process_encode_reply(entry, &packet->output, &result, child->output_limit, &reply);
+        else if (local.suppressed && (local.suppressed->count || local.suppressed->omitted))
+            encoded = opal_process_encode_stop(local.suppressed, child->output_limit, &reply);
+        opal_async_drop_notes(&local);
     }
 retire:
     if (texts) for (size_t i = count; i > 0; --i) opal_string_release(texts[i - 1]);
@@ -130,7 +144,7 @@ retire:
     opal_rc_release_domain_roots();
     if (opal_runtime_live_heap_bytes()) abort();
     if (encoded) opal_isolated_child_reply(child, reply.kind, reply.bytes, (size_t)reply.size);
-    else if (!stopped) opal_isolated_child_transfer_failure(child);
+    else if (!stopped || reply.kind == OPAL_ISOLATED_STOPPED) opal_isolated_child_transfer_failure(child);
     free(reply.bytes);
 }
 
