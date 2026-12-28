@@ -47,6 +47,11 @@ run() {
     fi
     echo "async-$case: native worker balanced"
 }
+# Only the Linux/glibc process backend can execute the positive launch cases.
+if [[ $(uname -s) == Linux ]] && printf '%s\n' '#include <features.h>' \
+    '#if !__GLIBC_PREREQ(2, 34)' '#error unsupported' '#endif' | cc -E -x c - >/dev/null 2>&1; then
+    run isolated 0 '8 passed'
+fi
 run threaded 0 '9 passed'
 run map-threaded 0 '5 passed'
 run run-blocking 0 '6 passed'

@@ -1,0 +1,16 @@
+import sleep_ms_sync from standard
+import print_text_async, timeout from standard.async
+import type StdoutWriteErrors from standard.errors
+
+let block = f(): void errors InvalidDurationError =>
+    propagate sleep_ms_sync(5000)
+    return void
+
+## Description: Report the deadline and run parent cleanup after reaping a blocked child. ##
+entry main = async f(): void errors StdoutWriteErrors =>
+    defer propagate await print_text_async('parent cleanup\n')
+    guard await timeout(isolated block(), 20) else failure =>
+        propagate await print_text_async('{failure}\n')
+        return void
+    propagate await print_text_async('unexpected isolated success\n')
+    return void
