@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include "../runtime/opal_error.c"
 #include "../runtime/opal_async.c"
 #include "../runtime/opal_bytes.c"
 #include "../runtime/opal_async_tcp.h"

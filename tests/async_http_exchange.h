@@ -32,9 +32,21 @@ static void stop_exchange(int body, int cancel) {
         opal_async_schedule(&queue, read);
         opal_current_task = opal_async_take_ready(&queue);
     }
-    assert(opal_async_dispatch(read) == OPAL_ASYNC_IO_WAIT);
+    /* Header reads register directly. Admitted body reads park through an
+     * idle deadline and its readiness child. Stop at the actual I/O ticket. */
+    if (body) {
+        for (unsigned i = 0; i < 2; ++i) {
+            OpalAsyncTask *parent = opal_current_task;
+            assert(opal_async_dispatch(parent) == OPAL_ASYNC_WAIT);
+            opal_scope_park(&queue, parent);
+            opal_current_task = opal_async_take_ready(&queue);
+            assert(opal_current_task && opal_current_task == parent->child);
+        }
+    }
+    assert(opal_async_dispatch(opal_current_task) == OPAL_ASYNC_IO_WAIT);
     assert(peer->active == read);
-    OpalAsyncTicket ticket = read->registration;
+    OpalAsyncTicket ticket = opal_current_task->registration;
+    assert(opal_async_lookup(&queue, ticket));
     opal_current_task = NULL;
     if (cancel) opal_async_request_stop(read);
     else assert(!opal_std_tcp_stop_accepting(listener));

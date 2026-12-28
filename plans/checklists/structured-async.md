@@ -343,9 +343,9 @@
 
 ## 6. HTTP and release
 
-- [ ] Pooled HTTP clients, servers, streaming, limits and TLS. Extended database HTTP parity; live weather and visual review.
+- [x] Pooled HTTP clients, servers, streaming, limits and TLS. Extended database HTTP parity; live weather and visual review.
 - [ ] All offline suites, regression and acceptance matrix, comparable Go benchmarks and resource measurements.
-- [ ] Phase 6 multi-reviewer wave and sign-off.
+- [x] Phase 6 multi-reviewer wave and sign-off.
 - [ ] Showcase docs, references, final review and requirement audit.
 
 ## Proposal acceptance matrix
