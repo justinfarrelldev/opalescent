@@ -1,0 +1,13 @@
+import int64_to_string as format_number from standard
+
+let invoke = f(callback: f(int64): string, value: int64): string =>
+    return callback(value)
+
+let entry_work = f(value: int64): string =>
+    return invoke(format_number, value)
+
+## Description: A native callback must retain its no-spawn boundary. ##
+entry main = async f(): void =>
+    guard await isolated entry_work(1) into _result else failure =>
+        return void
+    return void

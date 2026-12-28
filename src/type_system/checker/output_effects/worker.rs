@@ -36,17 +36,33 @@ pub(super) struct Workers {
     pub(super) checks: BTreeMap<usize, (usize, Option<Span>)>,
 }
 
+impl Edge {
+    /// Remember the resolved native value without inventing a scheduler effect.
+    pub(super) fn native_value(export: &str) -> Self {
+        if super::blocking(export).is_some() {
+            Self::Sink(export.to_owned())
+        } else {
+            Self::Native(export.to_owned())
+        }
+    }
+}
+
 impl Workers {
+    /// Native leaves with both a closed worker ABI and a no-spawn contract.
+    fn trusted_leaf(export: &str) -> bool {
+        matches!(
+            export,
+            "string_to_int64" | "bytes_count" | "share_bytes" | "yield_now"
+        )
+    }
+
     /// Called only after ruling out user bindings and provider aliases.
     pub(super) fn native(&mut self, owner: usize, site: usize, export: &str) -> bool {
         // These native implementations are trusted not to spawn, regardless
         // of whether each one has a cooperative cancellation contract.
         if export == "sleep_ms_sync" {
             self.legacy.insert(site, export.to_owned());
-        } else if matches!(
-            export,
-            "string_to_int64" | "bytes_count" | "share_bytes" | "yield_now"
-        ) {
+        } else if Self::trusted_leaf(export) {
             self.leaves.insert(site);
         } else {
             self.unknown_native
@@ -459,7 +475,8 @@ impl Graph {
                             }),
                     );
                 }
-                Edge::Unverified(name) => {
+                Edge::Native(name) if Workers::trusted_leaf(&name) => {}
+                Edge::Unverified(name) | Edge::Native(name) => {
                     path.push(name);
                     return Some(process_error(
                         &path,

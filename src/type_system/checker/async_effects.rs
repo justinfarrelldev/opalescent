@@ -749,31 +749,92 @@ impl TypeChecker {
 
     /// Descend product layouts only to explain a rejected transfer, never to allow it.
     fn worker_builder_field(&self, root: &CoreType) -> Option<String> {
-        let mut pending = vec![(root.clone(), String::new())];
-        let mut visited = super::BTreeSet::new();
-        while let Some((item, path)) = pending.pop() {
-            let CoreType::Generic { name, type_args } = item else {
+        let mut pending = vec![(
+            root.clone(),
+            String::new(),
+            super::BTreeMap::<String, Vec<CoreType>>::new(),
+        )];
+        while let Some((item, path, mut ancestors)) = pending.pop() {
+            let CoreType::Generic {
+                ref name,
+                ref type_args,
+            } = item
+            else {
                 continue;
             };
             if name == "StringBuilder" {
                 return Some(path);
             }
-            // Pair is structural, so a nested Pair has its own concrete fields.
-            if name == "Pair" {
-                if let [ref first, ref second] = *type_args.as_slice() {
-                    pending.push((second.clone(), format!("{path}.second")));
-                    pending.push((first.clone(), format!("{path}.first")));
-                }
-            } else if visited.insert(name.clone()) {
-                for (field, template) in
-                    self.adt_fields_for_owner(&name).into_iter().flatten().rev()
-                {
-                    let concrete = self.resolve_generic_adt_field_type(&name, &type_args, template);
-                    pending.push((concrete, format!("{path}.{field}")));
-                }
+            // A repeated nominal must descend into a finite supplied argument,
+            // not expand a recursive field into ever-growing instantiations.
+            if ancestors
+                .get(name)
+                .is_some_and(|previous| !Self::worker_nested_argument(&item, previous))
+            {
+                continue;
+            }
+            ancestors.insert(name.clone(), type_args.clone());
+            for (field, template) in self.adt_fields_for_owner(name).into_iter().flatten().rev() {
+                let concrete = self.worker_product_field(name, type_args, template);
+                pending.push((concrete, format!("{path}.{field}"), ancestors.clone()));
             }
         }
         None
+    }
+
+    /// Imported layouts have the formal variables in the type symbol, even
+    /// when the local constructor metadata was not registered for that type.
+    fn worker_product_field(
+        &self,
+        name: &str,
+        actuals: &[CoreType],
+        template: &CoreType,
+    ) -> CoreType {
+        use crate::type_system::{substitution::Substitution, symbol_table::SymbolType};
+        if self.adt_generic_params_for(name).is_some() {
+            return self.resolve_generic_adt_field_type(name, actuals, template);
+        }
+        let Some(symbol) = self
+            .symbol_table
+            .lookup(name)
+            .filter(|symbol| symbol.symbol_type == SymbolType::Type)
+        else {
+            return template.clone();
+        };
+        let CoreType::Generic {
+            type_args: ref formals,
+            ..
+        } = symbol.core_type
+        else {
+            return template.clone();
+        };
+        if formals.len() != actuals.len() {
+            return template.clone();
+        }
+        let mut substitution = Substitution::empty();
+        for (formal, actual) in formals.iter().zip(actuals) {
+            let CoreType::Variable(ref variable) = *formal else {
+                return template.clone();
+            };
+            substitution = Substitution::single(variable.id, actual.clone()).compose(&substitution);
+        }
+        substitution.apply(template)
+    }
+
+    /// Strict subterms cannot recur forever, even with recursive product layouts.
+    fn worker_nested_argument(item: &CoreType, arguments: &[CoreType]) -> bool {
+        let mut pending: Vec<_> = arguments.iter().collect();
+        while let Some(ty) = pending.pop() {
+            if ty == item {
+                return true;
+            }
+            match *ty {
+                CoreType::Generic { ref type_args, .. } => pending.extend(type_args),
+                CoreType::Array(ref inner) => pending.push(inner),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Admission consumes the cold handle without an implicit yield. Only
