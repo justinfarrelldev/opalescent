@@ -136,6 +136,24 @@ static void async_leak(const char *kind, uint64_t owner, const char *site, void 
     _Exit(2);
 }
 
+static void verify_scripted_transport(void *context) {
+    extern const char *opal_testing_http_verify(void);
+    const char *script_error = opal_testing_http_verify();
+#if !OPAL_WINDOWS
+    extern const char *opal_testing_tcp_verify(void);
+    const char *tcp_error = opal_testing_tcp_verify();
+    if (!script_error) script_error = tcp_error;
+#endif
+    if (!script_error) return;
+    /* A standalone infrastructure event would discard the ordinary result. */
+    if (opal_test_attempt_failed()) {
+        opal_test_record_failure(OPAL_TEST_FAILURE_INFRASTRUCTURE, script_error, "", 0, 0);
+    } else {
+        const char **verification_error = context;
+        *verification_error = script_error;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
     /* Exclusive creation prevents accidentally reporting a stale prior attempt. */
@@ -165,18 +183,14 @@ int main(int argc, char **argv) {
     opal_test_set_phase_observer(phase_event, &transport);
     phase_event(OPAL_TEST_PHASE_STARTUP, &transport);
     OpalTestLifecycleResult result;
+    const char *script_error = NULL;
+    opal_test_set_fixture_verifier(verify_scripted_transport, &script_error);
     opal_std_async_set_leak_observer(async_leak, &transport);
     opal_async_set_turn_observer(slow_turn_event, &transport);
     int failed = opal_test_run_case(descriptor, &result);
     opal_async_set_turn_observer(NULL, NULL);
     opal_std_async_set_leak_observer(NULL, NULL);
-    extern const char *opal_testing_http_verify(void);
-    const char *script_error = opal_testing_http_verify();
-#if !OPAL_WINDOWS
-    extern const char *opal_testing_tcp_verify(void);
-    const char *tcp_error = opal_testing_tcp_verify();
-    if (!script_error) script_error = tcp_error;
-#endif
+    opal_test_set_fixture_verifier(NULL, NULL);
     int status = script_error ? 2 : finish_result(&transport, failed, &result);
     opal_test_set_phase_observer(NULL, NULL);
     opal_test_set_callback_observer(NULL, NULL);
