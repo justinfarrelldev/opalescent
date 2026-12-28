@@ -12,6 +12,12 @@ static OpalAsyncQueue q;
 static int pair_fd[2];
 static unsigned turns, peers;
 static OpalAsyncTask *reader, *timer;
+static int immediate;
+static uint64_t ready_at;
+
+static void check_ready_budget(void) {
+    if (immediate) assert(ready_at && q.turns - ready_at <= q.ready_budget);
+}
 
 static int32_t read_step(void *frame) {
     OpalIoWait *wait = frame;
@@ -20,16 +26,17 @@ static int32_t read_step(void *frame) {
     assert(wait->events & POLLIN);
     char value;
     assert(recv(pair_fd[0], &value, 1, MSG_DONTWAIT) == 1 && value == 'Q');
+    check_ready_budget();
     return OPAL_ASYNC_DONE;
 }
 
 static int32_t peer(void *frame) {
     (void)frame;
+    check_ready_budget();
     ++peers;
     return OPAL_ASYNC_DONE;
 }
 
-static int immediate;
 static OpalAsyncTask *instant;
 static int32_t flood(void *frame) {
     if (instant) {
@@ -43,6 +50,8 @@ static int32_t flood(void *frame) {
         assert(reader->state == OPAL_WAITING);
         assert(timer->state == OPAL_WAITING && q.timer_count == 1);
         assert(write(pair_fd[1], "Q", 1) == 1);
+        /* All three sources are ready now. Count dispatches, not awaits. */
+        ready_at = q.turns;
     }
     if (immediate && turns <= 4) {
         instant = opal_async_sleep_ms(0);
@@ -50,7 +59,7 @@ static int32_t flood(void *frame) {
         return OPAL_ASYNC_WAIT;
     }
     if (reader->state == OPAL_COMPLETE && timer->state == OPAL_COMPLETE && peers) return OPAL_ASYNC_DONE;
-    assert(!immediate); /* All three must progress within four fast awaits. */
+    assert(!immediate); /* No pending source when the fast-await flood ends. */
     return OPAL_ASYNC_YIELD;
 }
 
@@ -60,11 +69,12 @@ static int32_t due_alarm(void *frame) {
     OpalAsyncTimer *alarm = frame;
     if (!alarm->armed) return OPAL_ASYNC_TIMER;
     assert(turns && q.timer_count == 0);
+    check_ready_budget();
     return opal_timer_step(frame);
 }
 
 static void fairness(void) {
-    q.ready_budget = 4;
+    q = (OpalAsyncQueue){ .ready_budget = 4 };
     reader = opal_async_new(sizeof(OpalIoWait), read_step);
     timer = opal_async_new(sizeof(OpalAsyncTimer), due_alarm);
     OpalAsyncTask *busy = opal_async_new(1, flood);
@@ -177,7 +187,8 @@ int main(void) {
     immediate = 1;
     fairness();
     assert(turns == 5 && !instant);
-    puts("fairness: readable socket, due alarm and peer within four immediate awaits");
+    puts("fairness: socket, alarm and peer serviced within the ready-turn budget");
+    immediate = 0;
     disarm();
     bounded();
     idle_snapshot();
