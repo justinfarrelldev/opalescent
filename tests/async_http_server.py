@@ -1,6 +1,7 @@
 """Exercise generated exchange callbacks only on private loopback sockets."""
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -25,7 +26,30 @@ def response(stream, status, payload, *, close=False, head=False):
         assert not stream.read(1)
 
 
+def check_reset(address):
+    head = (b'POST /echo HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n'
+            b'Content-Length: 4\r\n\r\n')
+    interim = b'HTTP/1.1 100 Continue\r\n\r\n'
+    with socket.create_connection(address, timeout=3) as held, held.makefile('rb') as held_body:
+        held.sendall(head)
+        assert held_body.read(len(interim)) == interim
+        with socket.create_connection(address, timeout=3) as reset, reset.makefile('rb') as reset_body:
+            reset.sendall(head + b'x')
+            assert reset_body.read(len(interim)) == interim
+            reset.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+        # Both handler slots were admitted. The next request can run only
+        # after the reset session is retired, while the other body stays open.
+        with socket.create_connection(address, timeout=3) as next_peer, next_peer.makefile('rb') as next_body:
+            next_peer.sendall(b'POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
+                              b'Content-Length: 2\r\n\r\nok')
+            response(next_body, 200, b'ok', close=True)
+        held.sendall(b'held')
+        response(held_body, 200, b'held')
+
+
 def exercise(server, address):
+    check_reset(address)
+
     def connect():
         return socket.create_connection(address, timeout=3)
 
@@ -107,4 +131,4 @@ def run(exercise, expected_output=b''):
 
 run(exercise)
 run(drain_with_idle_body, b'body read failed: TcpReadError: TimeoutError\n')
-print('HTTP exchanges: binary echo, chunk extensions, pipelining, limits and idle shutdown passed')
+print('HTTP exchanges: reset recovery, binary echo, chunk extensions, pipelining, limits and idle shutdown passed')

@@ -10,7 +10,7 @@ let count_bytes = async f(exchange: HttpExchange): int64 errors HttpBodyReadErro
         total = total + (chunk.length as int64)
     return total
 
-let serve = async f(exchange: HttpExchange): void errors AllocationFailureError, ErrorAttachmentAbsentError, SinkClosedError, WriteFailureError =>
+let serve = async f(exchange: HttpExchange): void errors AllocationFailureError, SinkClosedError, WriteFailureError =>
     let _headers = exchange.headers
     if exchange.method is 'POST' and exchange.uri is '/count':
         guard await count_bytes(exchange) into total else _incomplete =>
@@ -22,8 +22,10 @@ let serve = async f(exchange: HttpExchange): void errors AllocationFailureError,
     if exchange.method is 'POST' and exchange.uri is '/echo':
         guard await (exchange.body.read_all)(65536) into content else failure =>
             if '{failure}' is 'TcpReadError':
-                let cause = propagate error_cause(failure)
-                propagate await println_async('body read failed: {failure}: {cause}')
+                let cause_or_failure = guard error_cause(failure) into cause: Error else failure
+                if '{cause_or_failure}' is not 'TimeoutError':
+                    return void
+                propagate await println_async('body read failed: {failure}: {cause_or_failure}')
                 return void
             guard await exchange.respond(413, 'text/plain', propagate bytes_encode_utf8('rejected')) else _closed =>
                 return void
@@ -37,7 +39,7 @@ let serve = async f(exchange: HttpExchange): void errors AllocationFailureError,
     return void
 
 ## Description: Serve bounded HTTP exchanges on a private ephemeral listener. ##
-entry main = async f(): void errors HttpServerErrors, StdoutWriterErrors, ErrorAttachmentAbsentError =>
+entry main = async f(): void errors HttpServerErrors, StdoutWriterErrors =>
     using server = propagate await listen_http('127.0.0.1:0')
     let address = server.bound_address()
     propagate await println_async('HTTP {address}')
