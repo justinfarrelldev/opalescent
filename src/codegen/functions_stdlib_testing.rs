@@ -12,6 +12,10 @@ pub(super) fn is_name(name: &str) -> bool {
             | "attempt_file"
             | "script_storage"
             | "script_connect"
+            | "script_http_get"
+            | "script_http_failure"
+            | "http_attempts"
+            | "pending_http_requests"
             | "scripted_peer"
             | "captured_frames"
             | "connection_attempts"
@@ -133,7 +137,28 @@ pub(super) fn declare<'context>(
             ctx.module
                 .add_function(name, integer.fn_type(&[pointer.into()], false), None)
         }
-        _ => return None,
+        _ => return declare_http_script(ctx, name),
     };
     Some(function)
+}
+
+/// A script copies strings synchronously and uses virtual millisecond delays.
+fn declare_http_script<'context>(
+    ctx: &CodegenContext<'context>,
+    name: &str,
+) -> Option<FunctionValue<'context>> {
+    let pointer = ctx
+        .context
+        .i8_type()
+        .ptr_type(AddressSpace::default())
+        .into();
+    let int32 = ctx.context.i32_type().into();
+    let unit = ctx.context.void_type();
+    let signature = match name {
+        "script_http_get" => unit.fn_type(&[pointer, int32, pointer, int32], false),
+        "script_http_failure" => unit.fn_type(&[pointer, int32], false),
+        "http_attempts" | "pending_http_requests" => ctx.context.i64_type().fn_type(&[], false),
+        _ => return None,
+    };
+    Some(ctx.module.add_function(name, signature, None))
 }

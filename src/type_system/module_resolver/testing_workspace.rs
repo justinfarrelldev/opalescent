@@ -25,6 +25,7 @@ pub(super) fn register(resolver: &mut ModuleResolver) {
         ))
         .expect("unique testing type");
     register_specs(&mut interface, directory);
+    register_http_scripts(&mut interface);
     register_attachments(&mut interface);
     terminal::register(&mut interface);
     resolver.register_module_interface(interface);
@@ -117,21 +118,60 @@ fn register_specs(interface: &mut ModuleInterface, directory: CoreType) {
         ),
     ];
     for (name, parameters, result, error_types, borrows) in specs {
-        interface
-            .register_symbol(ModuleResolver::module_symbol(
-                name.to_owned(),
-                SymbolType::Function,
-                CoreType::Function {
-                    generic_params: vec![],
-                    parameters,
-                    return_types: vec![result],
-                    error_types,
-                },
-                Visibility::Public,
-            ))
-            .expect("unique testing function");
-        interface.register_function_borrow_kinds(name.to_owned(), borrows);
+        register_function(interface, name, parameters, result, error_types, borrows);
     }
+}
+
+/// Script declarations record configuration failures for attempt verification.
+fn register_http_scripts(interface: &mut ModuleInterface) {
+    let specs = [
+        (
+            "script_http_get",
+            vec![
+                CoreType::String,
+                CoreType::Int32,
+                CoreType::String,
+                CoreType::Int32,
+            ],
+            CoreType::Unit,
+        ),
+        (
+            "script_http_failure",
+            vec![CoreType::String, CoreType::Int32],
+            CoreType::Unit,
+        ),
+        ("http_attempts", vec![], CoreType::Int64),
+        ("pending_http_requests", vec![], CoreType::Int64),
+    ];
+    for (name, parameters, result) in specs {
+        let borrows = vec![BorrowKind::Owned; parameters.len()];
+        register_function(interface, name, parameters, result, vec![], borrows);
+    }
+}
+
+/// Keep signatures and borrow modes in the same module interface.
+fn register_function(
+    interface: &mut ModuleInterface,
+    name: &str,
+    parameters: Vec<CoreType>,
+    result: CoreType,
+    error_types: Vec<CoreType>,
+    borrows: Vec<BorrowKind>,
+) {
+    interface
+        .register_symbol(ModuleResolver::module_symbol(
+            name.to_owned(),
+            SymbolType::Function,
+            CoreType::Function {
+                generic_params: vec![],
+                parameters,
+                return_types: vec![result],
+                error_types,
+            },
+            Visibility::Public,
+        ))
+        .expect("unique testing function");
+    interface.register_function_borrow_kinds(name.to_owned(), borrows);
 }
 
 /// Attachments require a mutable context borrow, not a stored test handle.

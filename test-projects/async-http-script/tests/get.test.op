@@ -1,0 +1,74 @@
+import script_http_get, script_http_failure, http_attempts, pending_http_requests from standard.testing
+import get, timeout, sleep_ms, cancel_operation from standard.async
+import bytes_decode_utf8 from standard
+
+let uri = 'https://weather.invalid/Orlando%2CFL?format=%25C&lang=en'
+
+scenario scripted buffered HTTP:
+    it should replay successive outcomes for the same exact URI:
+        async f(): void errors inferred =>
+            script_http_get(uri, 200, 'Rain ☔', 0)
+            script_http_failure(uri, 2)
+            script_http_get(uri, 503, 'offline', 0)
+            let request = get(uri, 16)
+            expect http_attempts() to be 0
+            let rain = propagate await request
+            expect rain.status to be 200
+            let body = propagate bytes_decode_utf8(rain.body)
+            expect body to be 'Rain ☔'
+            guard await get(uri) into _unexpected else failure =>
+                expect '{failure}' to be 'HttpConnectionError'
+                let unavailable = propagate await get(uri)
+                expect unavailable.status to be 503
+                expect http_attempts() to be 3
+                expect pending_http_requests() to be 0
+                return void
+            expect true to be false
+            return void
+
+    it should reject a scripted body larger than the requested byte limit:
+        async f(): void errors inferred =>
+            expect http_attempts() to be 0
+            script_http_get(uri, 200, 'é', 0)
+            guard await get(uri, 1) into _unexpected else failure =>
+                expect '{failure}' to be 'HttpResponseSizeError'
+                expect http_attempts() to be 1
+                expect pending_http_requests() to be 0
+                return void
+            expect true to be false
+            return void
+
+    it should leave the next script entry untouched if cancelled before dispatch:
+        async f(): void errors inferred =>
+            script_http_get(uri, 204, '', 0)
+            guard await timeout(get(uri), 0) into _unexpected else failure =>
+                expect '{failure}' to be 'TimeoutError'
+                expect http_attempts() to be 0
+                let response = propagate await get(uri)
+                expect response.status to be 204
+                expect http_attempts() to be 1
+                return void
+            expect true to be false
+            return void
+
+    it should cancel a delayed child and release its pending request:
+        async f(): void errors inferred =>
+            script_http_get(uri, 200, 'delayed', 500)
+            let request = start independent get(uri)
+            propagate await sleep_ms(1)
+            expect http_attempts() to be 1
+            expect pending_http_requests() to be 1
+            propagate await cancel_operation(request)
+            expect pending_http_requests() to be 0
+            return void
+
+    it should drain the dispatched request when its caller deadline expires:
+        async f(): void =>
+            script_http_get(uri, 200, 'delayed', 500)
+            guard await timeout(get(uri), 1) into _unexpected else failure =>
+                expect '{failure}' to be 'TimeoutError'
+                expect http_attempts() to be 1
+                expect pending_http_requests() to be 0
+                return void
+            expect true to be false
+            return void
