@@ -14,6 +14,8 @@ use crate::ast::{BorrowKind, LambdaBody, Parameter, Stmt, StringPart, UnaryOp};
 pub(super) struct Workers {
     /// Structurally closed bodies and all calls that still require proof.
     pub(super) bodies: BTreeMap<usize, BTreeSet<usize>>,
+    /// Defer lowering is certified for process bodies, not in-process workers.
+    pub(super) process_cleanup: BTreeSet<usize>,
     /// Direct calls only; a nonlocal call retains its binding name in the caller.
     pub(super) direct: BTreeMap<usize, Option<String>>,
     /// Resolved standard calls with domain-local implementations.
@@ -82,6 +84,8 @@ struct Closed {
     locals: Vec<String>,
     /// Calls must be proved separately against resolved identities.
     calls: BTreeSet<usize>,
+    /// Includes a deferred call whose operands and target must be closed too.
+    deferred: bool,
 }
 
 impl Closed {
@@ -148,6 +152,10 @@ impl Closed {
                     && self.expression(value)
             }
             Stmt::Expression { expr, .. } => self.expression(expr),
+            Stmt::Defer { expr, .. } => {
+                self.deferred = true;
+                self.expression(expr)
+            }
             Stmt::Block { statements, .. } => self.block(statements),
             Stmt::If {
                 condition,
@@ -273,6 +281,9 @@ impl Graph {
         };
         if closed {
             self.workers.bodies.insert(owner, proof.calls);
+            if proof.deferred {
+                self.workers.process_cleanup.insert(owner);
+            }
         }
     }
 
@@ -568,6 +579,11 @@ impl Graph {
             };
             if let Entry::Vacant(entry) = parents.entry(*target) {
                 entry.insert((site != root).then_some(owner));
+                if self.workers.process_cleanup.contains(target)
+                    && !self.workers.isolated.contains_key(&root)
+                {
+                    return Err(unverified(*target, &parents));
+                }
                 let sites = self.workers.bodies.get(target).ok_or_else(|| {
                     let Some(state) = self.parent_state(*target) else {
                         return unverified(*target, &parents);

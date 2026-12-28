@@ -1,0 +1,11 @@
+let close = f(): void =>
+    return void
+
+let work = f(): void =>
+    defer close()
+    return void
+
+## Description: Closed process cleanup does not admit an in-process worker. ##
+entry main = async f(): void =>
+    await threaded work()
+    return void
