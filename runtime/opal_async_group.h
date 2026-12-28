@@ -193,9 +193,20 @@ static void opal_group_report(OpalAsyncTask *owner) {
             job->resume == opal_timer_step ? "timer" :
             job->scoped_item ? "scoped peer" : job->child ? "child join" :
             job->registration.generation ? "registration" : "continuation";
+        uint64_t progress = job->last_turn;
+#ifdef OPAL_WORK_DOMAINS
+        if (job->resume == opal_work_step) {
+            const OpalWorkRequest *work = opal_async_frame(job);
+            if (work->blocking && work->submitted && !work->joined) {
+                resource = "blocking worker";
+                /* A mailbox poll is not progress by an in-flight native call. */
+                progress = work->submitted_turn;
+            }
+        }
+#endif
         char message[192];
         snprintf(message, sizeof(message), "shutdown cleanup pending: task #%" PRIu64
-                 " resource=%s last progress=turn %" PRIu64, job->diagnostic_id, resource, job->last_turn);
+                 " resource=%s last progress=turn %" PRIu64, job->diagnostic_id, resource, progress);
         opal_async_diagnostic_string(message);
         ++group->reported;
         --remaining;

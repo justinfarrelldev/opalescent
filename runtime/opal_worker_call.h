@@ -40,6 +40,7 @@ typedef struct {
     OpalAsyncTimer poll;
     OpalWorkPacket *packet;
     size_t copied, input_bytes;
+    uint64_t submitted_turn;
     int32_t index, measured;
     int charged;
     int blocking, result_kind, reserved, submitted, joined;
@@ -337,7 +338,10 @@ static int32_t opal_work_step(void *frame) {
         int admitted = opal_pool_submit(pool, &packet->work);
         if (admitted < 0) abort();
         request->submitted = admitted;
-        if (admitted) opal_current_task->notify_worker_stop = opal_work_stop;
+        if (admitted) {
+            request->submitted_turn = opal_current_task->last_turn;
+            opal_current_task->notify_worker_stop = opal_work_stop;
+        }
         return OPAL_ASYNC_TIMER;
     }
     if (request->submitted && !request->joined) {
